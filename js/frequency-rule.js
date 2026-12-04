@@ -126,15 +126,25 @@ export function computeNextDue(frequencyRule, lastDoneDate) {
       return null;
     }
 
-    // N > 1: check remaining matching days this ISO week first
+    // N > 1: with a completion, the completion covers its own ISO
+    // week — the same premise as every_N_months covering its month —
+    // so the next due is the first matching day of the week N weeks
+    // after the completion's week, never a remaining matching day
+    // later in the completion's own week ('every 12 weeks on Fri'
+    // done Wed is due the Friday 12 weeks on, not that Friday).
+    // Without history there is no week to cover: the first
+    // occurrence from today stands, so remaining days this week
+    // are checked first.
     const isoDow = baseDay.getDay() || 7; // Mon=1..Sun=7
-    for (let offset = 1; offset <= 7 - isoDow; offset++) {
-      const candidate = new Date(baseDay); candidate.setDate(candidate.getDate() + offset);
-      if (dayIndices.includes(candidate.getDay())) {
-        return localDateStr(candidate);
+    if (noHistory) {
+      for (let offset = 1; offset <= 7 - isoDow; offset++) {
+        const candidate = new Date(baseDay); candidate.setDate(candidate.getDate() + offset);
+        if (dayIndices.includes(candidate.getDay())) {
+          return localDateStr(candidate);
+        }
       }
     }
-    // No more matching days this week — jump to Nth week after
+    // Jump to the matching week: next Monday, then skip N-1 more weeks.
     const nextWeekMon = new Date(baseDay);
     nextWeekMon.setDate(nextWeekMon.getDate() + (8 - isoDow)); // next Monday
     nextWeekMon.setDate(nextWeekMon.getDate() + (n - 1) * 7);  // skip N-1 more weeks

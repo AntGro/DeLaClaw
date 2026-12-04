@@ -9738,6 +9738,33 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'every 6 months first Monday, done Aug 1 → first Monday of Feb 2027');
     });
 
+    test('computeNextDue: every_N_weeks anchors — a completion covers its own week', async () => {
+      const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
+      const { computeNextDue } = freq;
+      // Reported live-test case (Dec 4, 2026): 'every 12 weeks on Fri'
+      // with last done manually set to Wed Dec 2 read 'Due today' —
+      // the N>1 branch returned the Friday of the completion's own
+      // week and never applied the interval. The completion covers
+      // its whole ISO week (the every_N_months premise); the next
+      // due is a full interval on.
+      assert(computeNextDue('every_N_weeks:12:Fri', '2026-12-02') === '2027-02-26',
+        'every 12 weeks on Fri, done Wed Dec 2 → Fri Feb 26, 2027');
+      assert(computeNextDue('every_N_weeks:12:Fri', '2026-12-03') === '2027-02-26',
+        'done Thu (the day before) → still Feb 26');
+      // An occurrence date as base (Calendar expansion cursor) is stable.
+      assert(computeNextDue('every_N_weeks:12:Fri', '2026-12-04') === '2027-02-26',
+        'stepping from an occurrence date advances a full interval');
+      // Whole week covered: a Monday completion also covers that
+      // week's Friday (Antoine's call, Dec 4, 2026).
+      assert(computeNextDue('every_N_weeks:2:Mon,Fri', '2026-11-30') === '2026-12-14',
+        'every 2 weeks Mon,Fri, done Mon Nov 30 → Mon Dec 14 (that Friday covered)');
+      assert(computeNextDue('every_N_weeks:2:Mon,Fri', '2026-12-04') === '2026-12-14',
+        'every 2 weeks Mon,Fri, done Fri Dec 4 → Mon Dec 14');
+      // N = 1 weekly is exempt: its same-week next day IS the interval.
+      assert(computeNextDue('every_N_weeks:1:Fri', '2026-12-02') === '2026-12-04',
+        'weekly Fri, done Wed → this Friday (unchanged)');
+    });
+
     test('migration 2.27.0: habit next_due recompute (helper, Drive and Local)', async () => {
       const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
       const { recomputeNextDueForMigration } = freq;

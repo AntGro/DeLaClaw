@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated 2026-12-04T01:49:36.471Z from 50 modules (v2.32.204). Total LOC 41116. Do not hand-edit.
+> Generated 2026-12-04T02:28:01.154Z from 50 modules (v2.32.205). Total LOC 41123. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -46,7 +46,7 @@
 | scene-parse | 403 | text_line_progress,texts |  | flashcards.js | - |
 | demo | 355 | x | ../migrations/drive-migrations.js,../migrations/version-compare.js,./../migrations/drive-migrations,./../migrations/version-compare | drive.js | - |
 | logo | 257 | - |  | flashcards.js,hero.js,main.js | - |
-| frequency-rule | 241 | - | calendar-pure | habit-import.js,habits.js | - |
+| frequency-rule | 248 | - | calendar-pure | habit-import.js,habits.js | - |
 | icons | 218 | - |  | agents-ui.js,attachments.js,batch-import.js,birthdays.js | - |
 | sharing-file-reconcile | 217 | - |  | drive.js,sharing-drive.js | - |
 | groups | 214 | - | i18n,icons,sharing-ui,state | main.js | esc:3,window:4 |

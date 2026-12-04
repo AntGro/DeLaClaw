@@ -9765,6 +9765,54 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'weekly Fri, done Wed → this Friday (unchanged)');
     });
 
+    test('computeNextDue: no history — the interval never applies to the first occurrence', async () => {
+      const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
+      const { computeNextDue } = freq;
+      // With no completion there is no anchor, so the first due date
+      // is the earliest occurrence on or after today, whatever N is.
+      // The old branches applied the interval when the current
+      // week's/month's occurrence had passed: a habit created on
+      // Monday for 'every 12 weeks on Mon' was first due 11 weeks
+      // later, and one created Aug 30 for 'every 6 months on the
+      // 28th' was first due Feb 28 instead of Sep 28 (audit of
+      // v2.32.204; the weeks case predates it). The clock is frozen
+      // by patching the global Date — computeNextDue reads it at
+      // call time.
+      const RealDate = Date;
+      const freezeToday = (iso) => {
+        const fixed = new RealDate(iso + 'T12:00:00');
+        globalThis.Date = class extends RealDate {
+          constructor(...a) { super(...(a.length ? a : [fixed.getTime()])); }
+          static now() { return fixed.getTime(); }
+        };
+      };
+      try {
+        freezeToday('2026-12-07'); // a Monday
+        assert(computeNextDue('every_N_weeks:12:Mon', null) === '2026-12-07',
+          'Mon: every 12 weeks on Mon, no history → today');
+        assert(computeNextDue('every_N_weeks:12:Fri', null) === '2026-12-11',
+          'Mon: every 12 weeks on Fri, no history → Friday this week');
+        freezeToday('2026-12-05'); // a Saturday
+        assert(computeNextDue('every_N_weeks:12:Fri', null) === '2026-12-11',
+          'Sat: every 12 weeks on Fri, no history → Friday next week, not 12 weeks on');
+        freezeToday('2026-12-06'); // a Sunday
+        assert(computeNextDue('every_N_weeks:2:Mon', null) === '2026-12-07',
+          'Sun: every 2 weeks on Mon, no history → Monday next week');
+        freezeToday('2026-08-30'); // after the 28th and the first Monday
+        assert(computeNextDue('every_N_months:6:28', null) === '2026-09-28',
+          'every 6 months on the 28th, created Aug 30 → Sep 28, not Feb 28');
+        assert(computeNextDue('every_N_months:6:first:Mon', null) === '2026-09-07',
+          'every 6 months first Monday, created Aug 30 → Sep 7, not Feb 1');
+        assert(computeNextDue('every_N_months:1:28', null) === '2026-09-28',
+          'monthly on the 28th, created Aug 30 → Sep 28 (unchanged)');
+        freezeToday('2026-08-14'); // this month's occurrences still ahead
+        assert(computeNextDue('every_N_months:6:28', null) === '2026-08-28',
+          'every 6 months on the 28th, created Aug 14 → Aug 28');
+      } finally {
+        globalThis.Date = RealDate;
+      }
+    });
+
     test('migration 2.27.0: habit next_due recompute (helper, Drive and Local)', async () => {
       const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
       const { recomputeNextDueForMigration } = freq;

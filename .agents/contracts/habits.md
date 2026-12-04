@@ -61,6 +61,7 @@ User jobs:
 ### Initial Next-Due (No Completions)
 - **Pure interval rules** (`every_N_days`, `every_N_weeks` without specific days): `next_due = today` — habit starts immediately
 - **Anchored rules** (weekly on specific days, monthly on a date/weekday, yearly): `next_due` = next valid occurrence on or after today — e.g. "first Monday of each month" created on a Sunday schedules the next first Monday, not today
+- The interval never applies to the **first** occurrence: with no completion there is no anchor, so when the current week's/month's occurrence has already passed, the first due is the *next* period's occurrence (advance one period), never N periods on — in all three interval branches (`every_N_weeks` N>1, `every_N_months` day-of-month and weekday modes; v2.32.205)
 - Implementation: anchored rules use yesterday as the base date so the existing "next after base" logic naturally includes today as a candidate
 
 ### Early Completion & Next-Due

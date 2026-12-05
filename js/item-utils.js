@@ -1031,6 +1031,7 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
   const finishEdit = async (save, deferRefresh = false) => {
     if (finished) return;
     finished = true;
+    if (_modalFocusWatcher) { clearInterval(_modalFocusWatcher); _modalFocusWatcher = null; }
     _activeInlineEdit = null;
     const trimmed = input.value.trim();
     if (save && trimmed && trimmed !== originalText) {
@@ -1101,6 +1102,11 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
   // focusout handler can distinguish "clicked empty space in the same item"
   // (should keep the edit open) from "clicked outside" (should cancel).
   let _clickedInsideContainer = false;
+  let _modalFocusWatcher = null;
+  // A visible modal overlay that does not contain the edit is a modal
+  // ABOVE the edit. An overlay the edit lives inside does not count —
+  // the calendar day panel is itself a modal overlay.
+  const modalAboveEdit = () => [...document.querySelectorAll('.modal-overlay.visible')].some((m) => !m.contains(root));
   let _containerMousedownHandler = null;
   if (containerEl) {
     _containerMousedownHandler = () => { _clickedInsideContainer = true; setTimeout(() => { _clickedInsideContainer = false; }, 200); };
@@ -1122,22 +1128,43 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
 
   // Blur anywhere inside the wrapper → cancel (delay lets button clicks register first)
   root.addEventListener('focusout', () => {
+    // Snapshot whether a modal is above the edit at blur time: on the
+    // mouse path the modal closes synchronously inside the click that
+    // caused the blur, so by the deferred check below it is already
+    // gone — the snapshot is what proves it was there.
+    const modalAtBlur = modalAboveEdit();
     setTimeout(() => {
       if (finished) return;
       if (root.contains(document.activeElement)) return;
       // If focus moved to another interactive element in the same item (e.g.
       // last-done date picker), keep the inline edit open.
       if (containerEl && containerEl.contains(document.activeElement)) return;
+      // A modal ABOVE the edit defers the cancel (e.g. the
+      // remove-attachment confirm spawned by the form's own controls):
+      // the modal owns focus until it closes — don't cancel, and don't
+      // pull focus back into the textarea behind it. A one-shot
+      // watcher returns focus to the input once the modal is gone, so
+      // click-away cancel keeps working afterwards. This check runs
+      // before the refocus guards below, which would otherwise steal
+      // the focus back.
+      if (modalAtBlur || modalAboveEdit()) {
+        if (!_modalFocusWatcher) {
+          _modalFocusWatcher = setInterval(() => {
+            if (finished || !modalAboveEdit()) {
+              clearInterval(_modalFocusWatcher);
+              _modalFocusWatcher = null;
+              if (!finished) input.focus();
+            }
+          }, 100);
+        }
+        return;
+      }
       // If the user clicked non-focusable space inside the item, keep open
       // and re-focus the input so the next outside click still triggers focusout.
       if (_clickedInsideContainer) { input.focus(); return; }
       // If a native date picker just closed (iOS Done / Chrome dismiss),
       // keep the edit open — the value landed in the input already.
       if (_datePickerJustClosed) { input.focus(); return; }
-      // If a modal opened above the edit (e.g. the remove-attachment
-      // confirm spawned by the form's own controls), keep the edit
-      // open — the modal owns focus until it closes.
-      if (document.querySelector('.modal-overlay.visible')) { input.focus(); return; }
       finishEdit(false, true);
     }, 150);
   });

@@ -6371,6 +6371,29 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(main.includes('initScrollEdgeShadows()'), 'boot must install the scroll-edge listener');
     });
 
+    test('inline edit: a modal above the edit keeps focus, the edit refocuses on close', () => {
+      const iu = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
+      const focusout = iu.slice(iu.indexOf("root.addEventListener('focusout'"));
+      // The modal check runs before the refocus guards: while a modal
+      // above the edit is open it owns focus, and the guards below
+      // would steal it back into the textarea behind the dialog. An
+      // overlay the edit lives inside (the calendar day panel) does
+      // not count as a modal above.
+      assert(focusout.indexOf('modalAtBlur || modalAboveEdit()') > -1 && focusout.indexOf('modalAtBlur || modalAboveEdit()') < focusout.indexOf('if (_clickedInsideContainer)'),
+        'the modal guard must run before the refocus guards in the focusout handler');
+      assert(iu.includes('!m.contains(root)'),
+        'the modal guard must exclude overlays that contain the edit (the day panel)');
+      assert(focusout.includes('const modalAtBlur = modalAboveEdit();'),
+        'the modal state must be snapshotted at blur time (the modal closes inside the blurring click)');
+      const modalGuard = focusout.slice(focusout.indexOf('modalAtBlur || modalAboveEdit()'), focusout.indexOf('if (_clickedInsideContainer)'));
+      assert(!modalGuard.includes('input.focus(); return;'),
+        'the modal guard must not refocus the input while the modal is open');
+      // Focus returns when the modal closes (one-shot watcher), so the
+      // edit is not left focus-less with click-away cancel broken.
+      assert(iu.includes('_modalFocusWatcher') && modalGuard.includes('setInterval'),
+        'a one-shot watcher must restore focus to the input when the modal closes');
+    });
+
     test('calendar grid: chips sort Birthday > Events > TODOs > Habits', () => {
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
       assert(cal.includes('const TYPE_ORDER = { birthday: 0, event: 1, todo: 2, habit: 3 };'),

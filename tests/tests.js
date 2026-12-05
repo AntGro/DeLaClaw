@@ -10550,8 +10550,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         '.attachment-name must be a block container so ellipsis renders');
       assert(css.includes('.attachment-chip a, .attachment-chip .attachment-link{display:inline-flex;'),
         'the non-Drive chip span must share the link flex rule');
-      assert(css.includes('.cal-row-wrap{min-width:0;}'),
-        'the day-panel row wrapper must not let a wide child push it past the panel');
+      assert(css.includes('.cal-row-wrap{min-width:0;background:var(--surface);'),
+        'the day-panel row wrapper must not let a wide child push it past the panel, and it carries the card background so event chips sit inside the row’s card');
+      assert(css.includes('.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}'),
+        'the day-panel wrapper is the card: it takes the row hover, not the button inside it');
+      assert(css.includes('.cal-row:has(> .item-attachments){flex-wrap:wrap;}'),
+        'TODO/habit day rows must wrap so their chips take a second line inside the card');
       // The day-panel sections grid floored its columns at 360px even
       // when the panel itself is narrower — on a 390px phone the whole
       // Events section sat 27px past the list edge, so even a capped
@@ -11787,6 +11791,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the day panel must show read-only chips under event rows');
       assert(calSrc.includes("(ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search))"),
         'calendar search must match attachment names');
+      // Day-panel TODO/habit rows show the same read-only chips (their
+      // items must carry the records into the panel first).
+      assert(calSrc.includes('attachments: td.attachments || []'),
+        'day-panel TODO items must carry their attachments');
+      assert(calSrc.includes('attachments: h.attachments || []'),
+        'day-panel habit items must carry their attachments');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })"),
+        'the day panel must show read-only chips inside TODO rows');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })"),
+        'the day panel must show read-only chips inside habit rows');
     });
 
     test('welcome: focus rows show read-only attachment chips for TODOs and habits', () => {

@@ -148,9 +148,11 @@ for the Google Calendar mirror.)
   it is saved, so the add modal cannot attach. The queue's render
   re-renders the modal section and the calendar behind it, so the day
   panel updates without waiting for a save.
-- The **day panel** shows read-only chips under the event row (the chips
-  sit after the row's `<button>`, never inside it). The grid day cells
-  and the Welcome strip show no chips. Calendar search matches
+- The **day panel** shows read-only chips for events, TODOs and habits,
+  inside the row's card — for events the chips sit after the row's
+  `<button>` (never inside it) within the `.cal-row-wrap` card; for
+  TODOs/habits they take a second line inside the row. The grid day
+  cells and the Welcome strip show no chips. Calendar search matches
   attachment names as well as titles.
 - Share grants each file reader first and rolls the grants back on any
   later failure (pointer-insert failure, upload failure after the swap).

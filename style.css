@@ -2510,7 +2510,10 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 /* The row wrapper is a flex item of the column list: without
    min-width:0 a long unbroken attachment name pushes the whole row
    wider than the panel (v2.32.200). */
-.cal-row-wrap{min-width:0;}
+.cal-row-wrap{min-width:0;background:var(--surface);border:1px solid transparent;border-radius:2px;transition:all 0.2s ease;}
+.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}
+.cal-row-wrap > .cal-row, .cal-row-wrap > .cal-row:hover{background:transparent;border-color:transparent;}
+.cal-row-wrap .item-attachments{padding:0 12px 8px;}
 .cal-group-label {
   font-size: 0.72rem;
   font-weight: 700;
@@ -2536,6 +2539,10 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 }
 button.cal-row { cursor: pointer; }
 .cal-row:hover { border-color: var(--accent-dim); background: var(--surface2); }
+/* TODO/habit day rows carry their read-only attachment chips inside the
+   card, on a full-width second line under the row's content. */
+.cal-row:has(> .item-attachments){flex-wrap:wrap;}
+.cal-row > .item-attachments{flex:0 0 100%;}
 /* While a habit/todo row is being edited inline, its Done button is
    hidden — marking done mid-edit makes no sense, and the button would
    sit beside the tall edit form. The wrapper is removed when the edit

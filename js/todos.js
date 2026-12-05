@@ -1297,6 +1297,23 @@ async function editTodoInline(id, itemEl, opts = {}) {
   extras.appendChild(deadlineRow);
   extras.appendChild(catRow);
 
+  // Calendar day-panel edits (opts.attachments) manage attachments from
+  // the form: the day row's chips are read-only and there is no Attach
+  // button there, unlike the TODO's own card. The box re-renders live
+  // via the queue's render hook while the edit is open.
+  let attachBox = null;
+  if (opts.attachments) {
+    attachBox = document.createElement('div');
+    attachBox.className = 'inline-edit-attachments';
+    const renderAttachBox = () => {
+      const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
+      attachBox.innerHTML = `${canAttach ? `<button class="btn" data-action="attach-to-todo" data-id="${esc(todo.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon('paperclip', 15)}<span>${t('todos.attach_file')}</span></button>` : ''}${attachmentsHtml(todo, { pending: todoAttachments.pendingFor(todo.id), actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, i18nPrefix: 'todos' })}`;
+    };
+    renderAttachBox();
+    _todoInlineAttachRerender = renderAttachBox;
+    extras.appendChild(attachBox);
+  }
+
   inlineEditText(textEl, todo.text, {
     maxLength: TODO_MAX_LEN,
     extraEl: extras,
@@ -1376,6 +1393,7 @@ async function editTodoInline(id, itemEl, opts = {}) {
       }
     },
     refreshFn: opts.refreshFn || refreshTodos,
+    onFinish: () => { if (attachBox) _todoInlineAttachRerender = null; },
   });
 }
 
@@ -2218,11 +2236,16 @@ async function saveTodoAttachments(todo, next) {
   if (error) throw error;
 }
 
+// Set by editTodoInline while a calendar day-panel edit is open, so
+// attachment changes re-render the form's attachments box in place
+// (the queue's render otherwise only re-renders the TODOs view).
+let _todoInlineAttachRerender = null;
+
 const todoAttachments = createAttachmentQueue({
   getItem: (id) => allTodos.find(t => t.id === id),
   getLocalItems: () => allTodos,
   saveAttachments: saveTodoAttachments,
-  render: renderTodos,
+  render: () => { renderTodos(); _todoInlineAttachRerender?.(); },
   actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' },
   i18nPrefix: 'todos',
 });

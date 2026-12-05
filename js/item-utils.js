@@ -853,17 +853,22 @@ export function restoreInnerScrollPositions(gridEl, map) {
 // ===================================================================
 // SCROLL-EDGE SHADOWS — more content above / below
 // ===================================================================
-// An inset shadow at the edge of a scrollable list signals that the
+// A gradient strip at the edge of a scrollable list signals that the
 // list continues in that direction. Two classes on the scroller itself
-// (CSS in style.css); the shadow is inset so it stays pinned to the
-// edge while the content scrolls under it. One delegated capture-phase
-// scroll listener updates the classes on scroll; refreshScrollEdgeShadows
-// re-applies them after a re-render recreates the elements.
+// drive sticky overlay strips (CSS in style.css) that stay pinned to
+// the edge and paint above the content scrolling under them. One
+// delegated capture-phase scroll listener updates the classes on
+// scroll; refreshScrollEdgeShadows re-applies them after a re-render
+// recreates the elements.
 
 const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR + ', .welcome-calendar-strip';
 
 export function updateScrollEdgeShadows(el) {
   if (!el || !(el instanceof Element)) return;
+  // The host class carries the overlay strips (style.css): the shadow
+  // must paint above the scrolled items, which an inset box-shadow on
+  // the scroller itself can never do (it paints under the children).
+  el.classList.add('scroll-edge-host');
   const canScroll = el.scrollHeight > el.clientHeight + 1;
   el.classList.toggle('scrollable--more-above', canScroll && el.scrollTop > 0);
   el.classList.toggle('scrollable--more-below', canScroll && el.scrollTop + el.clientHeight < el.scrollHeight - 1);
@@ -1129,6 +1134,10 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
       // If a native date picker just closed (iOS Done / Chrome dismiss),
       // keep the edit open — the value landed in the input already.
       if (_datePickerJustClosed) { input.focus(); return; }
+      // If a modal opened above the edit (e.g. the remove-attachment
+      // confirm spawned by the form's own controls), keep the edit
+      // open — the modal owns focus until it closes.
+      if (document.querySelector('.modal-overlay.visible')) { input.focus(); return; }
       finishEdit(false, true);
     }, 150);
   });

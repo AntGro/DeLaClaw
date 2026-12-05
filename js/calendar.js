@@ -150,6 +150,7 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
       type: 'todo', id: td.id, title: td.text || '', sub: '', dueDate: d,
       catId, catColor: getCategoryColor(catId), catName: getTodoCatPath(catId), catOrder: getTodoCatOrderKey(catId),
       shared_id: td.shared_id || null, shared_group_id: td.shared_group_id || null,
+      attachments: td.attachments || [],
     };
     const overdue = d < today;
     if (d >= start && d <= end) push(d, { ...evBase, ...(overdue ? { overdue: true } : {}) });
@@ -169,6 +170,7 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
       catId: hCatId, catColor: getHabitCategoryColor(hCatId), catName: getHabitCatPath(hCatId), catOrder: getHabitCatOrderKey(hCatId),
       next_due: (h.next_due || '').slice(0, 10) || null,
       shared_id: h.shared_id || null, shared_group_id: h.shared_group_id || null,
+      attachments: h.attachments || [],
       is_auto: isAutoHabit(h),
     };
     // While a snooze is active, occurrences inside the window are hidden;
@@ -744,8 +746,9 @@ function dayPanelRow(ev, dateStr) {
   if (ev.type === 'event') {
     // Read-only chips under the row, not inside the button (a link inside
     // a button is invalid HTML and the button's click would fire too).
-    // The wrapper stretches in the panel's flex column; the button stays
-    // full-width inside it.
+    // The wrapper is the card (see .cal-row-wrap in style.css): it carries
+    // the surface background so the chips sit inside the same white card
+    // as the row, like the chips on the other tabs.
     return `<div class="cal-row-wrap"><button class="cal-row" data-action="calendar-event-edit" data-id="${esc(ev.id)}">
       <span class="cal-row-avatar cal-row-icon">${lucideIcon(ev.allDay ? 'calendar-days' : 'clock', 15)}</span>
       <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong><span class="cal-row-sub">${esc(calEventSub(ev))}</span></span>
@@ -770,6 +773,7 @@ function dayPanelRow(ev, dateStr) {
         data-done="true" data-date="${dateStr}" title="${t('common.done')}">
         ${lucideIcon('circle-check', 18)}
       </button>
+      ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })}
     </div>`;
   }
   // Only the next due occurrence can be marked done — plus its overdue
@@ -782,6 +786,7 @@ function dayPanelRow(ev, dateStr) {
       <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong>${calOverdueSub(ev)}</span>
       ${calRowActions('habit', ev.id)}
       <span class="habit-auto-badge">${lucideIcon('zap', 12)} ${t('habits.auto_badge')}</span>
+      ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })}
     </div>`;
   }
   const isNextDue = ev.next_due && dateStr === ev.next_due;
@@ -799,6 +804,7 @@ function dayPanelRow(ev, dateStr) {
       data-date="${dateStr}" ${doneAttrs}>
       ${lucideIcon('circle-check', 18)}
     </button>
+    ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })}
   </div>`;
 }
 
@@ -827,7 +833,7 @@ function editCalendarTodoInline(row, id) {
   if (!titleEl) return;
   const actionsEl = row.querySelector('.cal-row-actions');
   if (actionsEl) actionsEl.classList.remove('visible');
-  editTodoInline(id, row, { textEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces });
+  editTodoInline(id, row, { textEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
 function editCalendarHabitInline(row, id) {
@@ -835,7 +841,7 @@ function editCalendarHabitInline(row, id) {
   if (!titleEl) return;
   const actionsEl = row.querySelector('.cal-row-actions');
   if (actionsEl) actionsEl.classList.remove('visible');
-  editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces });
+  editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
 function editCalendarRowInline(row, type, id) {

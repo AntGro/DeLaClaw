@@ -7,6 +7,10 @@ A personal life OS that runs in the browser. Your data lives in your Google Driv
 [![Live Demo](https://img.shields.io/badge/demo-delaclaw.com-454dc6)](https://delaclaw.com)
 
 <p align="center">
+  <a href="https://delaclaw.com"><img src="screenshots/clawderlos.svg" alt="Clawderlos, the DeLaClaw mascot" width="240"></a>
+</p>
+
+<p align="center">
   <img src="screenshots/welcome.gif" alt="DeLaClaw Today dashboard" width="720">
 </p>
 

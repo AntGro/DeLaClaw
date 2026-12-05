@@ -12344,6 +12344,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
   }
 
+  test('version.js exports APP_VERSION matching the repo VERSION', () => {
+    // utils.js imports { APP_VERSION } from version.js — a regenerated
+    // file with the wrong export name passes every other check and
+    // still breaks the app at boot (v2.32.206 shipped exactly that).
+    const version = readRepoVersion();
+    const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'version.js'), 'utf8');
+    assert(src.includes(`export const APP_VERSION = '${version}';`),
+      'js/version.js must export APP_VERSION equal to the repo VERSION');
+  });
+
   test('extension: both stamped manifests parse with the right names and repo version', () => {
     const prod = JSON.parse(fs.readFileSync(path.join(EXT_PROD, 'manifest.json'), 'utf8'));
     const dev = JSON.parse(fs.readFileSync(path.join(EXT_DEV, 'manifest.json'), 'utf8'));

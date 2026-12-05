@@ -154,6 +154,12 @@ for the Google Calendar mirror.)
   TODOs/habits they take a second line inside the row. The grid day
   cells and the Welcome strip show no chips. Calendar search matches
   attachment names as well as titles.
+- Attachment **management** in the day panel: events use their edit
+  modal; TODOs and habits use the panel's inline edit, whose form
+  carries a live attachments box (Attach button + removable chips,
+  re-rendered by the item's upload queue while the edit is open —
+  `opts.attachments` from the calendar wrappers only; the home tabs
+  manage attachments on the card, not in their inline edit).
 - Share grants each file reader first and rolls the grants back on any
   later failure (pointer-insert failure, upload failure after the swap).
   Unshare and copy-to-personal carry the records; unshare revokes the

@@ -1811,6 +1811,23 @@ function editHabitInline(habitId, itemEl, opts = {}) {
   extras.appendChild(catRow);
   extras.appendChild(endRow);
 
+  // Calendar day-panel edits (opts.attachments) manage attachments from
+  // the form: the day row's chips are read-only and there is no Attach
+  // button there, unlike the habit's own card. The box re-renders live
+  // via the queue's render hook while the edit is open.
+  let attachBox = null;
+  if (opts.attachments) {
+    attachBox = document.createElement('div');
+    attachBox.className = 'inline-edit-attachments';
+    const renderAttachBox = () => {
+      const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
+      attachBox.innerHTML = `${canAttach ? `<button class="btn" data-action="attach-to-habit" data-id="${esc(habit.id)}" title="${t('habits.attach_file')}" aria-label="${t('habits.attach_file')}">${lucideIcon('paperclip', 15)}<span>${t('habits.attach_file')}</span></button>` : ''}${attachmentsHtml(habit, { pending: habitAttachments.pendingFor(habit.id), actions: { remove: 'remove-habit-attachment', cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' }, i18nPrefix: 'habits' })}`;
+    };
+    renderAttachBox();
+    _habitInlineAttachRerender = renderAttachBox;
+    extras.appendChild(attachBox);
+  }
+
   inlineEditText(nameEl, habit.name, {
     maxLength: 1000,
     extraEl: extras,
@@ -1916,6 +1933,7 @@ function editHabitInline(habitId, itemEl, opts = {}) {
       }
     },
     refreshFn: opts.refreshFn || refreshHabits,
+    onFinish: () => { if (attachBox) _habitInlineAttachRerender = null; },
   });
 }
 
@@ -2782,11 +2800,16 @@ async function saveHabitAttachments(habit, next) {
   if (error) throw error;
 }
 
+// Set by editHabitInline while a calendar day-panel edit is open, so
+// attachment changes re-render the form's attachments box in place
+// (the queue's render otherwise only re-renders the Habits view).
+let _habitInlineAttachRerender = null;
+
 const habitAttachments = createAttachmentQueue({
   getItem: (id) => (state.allHabits || []).find(h => h.id === id),
   getLocalItems: () => state.allHabits || [],
   saveAttachments: saveHabitAttachments,
-  render: renderHabits,
+  render: () => { renderHabits(); _habitInlineAttachRerender?.(); },
   actions: { remove: 'remove-habit-attachment', cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' },
   i18nPrefix: 'habits',
 });

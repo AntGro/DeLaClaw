@@ -6337,7 +6337,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(fn[1].indexOf('bucketKey(el)') < fn[1].indexOf("closest('[id]')"), 'the container\'s own id must win over the shared ancestor id');
     });
 
-    test('scroll-edge shadows: inset cue while a list has more above/below', () => {
+    test('scroll-edge shadows: overlay cue while a list has more above/below', () => {
       const iu = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
       assert(iu.includes('export function updateScrollEdgeShadows(') && iu.includes('export function refreshScrollEdgeShadows(') && iu.includes('export function initScrollEdgeShadows('),
         'scroll-edge helpers must exist in item-utils.js');
@@ -6350,13 +6350,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(iu.includes('refreshScrollEdgeShadows(gridEl)') && iu.slice(iu.indexOf('export function restoreInnerScrollPositions')).includes('refreshScrollEdgeShadows(gridEl)'),
         'restoreInnerScrollPositions must re-apply scroll-edge shadows');
       assert(iu.includes('.welcome-calendar-strip'), 'the shadow selector must also cover .welcome-calendar-strip');
+      // The cue is an overlay: sticky pseudo-element strips painting
+      // above the items. An inset box-shadow on the scroller paints
+      // under its children and is hidden wherever a row covers the edge.
+      assert(iu.includes("el.classList.add('scroll-edge-host')"),
+        'scroll-edge updates must mark the scroller as a strip host');
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.scrollable--more-above{box-shadow:inset 0 12px') && css.includes('.scrollable--more-below{box-shadow:inset 0 -12px'),
-        'scroll-edge shadows must be inset box-shadows at the top/bottom edge');
-      assert(css.includes('[data-theme="light"] .scrollable--more-above'),
+      assert(css.includes('.scroll-edge-host::before') && css.includes('position:sticky'),
+        'scroll-edge shadows must be sticky overlay strips');
+      assert(css.includes('.scroll-edge-host.scrollable--more-above::before{opacity:1;}') && css.includes('.scroll-edge-host.scrollable--more-below::after{opacity:1;}'),
+        'the more-above/below classes must light the matching strip');
+      assert(css.includes('[data-theme="light"] .scroll-edge-host::before'),
         'scroll-edge shadows must have a light-theme value');
-      assert(css.includes('transition:max-height 0.3s ease,box-shadow 0.2s ease'),
-        '.task-list must transition box-shadow so the edge cue fades, not snaps');
       const main = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(main.includes('initScrollEdgeShadows()'), 'boot must install the scroll-edge listener');
     });
@@ -11801,6 +11806,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the day panel must show read-only chips inside TODO rows');
       assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })"),
         'the day panel must show read-only chips inside habit rows');
+      // The day panel's inline edit is the TODO/habit editor there, so
+      // it manages attachments in its form (the day rows themselves
+      // stay read-only): the calendar wrappers opt in, and each view's
+      // edit builds a live attachments box re-rendered by its queue.
+      assert(calSrc.includes('refreshFn: refreshCalendarSurfaces, attachments: true'),
+        'calendar inline edits must opt into attachment management');
+      const todosSrc = jsFiles['todos.js'];
+      assert(todosSrc.includes('_todoInlineAttachRerender') && todosSrc.includes("data-action=\"attach-to-todo\""),
+        'the TODO inline edit must render a live attachments box when opted in');
+      const habitsSrc = jsFiles['habits.js'];
+      assert(habitsSrc.includes('_habitInlineAttachRerender') && habitsSrc.includes("data-action=\"attach-to-habit\""),
+        'the habit inline edit must render a live attachments box when opted in');
     });
 
     test('welcome: focus rows show read-only attachment chips for TODOs and habits', () => {

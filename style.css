@@ -624,16 +624,21 @@ input,select,button{font-family:inherit;}
 /* ===== TASK LIST ===== */
 .task-list{padding:10px 16px 4px;flex:1;min-height:50px;max-height:var(--task-list-max-height, 400px);overflow-y:auto;transition:max-height 0.3s ease,box-shadow 0.2s ease;display:flex;flex-direction:column;gap:4px;}
 
-/* Scroll-edge shadows (v2.32.185): an inset shadow at the edge of a
-   scrollable list signals more content in that direction. The classes
-   are set by updateScrollEdgeShadows() in item-utils.js — one delegated
-   scroll listener plus a re-apply after each re-render. */
-.scrollable--more-above{box-shadow:inset 0 12px 10px -6px rgba(0,0,0,0.28);}
-.scrollable--more-below{box-shadow:inset 0 -12px 10px -6px rgba(0,0,0,0.28);}
-.scrollable--more-above.scrollable--more-below{box-shadow:inset 0 12px 10px -6px rgba(0,0,0,0.28),inset 0 -12px 10px -6px rgba(0,0,0,0.28);}
-[data-theme="light"] .scrollable--more-above{box-shadow:inset 0 12px 10px -6px rgba(0,0,0,0.14);}
-[data-theme="light"] .scrollable--more-below{box-shadow:inset 0 -12px 10px -6px rgba(0,0,0,0.14);}
-[data-theme="light"] .scrollable--more-above.scrollable--more-below{box-shadow:inset 0 12px 10px -6px rgba(0,0,0,0.14),inset 0 -12px 10px -6px rgba(0,0,0,0.14);}
+/* Scroll-edge shadows (v2.32.185, overlay form v2.32.208): a gradient
+   strip at the edge of a scrollable list signals more content in that
+   direction. The strips are sticky pseudo-elements of the scroller, so
+   they stay pinned to its edges and paint ABOVE the items — an inset
+   box-shadow on the scroller paints under its children and is hidden
+   wherever a row covers the edge. The classes are set by
+   updateScrollEdgeShadows() in item-utils.js — one delegated scroll
+   listener plus a re-apply after each re-render. */
+.scroll-edge-host::before,.scroll-edge-host::after{content:'';position:sticky;z-index:6;display:block;flex:none;height:14px;pointer-events:none;opacity:0;transition:opacity 0.2s ease;}
+.scroll-edge-host::before{top:0;margin-bottom:-14px;background:linear-gradient(to bottom,rgba(0,0,0,0.30),rgba(0,0,0,0));}
+.scroll-edge-host::after{bottom:0;margin-top:-14px;background:linear-gradient(to top,rgba(0,0,0,0.30),rgba(0,0,0,0));}
+.scroll-edge-host.scrollable--more-above::before{opacity:1;}
+.scroll-edge-host.scrollable--more-below::after{opacity:1;}
+[data-theme="light"] .scroll-edge-host::before{background:linear-gradient(to bottom,rgba(0,0,0,0.16),rgba(0,0,0,0));}
+[data-theme="light"] .scroll-edge-host::after{background:linear-gradient(to top,rgba(0,0,0,0.16),rgba(0,0,0,0));}
 
 /* ===== ADD TASK ===== */
 .add-task{display:flex;gap:6px;padding:8px 16px 14px;align-items:flex-end;}
@@ -1295,6 +1300,8 @@ body.item-drag-active,body.item-drag-active *{cursor:grabbing;}
 .fc-inline-answer{font-size:0.84rem !important;}
 /* Shared inline edit extra fields */
 .inline-edit-extras{display:flex;flex-direction:column;gap:5px;}
+.inline-edit-attachments{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.inline-edit-attachments .item-attachments{margin-top:0;}
 .inline-edit-row{display:flex;align-items:center;gap:6px;}
 .inline-edit-label{font-size:0.75rem;color:var(--muted);white-space:nowrap;margin:0 !important;min-width:60px;}
 .inline-edit-input{flex:1;min-width:0;padding:4px 8px;background:var(--bg);border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:0.8rem;outline:none;font-family:inherit;box-sizing:border-box;}

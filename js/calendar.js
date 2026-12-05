@@ -833,7 +833,7 @@ function editCalendarTodoInline(row, id) {
   if (!titleEl) return;
   const actionsEl = row.querySelector('.cal-row-actions');
   if (actionsEl) actionsEl.classList.remove('visible');
-  editTodoInline(id, row, { textEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces });
+  editTodoInline(id, row, { textEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
 function editCalendarHabitInline(row, id) {
@@ -841,7 +841,7 @@ function editCalendarHabitInline(row, id) {
   if (!titleEl) return;
   const actionsEl = row.querySelector('.cal-row-actions');
   if (actionsEl) actionsEl.classList.remove('visible');
-  editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces });
+  editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
 function editCalendarRowInline(row, type, id) {

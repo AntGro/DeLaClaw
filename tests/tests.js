@@ -6362,6 +6362,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the more-above/below classes must light the matching strip');
       assert(css.includes('[data-theme="light"] .scroll-edge-host::before'),
         'scroll-edge shadows must have a light-theme value');
+      // Sticky strips are constrained to the scroller's content box:
+      // padded scrollers translate them flush with the padding-box
+      // edge via per-container --edge-pad vars (v2.32.209).
+      assert(css.includes('transform:translateY(var(--edge-pad-bottom,0px))') && css.includes('--edge-pad-bottom:10px'),
+        'padded scrollers must compensate the strip placement with --edge-pad vars');
       const main = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(main.includes('initScrollEdgeShadows()'), 'boot must install the scroll-edge listener');
     });

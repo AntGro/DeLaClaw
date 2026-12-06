@@ -4230,6 +4230,25 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'CODEMAP.json is stale — it has just been regenerated; commit the updated file');
   });
 
+  test('privacy.html is generated from docs-site/privacy.md and never stale', () => {
+    const { renderPrivacyHtml, renderInline } = require('../scripts/generate-privacy.js');
+    const htmlPath = path.join(__dirname, '..', 'privacy.html');
+    // Same snapshot pattern as the CODEMAP freshness test: compare the
+    // committed file against a fresh render, so a hand edit or a
+    // markdown edit without regeneration fails instead of drifting.
+    const committed = fs.readFileSync(htmlPath, 'utf-8');
+    const md = fs.readFileSync(path.join(__dirname, '..', 'docs-site', 'privacy.md'), 'utf-8');
+    assert(renderPrivacyHtml(md) === committed,
+      'privacy.html is stale — run node scripts/generate-privacy.js and commit the result');
+    // Converter pins: bold-wrapped code (the scopes bullets), a link,
+    // and HTML escaping of a bare ampersand.
+    assert(renderInline('**`drive.file`** (default)') === '<strong><code>drive.file</code></strong> (default)',
+      'the privacy converter must render bold-wrapped code');
+    assert(renderInline('See [the policy](https://example.com/p)') === 'See <a href="https://example.com/p">the policy</a>',
+      'the privacy converter must render links');
+    assert(renderInline('A & B') === 'A &amp; B', 'the privacy converter must escape ampersands');
+  });
+
   // ===================================================================
   // SHARING: unshare/copy-to-personal guards
   // ===================================================================

@@ -3440,6 +3440,67 @@ test('Shared habit last-done edits write to shared completions and can clear lat
     'habits.js: inline last-done edit must guard change+blur double saves');
 });
 
+test('Shared habit share stamps next_due from the LATEST completion; refresh heals a provably stale one', async () => {
+  const habitsJs = jsFiles['habits.js'];
+  const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
+
+  // Behavioural: evaluate the pure helpers out of habits.js.
+  const spanA = habitsJs.slice(habitsJs.indexOf('function normalizeHabitNextDue'), habitsJs.indexOf('async function updateHabitNextDue'));
+  const spanB = habitsJs.slice(habitsJs.indexOf('function sortHabitCompletionList'), habitsJs.indexOf('function getLatestLocalHabitCompletion'));
+  assert(spanA.includes('habitFinishedFor') && spanB.includes('healedSharedNextDue'), 'habits.js: pure helper spans not found');
+  const factory = new Function('isStructuredRule', 'computeNextDue',
+    spanA + '\n' + spanB + '\nreturn { latestHabitCompletion, sortHabitCompletionList, healedSharedNextDue };');
+  const { latestHabitCompletion, sortHabitCompletionList, healedSharedNextDue } = factory(freq.isStructuredRule, freq.computeNextDue);
+
+  // state.allHabitCompletions is newest-first: its LAST element is the
+  // habit's OLDEST completion. The share paths must anchor on the latest.
+  const newestFirst = [
+    { completed_at: '2026-11-29T12:00:00.000Z' },
+    { completed_at: '2026-08-15T12:00:00.000Z' },
+    { completed_at: '2026-05-30T12:00:00.000Z' },
+  ];
+  assert(latestHabitCompletion(newestFirst)?.completed_at === '2026-11-29T12:00:00.000Z',
+    'latestHabitCompletion must return the newest completion regardless of list order');
+  assert(sortHabitCompletionList(newestFirst)[0].completed_at === '2026-05-30T12:00:00.000Z',
+    'sortHabitCompletionList must order oldest-first');
+
+  // The reported case (Dec 6, 2026): every 2 weeks on Sat, completions
+  // 30 May → 29 Nov; the shared copy was stamped 2026-06-13 (one period
+  // past the OLDEST completion) instead of 2026-12-12.
+  const sh = {
+    frequency_rule: 'every_N_weeks:2:Sat', next_due: '2026-06-13',
+    completions: sortHabitCompletionList(newestFirst),
+  };
+  assert(healedSharedNextDue(sh) === '2026-12-12',
+    'heal: stored 2026-06-13 with latest completion 2026-11-29 must heal to 2026-12-12');
+  assert(healedSharedNextDue({ ...sh, next_due: '2026-12-12' }) === null,
+    'heal: a stored value equal to the recompute is plausible — leave it');
+  assert(healedSharedNextDue({ ...sh, next_due: '2026-12-26' }) === null,
+    'heal: a stored value ahead of the recompute (early-completion skip) is plausible — leave it');
+  assert(healedSharedNextDue({ ...sh, is_finished: 1 }) === null, 'heal: finished habits are left alone');
+  assert(healedSharedNextDue({ ...sh, frequency_rule: 'whenever it needs it' }) === null, 'heal: free-text rules are left alone');
+  assert(healedSharedNextDue({ ...sh, completions: [] }) === null, 'heal: no completions — leave it');
+  assert(healedSharedNextDue({ ...sh, next_due: null }) === null, 'heal: no stored date — leave it');
+  assert(healedSharedNextDue({ ...sh, end_date: '2026-12-01' }) === null,
+    'heal: a recompute past the end date would finish the habit — leave it to the recompute paths');
+
+  // Source pins: both share paths derive lastDone from the re-sorted list's
+  // latest completion and store the shared completions oldest-first; the
+  // refresh sync wires the heal in.
+  const shareFn = habitsJs.slice(habitsJs.indexOf('async function shareExistingHabit'), habitsJs.indexOf('window.shareExistingHabit'));
+  assert(shareFn.includes('sortHabitCompletionList(localCompletions)') && shareFn.includes('latestHabitCompletion(sharedCompletions)'),
+    'shareExistingHabit must anchor next_due on the latest completion');
+  assert(shareFn.includes('completions: sharedCompletions'),
+    'shareExistingHabit must store the shared completions oldest-first');
+  const bulkFn = habitsJs.slice(habitsJs.indexOf('async function bulkShareHabitCategory'), habitsJs.indexOf('window.bulkShareHabitCategory'));
+  assert(bulkFn.includes('latestHabitCompletion(sharedCompletions)') && bulkFn.includes('completions: sharedCompletions'),
+    'bulkShareHabitCategory must anchor next_due on the latest completion and store completions oldest-first');
+  assert(!habitsJs.includes('localCompletions[localCompletions.length - 1]'),
+    'no share path may take the last element of the newest-first local list as lastDone');
+  assert(habitsJs.includes('healedSharedNextDue(sh)') && habitsJs.includes('effectiveNextDue'),
+    'refreshHabits must run the one-directional heal when adopting a shared next_due');
+});
+
 test('Shared habit completions use group member ids, not account emails', () => {
   const habitsJs = jsFiles['habits.js'];
   const drive = jsFiles['sharing-drive.js'];

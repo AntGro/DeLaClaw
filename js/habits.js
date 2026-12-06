@@ -698,12 +698,29 @@ async function refreshHabits() {
         const sharedFinished = sh.is_finished ? 1 : 0;
         const sharedEndDate = sh.end_date || null;
         const sharedSnoozedUntil = sh.snoozed_until || null;
-        if ((sharedNextDue !== normalizeHabitNextDue(habit.next_due)
+        // One-directional heal (see healedSharedNextDue): a provably stale
+        // stored next_due is republished at the naive recompute and rendered
+        // immediately. A publish already in flight wins as-is, and the
+        // republish fires only while the local row doesn't already hold the
+        // healed value, so a no-op adapter can't make it loop.
+        let effectiveNextDue = sharedNextDue;
+        if (!_pendingSharedNextDue.has(habit.shared_id)) {
+          const healed = healedSharedNextDue(sh);
+          if (healed) {
+            effectiveNextDue = healed;
+            if (normalizeHabitNextDue(habit.next_due) !== healed) {
+              Promise.resolve()
+                .then(() => state.sharing.updateSharedHabit(habit.shared_group_id, habit.shared_id, { next_due: healed }))
+                .catch(e => console.warn('Failed to heal shared habit next_due:', e));
+            }
+          }
+        }
+        if ((effectiveNextDue !== normalizeHabitNextDue(habit.next_due)
              || sharedFinished !== habit._rowFinished
              || sharedEndDate !== habit._rowEndDate)
             && !_pendingSharedNextDue.has(habit.shared_id)) {
-          const { error } = await state.db.from('habits').update({ next_due: sharedNextDue, is_finished: sharedFinished, end_date: sharedEndDate }).eq('id', habit.id);
-          if (!error) { habit.next_due = sharedNextDue; habit.is_finished = sharedFinished; habit.end_date = sharedEndDate; }
+          const { error } = await state.db.from('habits').update({ next_due: effectiveNextDue, is_finished: sharedFinished, end_date: sharedEndDate }).eq('id', habit.id);
+          if (!error) { habit.next_due = effectiveNextDue; habit.is_finished = sharedFinished; habit.end_date = sharedEndDate; }
         }
         // Snooze is group-wide but changes independently of next_due
         // publishes, so it syncs to the pointer row on its own comparison.
@@ -849,6 +866,28 @@ function sortHabitCompletionList(completions) {
 function latestHabitCompletion(completions) {
   const sorted = sortHabitCompletionList(completions);
   return sorted[sorted.length - 1] || null;
+}
+
+// One-directional heal for a shared habit's stored next_due. Every publish
+// path sets at least computeNextDue(rule, latest completion) — the Done
+// path's early-completion guard only ever steps FURTHER forward — so a
+// stored value behind that recompute is provably stale (e.g. stamped from
+// the wrong completion by an older build) and the recompute is the value
+// to republish. A stored value at or ahead of the recompute is plausible
+// and returned as null (leave it). Finished habits, free-text rules, a
+// missing stored date and recomputes that would finish the habit are all
+// left alone — the heal only ever moves a date forward to the naive value.
+function healedSharedNextDue(sh) {
+  if (!sh || sh.is_finished) return null;
+  if (!isStructuredRule(sh.frequency_rule)) return null;
+  const stored = normalizeHabitNextDue(sh.next_due);
+  if (!stored) return null;
+  const latest = latestHabitCompletion(sh.completions);
+  if (!latest) return null;
+  const naive = normalizeHabitNextDue(computeNextDue(sh.frequency_rule, latest.completed_at));
+  if (!naive || naive <= stored) return null;
+  if (habitFinishedFor(naive, sh.end_date || null)) return null;
+  return naive;
 }
 
 function getLatestLocalHabitCompletion(habitId) {
@@ -3028,7 +3067,12 @@ async function shareExistingHabit(id, el) {
           completed_at: c.completed_at,
           completed_by: actor,
         }));
-      const lastDone = localCompletions.length ? localCompletions[localCompletions.length - 1].completed_at : null;
+      // state.allHabitCompletions is newest-first, so the shared list is
+      // re-sorted oldest-first (the order every shared path stores) and the
+      // LATEST completion anchors the recompute — taking the last element
+      // of the local list would pick the habit's oldest completion.
+      const sharedCompletions = sortHabitCompletionList(localCompletions);
+      const lastDone = latestHabitCompletion(sharedCompletions)?.completed_at || null;
       let nextDue = isStructuredRule(habit.frequency_rule)
         ? normalizeHabitNextDue(computeNextDue(habit.frequency_rule, lastDone))
         : null;
@@ -3045,7 +3089,7 @@ async function shareExistingHabit(id, el) {
         created_by: actor,
         created_at: habit.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString(),
-        completions: localCompletions,
+        completions: sharedCompletions,
       };
       if (habit.end_date) sharedItem.end_date = habit.end_date;
       if (habit.snoozed_until) sharedItem.snoozed_until = habit.snoozed_until;
@@ -3162,7 +3206,10 @@ async function bulkShareHabitCategory(catId, el) {
             const localCompletions = (state.allHabitCompletions || [])
               .filter(c => c.habit_id === habit.id)
               .map(c => ({ id: crypto.randomUUID(), completed_at: c.completed_at, completed_by: actor }));
-            const lastDone = localCompletions.length ? localCompletions[localCompletions.length - 1].completed_at : null;
+            // Same ordering rule as shareExistingHabit: store oldest-first,
+            // anchor the recompute on the LATEST completion.
+            const sharedCompletions = sortHabitCompletionList(localCompletions);
+            const lastDone = latestHabitCompletion(sharedCompletions)?.completed_at || null;
             let nextDue = isStructuredRule(habit.frequency_rule)
               ? normalizeHabitNextDue(computeNextDue(habit.frequency_rule, lastDone))
               : null;
@@ -3175,7 +3222,7 @@ async function bulkShareHabitCategory(catId, el) {
               created_by: actor,
               created_at: habit.created_at || new Date().toISOString(),
               updated_at: new Date().toISOString(),
-              completions: localCompletions,
+              completions: sharedCompletions,
             };
             if (habit.end_date) sharedItem.end_date = habit.end_date;
             if (habit.snoozed_until) sharedItem.snoozed_until = habit.snoozed_until;

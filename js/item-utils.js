@@ -861,13 +861,9 @@ export function restoreInnerScrollPositions(gridEl, map) {
 // scroll; refreshScrollEdgeShadows re-applies them after a re-render
 // recreates the elements.
 
-// Hosts are the SCROLLABLE_LIST_SELECTOR containers only — all flex
-// columns, where the ::before/::after strips are ordinary flex items.
-// A GRID container must never be a host: there the pseudo-elements
-// become grid items and displace the real cells (the Welcome calendar
-// strip's ::before took the first cell, pushing the seventh day onto
-// a second row — v2.32.226). The strip also never lit the strips (it
-// scrolls vertically in a grid), so it loses nothing by exclusion.
+// Hosts are the SCROLLABLE_LIST_SELECTOR containers only: a grid
+// container must never be a host — the ::before/::after strips
+// become grid items there and displace the real cells.
 const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR;
 
 // A shadow measurement is only valid for the size at which it was

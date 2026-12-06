@@ -6446,7 +6446,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the scroll-edge observer must unobserve disconnected hosts');
       assert(iu.includes('_scrollEdgeObserved.delete(entry.target)'),
         'the scroll-edge observer must forget disconnected hosts, so an element reinserted later is observed again');
-      assert(iu.includes('.welcome-calendar-strip'), 'the shadow selector must also cover .welcome-calendar-strip');
+      assert(iu.includes('const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR;'),
+        'the shadow selector must cover exactly the scrollable-list containers');
+      assert(!iu.includes("SCROLLABLE_LIST_SELECTOR + ', .welcome-calendar-strip'"),
+        'the Welcome calendar strip must NOT be a scroll-edge host: it is a grid, and the host pseudo-elements would become grid items and displace its day cells');
       // The cue is an overlay: sticky pseudo-element strips painting
       // above the items. An inset box-shadow on the scroller paints
       // under its children and is hidden wherever a row covers the edge.

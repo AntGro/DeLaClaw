@@ -28,7 +28,14 @@ function renderInline(text) {
   let s = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
+  // Links: the URL lands in an href attribute, so it is held to the
+  // same standard as user URLs in the app (AGENTS §3): scheme
+  // allowlist, quotes escaped. A disallowed scheme renders as the
+  // label text with no anchor.
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
+    if (!/^(https:|http:|mailto:|#|\/(?!\/))/i.test(url)) return label;
+    return `<a href="${url.replace(/"/g, '&quot;')}">${label}</a>`;
+  });
   return s;
 }
 

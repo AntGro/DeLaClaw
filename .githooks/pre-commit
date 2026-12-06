@@ -99,12 +99,19 @@ fi
 
 # ── Privacy page regeneration ──────────────────────────────────
 # privacy.html is generated from docs-site/privacy.md (the single
-# source of the policy). Regenerate and stage it alongside.
+# source of the policy). Regenerate and stage it alongside. Unlike
+# CODEMAP above, a failure here BLOCKS the commit: the output is
+# the published privacy policy, and a silent skip would ship a
+# stale page (the suite freshness test is the second line of
+# defence, not the first).
 if [ -f "$REPO_ROOT/scripts/generate-privacy.js" ]; then
   if command -v node >/dev/null 2>&1; then
-    node "$REPO_ROOT/scripts/generate-privacy.js" >/dev/null 2>&1 || true
+    node "$REPO_ROOT/scripts/generate-privacy.js" || { echo "ERROR: privacy page generation failed — commit blocked" >&2; exit 1; }
   elif command -v bun >/dev/null 2>&1; then
-    bun "$REPO_ROOT/scripts/generate-privacy.js" >/dev/null 2>&1 || true
+    bun "$REPO_ROOT/scripts/generate-privacy.js" || { echo "ERROR: privacy page generation failed — commit blocked" >&2; exit 1; }
+  else
+    echo "ERROR: node or bun is required to regenerate privacy.html — commit blocked" >&2
+    exit 1
   fi
   git add "$REPO_ROOT/privacy.html" 2>/dev/null || true
 fi

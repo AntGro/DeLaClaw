@@ -6,6 +6,7 @@ import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTre
 import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
+import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
 // ===================================================================
 // TODOS — DATA & CRUD (Category Card Layout)
@@ -266,6 +267,7 @@ async function refreshTodos() {
     return;
   }
   allTodos = data || [];
+  for (const td of allTodos) td.attachments = normalizeAttachments(td.attachments);
 
   // Enrich shared todo pointers with live data from Drive
   if (state.sharing) {
@@ -283,6 +285,7 @@ async function refreshTodos() {
         todo.done = sh.done ? 1 : 0;
         todo.due_date = sh.payload?.due_date || null;
         todo.snooze_until = sh.payload?.snooze_until || null;
+        todo.attachments = normalizeAttachments(sh.payload?.attachments);
         todo._shared = sh;
         if (todo.shared_group_id) groupIds.add(todo.shared_group_id);
       }
@@ -338,7 +341,8 @@ function getFilteredTodosForCategory(catId) {
     const q = todoSearchQuery.toLowerCase();
     filtered = filtered.filter(t =>
       (t.text && t.text.toLowerCase().includes(q)) ||
-      (getCatDisplayName(catIdForTodo(t)).toLowerCase().includes(q))
+      (getCatDisplayName(catIdForTodo(t)).toLowerCase().includes(q)) ||
+      normalizeAttachments(t.attachments).some(a => (a.name || '').toLowerCase().includes(q))
     );
   }
 
@@ -590,7 +594,7 @@ function renderCategoryCard(catId) {
 
   const catDragHandle = '';
 
-  // Done toggle (collapsible, like archived tasks in projects)
+  // Done toggle (collapsible, like archived tasks)
   let doneToggle = '';
   if (doneCount > 0 && todoFilter !== 'done') {
     const deleteAllBtn = `<button class="delete-all-archived-btn" data-action="delete-all-done" data-category="${esc(catId)}" title="${t('todos.delete_all_done')}">${lucideIcon("trash-2",16)}</button>`;
@@ -651,6 +655,8 @@ function renderCategoryCard(catId) {
 }
 
 function renderTodoItem(td) {
+  const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
+  const attachmentsChipsHtml = attachmentsHtml(td, { pending: todoAttachments.pendingFor(td.id), actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, i18nPrefix: 'todos' });
   const now = new Date();
   const isOverdue = td.due_date && !td.done && isDueOverdue(td.due_date, now);
   const isSnoozed = td.snooze_until && new Date(td.snooze_until) > now;
@@ -710,11 +716,13 @@ function renderTodoItem(td) {
         ${!isShared && !td.done && state.sharing ? `<button data-action="share-existing-todo" data-id="${esc(td.id)}" title="${t('sharing.share')}">${lucideIcon("share",16)}</button>` : ''}
         ${isShared && !td.done && _myCreatedSharedIds.has(td.shared_id) ? `<button data-action="unshare-todo" data-id="${esc(td.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
         ${isShared && !td.done && !_myCreatedSharedIds.has(td.shared_id) ? `<button data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
+        ${canAttach && !td.done ? `<button data-action="attach-to-todo" data-id="${esc(td.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
         <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
         <button data-action="edit-todo-inline" data-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>
         <button data-action="delete-todo" data-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
       </div>
     </div>
+    ${attachmentsChipsHtml}
     ${dueDateStr || snoozeInfo ? `<div class="todo-meta">${dueDateStr}${snoozeInfo}</div>` : ''}
   </div>`;
 }
@@ -989,21 +997,29 @@ async function setTodoPriority(id, level) {
 
   if (todo?.shared_id && todo?.shared_group_id && state.sharing) {
     // ─── Shared: write only to Drive (optimistic — refresh on staging) ───
-    let onStaged;
-    const staged = new Promise(resolve => { onStaged = resolve; });
+    // The payload is the live one merged with the new priority: building it
+    // from scratch would drop every other field, including attachments.
     const label = t(`todos.priority_${level}`) || level;
-    const upload = state.sharing.updateItem(todo.shared_group_id, todo.shared_id, {
-      payload: { text: todo.text, category: todo.category || '', priority: level },
-    }, { onStaged });
-    upload.then(
-      () => showToast(label, 'success'),
-      async (e) => {
-        console.warn('Failed to update shared todo priority on Drive:', e);
-        await refreshTodos();
-        showToast(t('toast.update_failed'), 'error');
-      }
-    );
-    await Promise.race([staged, upload.then(() => {}, () => {})]);
+    try {
+      const payload = sharedTodoPayload(todo, { priority: level });
+      let onStaged;
+      const staged = new Promise(resolve => { onStaged = resolve; });
+      const upload = state.sharing.updateItem(todo.shared_group_id, todo.shared_id, {
+        payload,
+      }, { onStaged });
+      upload.then(
+        () => showToast(label, 'success'),
+        async (e) => {
+          console.warn('Failed to update shared todo priority on Drive:', e);
+          await refreshTodos();
+          showToast(t('toast.update_failed'), 'error');
+        }
+      );
+      await Promise.race([staged, upload.then(() => {}, () => {})]);
+    } catch (e) {
+      console.warn('Shared todo payload unavailable for priority update:', e);
+      showToast(t('toast.update_failed'), 'error');
+    }
   } else {
     // ─── Normal: write to local DB ───
     const { error } = await state.db.from('todos').update({ priority: level }).eq('id', id);
@@ -1122,6 +1138,11 @@ async function deleteTodo(id) {
       const el = document.querySelector(`[data-todo-id="${CSS.escape(id)}"]`);
       await animateItemRemoval(el);
 
+      // Best-effort: trash MY Drive attachments so they don't linger
+      // orphaned in the attachments folder. Never another member's files,
+      // and never a file another item still references (v2.32.138).
+      if (todo) await trashOwnItemAttachments(todo, allTodos);
+
       showToast(t('toast.deleted'), 'info');
       await refreshTodos();
     }
@@ -1169,6 +1190,10 @@ async function deleteAllDoneTodos(catId) {
       }
       showToast(t('toast.deleted'), 'info');
       await refreshTodos();
+      // Attachment cleanup runs unawaited after the refresh (v2.32.198):
+      // the reference set is computed once for the batch, and a big
+      // clear-done must not hold up the toast.
+      trashBatchItemAttachments(doneTodos, allTodos).catch(e => console.warn('Failed to trash batch attachments:', e));
     }
   );
 }
@@ -1272,6 +1297,23 @@ async function editTodoInline(id, itemEl, opts = {}) {
   extras.appendChild(deadlineRow);
   extras.appendChild(catRow);
 
+  // Calendar day-panel edits (opts.attachments) manage attachments from
+  // the form: the day row's chips are read-only and there is no Attach
+  // button there, unlike the TODO's own card. The box re-renders live
+  // via the queue's render hook while the edit is open.
+  let attachBox = null;
+  if (opts.attachments) {
+    attachBox = document.createElement('div');
+    attachBox.className = 'inline-edit-attachments';
+    const renderAttachBox = () => {
+      const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
+      attachBox.innerHTML = `${canAttach ? `<button class="btn" data-action="attach-to-todo" data-id="${esc(todo.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon('paperclip', 15)}<span>${t('todos.attach_file')}</span></button>` : ''}${attachmentsHtml(todo, { pending: todoAttachments.pendingFor(todo.id), actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, i18nPrefix: 'todos' })}`;
+    };
+    renderAttachBox();
+    _todoInlineAttachRerender = renderAttachBox;
+    extras.appendChild(attachBox);
+  }
+
   inlineEditText(textEl, todo.text, {
     maxLength: TODO_MAX_LEN,
     extraEl: extras,
@@ -1312,24 +1354,31 @@ async function editTodoInline(id, itemEl, opts = {}) {
           if (updates.priority) driveUpdates.priority = updates.priority;
           let failed = false;
           if (Object.keys(driveUpdates).length > 0) {
-            const currentPayload = { text: todo.text, category: todo.category || '', priority: todo.priority || 'normal' };
-            let onStaged;
-            const staged = new Promise(resolve => { onStaged = resolve; });
-            const upload = state.sharing.updateItem(todo.shared_group_id, todo.shared_id, {
-              payload: { ...currentPayload, ...driveUpdates },
-            }, { onStaged });
-            upload.then(
-              () => showToast(t('todos.todo_updated'), 'success'),
-              async (e) => {
-                failed = true;
-                console.warn('Failed to update shared todo on Drive:', e);
-                await refreshTodos();
-                showToast(t('toast.update_failed'), 'error');
-              }
-            );
-            // Unblock on staging; a pre-staging failure is caught by the
-            // failure branch above, so don't hang here.
-            await Promise.race([staged, upload.then(() => {}, () => {})]);
+            try {
+              const payload = sharedTodoPayload(todo, driveUpdates);
+              let onStaged;
+              const staged = new Promise(resolve => { onStaged = resolve; });
+              const upload = state.sharing.updateItem(todo.shared_group_id, todo.shared_id, {
+                payload,
+              }, { onStaged });
+              upload.then(
+                () => showToast(t('todos.todo_updated'), 'success'),
+                async (e) => {
+                  failed = true;
+                  console.warn('Failed to update shared todo on Drive:', e);
+                  await refreshTodos();
+                  showToast(t('toast.update_failed'), 'error');
+                }
+              );
+              // Unblock on staging; a pre-staging failure is caught by the
+              // failure branch above, so don't hang here.
+              await Promise.race([staged, upload.then(() => {}, () => {})]);
+            } catch (e) {
+              failed = true;
+              console.warn('Shared todo payload unavailable for edit:', e);
+              await refreshTodos();
+              showToast(t('toast.update_failed'), 'error');
+            }
           } else {
             showToast(t('todos.todo_updated'), 'success');
           }
@@ -1344,6 +1393,7 @@ async function editTodoInline(id, itemEl, opts = {}) {
       }
     },
     refreshFn: opts.refreshFn || refreshTodos,
+    onFinish: () => { if (attachBox) _todoInlineAttachRerender = null; },
   });
 }
 
@@ -1506,6 +1556,9 @@ async function deleteCategory(catId) {
     await state.db.from('todo_categories').delete().eq('id', catId);
     showToast(t('toast.deleted'), 'info');
     await refreshTodos();
+    // Attachment cleanup runs unawaited after the refresh (v2.32.198) —
+    // see deleteAllDoneTodos: reference set once per batch.
+    trashBatchItemAttachments(todosInCat, allTodos).catch(e => console.warn('Failed to trash batch attachments:', e));
     // Propagate deletion of shared items to the sharing layer in the
     // background (sequential, etag order). A failure restores the category
     // and its items locally.
@@ -1624,6 +1677,9 @@ async function deleteSectionSubtree() {
   for (const sid of sectionIds) await state.db.from('todo_categories').delete().eq('id', sid);
   showToast(t('toast.deleted'), 'info');
   await refreshTodos();
+  // Attachment cleanup runs unawaited after the refresh (v2.32.198) —
+  // see deleteAllDoneTodos: reference set once per batch.
+  trashBatchItemAttachments(itemRows, allTodos).catch(e => console.warn('Failed to trash batch attachments:', e));
   if (state.sharing) {
     const sharedItems = itemRows.filter(t2 => t2.shared_id && t2.shared_group_id);
     if (sharedItems.length) {
@@ -1700,11 +1756,11 @@ async function doSnooze(snoozeUntil) {
     const snoozedMsg = `${t('todos.snoozed_until')} ${formatSnoozeUntil(snoozeUntil)}`;
     if (todo?.shared_id && todo?.shared_group_id && state.sharing) {
       // ─── Shared: write snooze to Drive payload (optimistic — refresh on staging) ───
-      const currentPayload = { text: todo.text, category: todo.category || '', priority: todo.priority || 'normal' };
+      const payload = sharedTodoPayload(todo, { snooze_until: snoozeUntil.toISOString() });
       let onStaged;
       const staged = new Promise(resolve => { onStaged = resolve; });
       const upload = state.sharing.updateItem(todo.shared_group_id, todo.shared_id, {
-        payload: { ...currentPayload, snooze_until: snoozeUntil.toISOString() },
+        payload,
       }, { onStaged });
       upload.then(
         () => showToast(snoozedMsg, 'success'),
@@ -1742,11 +1798,11 @@ function unsnoozeTodo(id, el) {
         const todo = allTodos.find(t => t.id === id);
         if (todo?.shared_id && todo?.shared_group_id && state.sharing) {
           // ─── Shared: clear snooze in the Drive payload (optimistic) ───
-          const currentPayload = { text: todo.text, category: todo.category || '', priority: todo.priority || 'normal' };
+          const payload = sharedTodoPayload(todo, { snooze_until: null });
           let onStaged;
           const staged = new Promise(resolve => { onStaged = resolve; });
           const upload = state.sharing.updateItem(todo.shared_group_id, todo.shared_id, {
-            payload: { ...currentPayload, snooze_until: null },
+            payload,
           }, { onStaged });
           upload.then(
             () => showToast(t('todos.unsnoozed'), 'success'),
@@ -2150,6 +2206,55 @@ async function shareTodoFromAdd(btn) {
 
 window.shareTodoFromAdd = shareTodoFromAdd;
 
+// ── Attachments ──
+// Mirrors saveListItemAttachments: shared items write through the sharing
+// payload ({ payload: {...} } partial update); personal items update the
+// todos row. Throws on failure — the queue turns it into an error chip.
+// The live shared payload for a shared TODO — the single source for every
+// shared-payload write (priority, snooze, edit, attachments). Building the
+// payload from scratch (text/category/priority only) silently drops every
+// other field, including payload.attachments. Read it live from the sharing
+// adapter — todo._shared is the snapshot refreshTodos attached, and a
+// concurrent change (another member's edit, a poll reload) must never be
+// overwritten with stale fields — and throw when it cannot be read: writing
+// a stub payload would wipe the shared fields it doesn't carry. (v2.32.194)
+function sharedTodoPayload(todo, overrides = {}) {
+  const live = state.sharing.getItems(todo.shared_group_id, 'todo')
+    .find(i => i.id === todo.shared_id);
+  if (!live?.payload) throw new Error('shared payload unavailable');
+  return { ...live.payload, ...overrides };
+}
+
+async function saveTodoAttachments(todo, next) {
+  if (!todo) return;
+  const payload = normalizeAttachments(next);
+  if (todo.shared_id && todo.shared_group_id && state.sharing) {
+    await state.sharing.updateItem(todo.shared_group_id, todo.shared_id, { payload: sharedTodoPayload(todo, { attachments: payload }) });
+    return;
+  }
+  const { error } = await state.db.from('todos').update({ attachments: serializeAttachments(payload) }).eq('id', todo.id);
+  if (error) throw error;
+}
+
+// Set by editTodoInline while a calendar day-panel edit is open, so
+// attachment changes re-render the form's attachments box in place
+// (the queue's render otherwise only re-renders the TODOs view).
+let _todoInlineAttachRerender = null;
+
+const todoAttachments = createAttachmentQueue({
+  getItem: (id) => allTodos.find(t => t.id === id),
+  getLocalItems: () => allTodos,
+  saveAttachments: saveTodoAttachments,
+  render: () => { renderTodos(); _todoInlineAttachRerender?.(); },
+  actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' },
+  i18nPrefix: 'todos',
+});
+
+window.attachToTodo = (id, el) => todoAttachments.attach(id, el);
+window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
+window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
+window.retryTodoAttachment = (id, fileId, el) => todoAttachments.retry(id, fileId, el);
+
 async function shareExistingTodo(id, el) {
   if (!state.sharing) return;
   if (_pendingShare.has(id)) return;
@@ -2164,7 +2269,21 @@ async function shareExistingTodo(id, el) {
     (async () => {
       const sharedId = crypto.randomUUID();
       const cat = _todoCatMap.get(catIdForTodo(todo));
-      const payload = { text: todo.text, category: cat?.name ?? '', priority: todo.priority || 'normal', note: todo.note || '', due_date: todo.due_date || null, snooze_until: todo.snooze_until || null };
+      // Grants first: the payload carries the attachment records, so the
+      // files must be readable by the group before the item is staged (a
+      // grant failure aborts the share; rollback on any later failure).
+      const todoAttachmentsShare = normalizeAttachments(todo.attachments);
+      const payload = { text: todo.text, category: cat?.name ?? '', priority: todo.priority || 'normal', note: todo.note || '', due_date: todo.due_date || null, snooze_until: todo.snooze_until || null, ...(todoAttachmentsShare.length ? { attachments: todoAttachmentsShare } : {}) };
+      let granted = [];
+      if (todoAttachmentsShare.length) {
+        const grant = await shareAttachmentsWithGroup(groupId, todoAttachmentsShare);
+        if (!grant.ok) { showToast(t('todos.share_attachments_failed'), 'error'); return; }
+        granted = grant.granted;
+      }
+      const rollBackGrantsOnce = (() => {
+        let done = false;
+        return async () => { if (!done) { done = true; await rollbackAttachmentGrants(groupId, granted); } };
+      })();
       // Keep the personal row: a failed upload restores it verbatim.
       const personalRow = { ...todo };
       // 1. Stage the shared item in memory first: this marks the created
@@ -2186,6 +2305,7 @@ async function shareExistingTodo(id, el) {
       upload.then(
         () => showToast(t('sharing.shared') + '!', 'success'),
         async (driveErr) => {
+          await rollBackGrantsOnce();
           if (locallyStaged) {
             await state.db.from('todos').delete().eq('shared_id', sharedId);
             await state.db.from('todos').insert(personalRow);
@@ -2197,7 +2317,7 @@ async function shareExistingTodo(id, el) {
       // Unblock the UI on staging — don't wait for the upload. If the upload
       // fails before staging, the failure branch above handles the rollback.
       await Promise.race([staged, upload.then(() => {}, () => {})]);
-      if (!wasStaged) return;
+      if (!wasStaged) { await rollBackGrantsOnce(); return; }
       // 3. Stage locally — pointer in, personal item out — and refresh.
       const { error: ptrErr } = await state.db.from('todos').insert({
         text: '', priority: 'normal', done: false,
@@ -2209,6 +2329,7 @@ async function shareExistingTodo(id, el) {
       if (ptrErr) {
         // Back out the staged shared item — it hasn't uploaded yet.
         state.sharing.deleteItem(groupId, sharedId).catch(() => {});
+        await rollBackGrantsOnce();
         showToast(ptrErr.message, 'error');
         return;
       }
@@ -2250,7 +2371,14 @@ async function bulkShareTodoCategory(catId, el) {
           const staged = [];
           for (const todo of items) {
             const sharedId = crypto.randomUUID();
-            const payload = { text: todo.text, category: cat?.name ?? '', priority: todo.priority || 'normal', note: todo.note || '', due_date: todo.due_date || null, snooze_until: todo.snooze_until || null };
+            const todoAttachmentsBulk = normalizeAttachments(todo.attachments);
+            const payload = { text: todo.text, category: cat?.name ?? '', priority: todo.priority || 'normal', note: todo.note || '', due_date: todo.due_date || null, snooze_until: todo.snooze_until || null, ...(todoAttachmentsBulk.length ? { attachments: todoAttachmentsBulk } : {}) };
+            let granted = [];
+            if (todoAttachmentsBulk.length) {
+              const grant = await shareAttachmentsWithGroup(groupId, todoAttachmentsBulk);
+              if (!grant.ok) continue; // same skip as a failed staging below
+              granted = grant.granted;
+            }
             let onStaged;
             let wasStaged = false;
             const stagedP = new Promise(resolve => { onStaged = () => { wasStaged = true; resolve(); }; });
@@ -2263,6 +2391,7 @@ async function bulkShareTodoCategory(catId, el) {
             await Promise.race([stagedP, upload.then(() => {}, () => {})]);
             if (!wasStaged) {
               console.error('[DeLaClaw] bulk share todo staging failed:', sharedId);
+              await rollbackAttachmentGrants(groupId, granted);
               continue;
             }
             const { error: ptrErr } = await state.db.from('todos').insert({
@@ -2275,10 +2404,11 @@ async function bulkShareTodoCategory(catId, el) {
             if (ptrErr) {
               // Back out the staged shared item — it hasn't uploaded yet.
               state.sharing.deleteItem(groupId, sharedId).catch(() => {});
+              await rollbackAttachmentGrants(groupId, granted);
               continue;
             }
             await state.db.from('todos').delete().eq('id', todo.id);
-            staged.push({ todo: { ...todo }, sharedId, upload });
+            staged.push({ todo: { ...todo }, sharedId, upload, granted });
           }
           // Unblock the UI on staging — the uploads run in the background.
           await refreshTodos();
@@ -2294,12 +2424,18 @@ async function bulkShareTodoCategory(catId, el) {
               // Roll the item back: drop the pointer, restore the personal row.
               await state.db.from('todos').delete().eq('shared_id', s.sharedId);
               await state.db.from('todos').insert(s.todo);
+              await rollbackAttachmentGrants(groupId, s.granted || []);
             }
           }
           await refreshTodos();
-          if (ok === staged.length && ok > 0) showToast(t('sharing.share_all_done', ok), 'success');
-          else if (ok > 0) showToast(t('sharing.share_all_partial', ok, staged.length), 'error');
+          // The total is every item attempted, not just the staged ones:
+          // items skipped at grant, staging or pointer time still count,
+          // so a partial run never reports "N of N" while items silently
+          // stayed personal — and an all-skipped run still gets a toast.
+          if (ok === items.length && ok > 0) showToast(t('sharing.share_all_done', ok), 'success');
+          else if (ok > 0) showToast(t('sharing.share_all_partial', ok, items.length), 'error');
           else if (staged.length > 0) showToast(t('toast.failed_to_add'), 'error');
+          else showToast(t('sharing.share_all_partial', 0, items.length), 'error');
         } finally {
           _bulkShareInProgress.delete(catId);
           if (btn) { btn.disabled = false; btn.classList.remove('is-pending'); btn.removeAttribute('aria-busy'); }
@@ -2335,6 +2471,7 @@ async function unshareTodo(id, el) {
           category_id: catIdForTodo(todo),
           sort_order: todo.sort_order || 0,
           snooze_until: todo.snooze_until || null,
+          attachments: serializeAttachments(todo.attachments),
         }).select().single();
         if (insErr) { showToast(insErr.message, 'error'); return; }
         // 2. Delete the local pointer and refresh immediately; the shared
@@ -2346,7 +2483,15 @@ async function unshareTodo(id, el) {
         const staged = new Promise(resolve => { onStaged = resolve; });
         const upload = state.sharing.deleteItem(todo.shared_group_id, todo.shared_id, { onStaged });
         upload.then(
-          () => showToast(t('sharing.unshared'), 'success'),
+          async () => {
+            // The group loses access to the unsharer's own files only — other
+            // members' files keep their grants (v2.32.135). The personal
+            // copy keeps the records, so the files stay readable for the owner.
+            for (const file of ownAttachmentFiles(todo.attachments, await myAttachmentUploaderId(todo))) {
+              try { await state.sharing.revokeFileWithGroup(todo.shared_group_id, file.drive_file_id); } catch {}
+            }
+            showToast(t('sharing.unshared'), 'success');
+          },
           async (e) => {
             console.warn('Failed to unshare todo on Drive:', e);
             if (personalRow?.id) await state.db.from('todos').delete().eq('id', personalRow.id);
@@ -2392,6 +2537,7 @@ async function copyTodoToPersonal(id, el) {
       category_id: targetCatId,
       sort_order: minOrder,
       snooze_until: todo.snooze_until || null,
+      attachments: serializeAttachments(todo.attachments),
     });
     if (insErr) { showToast(insErr.message, 'error'); return; }
     // Do NOT delete shared item — it stays for other members
@@ -2525,7 +2671,7 @@ window.openTodoImportModal = async function() {
     .sort((a, b) => compareOrderKeys(orderKeyOf(a, _todoTree.byId), orderKeyOf(b, _todoTree.byId)))
     .map(n => ({ ...n.row, _path: pathLabelOf(n, _todoTree.byId) }));
 
-  const groups = (state.sharing && state.sharing.isReady()) ? state.sharing.getAllGroups() : [];
+  const groups = (state.sharing?.isReady?.() === true) ? state.sharing.getAllGroups() : [];
 
   await openBatchImportModal({
     modalId: 'importTodoModal',
@@ -2562,7 +2708,7 @@ window.openTodoImportModal = async function() {
       ...cats.map(c => ({ name: c._path, display: c._path }))],
     promptDefaultCategory: 'General',
     groups: groups.map(g => ({ id: g.id, name: g.name })),
-    sharingReady: !!(state.sharing && state.sharing.isReady()),
+    sharingReady: !!(state.sharing?.isReady?.() === true),
 
     buildPrompt: buildTodoImportPrompt,
     parse: parseTodoImportJSON,

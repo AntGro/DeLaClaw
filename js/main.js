@@ -12,10 +12,13 @@ import { DRIVE_SCOPE_FILE, clearStoredDriveEmail, getStoredDriveEmail } from './
 import { initCalSync, enableCalSync, disableCalSync, getCalSyncPrefs, reconcileAll as reconcileCalendar, reconcileLedger as reconcileCalendarLedger, syncTable as syncCalendarTable, markDirty as markCalDirty, markCategoryRenamed, deleteTypeEvents, pushType as pushCalType, resetCalendar as resetCalendarForImport, CAT_TABLE_TO_ITEM_TABLE } from './calendar-sync.js';
 
 import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, updateTaskListMaxHeight, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection } from './utils.js';
-import { loadProjects, buildProjectCards, initProjectDragDrop, updateArchiveToggleBtn,
-         renderArchivedProjects, refreshAll, renderAllTasks, loadPrompts, initProjectModals } from './projects.js';
+import { initScrollEdgeShadows } from './item-utils.js';
 
 const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'account'];
+// Every tab the app can show. Boot, switchView and refreshCurrentView all
+// consult this list so a stale saved view (e.g. a removed tab) falls back
+// to Welcome instead of showing a blank page.
+const VALID_VIEWS = ['welcome', 'todos', 'habits', 'calendar', 'flashcards', 'lists', 'groups'];
 import { refreshTodos, renderTodos, getTodoCounts, initTodoModals, syncSharedTodos } from './todos.js';
 import { refreshHabits, renderHabits, initHabitModals, syncSharedHabits } from './habits.js';
 import { refreshBirthdays, initBirthdayModals } from './birthdays.js';
@@ -713,6 +716,8 @@ function requestStoragePersistence() {
 
 document.addEventListener('DOMContentLoaded', () => {
   requestStoragePersistence();
+  // Scroll-edge shadows on list containers (one delegated listener).
+  initScrollEdgeShadows();
   // Touch-first layout: row actions collapse to two primary + kebab menu.
   document.documentElement.classList.toggle('touch', isTouchDevice());
   // Wrap all save/add/submit actions with guard() to prevent double-fire
@@ -726,11 +731,9 @@ document.addEventListener('DOMContentLoaded', () => {
     'saveNewHabitCategory', 'saveEditHabitCategory',
     'promoteHabit',
     'saveNewList', 'saveEditList',
-    'addTask', 'saveNewProject', 'saveEditProject', 'submitRevision',
     'saveNewCategory', 'saveEditCategory', 'snoozeFor', 'submitSnooze', 'habitSnoozeFor', 'submitHabitSnooze', 'addTodoToCategory',
     'executeConfirmAction', 'confirmPasteBackup',
     'quickAddDraft', 'quickAddListItem',
-    'saveGlobalPrompt', 'saveProjectPrompt',
   ];
   for (const name of guardedNames) {
     if (typeof window[name] === 'function') window[name] = guard(window[name]);
@@ -1091,7 +1094,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
           if (state.readOnlyMode) {
             exitReadOnlyMode();
             adapter.pollNow?.();
-            refreshAll().catch(() => {});
+            refreshCurrentView();
           }
         } else {
           enterReadOnlyMode({ onSignIn: () => adapter.reauth() });
@@ -1102,9 +1105,9 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   } else if (mode === 'local') {
     adapter = createRestAdapter(url);
     // Test connection with raw adapter BEFORE wrapping with offline cache
-    const { error } = await adapter.from('projects').select('id').limit(1);
+    const { error } = await adapter.from('todos').select('id').limit(1);
     if (error) {
-      console.warn('[DeLaClaw] local projects check failed:', error);
+      console.warn('[DeLaClaw] local check failed:', error);
       const st = error.status || error.statusCode;
       const m = String(error.message || '').toLowerCase();
       const d = String(error.details || '').toLowerCase();
@@ -1232,13 +1235,6 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   }
 
 
-  await loadProjects();
-  buildProjectCards();
-  initProjectModals();
-  initProjectDragDrop();
-  updateArchiveToggleBtn();
-  renderArchivedProjects();
-
   // Load user settings from DB (before tab visibility / view restore)
   await loadSettings();
 
@@ -1265,7 +1261,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
 
   // Restore view early (before async refreshes) to avoid flash
   applyTabVisibility();
-  const validViews = ['welcome', 'projects', 'todos', 'habits', 'calendar', 'flashcards', 'lists', 'groups'];
+  const validViews = VALID_VIEWS;
   const rawHash = location.hash.replace('#', '');
   const isSettingsHash = location.hash === '#settings' || location.hash.startsWith('#settings/');
   const hashView = validViews.includes(rawHash) ? rawHash : null;
@@ -1306,8 +1302,6 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     if (h !== state.currentView) switchView(h);
   });
 
-  await refreshAll();
-
   // Calendar sync auto-enable: if Calendar scope was granted at sign-in
   // and the user has never had calendar sync set (key absent), enable it.
   // Once the key exists (true or false), the user's choice is respected.
@@ -1342,8 +1336,6 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   }
   if (mode !== 'demo' && mode !== 'googledrive') {
     state.db.channel('tasks-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, debouncedHandler(() => { if (!isEditing()) refreshAll().then(() => markLastUpdated()); }))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'prompts' }, debouncedHandler(() => loadPrompts()))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'todos' }, debouncedHandler(() => { if (!isEditing()) refreshTodos().then(() => markLastUpdated()); }))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'habits' }, debouncedHandler(() => refreshHabits().then(() => markLastUpdated())))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'habit_completions' }, debouncedHandler(() => refreshHabits().then(() => markLastUpdated())))
@@ -1389,9 +1381,6 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   // Drive: wire poll-based change detection to the same refresh functions
   if (mode === 'googledrive' && state.driveAdapter) {
     const driveRefreshMap = {
-      tasks: () => refreshAll(),
-      projects: async () => { await loadProjects(); buildProjectCards(); initProjectDragDrop(); await refreshAll(); },
-      prompts: () => loadPrompts(),
       todos: () => refreshTodos(),
       habits: () => refreshHabits(),
       habit_completions: () => refreshHabits(),
@@ -1604,12 +1593,6 @@ function initDemoBanner() {
       toggleBtn.textContent = t('demo.show_empty');
     }
     showingData = !showingData;
-    await loadProjects();
-    buildProjectCards();
-    initProjectDragDrop();
-    updateArchiveToggleBtn();
-    renderArchivedProjects();
-    await refreshAll();
     await refreshTodos();
     await refreshHabits();
     await refreshBirthdays();
@@ -1829,12 +1812,6 @@ async function onLangSwitchDemo(lang) {
   const data = getDemoData(lang);
   state.demoAdapter.reseed(data);
   setDemoCategoriesFromData(data);
-  await loadProjects();
-  buildProjectCards();
-  initProjectDragDrop();
-  updateArchiveToggleBtn();
-  renderArchivedProjects();
-  await refreshAll();
   await refreshTodos();
   await refreshHabits();
   await refreshBirthdays();
@@ -1941,7 +1918,6 @@ function updateMenuThemeItem() {
 function reRenderCurrentView() {
   const view = state.currentView;
   if (view === 'welcome') renderWelcome();
-  else if (view === 'projects') refreshAll();
   else if (view === 'todos') renderTodos();
   else if (view === 'habits') renderHabits();
   else if (view === 'calendar') renderCalendar();
@@ -1952,7 +1928,7 @@ function reRenderCurrentView() {
 
 function updateStaticLabels() {
   // Nav tabs
-  const tabLabels = { tabWelcome: 'nav.today', tabProjects: 'nav.projects', tabTodos: 'nav.todos', tabHabits: 'nav.habits',
+  const tabLabels = { tabWelcome: 'nav.today', tabTodos: 'nav.todos', tabHabits: 'nav.habits',
     tabCalendar: 'nav.calendar', tabFlashcards: 'nav.flashcards', tabLists: 'nav.lists', tabGroups: 'nav.groups' };
   for (const [id, key] of Object.entries(tabLabels)) {
     const el = document.getElementById(id);
@@ -1970,7 +1946,6 @@ function updateStaticLabels() {
   if (stayLabel) stayLabel.textContent = t('login.stay_connected');
   // Search inputs
   const searchMap = {
-    'projectsView': 'common.search',
     'todosView': 'common.search',
     'habitsView': 'common.search',
     'flashcardsView': 'flashcards.search_placeholder',
@@ -2012,13 +1987,6 @@ function updateStaticLabels() {
     habitSort.options[0].text = t('habits.sort_due');
     habitSort.options[1].text = t('habits.sort_name');
     habitSort.options[2].text = t('habits.sort_last_done');
-  }
-  // Project sort
-  const projectSort = document.getElementById('projectSortBy');
-  if (projectSort) {
-    projectSort.options[0].text = t('projects.sort_manual');
-    projectSort.options[1].text = t('projects.sort_name');
-    projectSort.options[2].text = t('projects.sort_tasks');
   }
   // Lists sort
   const listsSort = document.getElementById('listsSortBy');
@@ -2369,7 +2337,6 @@ function toggleTheme() {
 // ===================================================================
 const ALL_TABS = [
   { key: 'welcome', tabId: 'tabWelcome', icon: 'home', color: '#3b82f6', labelKey: 'nav.today' },
-  { key: 'projects', tabId: 'tabProjects', icon: 'layout-grid', color: '#6366f1', labelKey: 'nav.projects' },
   { key: 'todos', tabId: 'tabTodos', icon: 'list-checks', color: '#22c55e', labelKey: 'nav.todos' },
   { key: 'habits', tabId: 'tabHabits', icon: 'repeat', color: '#ec4899', labelKey: 'nav.habits' },
   { key: 'calendar', tabId: 'tabCalendar', icon: 'calendar', color: '#f97316', labelKey: 'nav.calendar' },
@@ -2596,7 +2563,7 @@ function toggleTabConfigItem(key) {
 
 // ── AI Settings ──
 
-// Fire-and-forget upsert to settings table (used by tab config + project archive)
+// Fire-and-forget upsert to settings table (used by tab config)
 function _persistSetting(key, value) {
   if (!state.db?.connected) return;
   state.db.from('settings').upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' }).then(({ error }) => {
@@ -2613,8 +2580,6 @@ async function loadSettings() {
         if (row.key === 'schema_version') state.dbSchemaVersion = row.value || '0.00';
         if (row.key === 'tab_visibility') { try { state.tabVisibility = JSON.parse(row.value); } catch { /* keep null */ } }
         if (row.key === 'tab_order') { try { state.tabOrder = JSON.parse(row.value); } catch { /* keep null */ } }
-        if (row.key === 'archived_project_ids') { try { state.archivedProjectIds = JSON.parse(row.value) || []; } catch { /* keep [] */ } }
-        if (row.key === 'show_archived') state.showArchived = row.value === 'true';
       }
     }
   } catch (e) { console.warn('Could not load settings:', e.message); }
@@ -2934,14 +2899,14 @@ const BACKUP_TABLES = [
   // category / deck parents first (items FK into these)
   'todo_categories', 'habit_categories', 'flashcard_decks',
   // parent tables
-  'projects', 'habits', 'texts', 'lists',
+  'habits', 'texts', 'lists',
   // child / independent tables
-  'todos', 'tasks', 'habit_completions', 'flashcards', 'flashcard_notes',
+  'todos', 'habit_completions', 'flashcards', 'flashcard_notes',
   'text_line_progress', 'birthdays', 'events', 'list_items',
-  'settings', 'prompts', 'daily_visits',
-  // sharing: owned groups (creator side) — FK order: groups → members → items
-  'sharing_groups', 'sharing_members', 'sharing_items',
-  // sharing: joined groups (joiner side) + created-group name records
+  'settings', 'daily_visits',
+  // sharing: the Drive file-backed groups table (created + joined
+  // group rows: metadata and file ids — shared item payloads live in
+  // the group folders' own files, not in any personal table)
   'groups',
 ];
 
@@ -3260,7 +3225,16 @@ async function performImportFromText(text) {
     }
 
     // Delete in reverse order (children before parents)
-    const tables = [...(backup._meta.tables || [])].reverse();
+    // Legacy Supabase-era sharing tables: no adapter stores or reads them
+    // (sharing lives in Drive group files) and backups only ever contain
+    // them empty — skip them by name instead of attempting a restore.
+    const LEGACY_BACKUP_TABLES = new Set(['sharing_groups', 'sharing_members', 'sharing_items']);
+    const metaTables = (backup._meta.tables || []).filter(table => {
+      if (!LEGACY_BACKUP_TABLES.has(table)) return true;
+      console.info(`Skipping legacy table ${table}: no longer used`);
+      return false;
+    });
+    const tables = [...metaTables].reverse();
     const CATEGORY_TABLES = new Set(['todo_categories', 'habit_categories', 'flashcard_decks']);
     const PROTECTED_IDS = new Set([
       '_default_todo_cat', '_shared_todo_cat',
@@ -3268,15 +3242,12 @@ async function performImportFromText(text) {
       '_default_vest_cat', '_shared_vest_cat',
       '_default_deck', '_shared_deck',
     ]);
-    const totalSteps = tables.length + (backup._meta.tables || []).length;
+    const totalSteps = tables.length + metaTables.length;
     let step = 0;
     for (const table of tables) {
       showProgress(t('menu.settings_restore_clearing', table), ++step, totalSteps);
       try {
-        const pk = (table === 'settings' || table === 'prompts') ? 'key'
-          : table === 'sharing_items' ? 'item_id'
-          : table === 'sharing_members' ? 'member_id'
-          : 'id';
+        const pk = (table === 'settings' || table === 'prompts') ? 'key' : 'id';
         if (CATEGORY_TABLES.has(table)) {
           // Delete non-protected rows individually — bulk delete would be blocked
           // by the protect trigger when it hits a protected row (rolls back entire statement)
@@ -3291,7 +3262,7 @@ async function performImportFromText(text) {
       } catch (e) { console.warn(`Could not clear ${table}:`, e.message); }
     }
     // Insert in forward order (parents before children)
-    const importOrder = backup._meta.tables || [];
+    const importOrder = metaTables;
     let totalRows = 0;
     for (const table of importOrder) {
       showProgress(t('menu.settings_restore_restoring', table), ++step, totalSteps);
@@ -3314,7 +3285,7 @@ async function performImportFromText(text) {
     }
     // Validate shared items: clear stale group refs if sharing is connected
     let sharedCleaned = 0;
-    if (state.sharing?.isReady()) {
+    if (state.sharing?.isReady?.() === true) {
       showProgress(t('menu.settings_restore_sharing'), step, totalSteps);
       const validGroupIds = new Set(state.sharing.getAllGroups().map(g => g.id));
       const sharedTables = ['todos', 'habits', 'list_items'];
@@ -3342,7 +3313,7 @@ async function performImportFromText(text) {
       : (state.driveMode && state.driveAdapter) ? state.driveAdapter : null;
     if (inMemAdapter) {
       const reseedData = {};
-      for (const table of (backup._meta.tables || [])) {
+      for (const table of metaTables) {
         reseedData[table] = backup[table] || [];
       }
       inMemAdapter.reseed(reseedData);
@@ -3366,12 +3337,6 @@ async function performImportFromText(text) {
           );
         }
       }
-      await loadProjects();
-      buildProjectCards();
-      initProjectDragDrop();
-      updateArchiveToggleBtn();
-      renderArchivedProjects();
-      await refreshAll();
       await refreshTodos();
       await refreshHabits();
       await refreshBirthdays();
@@ -3447,11 +3412,14 @@ window.confirmPasteBackup = confirmPasteBackup;
 
 
 // ===================================================================
-// VIEW SWITCHER (Projects / TODOs / Habits)
+// VIEW SWITCHER
 // ===================================================================
 // currentView is in state
 
 function switchView(view, skipHash) {
+  // Unknown views (a stale saved view from a removed tab, a stale hash)
+  // fall back to Welcome instead of showing a blank page.
+  if (!VALID_VIEWS.includes(view)) view = 'welcome';
   // Re-clicking the current tab scrolls to the top (after the re-render
   // below, since Habits/Memory restore the page scroll position while
   // rendering — scrolling first would be undone).
@@ -3474,7 +3442,6 @@ function switchView(view, skipHash) {
     if (location.hash !== newHash) history.replaceState(null, '', newHash);
   }
   const welcomeView = document.getElementById('welcomeView');
-  const projectsView = document.getElementById('projectsView');
   const todosView = document.getElementById('todosView');
   const habitsView = document.getElementById('habitsView');
   const calendarView = document.getElementById('calendarView');
@@ -3482,7 +3449,6 @@ function switchView(view, skipHash) {
   const listsView = document.getElementById('listsView');
   const groupsView = document.getElementById('groupsView');
   const tabWelcome = document.getElementById('tabWelcome');
-  const tabProjects = document.getElementById('tabProjects');
   const tabTodos = document.getElementById('tabTodos');
   const tabHabits = document.getElementById('tabHabits');
   const tabCalendar = document.getElementById('tabCalendar');
@@ -3492,7 +3458,6 @@ function switchView(view, skipHash) {
 
   // Hide all
   if (welcomeView) welcomeView.style.display = 'none';
-  projectsView.style.display = 'none';
   todosView.style.display = 'none';
   if (habitsView) habitsView.style.display = 'none';
   if (calendarView) calendarView.style.display = 'none';
@@ -3500,7 +3465,6 @@ function switchView(view, skipHash) {
   if (listsView) listsView.style.display = 'none';
   if (groupsView) groupsView.style.display = 'none';
   if (tabWelcome) tabWelcome.classList.remove('active');
-  tabProjects.classList.remove('active');
   tabTodos.classList.remove('active');
   if (tabHabits) tabHabits.classList.remove('active');
   if (tabCalendar) tabCalendar.classList.remove('active');
@@ -3513,10 +3477,6 @@ function switchView(view, skipHash) {
     if (tabWelcome) tabWelcome.classList.add('active');
     // Welcome aggregates its own stats (weekly completions, etc.) — refresh needed
     refreshWelcome().then(() => { renderWelcome(); markLastUpdated(); });
-  } else if (view === 'projects') {
-    projectsView.style.display = '';
-    tabProjects.classList.add('active');
-    renderAllTasks();
   } else if (view === 'todos') {
     todosView.style.display = '';
     tabTodos.classList.add('active');
@@ -3565,10 +3525,6 @@ function updateViewFooterStats() {
   const viewCountsMap = {
     welcome: () => [
       `${icon('home')} ${t('nav.today')}`,
-    ],
-    projects: () => [
-      `${icon('folder')} Projects: ${state.PROJECTS.length}`,
-      `${icon('list-checks')} Tasks: ${state.allTasks.length}`,
     ],
     todos: () => {
       const c = getTodoCounts();
@@ -3638,13 +3594,24 @@ const STALE_TAB_MS = 2 * 60 * 1000; // 2 minutes
 
 const _viewRefreshMap = {
   welcome:    () => refreshWelcome().then(() => { renderWelcome(); markLastUpdated(); }),
-  projects:   () => refreshAll().then(() => markLastUpdated()),
   todos:      () => refreshTodos().then(() => { renderTodos(); markLastUpdated(); }),
   habits:     () => refreshHabits().then(() => { renderHabits(); markLastUpdated(); }),
   birthdays:  () => refreshBirthdays().then(() => { renderBirthdays(); markLastUpdated(); }),
   flashcards: () => refreshFlashcards().then(() => markLastUpdated()),
   lists:      () => refreshLists().then(() => { renderLists(); markLastUpdated(); }),
 };
+
+// Refresh whatever view is showing (auth recovery, stale-tab return).
+// An unknown current view falls back to Welcome's refresher; a known view
+// with no refresher (groups, calendar — their renders read fresh state)
+// is a no-op. A stale saved view (e.g. a removed tab) must never leave a
+// refresh unhandled.
+function refreshCurrentView() {
+  const view = VALID_VIEWS.includes(state.currentView) ? state.currentView : 'welcome';
+  const fn = _viewRefreshMap[view];
+  if (!fn) return Promise.resolve();
+  return fn().catch(() => {});
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || !state.db?.connected) return;
@@ -3788,8 +3755,6 @@ function findItemElement(type, id) {
   const selectors = {
     todo: `[data-todo-id="${eid}"]`,
     habit: `[data-habit-id="${eid}"]`,
-    project: `[data-project="${eid}"]`,
-    task: `[data-task-id="${eid}"]`,
     birthday: `.birthday-card[data-id="${eid}"]`,
     vest: `[data-vest-id="${eid}"]`,
     flashcard: `[data-card-id="${eid}"]`,
@@ -3807,13 +3772,6 @@ function findItemElement(type, id) {
 }
 
 function expandParentIfNeeded(type, id, el) {
-  if (type === 'task') {
-    const archivedSection = el.closest('.archived-tasks');
-    if (archivedSection && archivedSection.style.display === 'none') {
-      const toggle = el.closest('.project-card')?.querySelector('.archive-toggle');
-      if (toggle) toggle.click();
-    }
-  }
   const bucket = el.closest('.bucket-collapsed');
   if (bucket) {
     const header = bucket.querySelector('.bucket-header, .project-card-header');

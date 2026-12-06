@@ -4,6 +4,26 @@ import { esc } from './utils.js';
 import { t } from './i18n.js';
 import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
 
+// ── Pure groups helpers ──
+const GROUPS_ALPHA_PHRASE = 'alpha group';
+const GROUPS_UNLOCK_KEY = 'claw_cc_groups_unlocked';
+
+/** Early-access phrase check: the exact phrase, case-insensitive, trimmed. */
+function isGroupsAlphaPhrase(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === GROUPS_ALPHA_PHRASE;
+}
+
+/**
+ * Whether the Group tab shows the real interface: always once the
+ * release gate is off; while it is on, on devices that entered the
+ * early-access phrase and for anyone who already belongs to a group.
+ */
+function groupsGateOpen({ gateOn, unlocked, groupCount }) {
+  if (!gateOn) return true;
+  return !!unlocked || groupCount > 0;
+}
+// ── End pure groups helpers ──
+
 // ===================================================================
 // GROUPS — dedicated tab for managing sharing groups.
 // Sidebar lists the groups (+ Add Group at the top); the detail pane shows
@@ -148,14 +168,23 @@ export async function renderGroups() {
   const container = document.getElementById('groupsView');
   if (!container) return;
 
-  // Release gate: group handling is not ready yet — show a coming
-  // soon message instead of the management UI. Sharing logic and
-  // existing groups are untouched; only this interface is hidden.
-  if (COMING_SOON.groups) {
+  // Release gate: group management rolls out gradually. While the gate
+  // is on, the tab shows a coming-soon placeholder with an early-access
+  // phrase box — entering the phrase unlocks the real interface on this
+  // device (persisted), and anyone who already belongs to a group gets
+  // in automatically. Sharing logic and existing groups are untouched;
+  // only this interface is gated.
+  const groupCount = state.sharing?.getAllGroups?.().length || 0;
+  const unlocked = localStorage.getItem(GROUPS_UNLOCK_KEY) === '1';
+  if (!groupsGateOpen({ gateOn: COMING_SOON.groups, unlocked, groupCount })) {
     container.innerHTML = `<div class="page-empty-state">
       <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
       <h3>${t('coming_soon.groups_title')}</h3>
       <p>${t('coming_soon.groups_hint')}</p>
+      <div class="groups-unlock">
+        <label for="groupsUnlockInput">${t('coming_soon.groups_unlock_label')}</label>
+        <input id="groupsUnlockInput" class="page-search groups-unlock-input" type="text" data-action="groups-alpha-phrase" placeholder="${t('coming_soon.groups_unlock_placeholder')}" autocomplete="off" spellcheck="false">
+      </div>
     </div>`;
     return;
   }
@@ -207,7 +236,15 @@ export async function renderGroups() {
   </div>`;
 }
 
+/** Early-access phrase box: a match persists the unlock on this device and re-renders into the real interface. Exposed for data-action delegation. */
+export function groupsAlphaPhrase(el) {
+  if (!isGroupsAlphaPhrase(el?.value)) return;
+  localStorage.setItem(GROUPS_UNLOCK_KEY, '1');
+  renderGroups();
+}
+
 window.selectGroup = selectGroup;
 window.groupsAddMenu = groupsAddMenu;
 window.groupsAddChoice = groupsAddChoice;
+window.groupsAlphaPhrase = groupsAlphaPhrase;
 window.renderGroups = renderGroups;

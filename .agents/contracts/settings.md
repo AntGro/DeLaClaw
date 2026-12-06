@@ -37,7 +37,7 @@ Cross-cutting app configuration — theme, language, backend picker, sharing man
 ## Business Invariants
 
 ### Settings Table
-- Key-value store: `schema_version`, archived project IDs, `gcal_sync_enabled`, `gcal_calendar_id`, `gcal_sync_habits`, `gcal_sync_todos`, `gcal_sync_birthdays`
+- Key-value store: `schema_version`, `gcal_sync_enabled`, `gcal_calendar_id`, `gcal_sync_habits`, `gcal_sync_todos`, `gcal_sync_birthdays`
 - `loadSettings()` reads at startup into `state.settings`
 - `schema_version` bumped by each migration; pending migrations run automatically when it is behind
 
@@ -45,7 +45,7 @@ Cross-cutting app configuration — theme, language, backend picker, sharing man
 - `todo_categories`, `habit_categories`, `flashcard_decks` — each has a protected default row (`name=''`, `is_protected=1`) guarded by `protect_category_row()` trigger
 - Item FKs use CASCADE on delete — deleting a user category deletes its items
 - App-level sharing cleanup runs before CASCADE to propagate shared-item deletion to all group members
-- Shortnames live directly on category/deck/project/list table rows as a `shortname` column (not in settings table)
+- Shortnames live directly on category/deck/list table rows as a `shortname` column (not in settings table)
 
 ### Backend Picker
 - Drive | Local | Demo — mode-aware labels/hints/placeholders
@@ -75,7 +75,7 @@ Cross-cutting app configuration — theme, language, backend picker, sharing man
 - Sharing management lives in the Group tab (the Settings → Sharing pane was removed in v2.10.4); `#settings/sharing` deep links redirect to `#groups`
 
 ## Cross-Feature Edges
-- Changing category color → all features using bucket layout must re-render (todos, habits, projects, lists, flashcards)
+- Changing category color → all features using bucket layout must re-render (todos, habits, lists, flashcards)
 - Theme toggle → affects hero, gate, storm, all header backgrounds
 - Language change → all features re-render via `applyI18n()`
 

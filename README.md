@@ -7,6 +7,10 @@ A personal life OS that runs in the browser. Your data lives in your Google Driv
 [![Live Demo](https://img.shields.io/badge/demo-delaclaw.com-454dc6)](https://delaclaw.com)
 
 <p align="center">
+  <a href="https://delaclaw.com"><img src="screenshots/clawderlos.svg" alt="Clawderlos, the DeLaClaw mascot" width="240"></a>
+</p>
+
+<p align="center">
   <img src="screenshots/welcome.gif" alt="DeLaClaw Today dashboard" width="720">
 </p>
 
@@ -19,11 +23,10 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 | Module | Description |
 |---|---|
 | **Today** | Daily briefing: focus TODOs, due habits, memory reviews, upcoming birthdays, stats |
-| **Projects** | Kanban-style project boards with task statuses, links, and drag-and-drop |
-| **TODOs** | Categorized tasks with 5 priority levels, due dates, snooze, drag-and-drop reordering |
-| **Habits** | Recurring habits with flexible scheduling (structured rules + free text), completion tracking, streaks |
+| **TODOs** | Categorized tasks with 5 priority levels, due dates, snooze, drag-and-drop reordering, file attachments |
+| **Habits** | Recurring habits with flexible scheduling (structured rules + free text), completion tracking, streaks, file attachments |
 | **Memory** | Spaced repetition (FSRS algorithm) with deck organization and text memorization mode |
-| **Calendar** | Month, week, day and year views bringing together TODOs, habits, birthdays and your own events, with per-type filters |
+| **Calendar** | Month, week, day and year views bringing together TODOs, habits, birthdays and your own events (with file attachments), with per-type filters |
 | **Lists** | General-purpose checklists with file attachments (Google Drive) |
 | **Group** | [COMING] Sharing-group management: members, invites, shared-item counts |
 
@@ -87,7 +90,6 @@ js/
   calendar-sync.js      Google Calendar sync
   events.js             Calendar events (timed + timezone, or full-day) and their CRUD modals
   welcome.js            Today dashboard
-  projects.js           Project boards and task management
   todos.js              TODO management
   habits.js             Habit tracking
   frequency-rule.js     Pure habit scheduling rules (next-due computation)
@@ -96,6 +98,7 @@ js/
   scene-parse.js        Scene script parsing for text memorization (pure)
   birthdays.js          Birthday views and modals (Calendar and Today)
   lists.js              Checklists
+  attachments.js        File attachments: upload queue, chips, Drive grants (Lists, TODOs, Habits, events)
   sections-pure.js      Nested-section tree logic for TODOs, Habits and Lists (pure)
   groups.js             Sharing-group management tab
   sharing.js            Sharing factory (selects the adapter by backend)

@@ -91,3 +91,11 @@ The documentation site (`docs-site/`) uses the following libraries loaded from C
 - **License**: MIT
 - **Source**: https://github.com/mermaid-js/mermaid
 - **Purpose**: renders flowchart and sequence diagrams in docs (sync architecture)
+
+## Artwork
+
+### Clawderlos (mascot)
+- **Credit**: Clawderlos, the DeLaClaw mascot — designed from a drawing by Clémence Grosnit
+- **Source**: original drawing by Clémence Grosnit; vector artwork built for DeLaClaw
+- **Loaded from**: `screenshots/clawderlos.svg` (self-hosted, in this repository; the same credit is carried in the file itself)
+- **Purpose**: project mascot shown in the README

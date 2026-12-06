@@ -1,5 +1,5 @@
 // ===================================================================
-// SHARED ITEM UTILITIES — used by projects.js and todos.js
+// SHARED ITEM UTILITIES — used by todos.js, habits.js, lists.js and flashcards.js
 // ===================================================================
 
 import { showToast, isTouchDevice } from './utils.js';
@@ -101,7 +101,6 @@ const TOUCH_PRIMARY_ACTIONS = {
   todo: ['toggle-todo', 'welcome-toggle-todo', 'edit-todo-inline'],
   habit: ['mark-habit-done', 'welcome-mark-habit-done', 'open-edit-habit-modal', 'edit-habit-inline'],
   list: ['attach-to-list-item', 'edit-list-item-inline'],
-  task: ['update-task-status', 'prompt-edit-task'],
   card: ['open-edit-flashcard', 'delete-flashcard'],
   text: ['start-text-practice-for-text', 'start-text-practice-all-chunks'],
   draft: ['request-proposal', 'start-inline-edit-draft', 'delete-draft'],
@@ -125,7 +124,7 @@ function splitRowActions(keys, primarySelectors) {
 // Touch row-action compaction: on touch-first devices each row shows its
 // two primary actions plus a kebab menu with the rest (see
 // TOUCH_PRIMARY_ACTIONS). Runs inside initItemHoverDelay's touch branch,
-// so every surface using it is covered (TODOs, Habits, Lists, Projects,
+// so every surface using it is covered (TODOs, Habits, Lists,
 // Memory cards/texts/drafts, and the Welcome focus rows, which use the
 // welcome-* action variants). Unknown rows (calendar) are left alone.
 function touchPrimaryConfigFor(item) {
@@ -289,7 +288,7 @@ function openRowActionsMenu(kebab, actions) {
 // ===================================================================
 // HOVER DELAY — show action buttons on hover / single-click
 // ===================================================================
-// Replaces initTaskHoverDelay (projects) and initTodoHoverDelay (todos)
+// Replaces the per-surface hover-delay inits
 export function initItemHoverDelay(container, {
   itemSelector,
   actionsSelector,
@@ -404,7 +403,7 @@ export function initItemHoverDelay(container, {
 // ===================================================================
 // ITEM-LEVEL DRAG & DROP
 // ===================================================================
-// Replaces initDragDrop (projects) and initTodoDragDropForCard (todos)
+// Replaces the per-surface drag-drop inits
 export function initItemDragDrop(container, {
   itemSelector,
   excludeSelector = 'button, a, input, textarea, select',
@@ -837,11 +836,83 @@ export function captureInnerScrollPositions(gridEl) {
 }
 
 export function restoreInnerScrollPositions(gridEl, map) {
-  if (!gridEl || !map.size) return;
-  gridEl.querySelectorAll(SCROLLABLE_LIST_SELECTOR).forEach(el => {
-    const key = scrollContainerKey(el);
-    if (key && map.has(key)) el.scrollTop = map.get(key);
-  });
+  if (!gridEl) return;
+  if (map?.size) {
+    gridEl.querySelectorAll(SCROLLABLE_LIST_SELECTOR).forEach(el => {
+      const key = scrollContainerKey(el);
+      if (key && map.has(key)) el.scrollTop = map.get(key);
+    });
+  }
+  // Rebuilt elements lose their scroll-edge shadow classes; re-apply them
+  // here — every list render goes through this restore, including first
+  // renders (empty map) where positions have nothing to restore.
+  refreshScrollEdgeShadows(gridEl);
+}
+
+
+// ===================================================================
+// SCROLL-EDGE SHADOWS — more content above / below
+// ===================================================================
+// A gradient strip at the edge of a scrollable list signals that the
+// list continues in that direction. Two classes on the scroller itself
+// drive sticky overlay strips (CSS in style.css) that stay pinned to
+// the edge and paint above the content scrolling under them. One
+// delegated capture-phase scroll listener updates the classes on
+// scroll; refreshScrollEdgeShadows re-applies them after a re-render
+// recreates the elements.
+
+const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR + ', .welcome-calendar-strip';
+
+// A shadow measurement is only valid for the size at which it was
+// taken: a bucket card's height transition (or a window resize, or a
+// font reflow) can change a scroller's height after the last scroll /
+// render update and leave a stale class behind — a bottom shadow on a
+// list with nothing to scroll, seen on nested buckets whose cards
+// animate on render. The observer re-measures whenever a host's size
+// changes. The class toggles cannot retrigger it: the strips are
+// net-zero height and only their opacity changes.
+let _scrollEdgeObserver = null;
+const _scrollEdgeObserved = new WeakSet();
+function observeScrollEdgeHost(el) {
+  if (typeof ResizeObserver !== 'function' || _scrollEdgeObserved.has(el)) return;
+  _scrollEdgeObserved.add(el);
+  if (!_scrollEdgeObserver) {
+    _scrollEdgeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.target.isConnected) { _scrollEdgeObserver.unobserve(entry.target); _scrollEdgeObserved.delete(entry.target); continue; }
+        updateScrollEdgeShadows(entry.target);
+      }
+    });
+  }
+  _scrollEdgeObserver.observe(el);
+}
+
+export function updateScrollEdgeShadows(el) {
+  if (!el || !(el instanceof Element)) return;
+  // The host class carries the overlay strips (style.css): the shadow
+  // must paint above the scrolled items, which an inset box-shadow on
+  // the scroller itself can never do (it paints under the children).
+  el.classList.add('scroll-edge-host');
+  observeScrollEdgeHost(el);
+  const canScroll = el.scrollHeight > el.clientHeight + 1;
+  el.classList.toggle('scrollable--more-above', canScroll && el.scrollTop > 0);
+  el.classList.toggle('scrollable--more-below', canScroll && el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+}
+
+export function refreshScrollEdgeShadows(rootEl) {
+  if (!rootEl) return;
+  rootEl.querySelectorAll(SCROLL_EDGE_SELECTOR).forEach(updateScrollEdgeShadows);
+}
+
+let _scrollEdgeInit = false;
+export function initScrollEdgeShadows() {
+  if (_scrollEdgeInit) return;
+  _scrollEdgeInit = true;
+  window.addEventListener('scroll', (e) => {
+    const t = e.target;
+    if (t instanceof Element && t.matches(SCROLL_EDGE_SELECTOR)) updateScrollEdgeShadows(t);
+  }, true);
+  refreshScrollEdgeShadows(document);
 }
 
 
@@ -985,6 +1056,7 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
   const finishEdit = async (save, deferRefresh = false) => {
     if (finished) return;
     finished = true;
+    if (_modalFocusWatcher) { clearInterval(_modalFocusWatcher); _modalFocusWatcher = null; }
     _activeInlineEdit = null;
     const trimmed = input.value.trim();
     if (save && trimmed && trimmed !== originalText) {
@@ -1055,6 +1127,11 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
   // focusout handler can distinguish "clicked empty space in the same item"
   // (should keep the edit open) from "clicked outside" (should cancel).
   let _clickedInsideContainer = false;
+  let _modalFocusWatcher = null;
+  // A visible modal overlay that does not contain the edit is a modal
+  // ABOVE the edit. An overlay the edit lives inside does not count —
+  // the calendar day panel is itself a modal overlay.
+  const modalAboveEdit = () => [...document.querySelectorAll('.modal-overlay.visible')].some((m) => !m.contains(root));
   let _containerMousedownHandler = null;
   if (containerEl) {
     _containerMousedownHandler = () => { _clickedInsideContainer = true; setTimeout(() => { _clickedInsideContainer = false; }, 200); };
@@ -1076,12 +1153,37 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
 
   // Blur anywhere inside the wrapper → cancel (delay lets button clicks register first)
   root.addEventListener('focusout', () => {
+    // Snapshot whether a modal is above the edit at blur time: on the
+    // mouse path the modal closes synchronously inside the click that
+    // caused the blur, so by the deferred check below it is already
+    // gone — the snapshot is what proves it was there.
+    const modalAtBlur = modalAboveEdit();
     setTimeout(() => {
       if (finished) return;
       if (root.contains(document.activeElement)) return;
       // If focus moved to another interactive element in the same item (e.g.
       // last-done date picker), keep the inline edit open.
       if (containerEl && containerEl.contains(document.activeElement)) return;
+      // A modal ABOVE the edit defers the cancel (e.g. the
+      // remove-attachment confirm spawned by the form's own controls):
+      // the modal owns focus until it closes — don't cancel, and don't
+      // pull focus back into the textarea behind it. A one-shot
+      // watcher returns focus to the input once the modal is gone, so
+      // click-away cancel keeps working afterwards. This check runs
+      // before the refocus guards below, which would otherwise steal
+      // the focus back.
+      if (modalAtBlur || modalAboveEdit()) {
+        if (!_modalFocusWatcher) {
+          _modalFocusWatcher = setInterval(() => {
+            if (finished || !modalAboveEdit()) {
+              clearInterval(_modalFocusWatcher);
+              _modalFocusWatcher = null;
+              if (!finished) input.focus();
+            }
+          }, 100);
+        }
+        return;
+      }
       // If the user clicked non-focusable space inside the item, keep open
       // and re-focus the input so the next outside click still triggers focusout.
       if (_clickedInsideContainer) { input.focus(); return; }
@@ -1553,7 +1655,7 @@ export function initNavBtnReorder(containerId, { idAttr, onReorder, skipIds, cro
 // ===================================================================
 
 function bucketKey(el) {
-  return el.id || el.dataset.category || el.dataset.project || el.dataset.listId || el.dataset.deck || null;
+  return el.id || el.dataset.category || el.dataset.listId || el.dataset.deck || null;
 }
 
 /** Snapshot positions of all .project-card elements inside a container. */
@@ -1590,4 +1692,60 @@ export function animateBucketsFromSnapshot(container, snapshot, durationMs = 600
       el.removeEventListener('transitionend', handler);
     });
   });
+}
+
+// ===================================================================
+// ROW FLIP — rank changes inside a list (habit Done, list tick)
+// ===================================================================
+// The re-render rebuilds the rows, so a CSS transition alone cannot
+// move them. Mirrors snapshotBuckets / animateBucketsFromSnapshot, but
+// rows only move vertically and only animate when both positions are
+// on screen (a row whose new rank is below the fold just appears
+// there, as before).
+export function snapshotRows(container, rowSelector, keyAttr) {
+  const map = new Map();
+  if (!container) return map;
+  container.querySelectorAll(rowSelector).forEach(el => {
+    const key = el.getAttribute(keyAttr);
+    if (key) map.set(key, el.getBoundingClientRect());
+  });
+  return map;
+}
+
+export function animateRowsFromSnapshot(container, rowSelector, keyAttr, snapshot, durationMs = 250) {
+  if (!container || !snapshot.size) return;
+  if (container.offsetParent === null) return; // hidden tab — nothing visible to move
+  container.querySelectorAll(rowSelector).forEach(el => {
+    const key = el.getAttribute(keyAttr);
+    const oldRect = key && snapshot.get(key);
+    if (!oldRect) return;
+    const newRect = el.getBoundingClientRect();
+    const dy = oldRect.top - newRect.top;
+    if (Math.abs(dy) < 1) return;
+    if (!rowMoveVisible(oldRect, newRect, el)) return;
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${dy}px)`;
+    // eslint-disable-next-line no-unused-expressions
+    el.offsetHeight; // force reflow before enabling transition
+    el.style.transition = `transform ${durationMs}ms ease-out`;
+    el.style.transform = '';
+    el.addEventListener('transitionend', function handler(e) {
+      if (e.propertyName !== 'transform') return;
+      el.style.transition = '';
+      el.removeEventListener('transitionend', handler);
+    });
+  });
+}
+
+// A row move animates only when its old and new spots are both on
+// screen — inside the window viewport and, when the row lives in an
+// inner scroll container, inside that container's visible area.
+function rowMoveVisible(oldRect, newRect, el) {
+  const inWindow = r => r.top >= 0 && r.bottom <= window.innerHeight;
+  if (!inWindow(oldRect) || !inWindow(newRect)) return false;
+  const scroller = el.closest('.task-list, .todo-cat-list');
+  if (!scroller) return true;
+  const box = scroller.getBoundingClientRect();
+  const inBox = r => r.top >= box.top && r.bottom <= box.bottom;
+  return inBox(oldRect) && inBox(newRect);
 }

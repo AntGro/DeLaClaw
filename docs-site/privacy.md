@@ -21,10 +21,11 @@ You can revoke any of these scopes at any time from your Google Account permissi
 
 ## Sharing and user-to-user data exchange
 
-DeLaClaw offers an optional sharing feature that lets you exchange TODOs, habits, and lists with other users via shared Google Drive folders. When you use sharing:
+DeLaClaw offers an optional sharing feature that lets you exchange TODOs, habits, lists, and events with other users via shared Google Drive folders. When you use sharing:
 
 - You explicitly choose which items to share and with whom by creating sharing groups and inviting members by email.
-- Shared data (group metadata, shared TODOs, habits, and lists) is stored in shared Google Drive folders that all group members can access.
+- Shared data (group metadata, shared TODOs, habits, lists, and events) is stored in shared Google Drive folders that all group members can access.
+- Files attached to a shared item are the exception: they stay in the uploader's own Google Drive, and the app grants each group member reader access to those specific files only — they are never copied into the group folder. Unsharing the item revokes that access.
 - Access is controlled by Google Drive's own folder permissions: the creator shares the group folder with its members, and joining a group requires an invite code issued by the creator.
 
 Sharing is entirely opt-in. If you do not enable sharing, no data is exchanged with other users.

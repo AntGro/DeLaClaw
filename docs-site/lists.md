@@ -15,6 +15,7 @@ Lists are general-purpose checklists — anything that doesn't fit TODOs, habits
 - Item text shows truncated at 120 characters with a show-more; notes at 500 with a show-more.
 - Quick-add from the list; inline edit saves only on Enter or the confirm button — clicking away cancels, never saves.
 - Items reorder by long-press drag (150ms), within a list or across lists: moving an item to another list updates its `list_id` and re-numbers `sort_order` on both lists. A shared item keeps its sharing data when moved — only the list is local.
+- A list taller than its 400px height shows a subtle shadow at the top edge while there is more content above, and at the bottom edge while there is more below.
 
 ## Search
 
@@ -30,13 +31,15 @@ Uploads go to the uploader's Drive, in a per-item folder `DeLaClaw/attachments/<
 
 The chip appears immediately with a progress ring; uploads run in the background while the user navigates elsewhere, and one file uploads at a time per item. A failed upload leaves an error chip with retry; cancelling is silent. Pending state is memory-only, so a reload drops the chip and kills the upload.
 
-Same-name files are renamed silently: the first keeps the plain name, later ones take `(1)`, `(2)`, and so on, with the suffix splitting only the last extension. Deleting a chip frees the name.
+Same-name files are renamed silently: the first keeps the plain name, later ones take `(1)`, `(2)`, and so on, with the suffix splitting only the last extension. Deleting a chip frees the name. A photo or video taken on the fly arrives with a generated name (a camera capture reports e.g. `att.d_<id>`) — it is stored as `Photo.jpg` / `Video.mov` instead, from its type; any real filename is left alone.
 
 The attachment record is the source of truth: an item's attachments are whatever its records point at (`drive_file_id`), never the contents of its per-item folder. Files never move when an item's identity changes — sharing an item, unsharing it, leaving with keep-copies, or copying it to personal all carry the records as-is; only new uploads go to the folder named after the item's current key. The folder matters for two things only: name dedupe at upload time, and trashing the folder (with its orphans) on delete.
 
 Deleting an item trashes only the deleter's own recorded files and their own per-item folder (orphans from cancelled uploads included) — another member's files are never trashed: the code only attempts files whose `uploaded_by` matches the deleter, and the folder lookup runs in the deleter's own Drive, so it can only ever find their folder. If the deleter's member id cannot be resolved, nothing is trashed at all. A file still referenced by another item is never trashed: the same file can be linked from several items since copies carry the records as-is, so deleting an item — or removing a chip — first checks whether any other item still references it (your own items and the shared payloads; another member's personal copy is invisible to your client, so it can still dangle). The folder is trashed only when nothing referenced remains inside it. Removing a single chip trashes the file only when it is yours; removing someone else's chip removes the record from the item and leaves their file alone. On a shared item, each chip's tooltip names the member who uploaded the file, resolved from the group row; personal items show no uploader.
 
 The group rules — grants, join-backfill, revoke on unshare, keep-copies — live in [Sharing](sharing.md#attachments).
+
+TODOs and Habits support the same mechanism (v2.32.193): the paperclip sits on the TODO/habit row, chips render under it, and the upload, record and delete rules above apply unchanged. Two differences: a TODO's records travel in the sharing payload like a list item's, while a habit's travel top-level on the shared habit; and on the Welcome page both show read-only chips — attach and remove happen only on their own pages. On touch devices Attach is in the kebab menu for TODOs and Habits (Done + Edit stay the primaries), while list items keep Attach as a primary. Events support the same mechanism (v2.32.199): the paperclip and chips live in the edit modal (a new event has no row to attach to yet), the day panel shows read-only chips under the event row, and a shared event's records travel in the payload like a TODO's — the edit merge carries them, so saving an edit never wipes them.
 
 ## Sharing
 

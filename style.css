@@ -551,19 +551,7 @@ input,select,button{font-family:inherit;}
 
 /* ===== MAIN CONTENT ===== */
 .main-content{padding:1rem;margin:0 auto;flex:1;}
-.project-title-copy{cursor:pointer;position:relative;display:inline-block;}
-.project-title-copy:hover{color:var(--accent);}
-.copy-tooltip{position:absolute;top:-26px;left:50%;transform:translateX(-50%);background:var(--green);color:#fff;font-size:0.68rem;padding:3px 8px;border-radius:4px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity 0.3s;font-weight:500;}
-.copy-tooltip.show{opacity:1;}
 
-/* ===== STATUS DOT ===== */
-.status-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;display:inline-block;}
-.status-dot.todo{background:var(--muted);}
-.status-dot.in-progress{background:var(--blue);box-shadow:0 0 8px rgba(59,130,246,0.5);}
-.status-dot.review{background:var(--yellow);box-shadow:0 0 8px rgba(234,179,8,0.4);}
-.status-dot.approved{background:var(--green);}
-.status-dot.revision{background:var(--red);box-shadow:0 0 6px rgba(239,68,68,0.4);}
-.status-dot.draft{background:transparent;border:2px dashed var(--muted);width:7px;height:7px;}
 
 .section-title{font-size:1rem;font-weight:600;margin-bottom:14px;display:flex;align-items:center;gap:8px;letter-spacing:-0.2px;}
 .empty-msg{color:var(--muted);font-size:0.82rem;font-style:italic;padding:8px 0;}
@@ -592,6 +580,8 @@ input,select,button{font-family:inherit;}
    re-render (tick jump, v2.32.176). */
 #listsGrid{overflow-anchor:none;}
 .project-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;transition:all 0.25s ease;max-height:min(100vh, max(750px, 50vh));max-width:max(50vw,800px);container-type:inline-size;}
+/* Card transition override, kept from the old project-expand block (removed with the Projects tab in 2.32.190): the override itself is shared by every bucket card, so it stays. */
+.project-card{transition:all 0.35s cubic-bezier(0.4,0,0.2,1);}
 .project-card:hover{box-shadow:0 4px 20px rgba(0,0,0,0.15),0 0 0 1px var(--accent-dim);}
 .project-card[style*="--cat-color"]{border-top:none;border-radius:11px;background:color-mix(in srgb, var(--cat-color) 6%, var(--surface));}
 /* Drag states sit after the colored rule so the dashed border survives it (same specificity, later wins). */
@@ -612,17 +602,11 @@ input,select,button{font-family:inherit;}
 .project-card[style*="--cat-color"] > .project-card-header svg.lucide-icon,
 .project-card[style*="--cat-color"] > .todo-cat-header svg.lucide-icon{stroke:currentColor;}
 .project-card[style*="--cat-color"] > .project-card-header .archive-project-btn,
-.project-card[style*="--cat-color"] > .project-card-header .prompt-project-btn,
-.project-card[style*="--cat-color"] > .project-card-header .expand-project-btn,
-.project-card[style*="--cat-color"] > .project-card-header .project-link,
 .project-card[style*="--cat-color"] > .project-card-header .todo-cat-shortname-btn,
 .project-card[style*="--cat-color"] > .todo-cat-header .todo-cat-shortname-btn,
 .project-card[style*="--cat-color"] > .project-card-header .todo-cat-delete-btn,
 .project-card[style*="--cat-color"] > .todo-cat-header .todo-cat-delete-btn{color:color-mix(in srgb, var(--cat-on-color,#fff) 65%, transparent);}
 .project-card[style*="--cat-color"] > .project-card-header .archive-project-btn:hover,
-.project-card[style*="--cat-color"] > .project-card-header .prompt-project-btn:hover,
-.project-card[style*="--cat-color"] > .project-card-header .expand-project-btn:hover,
-.project-card[style*="--cat-color"] > .project-card-header .project-link:hover,
 .project-card[style*="--cat-color"] > .project-card-header .todo-cat-shortname-btn:hover,
 .project-card[style*="--cat-color"] > .todo-cat-header .todo-cat-shortname-btn:hover,
 .project-card[style*="--cat-color"] > .project-card-header .todo-cat-delete-btn:hover,
@@ -636,34 +620,28 @@ input,select,button{font-family:inherit;}
 .project-card-header{padding:14px 16px 0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
 .project-info strong{font-size:0.95rem;font-weight:600;margin-bottom:2px;letter-spacing:-0.2px;display:block;}
 .project-info .tech{font-size:0.75rem;color:var(--muted);}
-.project-link{color:var(--muted);text-decoration:none;font-size:0.78rem;white-space:nowrap;flex-shrink:0;}
-.project-link:hover{color:var(--accent);}
 
 /* ===== TASK LIST ===== */
-.task-list{padding:10px 16px 4px;flex:1;min-height:50px;max-height:var(--task-list-max-height, 400px);overflow-y:auto;transition:max-height 0.3s ease;display:flex;flex-direction:column;gap:4px;}
-.task-item{border-left:3px solid transparent;}
-.task-item.task-status-todo{border-left-color:var(--muted);}
-.task-item.task-status-in-progress{border-left-color:var(--blue);}
-.task-item.task-status-review{border-left-color:var(--yellow);}
-.task-item.task-status-approved{border-left-color:var(--green);}
-.task-item.task-status-revision{border-left-color:var(--red);}
-.task-item.task-draft{opacity:0.55;border-left:3px solid var(--fc-draft);}
-.task-item.task-draft .task-text{font-style:italic;}
-.task-row{display:flex;align-items:center;gap:9px;}
-.task-text{flex:1;font-size:0.88rem;line-height:1.35;cursor:default;}
-.task-text[ondblclick]{cursor:text;}
-.task-actions{display:grid;grid-template-columns:auto auto auto;gap:2px;justify-items:center;max-width:0;overflow:hidden;opacity:0;transition:max-width 0.25s ease-out,opacity 0.2s ease-out;pointer-events:none;}
-.task-actions:has(:nth-child(4)):not(:has(:nth-child(5))){grid-template-columns:auto auto;}
-.task-actions.visible{max-width:120px;opacity:1;pointer-events:auto;}
-.task-actions button{background:none;border:none;cursor:pointer;font-size:0.82rem;padding:3px 5px;border-radius:4px;transition:background 0.15s;}
-.task-actions button:hover{background:var(--surface2);}
-.task-meta{margin-top:5px;padding-left:18px;display:flex;flex-direction:column;gap:3px;}
-.task-meta-item{font-size:0.78rem;color:var(--muted);padding:5px 9px;background:var(--bg);border-radius:5px;border-left:2px solid var(--accent);line-height:1.4;}
-.task-meta-item.response{border-left-color:var(--yellow);}
-.task-meta-item a{color:var(--link);text-decoration:underline;word-break:break-all;}
-.task-meta-label{font-weight:600;margin-right:5px;}
-.task-meta-label.plan{color:var(--accent);}
-.task-meta-label.claw{color:var(--yellow);}
+.task-list{padding:10px 16px 4px;flex:1;min-height:50px;max-height:var(--task-list-max-height, 400px);overflow-y:auto;transition:max-height 0.3s ease,box-shadow 0.2s ease;display:flex;flex-direction:column;gap:4px;--edge-pad-top:10px;--edge-pad-bottom:4px;}
+
+/* Scroll-edge shadows (v2.32.185, overlay form v2.32.208): a gradient
+   strip at the edge of a scrollable list signals more content in that
+   direction. The strips are sticky pseudo-elements of the scroller, so
+   they stay pinned to its edges and paint ABOVE the items — an inset
+   box-shadow on the scroller paints under its children and is hidden
+   wherever a row covers the edge. Sticky positioning constrains the
+   strips to the scroller's content box, so a container with vertical
+   padding sets --edge-pad-top/--edge-pad-bottom to translate its
+   strips flush with the padding-box edges. The classes are set by
+   updateScrollEdgeShadows() in item-utils.js — one delegated scroll
+   listener plus a re-apply after each re-render. */
+.scroll-edge-host::before,.scroll-edge-host::after{content:'';position:sticky;z-index:6;display:block;flex:none;height:14px;pointer-events:none;opacity:0;transition:opacity 0.2s ease;}
+.scroll-edge-host::before{top:0;margin-bottom:-14px;transform:translateY(calc(-1 * var(--edge-pad-top,0px)));background:linear-gradient(to bottom,rgba(0,0,0,0.30),rgba(0,0,0,0));}
+.scroll-edge-host::after{bottom:0;margin-top:-14px;transform:translateY(var(--edge-pad-bottom,0px));background:linear-gradient(to top,rgba(0,0,0,0.30),rgba(0,0,0,0));}
+.scroll-edge-host.scrollable--more-above::before{opacity:1;}
+.scroll-edge-host.scrollable--more-below::after{opacity:1;}
+[data-theme="light"] .scroll-edge-host::before{background:linear-gradient(to bottom,rgba(0,0,0,0.16),rgba(0,0,0,0));}
+[data-theme="light"] .scroll-edge-host::after{background:linear-gradient(to top,rgba(0,0,0,0.16),rgba(0,0,0,0));}
 
 /* ===== ADD TASK ===== */
 .add-task{display:flex;gap:6px;padding:8px 16px 14px;align-items:flex-end;}
@@ -671,19 +649,6 @@ input,select,button{font-family:inherit;}
 .add-task textarea:focus{border-color:var(--accent);}
 .add-task button{width:34px;height:34px;padding:0;background:var(--surface);color:var(--muted);border:1px solid var(--border);border-radius:6px;cursor:pointer;font-size:0;transition:color 0.15s,border-color 0.15s,background 0.15s;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
 .add-task button:hover{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));}
-.add-task .draft-slider{display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;user-select:none;padding:0 4px;}
-.add-task .draft-slider input[type="checkbox"]{position:absolute;opacity:0;width:0;height:0;pointer-events:none;}
-.draft-slider-track{position:relative;width:32px;height:18px;background:var(--border);border-radius:9px;transition:background 0.25s ease;flex-shrink:0;}
-.draft-slider-thumb{position:absolute;top:2px;left:2px;width:14px;height:14px;background:#fff;border-radius:50%;transition:transform 0.25s ease,box-shadow 0.25s ease;box-shadow:0 1px 3px rgba(0,0,0,0.2);}
-.draft-slider input:checked + .draft-slider-track{background:var(--accent);box-shadow:0 0 8px rgba(100,108,255,0.3);}
-.draft-slider input:checked + .draft-slider-track .draft-slider-thumb{transform:translateX(14px);box-shadow:0 1px 4px rgba(100,108,255,0.4);}
-.draft-slider-label{font-size:0.75rem;color:var(--muted);transition:color 0.2s;order:-1;}
-.draft-slider:has(input:checked) .draft-slider-label{color:var(--accent);font-weight:600;}
-.draft-slider:hover .draft-slider-track{border-color:var(--accent);}
-.promote-btn{font-size:0.78rem;padding:4px 10px;background:var(--accent) !important;color:#fff !important;border:none;border-radius:4px;cursor:pointer;font-weight:600;opacity:1;transition:all 0.2s;box-shadow:0 1px 3px rgba(0,0,0,0.15);letter-spacing:0.02em;flex-shrink:0;white-space:nowrap;}
-.promote-btn:hover{opacity:0.9;transform:scale(1.05);box-shadow:0 2px 6px rgba(0,0,0,0.2);}
-.task-draft .task-actions{gap:3px;}
-.task-draft .task-actions .promote-btn{grid-column:1/-1;box-sizing:border-box;}
 
 /* ===== TOAST ===== */
 .toast{position:fixed;bottom:20px;right:20px;padding:12px 22px;background:var(--bg);border:1.5px solid var(--border);border-radius:10px;font-size:0.88rem;font-weight:500;z-index:999;opacity:0;transform:translateY(8px);transition:all 0.3s;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,0.18);}
@@ -715,21 +680,11 @@ input,select,button{font-family:inherit;}
 .delete-all-archived-btn:hover svg{stroke:#fff;}
 .archived-tasks{display:none;padding:0 16px 8px;}
 .archived-tasks.visible{display:block;max-height:300px;overflow-y:auto;}
-.archived-tasks .task-item{opacity:0.6;}
-.task-completed-date{font-size:0.75rem;color:var(--muted);white-space:nowrap;margin-left:auto;padding-right:4px;}
 .project-card-header .project-header-actions{display:flex;align-items:center;gap:6px;opacity:0;transition:opacity 0.2s;}
 .project-card-header:hover .project-header-actions{opacity:1;}
 .project-card.expanded .project-header-actions{opacity:1;}
 .project-card-header .archive-project-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
 .project-card-header .archive-project-btn:hover{color:var(--red);background:var(--surface2);}
-.project-card-header .prompt-project-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
-.project-card-header .prompt-project-btn:hover{color:var(--accent);background:var(--surface2);}
-.archived-projects-section{margin-top:20px;}
-.archived-project-item{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:6px;opacity:0.6;}
-.archived-project-item span{flex:1;font-size:0.88rem;}
-.archived-project-item button{padding:4px 10px;border-radius:5px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-size:0.78rem;}
-.archived-project-item button:hover{border-color:var(--accent);color:var(--accent);}
-.archived-project-item button[style*="color:var(--red)"]:hover{border-color:var(--red);}
 
 /* ===== FOOTER STATS ===== */
 .offline-banner{position:fixed;top:0;left:0;right:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:6px 16px;background:var(--amber,#f59e0b);color:#000;font-size:0.82rem;font-weight:500;gap:12px;}
@@ -777,14 +732,7 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
 .gate-footer a{color:var(--muted);text-decoration:none;transition:color 0.15s;}
 .gate-footer a:hover{color:var(--link-hover);}
 
-/* ===== REVISION FEEDBACK MODAL ===== */
-.revision-modal textarea{min-height:100px;}
 
-/* ===== PROMPT EDITOR MODAL ===== */
-.prompt-modal{max-width:560px;}
-.prompt-modal h2{font-size:1rem;margin-bottom:8px;}
-.prompt-modal .prompt-hint{font-size:0.78rem;color:var(--muted);margin-bottom:12px;line-height:1.4;}
-.prompt-modal textarea{min-height:180px;}
 
 /* ===== ADD PROJECT MODAL ===== */
 .modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);z-index:200;align-items:center;justify-content:center;}
@@ -814,22 +762,7 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
 .textarea-resize-grip::after{bottom:4px;right:4px;width:4px;height:4px;}
 .textarea-resize-grip:hover::before,.textarea-resize-grip:hover::after{opacity:0.7;}
 
-/* ===== EXPANDED TASK MODAL (kept for backward compat) ===== */
-.task-modal{max-width:640px;}
-.task-modal h2{font-size:1.1rem;margin-bottom:16px;display:flex;align-items:center;gap:8px;}
-.task-modal .task-full-text{font-size:0.95rem;line-height:1.5;padding:12px;background:var(--bg);border-radius:8px;border:1px solid var(--border);margin-bottom:12px;}
-.task-modal .task-full-meta{margin-bottom:12px;}
-.task-modal .task-full-meta-item{font-size:0.88rem;color:var(--muted);padding:10px 12px;background:var(--bg);border-radius:8px;border-left:3px solid var(--accent);line-height:1.5;margin-bottom:8px;word-break:break-word;}
-.task-modal .task-full-meta-item a{color:var(--link);text-decoration:underline;}
-.task-modal .task-full-meta-item.response{border-left-color:var(--yellow);}
 
-/* ===== PROJECT EXPAND (inline) ===== */
-.project-card{transition:all 0.35s cubic-bezier(0.4,0,0.2,1);}
-.project-card.expanded{grid-column:1/-1;box-shadow:0 0 0 2px var(--cat-color, var(--accent)), 0 8px 32px color-mix(in srgb, var(--cat-color, var(--accent)) 12%, transparent);z-index:10;transition:all 0.3s ease;transform:none;max-height:none;}
-.project-card.expanded .task-list{max-height:none;overflow-y:visible;}
-.project-card.expanded .task-meta-item{white-space:pre-wrap;}
-.expand-project-btn{background:none;border:none;cursor:pointer;font-size:0.78rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;display:inline-flex;align-items:center;justify-content:center;}
-.expand-project-btn:hover{color:var(--accent);background:var(--surface2);}
 .modal h2{font-size:1rem;font-weight:600;margin-bottom:16px;display:flex;align-items:center;gap:8px;}
 .modal label{display:block;font-size:0.78rem;color:var(--muted);margin-bottom:4px;margin-top:10px;}
 .modal input{width:100%;padding:9px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;transition:border-color 0.2s,box-shadow 0.2s;}
@@ -867,7 +800,7 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
 .confirm-action-icon-wrap{width:56px;height:56px;border-radius:50%;background:rgba(239,68,68,0.12);display:flex;align-items:center;justify-content:center;margin:0 auto 14px;animation:iconBounceIn 0.4s 0.1s cubic-bezier(0.34,1.56,0.64,1) both;}
 .confirm-action-icon-svg{color:var(--red);flex-shrink:0;}
 .confirm-action-modal h2{color:var(--red);font-size:1.05rem;margin-bottom:6px;font-weight:700;}
-.confirm-action-msg{font-size:0.88rem;color:var(--muted);margin:8px 0 4px;line-height:1.5;}
+.confirm-action-msg{font-size:0.88rem;color:var(--muted);margin:8px 0 4px;line-height:1.5;overflow-wrap:anywhere;}
 .confirm-action-msg a{color:var(--accent);text-decoration:underline;overflow-wrap:anywhere;}
 .confirm-action-detail{font-size:0.8rem;color:var(--text);background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.15);border-radius:8px;padding:10px 14px;margin:12px 0 4px;line-height:1.4;word-break:break-word;}
 .confirm-action-modal .modal-actions{justify-content:center;gap:12px;margin-top:20px;}
@@ -922,7 +855,6 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
 .md-table th{background:var(--surface2);font-weight:600;white-space:nowrap;}
 .md-table td{background:var(--surface);}
 .md-table tr:hover td{background:var(--surface2);}
-.task-text a,.task-meta-item a{color:var(--link);text-decoration:underline;word-break:break-all;}
 
 /* ===== HABITS VIEW ===== */
 
@@ -1046,7 +978,7 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
 
   /* Header — fixed on mobile for reliable anchoring */
   .app-header{padding:4px 6px;gap:4px;position:fixed;top:0;left:0;right:0;}
-  #welcomeView,#projectsView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView,#groupsView{padding-top:44px;}
+  #welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView,#groupsView{padding-top:44px;}
   .app-header h1{font-size:1.05rem;gap:5px;}
   .app-header h1::after{height:18px;}
   .app-title-text{display:none;}
@@ -1066,20 +998,12 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .project-grid{gap:10px;}
   .project-card-header{padding:10px 12px 0;}
   .project-info strong{font-size:0.88rem;}
-  .project-link{font-size:0.75rem;}
 
   /* Always show project header actions on touch (no hover) */
   .project-card-header .project-header-actions{opacity:1;}
 
   /* Task list */
   .task-list{padding:10px 12px 4px;}
-  .task-row{gap:6px;}
-  .task-text{font-size:0.82rem;}
-  .task-meta{padding-left:14px;}
-  .task-meta-item{font-size:0.75rem;padding:4px 8px;}
-
-  /* Task actions: sized for touch, visibility toggled by JS */
-  .task-actions button{font-size:0.78rem;padding:4px 6px;}
 
   /* Add task area */
   .add-task{padding:6px 12px 10px;gap:4px;}
@@ -1098,7 +1022,7 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .todo-cat-add button{width:32px;height:32px;}
   .list-quick-add{padding:10px 12px 8px;}
   .list-quick-input{padding:10px 12px;}
-  .list-quick-add-btn{width:32px;height:32px;}
+  .list-quick-add button{width:32px;height:32px;}
   .todo-cat-header-actions{opacity:1;}
 
   /* Bucket items: bigger tap targets on mobile */
@@ -1141,10 +1065,8 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .modal select{padding:8px 10px;padding-right:30px;}
   .modal label{font-size:0.74rem;}
   .modal-actions button{padding:8px 14px;font-size:0.84rem;}
-  .task-modal{max-width:95%;}
   .modal-wide{max-width:95%;width:95%;min-width:0;}
   .textarea-resize-grip{display:none;}
-  .prompt-modal{max-width:95%;}
 
   .snooze-modal{max-width:95%;}
   .snooze-options{gap:4px;}
@@ -1277,7 +1199,7 @@ body.item-drag-active,body.item-drag-active *{cursor:grabbing;}
 .welcome-quick-add .todo-add-priority-btn:hover,.welcome-quick-add .todo-add-deadline-btn:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));}
 
 /* Todo list inside category card */
-.todo-cat-list{padding:0 8px 10px;display:flex;flex-direction:column;gap:3px;flex:1;overflow-y:auto;}
+.todo-cat-list{padding:0 8px 10px;display:flex;flex-direction:column;gap:3px;flex:1;overflow-y:auto;--edge-pad-top:0px;--edge-pad-bottom:10px;}
 .todo-cat-header + .todo-cat-list{padding-top:10px;}
 .todo-cat-list .empty-msg{font-size:0.82rem;color:var(--muted);padding:8px;text-align:center;font-style:italic;}
 
@@ -1381,6 +1303,8 @@ body.item-drag-active,body.item-drag-active *{cursor:grabbing;}
 .fc-inline-answer{font-size:0.84rem !important;}
 /* Shared inline edit extra fields */
 .inline-edit-extras{display:flex;flex-direction:column;gap:5px;}
+.inline-edit-attachments{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.inline-edit-attachments .item-attachments{margin-top:0;}
 .inline-edit-row{display:flex;align-items:center;gap:6px;}
 .inline-edit-label{font-size:0.75rem;color:var(--muted);white-space:nowrap;margin:0 !important;min-width:60px;}
 .inline-edit-input{flex:1;min-width:0;padding:4px 8px;background:var(--bg);border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:0.8rem;outline:none;font-family:inherit;box-sizing:border-box;}
@@ -1407,7 +1331,7 @@ h2 .lucide-icon{vertical-align:middle;margin-right:6px;position:relative;top:-1p
 .view-switcher.icon-only .view-tab{padding:8px 10px;min-width:0;}
 .view-switcher.icon-only .view-tab .lucide-icon{margin-right:0;}
 
-.task-meta-label .lucide-icon,.todo-due .lucide-icon,.todo-snoozed .lucide-icon,.habit-due .lucide-icon,.habit-history-date .lucide-icon{vertical-align:middle;margin-right:3px;position:relative;top:-1px;}
+.todo-due .lucide-icon,.todo-snoozed .lucide-icon,.habit-due .lucide-icon,.habit-history-date .lucide-icon{vertical-align:middle;margin-right:3px;position:relative;top:-1px;}
 .db-stat .lucide-icon{vertical-align:middle;margin-right:3px;}
 
 
@@ -1861,7 +1785,7 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
 .welcome-section-header svg{flex-shrink:0;}
 
-.welcome-items{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;}
+.welcome-items{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;transition:box-shadow 0.2s ease;}
 .welcome-item{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:6px;cursor:pointer;transition:background 0.15s;}
 .welcome-item:hover{background:var(--accent-dim);}
 .welcome-item-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
@@ -2040,33 +1964,33 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
 .list-item-checked{opacity:0.5;}
 .list-item-checked .list-item-text{text-decoration:line-through;}
 .list-item-row{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px;}
+.list-item-content{flex:1;min-width:0;overflow-wrap:anywhere;}
 .list-item-text{font-size:0.88rem;font-weight:500;}
 .list-item-note{font-size:0.75rem;color:var(--muted);margin-top:2px;white-space:pre-line;}
-.list-item-attachments{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;}
-.list-attachment-chip{display:inline-flex;align-items:center;gap:2px;font-size:0.75rem;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:2px 4px;max-width:100%;}
-.list-attachment-chip a{display:inline-flex;align-items:center;gap:3px;color:var(--accent);text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.list-attachment-chip a:hover{text-decoration:underline;}
-.list-attachment-chip .list-attachment-size{color:var(--muted);flex-shrink:0;}
-.list-attachment-chip button{background:none;border:none;cursor:pointer;padding:2px;border-radius:4px;color:var(--muted);flex-shrink:0;}
-.list-attachment-chip button:hover{background:var(--surface);color:var(--text);}
-.list-attachment-chip.pending{border-style:dashed;}
-.list-attachment-chip.error{border-color:var(--red);}
-.list-attachment-chip .list-attachment-name{display:inline-flex;align-items:center;gap:3px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.item-attachments{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;}
+.attachment-chip{display:inline-flex;align-items:center;gap:2px;font-size:0.75rem;background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:2px 4px;max-width:100%;}
+.attachment-chip a, .attachment-chip .attachment-link{display:inline-flex;align-items:center;gap:3px;color:var(--accent);text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.attachment-chip a:hover{text-decoration:underline;}
+.attachment-chip .attachment-size{color:var(--muted);flex-shrink:0;}
+.attachment-chip button{background:none;border:none;cursor:pointer;padding:2px;border-radius:4px;color:var(--muted);flex-shrink:0;}
+.attachment-chip button:hover{background:var(--surface);color:var(--text);}
+.attachment-chip.pending{border-style:dashed;}
+.attachment-chip.error{border-color:var(--red);}
+.attachment-chip .attachment-name{display:inline-block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .att-progress-ring{flex-shrink:0;}
 .att-progress-ring-track{fill:none;stroke:var(--border);stroke-width:2;}
 .att-progress-ring-fg{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;transform:rotate(-90deg);transform-origin:8px 8px;}
-.list-attachment-chip.error .att-progress-ring-fg{stroke:var(--red);}
+.attachment-chip.error .att-progress-ring-fg{stroke:var(--red);}
 .list-check-btn{background:none;border:none;cursor:pointer;padding:2px;flex-shrink:0;}
 .list-item-actions{display:grid;grid-template-columns:auto auto auto;gap:2px;justify-items:center;max-width:0;overflow:hidden;opacity:0;transition:max-width 0.25s ease-out,opacity 0.2s ease-out;pointer-events:none;}
-.list-item-actions.cols-2{grid-template-columns:auto auto;}
 .list-item-actions.visible{max-width:120px;opacity:1;pointer-events:auto;}
 .list-item-actions button{background:none;border:none;cursor:pointer;font-size:0.82rem;padding:3px 5px;border-radius:4px;transition:background 0.15s;}
 .list-item-actions button:hover{background:var(--surface2);}
 .list-quick-add{padding:10px 16px 10px;display:flex;gap:6px;align-items:flex-end;}
 .list-quick-input{flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:0.84rem;font-family:inherit;line-height:1.4;}
 .list-quick-input:focus{outline:none;border-color:var(--accent);}
-.list-quick-add-btn{background:var(--surface);border:1px solid var(--border);border-radius:6px;width:34px;height:34px;padding:0;cursor:pointer;color:var(--muted);transition:all 0.15s;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0;}
-.list-quick-add-btn:hover{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));}
+.list-quick-add button{background:var(--surface);border:1px solid var(--border);border-radius:6px;width:34px;height:34px;padding:0;cursor:pointer;color:var(--muted);transition:color 0.15s,border-color 0.15s,background 0.15s;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0;}
+.list-quick-add button:hover{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));}
 .list-saving-spinner{display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin-save 0.6s linear infinite;}
 @keyframes spin-save{to{transform:rotate(360deg);}}
 @media(max-width:600px){
@@ -2174,13 +2098,17 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
    and day cells have overflow:hidden (automatic minimum size 0), so a
    plain grid would compress the rows below content height instead of
    overflowing. max-content rows stay full-height, so the strip scrolls. */
-.welcome-calendar-strip{flex:1;min-height:0;overflow-y:auto;grid-auto-rows:max-content;}
-.welcome-cal-month-ctx{font-size:0.78rem;color:var(--muted);font-weight:500;margin-left:auto;}
+.welcome-calendar-strip{flex:1;min-height:0;overflow-y:auto;grid-auto-rows:max-content;transition:box-shadow 0.2s ease;}
+/* The strip shows the weekday next to the day number at every width —
+   unlike the Calendar tab's week view, which reveals it only when the
+   grid wraps. */
+.welcome-calendar-strip .cal-day-dow{display:block;}
+.welcome-cal-month-ctx{font-size:0.95rem;color:var(--muted);font-weight:500;margin-left:auto;}
 .welcome-section[style*="--cat-color"] > .welcome-section-header .welcome-cal-month-ctx{color:#fff;font-weight:500;text-shadow:0 0 2px rgba(0,0,0,0.15);}
 .welcome-cal-nav{margin-left:auto;display:inline-flex;gap:4px;align-items:center;flex-shrink:0;}
 .welcome-cal-nav button{background:transparent;border:1px solid rgba(255,255,255,0.45);color:#fff;border-radius:8px;padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;font:inherit;font-size:0.78rem;line-height:1;}
 .welcome-cal-nav button:hover{border-color:#fff;background:rgba(255,255,255,0.12);}
-@media(max-width:600px){
+@media(max-width:640px){
   .welcome-calendar-strip{grid-template-columns:1fr;gap:4px;}
   .welcome-cal-month-ctx{display:none;}
   /* Phone rows are full-width, so show titles like the Calendar tab's
@@ -2190,7 +2118,6 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
   .welcome-calendar-strip .cal-chips{display:flex;}
   .welcome-calendar-strip .cal-more{display:block;}
   .welcome-calendar-strip .cal-dots{display:none;}
-  .welcome-calendar-strip .cal-day-dow{display:block;}
 }
 
 .env-badge{position:fixed;top:44px;left:14px;z-index:99;padding:2px 8px;border-radius:4px;font-size:0.65rem;font-weight:700;font-family:'DM Mono',monospace;letter-spacing:0.08em;opacity:0.7;pointer-events:none;background:var(--accent);color:#fff;}
@@ -2313,6 +2240,9 @@ a.sharing-drive-link{text-decoration:none;}
 
 /* ── Groups tab ────────────────────────────────────────────────── */
 #groupsView{flex:1;display:flex;flex-direction:column;min-height:0;}
+.groups-unlock{margin-top:18px;display:flex;flex-direction:column;align-items:center;gap:8px;}
+.groups-unlock label{font-size:.85rem;color:var(--muted);}
+.groups-unlock-input{text-align:center;}
 .groups-layout{flex:1;display:flex;gap:16px;align-items:stretch;min-height:0;}
 .groups-sidebar{width:280px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0;}
 .groups-sidebar-actions{display:flex;gap:8px;}
@@ -2474,6 +2404,7 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 }
 .cal-day:hover { border-color: var(--accent); }
 .cal-day.cal-out { opacity: 0.38; }
+.cal-day-head{display:flex;align-items:baseline;gap:6px;}
 .cal-day-num {
   font-size: 0.8rem;
   font-weight: 600;
@@ -2587,7 +2518,15 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   max-height: 60vh;
   overflow-y: auto;
   margin: 8px 0 4px;
+  transition: box-shadow 0.2s ease;
 }
+/* The row wrapper is a flex item of the column list: without
+   min-width:0 a long unbroken attachment name pushes the whole row
+   wider than the panel (v2.32.200). */
+.cal-row-wrap{min-width:0;background:var(--surface);border:1px solid transparent;border-radius:2px;transition:all 0.2s ease;}
+.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}
+.cal-row-wrap > .cal-row, .cal-row-wrap > .cal-row:hover{background:transparent;border-color:transparent;}
+.cal-row-wrap .item-attachments{padding:0 12px 8px;}
 .cal-group-label {
   font-size: 0.72rem;
   font-weight: 700;
@@ -2613,6 +2552,10 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 }
 button.cal-row { cursor: pointer; }
 .cal-row:hover { border-color: var(--accent-dim); background: var(--surface2); }
+/* TODO/habit day rows carry their read-only attachment chips inside the
+   card, on a full-width second line under the row's content. */
+.cal-row:has(> .item-attachments){flex-wrap:wrap;}
+.cal-row > .item-attachments{flex:0 0 100%;}
 /* While a habit/todo row is being edited inline, its Done button is
    hidden — marking done mid-edit makes no sense, and the button would
    sit beside the tall edit form. The wrapper is removed when the edit
@@ -2895,9 +2838,12 @@ button.cal-row { cursor: pointer; }
 .modal-wide.cal-day-modal { width: 1200px; max-width: 94vw; }
 .cal-day-sections {
   display: grid;
-  /* Columns never narrower than 360px: below ~840px viewport the grid
-     drops to a single column instead of squeezing two narrow ones. */
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  /* Columns never narrower than 360px — except on a phone, where the
+     panel itself is narrower than that: min(360px, 100%) lets the
+     single column shrink to the container instead of overflowing it
+     by 27px (v2.32.200). Below ~840px viewport the grid drops to a
+     single column instead of squeezing two narrow ones. */
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   gap: 12px;
   align-items: start;
 }
@@ -3075,7 +3021,6 @@ html.touch .task-actions{grid-template-columns:auto auto auto;}
 html.touch .todo-actions:has(:nth-child(4)):not(:has(:nth-child(5))),
 html.touch .habit-actions:has(:nth-child(4)):not(:has(:nth-child(5))),
 html.touch .task-actions:has(:nth-child(4)):not(:has(:nth-child(5))){grid-template-columns:auto auto auto;}
-html.touch .list-item-actions.cols-2{grid-template-columns:auto auto auto;}
 html.touch .todo-actions.visible,
 html.touch .habit-actions.visible,
 html.touch .list-item-actions.visible,

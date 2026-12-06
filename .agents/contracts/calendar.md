@@ -62,7 +62,9 @@ for the Google Calendar mirror.)
   them lowercase in French/Spanish); locale word order and particles stay
   untouched. No-op in English.
 - `collectRangeEvents` / `dayCellHTML` are exported for the Welcome
-  strip. `collectRangeEvents` takes an optional `show` override (default:
+  strip. `dayCellHTML` wraps the day number and the weekday label in one
+  `.cal-day-head` row, so the weekday always sits next to the number.
+  `collectRangeEvents` takes an optional `show` override (default:
   the tab's funnel filter) — the strip uses the default, so its cells
   agree with the day panel; a caller that must ignore the filter passes
   all-true explicitly.
@@ -74,8 +76,11 @@ for the Google Calendar mirror.)
   in the toolbar-right next to the + add button — not with the funnel
   filter on the left. The placeholder/title come from `common.search`
   via the `searchMap` in main.js.
-- Matching is title/name only, case-insensitive substring on the
-  collected `title` (`(ev.title || '').toLowerCase().includes(search)`).
+- Matching is title/name plus attachment names, case-insensitive
+  substring on the collected `title` and on each collected
+  attachment's `name` (`(ev.attachments || []).some(...)`, v2.32.199 —
+  only events carry attachments in the collected objects; notes are
+  never matched).
   Notes are never matched — they are not collected — and neither are
   category names.
 - The query is session-only (`calSearch` module var, never persisted):
@@ -124,6 +129,49 @@ for the Google Calendar mirror.)
   re-render the panel (`refreshBirthdays` dispatches
   `birthdays-changed`, mirroring `events-changed`). Same-day refreshes
   preserve the panel's scroll position.
+
+## Attachments (v2.32.199)
+
+- Same mechanism as lists/TODOs/habits (see the lists contract for the
+  shared model): one record shape `{drive_file_id, name, size, url,
+  uploaded_by}`; canonical storage is a JSON string in the event's
+  `attachments` TEXT column (migration 2.32.199, both backends) and a real
+  array in the sharing payload.
+- A shared event's records travel in the payload, like a TODO's.
+  `eventPayload(ev)` carries them, so share, unshare and copy carry them
+  — and the edit merge reads the live payload via `sharedEventPayload`
+  and throws when unreadable, never a stub, so saving an edit never
+  wipes attachments added by another member (the v2.32.194 pattern,
+  event-shaped; the attachment save uses the same helper).
+- Attach lives in the **edit modal only** (paperclip + chips in
+  `#editEventAttachments`, Drive-only gate): a new event has no row until
+  it is saved, so the add modal cannot attach. The queue's render
+  re-renders the modal section and the calendar behind it, so the day
+  panel updates without waiting for a save.
+- The **day panel** shows read-only chips for events, TODOs and habits,
+  inside the row's card — for events the chips sit after the row's
+  `<button>` (never inside it) within the `.cal-row-wrap` card; for
+  TODOs/habits they take a second line inside the row. The grid day
+  cells and the Welcome strip show no chips. Calendar search matches
+  attachment names as well as titles.
+- Attachment **management** in the day panel: events use their edit
+  modal; TODOs and habits use the panel's inline edit, whose form
+  carries a live attachments box (Attach button + removable chips,
+  re-rendered by the item's upload queue while the edit is open —
+  `opts.attachments` from the calendar wrappers only; the home tabs
+  manage attachments on the card, not in their inline edit).
+- Share grants each file reader first and rolls the grants back on any
+  later failure (pointer-insert failure, upload failure after the swap).
+  Unshare and copy-to-personal carry the records; unshare revokes the
+  group's access to the unsharer's own files only. Leaving/deleting a
+  group with keep-copies carries the records (`_convertGroupItemsToPersonal`
+  events branch, v2.32.199). Deleting an event trashes only the deleter's
+  own files — the shared path already awaits the remote delete first, so
+  there is no delete-ordering hazard here. The join-backfill sweep scans
+  events alongside lists, TODOs and habits.
+- The Google Calendar mirror is untouched: attachment-only changes
+  no-op (attachments are not in the shared-event fingerprint), and no
+  attachment link is written into the mirrored description.
 
 ## Explicitly out of scope (deferred by the user, Oct 24, 2026)
 

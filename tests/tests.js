@@ -523,6 +523,18 @@ test('style.css pins .welcome-container to full width (no flex shrink-wrap)', ()
   assert(rule[1].includes('width:100%'), '.welcome-container must keep width:100%');
 });
 
+// The confirm modal's message is plain text (textContent), so the
+// overflow-wrap:anywhere on links inside it never applies to a long
+// unbroken filename — Remove "att.d_…"? ran past the modal edge
+// (v2.32.203). The message itself must wrap anywhere, like the
+// detail box's word-break already does.
+test('style.css wraps long unbroken names in the confirm modal message', () => {
+  const rule = styleCss.match(/\.confirm-action-msg\{([^}]*)\}/);
+  assert(rule, 'Missing .confirm-action-msg rule');
+  assert(rule[1].includes('overflow-wrap:anywhere'),
+    'the confirm message must break long unbroken tokens instead of overflowing the modal');
+});
+
 // Phone Welcome rows are full-width, so they show titles, not the
 // dots-only month-grid rule (which would render every busy day alike).
 test('style.css shows Welcome strip titles on phones (not dots-only)', () => {
@@ -531,7 +543,41 @@ test('style.css shows Welcome strip titles on phones (not dots-only)', () => {
   assert(styleCss.includes('.welcome-calendar-strip .cal-dots{display:none;}'),
     'Missing Welcome phone dots override');
   assert(styleCss.includes('.welcome-calendar-strip .cal-day-dow{display:block;}'),
-    'Missing Welcome phone weekday override');
+    'Missing Welcome strip weekday rule');
+});
+
+// Coming Up (v2.32.186): the month label matches the section-header size,
+// the weekday sits next to the day number in the cell header row, and the
+// strip switches to one-day-per-row at 640px — the width where the
+// compact-phones rule hides chips — so the dots-only state never appears.
+test('style.css Coming Up: month size, inline weekday, 640px single-column switch', () => {
+  assert(styleCss.includes('.welcome-cal-month-ctx{font-size:0.95rem;color:var(--muted);font-weight:500;margin-left:auto;}'),
+    'Month label must match the section-header size');
+  assert(styleCss.includes('.cal-day-head{display:flex;align-items:baseline;gap:6px;}'),
+    'Missing day-cell header row for number + weekday');
+  const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
+  assert(cal.includes('<span class="cal-day-head"><span class="cal-day-num">'),
+    'dayCellHTML must wrap the number and weekday in the header row');
+  const mq = styleCss.indexOf('@media(max-width:640px){');
+  assert(mq !== -1, 'Welcome strip media query must be 640px');
+  const nextMq = styleCss.indexOf('@media', mq + 1);
+  const block = styleCss.slice(mq, nextMq === -1 ? undefined : nextMq);
+  assert(block.includes('.welcome-calendar-strip{grid-template-columns:1fr;gap:4px;}'),
+    'Welcome strip must switch to one-day-per-row at 640px');
+  const dowIdx = styleCss.indexOf('.welcome-calendar-strip .cal-day-dow{display:block;}');
+  assert(dowIdx !== -1 && dowIdx < mq, 'Welcome strip weekday must show at all widths, not only in the phone media query');
+});
+
+// Quick-add share button (v2.32.188): the Lists row styles all its buttons
+// through the wrapper, like Habits' .todo-cat-add — so the share button
+// gets the same boxed chrome as the + button instead of the bare icon.
+test('style.css lists quick-add buttons share one row rule', () => {
+  assert(styleCss.includes('.list-quick-add button{'),
+    'Lists quick-add must style all row buttons through the wrapper');
+  assert(styleCss.includes('.list-quick-add button:hover{'),
+    'Lists quick-add hover must cover all row buttons');
+  assert(!styleCss.includes('.list-quick-add-btn'),
+    'No CSS rule must target the + button class alone (the share button would lose the row chrome)');
 });
 
 // The strip scrolls inside its capped section like .welcome-items does,
@@ -539,7 +585,7 @@ test('style.css shows Welcome strip titles on phones (not dots-only)', () => {
 // content-sized: a definite-height grid would otherwise compress them
 // (day cells have overflow:hidden, so their automatic minimum is 0).
 test('style.css lets the Welcome strip scroll inside its section', () => {
-  assert(styleCss.includes('.welcome-calendar-strip{flex:1;min-height:0;overflow-y:auto;grid-auto-rows:max-content;}'),
+  assert(styleCss.includes('.welcome-calendar-strip{flex:1;min-height:0;overflow-y:auto;grid-auto-rows:max-content;transition:box-shadow 0.2s ease;}'),
     'Missing Welcome strip scroll rule');
 });
 
@@ -552,6 +598,22 @@ test('style.css lets the Welcome strip scroll inside its section', () => {
 test('style.css disables scroll anchoring on the lists grid', () => {
   assert(styleCss.includes('#listsGrid{overflow-anchor:none;}'),
     'Missing #listsGrid overflow-anchor rule');
+});
+
+// A long link in a list item text overflowed the card on phone (reported
+// 26 Nov 2026). The first fix (v2.32.182) put the wrapping rules on the
+// inline .list-item-text span; the review of aac524f showed the flex
+// sizing there was dead — the real flex item is the wrapper div. The rules
+// now live on .list-item-content (overflow-wrap:anywhere), and the text
+// and note inherit them. Structural pin only — the behaviour is covered by
+// the browser verify (long URLs, 390/320px, text and note).
+test('style.css wraps long links via the list item content wrapper', () => {
+  assert(styleCss.includes('.list-item-content{flex:1;min-width:0;overflow-wrap:anywhere;}'),
+    'Missing list-item-content wrapping rule');
+  assert(styleCss.includes('.list-item-text{font-size:0.88rem;font-weight:500;}'),
+    'list-item-text should not carry its own flex/wrapping rules');
+  assert(styleCss.includes('.list-item-note{font-size:0.75rem;color:var(--muted);margin-top:2px;white-space:pre-line;}'),
+    'list-item-note should not carry its own wrapping rules');
 });
 
 // The strip must agree with the day panel: both use the Calendar tab's
@@ -735,7 +797,7 @@ test('welcome quick-add fits on one line at phone widths', () => {
 // elements past 390px), which iOS Safari pans to. display:none keeps
 // them out of layout until .visible restores the grid.
 test('collapsed row actions stay display:grid so the reveal slides smoothly', () => {
-  for (const cls of ['task-actions', 'habit-actions', 'todo-actions', 'birthday-actions', 'list-item-actions']) {
+  for (const cls of ['habit-actions', 'todo-actions', 'birthday-actions', 'list-item-actions']) {
     assert(styleCss.includes(`.${cls}{display:grid;`),
       `${cls} must stay display:grid when collapsed, or the max-width/opacity transition never runs`);
     assert(!styleCss.includes(`.${cls}{display:none;`),
@@ -743,6 +805,25 @@ test('collapsed row actions stay display:grid so the reveal slides smoothly', ()
     assert(!styleCss.includes(`.${cls}.visible{display:grid;`),
       `${cls}.visible must not flip display: it only widens the already-rendered grid`);
   }
+});
+
+// Card transition (v2.32.191): the 0.35s override was pruned with the
+// project-expand block in 2.32.190 — it is shared by every bucket card,
+// so it stays; the 0.25s base rule alone would change all card timing.
+test('project cards keep their 0.35s transition override', () => {
+  assert(styleCss.includes('.project-card{transition:all 0.35s cubic-bezier(0.4,0,0.2,1);}'),
+    'the .project-card 0.35s transition override must survive CSS prunes');
+});
+
+// Row-action columns (v2.32.189): Lists lay out 3-across like TODOs/Habits —
+// no per-list column class, so 5–6 buttons form 2 rows of 3.
+test('lists row actions use the shared 3-column layout, no cols-2', () => {
+  assert(styleCss.includes('.list-item-actions{display:grid;grid-template-columns:auto auto auto;'),
+    'Lists item actions must lay out 3-across like TODOs/Habits');
+  assert(!styleCss.includes('cols-2'),
+    'No cols-2 rule must remain anywhere in the stylesheet');
+  assert(!jsFiles['lists.js'].includes('cols-2'),
+    'lists.js must not emit the cols-2 class');
 });
 
 // Day modal: the page behind it must not scroll (Welcome and Calendar
@@ -898,7 +979,7 @@ test('No ondblclick HTML attributes in JS files (use initItemHoverDelay onDblCli
 // 19. Double-click edit: all initItemHoverDelay calls include onDblClick
 // ===================================================================
 test('All initItemHoverDelay calls include onDblClick callback', () => {
-  const pages = ['projects.js', 'todos.js', 'habits.js', 'flashcards.js'];
+  const pages = ['todos.js', 'habits.js', 'flashcards.js'];
   for (const file of pages) {
     const content = jsFiles[file];
     if (!content) continue;
@@ -920,7 +1001,6 @@ test('Double-click onDblClick triggers inline edit (not modal) on all pages', ()
   // Each page's onDblClick callback must call an inline edit function, not a modal opener
   // We check that the function called within onDblClick uses inlineEditText (directly or via a wrapper)
   const inlinePages = {
-    'projects.js': { dblClickFn: 'promptEditTask', mustUse: 'inlineEditText' },
     'todos.js': { dblClickFn: 'editTodoInline', mustUse: 'inlineEditText' },
     'habits.js': { dblClickFn: 'editHabitInline', mustUse: 'inlineEditText' },
     'flashcards.js': { dblClickFn: 'editFlashcardInline', mustUse: 'inlineEditText' },
@@ -946,7 +1026,7 @@ test('Double-click onDblClick triggers inline edit (not modal) on all pages', ()
 // 21. rowSelector must differ from itemSelector (querySelector doesn't match self)
 // ===================================================================
 test('initItemHoverDelay rowSelector differs from itemSelector', () => {
-  const pagesWithHover = ['projects.js', 'todos.js', 'habits.js', 'birthdays.js', 'flashcards.js'];
+  const pagesWithHover = ['todos.js', 'habits.js', 'birthdays.js', 'flashcards.js'];
   for (const file of pagesWithHover) {
     const content = jsFiles[file];
     if (!content) continue;
@@ -1063,14 +1143,6 @@ test('Touch row actions: splitRowActions keeps the first two preferred actions p
   r = splitRowActions(['copy-item-link', 'edit-list-item-inline', 'delete-list-item'], P.list);
   assert(JSON.stringify(r.primary) === '[1]',
     'lists (no attach): Edit alone stays visible');
-
-  // Projects: review task and draft task (promote is the status button)
-  r = splitRowActions(['update-task-status', 'open-revision-modal', 'copy-item-link', 'prompt-edit-task', 'delete-task'], P.task);
-  assert(JSON.stringify(r.primary) === '[0,3]',
-    'projects (review): Approve + Edit stay visible');
-  r = splitRowActions(['update-task-status', 'copy-item-link', 'prompt-edit-task', 'delete-task'], P.task);
-  assert(JSON.stringify(r.primary) === '[0,2]',
-    'projects (draft): Promote + Edit stay visible');
 
   // Memory cards: Edit + Delete, copy link behind the kebab
   r = splitRowActions(['copy-item-link', 'open-edit-flashcard', 'delete-flashcard'], P.card);
@@ -1319,6 +1391,397 @@ test('Chunk scores: migration 2.32.149 adds recent_scores on both backends', asy
     'drive migration must stringify an array-shaped history');
   assert(!('recent_scores' in store.text_line_progress[1]),
     'drive migration must leave rows without scores untouched');
+});
+
+// ===================================================================
+// 22g. Chunk-progress delta repair (v2.32.200): never wipe reviewed
+// chunks on a bare count mismatch (Intégrale, 2026-11-28)
+// ===================================================================
+function loadChunkRepairHelpers() {
+  const fc = jsFiles['flashcards.js'];
+  const start = fc.indexOf('// ── Pure chunk-score helpers ──');
+  const end = fc.indexOf('// ── End pure chunk-progress repair helpers ──');
+  assert(start !== -1 && end > start, 'could not find the pure chunk-progress repair helpers block in flashcards.js');
+  return new Function(`${fc.slice(start, end)}; return { chunkHasReviewState, planChunkProgressRepair };`)();
+}
+function integralRows() {
+  // Intégrale miniature: 37 rows, review state on chunks 17-20 only.
+  return Array.from({ length: 37 }, (_, i) => ({
+    id: 'r' + i, chunk_index: i,
+    ...(i >= 17 && i <= 20
+      ? { last_review: '2026-11-27T10:00:00Z', next_review: '2026-12-01T10:00:00Z', stability: 5, difficulty: 5, review_count: 2, recent_scores: '[0.8,1]' }
+      : {}),
+  }));
+}
+
+test('Chunk repair: chunkHasReviewState counts FSRS state and score history, not reset defaults', () => {
+  const { chunkHasReviewState } = loadChunkRepairHelpers();
+  assert(!chunkHasReviewState({}), 'a blank row carries no state');
+  assert(!chunkHasReviewState(null), 'a missing row carries no state');
+  assert(!chunkHasReviewState({ stability: 0, difficulty: 5, review_count: 0, last_review: null, next_review: null, recent_scores: null }),
+    'a chunk-edit reset row (stability 0, difficulty 5) carries no state');
+  assert(chunkHasReviewState({ last_review: '2026-11-27T10:00:00Z', stability: 5, review_count: 2 }),
+    'a reviewed row carries state');
+  assert(chunkHasReviewState({ recent_scores: '[0.8]' }),
+    'a score history alone carries state — free practice writes scores without FSRS');
+  assert(chunkHasReviewState({ stability: 0.007, review_count: 1 }),
+    'a lapsed row (tiny stability) still carries state');
+});
+
+test('Chunk repair: no mismatch is a no-op', () => {
+  const { planChunkProgressRepair } = loadChunkRepairHelpers();
+  const plan = planChunkProgressRepair(integralRows(), 37);
+  assert(plan.kept.length === 37, 'all rows kept');
+  assert(plan.insertIndexes.length === 0 && plan.deleteRowIds.length === 0 && plan.preservedRows.length === 0,
+    'nothing to insert, delete or preserve');
+});
+
+test('Chunk repair: a missing index is inserted, reviewed rows are untouched', () => {
+  const { planChunkProgressRepair } = loadChunkRepairHelpers();
+  const rows = integralRows().filter(r => r.chunk_index !== 5);
+  const plan = planChunkProgressRepair(rows, 37);
+  assert(JSON.stringify(plan.insertIndexes) === JSON.stringify([5]), 'only the missing index is inserted');
+  assert(plan.deleteRowIds.length === 0 && plan.preservedRows.length === 0, 'nothing deleted or preserved');
+  assert(plan.kept.length === 36 && plan.kept.some(r => r.chunk_index === 17 && r.last_review),
+    'reviewed rows stay kept');
+});
+
+test('Chunk repair: a surplus blank row is removed, a surplus reviewed row is preserved, never deleted', () => {
+  const { planChunkProgressRepair } = loadChunkRepairHelpers();
+  // Chunking shrinks 37 -> 18: blank surplus rows may go, the reviewed
+  // chunks 18-20 must survive the mismatch.
+  const plan = planChunkProgressRepair(integralRows(), 18);
+  assert(plan.kept.length === 18, 'only in-range rows kept');
+  assert(plan.insertIndexes.length === 0, 'no inserts when shrinking');
+  assert(JSON.stringify(plan.preservedRows.map(r => r.chunk_index)) === JSON.stringify([18, 19, 20]),
+    'surplus reviewed rows are preserved');
+  assert(!plan.deleteRowIds.some(id => ['r18', 'r19', 'r20'].includes(id)),
+    'no reviewed row is ever in the delete list');
+  assert(plan.deleteRowIds.length === 16, 'only the blank surplus rows are deleted');
+  // A single surplus blank row past the end is removed on its own.
+  const blank = planChunkProgressRepair([...integralRows(), { id: 'extra', chunk_index: 37 }], 37);
+  assert(JSON.stringify(blank.deleteRowIds) === JSON.stringify(['extra']), 'surplus blank row deleted');
+  assert(blank.preservedRows.length === 0, 'nothing to preserve');
+});
+
+test('Chunk repair: count matches but indexes are misaligned', () => {
+  const { planChunkProgressRepair } = loadChunkRepairHelpers();
+  const rows = [{ id: 'a', chunk_index: 0 }, { id: 'b', chunk_index: 1 }, { id: 'c', chunk_index: 3 }];
+  const plan = planChunkProgressRepair(rows, 3);
+  assert(JSON.stringify(plan.insertIndexes) === JSON.stringify([2]), 'the missing index is inserted despite matching counts');
+  assert(JSON.stringify(plan.deleteRowIds) === JSON.stringify(['c']), 'the out-of-range blank row is deleted');
+  assert(plan.kept.length === 2, 'in-range rows kept');
+});
+
+test('Chunk repair: a duplicate index keeps the reviewed copy', () => {
+  const { planChunkProgressRepair } = loadChunkRepairHelpers();
+  const blankFirst = planChunkProgressRepair([
+    { id: 'a', chunk_index: 0 },
+    { id: 'b', chunk_index: 0, last_review: '2026-11-27T00:00:00Z', stability: 3, review_count: 1 },
+  ], 1);
+  assert(JSON.stringify(blankFirst.kept.map(r => r.id)) === JSON.stringify(['b']), 'the reviewed duplicate is kept');
+  assert(JSON.stringify(blankFirst.deleteRowIds) === JSON.stringify(['a']), 'the blank duplicate is deleted');
+  const reviewedFirst = planChunkProgressRepair([
+    { id: 'b', chunk_index: 0, last_review: '2026-11-27T00:00:00Z', stability: 3, review_count: 1 },
+    { id: 'a', chunk_index: 0 },
+  ], 1);
+  assert(JSON.stringify(reviewedFirst.kept.map(r => r.id)) === JSON.stringify(['b']), 'the reviewed copy stays kept');
+  assert(JSON.stringify(reviewedFirst.deleteRowIds) === JSON.stringify(['a']), 'the blank duplicate is deleted');
+});
+
+test('Chunk repair: refreshFlashcards repairs by delta and never deletes by text_id', () => {
+  const fc = jsFiles['flashcards.js'];
+  const start = fc.indexOf('async function refreshFlashcards()');
+  const end = fc.indexOf('// ── Deck Nav Buttons ──', start);
+  assert(start !== -1 && end > start, 'could not find refreshFlashcards in flashcards.js');
+  const body = fc.slice(start, end);
+  assert(body.includes('planChunkProgressRepair(existing, chunkCount)'),
+    'refreshFlashcards must plan the repair from the existing rows and the chunk count');
+  assert(!body.includes(".delete().eq('text_id'"),
+    'the repair must never delete a whole text\'s progress rows at once');
+  assert(body.includes(".delete().eq('id', rowId)"),
+    'surplus rows are deleted one by one, by row id');
+  assert(body.includes('preservedRows.length'),
+    'state-carrying surplus rows must be preserved and warned about, not wiped');
+  assert(body.includes('insertIndexes.map(idx => ({ text_id: tx.id, chunk_index: idx }))'),
+    'blanks are inserted only for the missing indexes');
+  // The deliberate invalidation path is untouched: whole-text edits
+  // still drop progress via persistTextEdit in scene-parse.js.
+  assert(fc.includes('persistTextEdit(state.db, id, tx, updates,'),
+    'saveEditText must still persist via persistTextEdit');
+  const sp = fs.readFileSync(path.join(__dirname, '..', 'js', 'scene-parse.js'), 'utf-8');
+  assert(sp.includes("delete().eq('text_id', id)"),
+    'persistTextEdit must keep its deliberate whole-text progress deletion');
+});
+
+test('Projects removal: migration 2.32.190 moves projects/tasks/prompts into Lists on both backends', async () => {
+  const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+  assert(local.includes("'2.32.190':"),
+    'local-migrations.js: 2.32.190 must carry the projects removal');
+  const drive = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+  assert(drive.includes("'2.32.190':") && drive.includes('mig_projects'),
+    'drive-migrations.js: 2.32.190 must build the <Migrated> Projects section');
+  const { DRIVE_MIGRATIONS } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+  const store = {
+    projects: [
+      { id: 'p1', name: 'Alpha', shortname: 'AL', color: '#ef4444', tech: 'React', links: [{ label: 'GitHub', url: 'https://github.com/x/y' }], sort_order: 0, owner_id: 'u1', created_at: '2026-01-01', updated_at: '2026-01-02' },
+      { id: 'p2', name: 'Beta', shortname: null, color: null, tech: null, links: '[]', sort_order: 1, owner_id: 'u1', created_at: '2026-01-01', updated_at: '2026-01-02' },
+    ],
+    tasks: [
+      { id: 't1', project: 'p1', text: 'Do thing', status: 'review', plan_note: 'The plan', hatch_response: 'Done it', context: null, sort_order: 0, owner_id: 'u1' },
+      { id: 't2', project: 'p1', text: 'Approved thing', status: 'approved', plan_note: null, hatch_response: null, context: null, sort_order: 1, owner_id: 'u1' },
+      { id: 't3', project: 'p1', text: 'Shipped idea', status: 'idea-shipped', plan_note: null, hatch_response: null, context: null, sort_order: 2, owner_id: 'u1' },
+      { id: 't4', project: 'p1', text: 'Plain todo', status: 'todo', plan_note: null, hatch_response: null, context: null, sort_order: 3, owner_id: 'u1' },
+      { id: 't5', project: 'p2', text: 'Beta task', status: 'draft', plan_note: null, hatch_response: null, context: null, sort_order: 0, owner_id: 'u1' },
+      { id: 't6', project: 'gone', text: 'Orphan', status: 'todo', plan_note: null, hatch_response: null, context: null, sort_order: 0, owner_id: 'u1' },
+    ],
+    prompts: [
+      { key: 'p1', text: 'Prompt for Alpha' },
+      { key: 'global', text: 'Pickup prompt' },
+    ],
+    lists: [{ id: 'l0', name: 'Existing', color: '#3b82f6', sort_order: 0 }],
+    list_items: [],
+    settings: [
+      { key: 'archived_project_ids', value: JSON.stringify(['p2']) },
+      { key: 'show_archived', value: 'false' },
+      { key: 'schema_version', value: '2.32.189' },
+    ],
+  };
+  await DRIVE_MIGRATIONS['2.32.190'](store);
+  const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
+  const lists = byId(store.lists);
+  const items = byId(store.list_items);
+  assert(lists.mig_projects && lists.mig_projects.kind === 'section' && lists.mig_projects.name === '<Migrated> Projects',
+    'drive migration must create the <Migrated> Projects section');
+  assert(lists.mig_projects.color === '#ef4444',
+    'section colour must be the next palette colour after the existing lists');
+  assert(lists.mig_projects_archived && lists.mig_projects_archived.parent_id === 'mig_projects',
+    'archived projects must land in an Archived subsection');
+  assert(lists.mig_p2.parent_id === 'mig_projects_archived' && lists.mig_p1.parent_id === 'mig_projects',
+    'migrated lists must sit under the section (archived ones under its Archived subsection)');
+  assert(items.mig_prompt_global && items.mig_prompt_global.list_id === 'mig_projects_star' && items.mig_prompt_global.text === 'Pickup prompt',
+    'the global task-pickup prompt must become an item in the * list');
+  assert(items.mig_prompt_p1 && items.mig_prompt_p1.list_id === 'mig_p1' && items.mig_prompt_p1.sort_order === -2,
+    'a project prompt must become the top item of its list');
+  assert(items.mig_info_p1 && items.mig_info_p1.note === 'Tech: React\n[GitHub](https://github.com/x/y)',
+    'tech and links must fold into a Project info item note, links as [label](url)');
+  assert(items.mig_t1.checked === 0 && items.mig_t1.note === 'Status: review\nPlan: The plan\nClaw: Done it',
+    'a review task stays unchecked and keeps its status, plan and Claw response in the note');
+  assert(items.mig_t2.checked === 1 && items.mig_t2.note === null,
+    'an approved task becomes a checked item with no status line');
+  assert(items.mig_t3.checked === 1,
+    'an idea-shipped task counts as checked');
+  assert(items.mig_t4.checked === 0 && items.mig_t4.note === null,
+    'a plain todo stays unchecked with an empty note');
+  assert(items.mig_t5.note === 'Status: draft',
+    'a draft task keeps its status in the note');
+  assert(!items.mig_t6,
+    'a task whose project is gone has no list to live in and is dropped');
+  assert(!('projects' in store) && !('tasks' in store) && !('prompts' in store),
+    'drive migration must not leave dead source tables behind');
+  assert(!store.settings.some((s) => s.key === 'archived_project_ids' || s.key === 'show_archived'),
+    'drive migration must drop the project settings rows');
+  assert(store.settings.find((s) => s.key === 'schema_version').value === '2.32.189',
+    'a migration must never touch schema_version itself — the runner owns it');
+  // Local backend: same mapping, against a real SQLite database.
+  let Database;
+  try {
+    ({ Database } = await import('bun:sqlite'));
+  } catch {
+    console.log('  (skip: bun:sqlite unavailable for the local half of 2.32.190)');
+    return;
+  }
+  const { LOCAL_MIGRATIONS } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'local-migrations.js')).href);
+  const db = new Database(':memory:');
+  // The real schema, not a hand-built copy — a drifted fixture cannot hide
+  // a column the migration relies on (review of 47d80cd).
+  db.exec(fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf8'));
+  db.exec(`INSERT INTO projects VALUES ('p1', 'Alpha', 'AL', '#ef4444', 'React', '[{"label":"GitHub","url":"https://github.com/x/y"}]', 0, 'u1', '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO projects VALUES ('p2', 'Beta', NULL, NULL, NULL, '[]', 1, 'u1', '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO tasks VALUES ('t1', 'p1', 'Do thing', 'review', 'The plan', 'Done it', NULL, 0, 'u1', '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO tasks VALUES ('t2', 'p1', 'Approved thing', 'approved', NULL, NULL, NULL, 1, 'u1', '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO tasks VALUES ('t3', 'p1', 'Shipped idea', 'idea-shipped', NULL, NULL, NULL, 2, 'u1', '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO prompts VALUES ('p1', 'Prompt for Alpha', 'u1', '2026-01-02')`);
+  db.exec(`INSERT INTO prompts VALUES ('global', 'Pickup prompt', 'u1', '2026-01-02')`);
+  db.exec(`INSERT INTO lists VALUES ('l0', 'Existing', NULL, '#3b82f6', NULL, 0, 0, 'bucket', NULL, 'u1', '2026-01-01', '2026-01-01')`);
+  db.exec(`INSERT INTO settings VALUES ('archived_project_ids', '["p2"]', 'u1', '2026-01-02')`);
+  db.exec(`INSERT INTO settings VALUES ('schema_version', '2.32.189', 'u1', '2026-01-02')`);
+  LOCAL_MIGRATIONS['2.32.190'](db);
+  const lrows = byId(db.prepare('SELECT * FROM lists').all());
+  const irows = byId(db.prepare('SELECT * FROM list_items').all());
+  assert(lrows.mig_projects && lrows.mig_projects.kind === 'section' && lrows.mig_projects.color === '#ef4444',
+    'local migration must create the section with the next palette colour');
+  assert(lrows.mig_p2.parent_id === 'mig_projects_archived',
+    'local migration must place archived projects under the Archived subsection');
+  assert(irows.mig_prompt_global && irows.mig_prompt_global.list_id === 'mig_projects_star',
+    'local migration must move the global prompt into the * list');
+  assert(irows.mig_info_p1 && irows.mig_info_p1.note === 'Tech: React\n[GitHub](https://github.com/x/y)',
+    'local migration must fold tech and links into the Project info note');
+  assert(irows.mig_t1.checked === 0 && irows.mig_t1.note === 'Status: review\nPlan: The plan\nClaw: Done it',
+    'local migration must keep the review task unchecked with its status, plan and Claw response');
+  assert(irows.mig_t2.checked === 1 && irows.mig_t3.checked === 1,
+    'local migration must check approved and idea-shipped tasks');
+  assert(db.prepare('SELECT COUNT(*) AS n FROM tasks').get().n === 0
+    && db.prepare('SELECT COUNT(*) AS n FROM projects').get().n === 0
+    && db.prepare('SELECT COUNT(*) AS n FROM prompts').get().n === 0,
+    'local migration must delete the source rows');
+  assert(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key IN ('archived_project_ids', 'show_archived')").get().n === 0,
+    'local migration must drop the project settings rows');
+  assert(db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get().value === '2.32.189',
+    'local migration must never touch schema_version itself');
+  db.close();
+});
+
+test('Projects removal: migration 2.32.190 edge cases (second run, global-only, orphans, malformed data)', async () => {
+  const { DRIVE_MIGRATIONS } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+  const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
+  // A project whose tasks were only ever added (never dragged) has
+  // negative orders: the prompt/info items must still sit on top.
+  const store = {
+    projects: [
+      { id: 'p1', name: 'Gamma', shortname: null, color: null, tech: null, links: '[{"label":"A]B","url":"https://en.wikipedia.org/wiki/X_(y)"}]', sort_order: 0, owner_id: null, created_at: '2026-01-01', updated_at: '2026-01-02' },
+    ],
+    tasks: [
+      { id: 't1', project: 'p1', text: 'First added', status: 'todo', plan_note: null, hatch_response: null, context: null, sort_order: 0, owner_id: null },
+      { id: 't2', project: 'p1', text: 'Second added', status: 'todo', plan_note: null, hatch_response: null, context: null, sort_order: -2, owner_id: null },
+      { id: 't3', project: 'p1', text: 'Third added', status: 'todo', plan_note: null, hatch_response: null, context: null, sort_order: null, owner_id: null },
+    ],
+    prompts: [
+      { key: 'Gamma', text: 'Prompt keyed by name' },
+      { key: 'stale-key', text: 'Lost prompt' },
+    ],
+    lists: [],
+    list_items: [],
+    settings: [
+      { key: 'archived_project_ids', value: '[not json' },
+      { key: 'schema_version', value: '2.32.189' },
+    ],
+  };
+  await DRIVE_MIGRATIONS['2.32.190'](store);
+  const items = byId(store.list_items);
+  assert(items.mig_prompt_p1 && items.mig_prompt_p1.text === 'Prompt keyed by name',
+    'a prompt keyed by project name must still reach its project');
+  assert(items.mig_prompt_p1.sort_order === -4 && items.mig_info_p1.sort_order === -3,
+    'top items must offset from the project minimum order (-2), not from 0');
+  assert(items.mig_t3 && items.mig_t3.sort_order === 0,
+    'a null task sort_order must migrate as 0');
+  assert(items.mig_info_p1.note === '[AB](https://en.wikipedia.org/wiki/X_(y%29)',
+    'a ] in a link label and a ) in a URL must not break the markdown link');
+  assert(!store.lists.some((l) => l.id === 'mig_projects_archived'),
+    'a malformed archived_project_ids value must not create an Archived subsection');
+  assert(items['mig_prompt_stale-key'] && items['mig_prompt_stale-key'].list_id === 'mig_projects_star'
+    && items['mig_prompt_stale-key'].note === 'Prompt key: stale-key',
+    'an orphan prompt must land in the * list with its key in the note');
+  // Second run: a no-op that drops nothing.
+  const listsBefore = store.lists.length;
+  const itemsBefore = store.list_items.length;
+  await DRIVE_MIGRATIONS['2.32.190'](store);
+  assert(store.lists.length === listsBefore && store.list_items.length === itemsBefore,
+    'a second run must not duplicate the migrated rows');
+  // Global prompt only, no projects at all.
+  const store2 = {
+    projects: [], tasks: [], lists: [], list_items: [],
+    prompts: [{ key: 'global', text: 'Pickup only' }],
+    settings: [{ key: 'schema_version', value: '2.32.189' }],
+  };
+  await DRIVE_MIGRATIONS['2.32.190'](store2);
+  const lists2 = byId(store2.lists);
+  const items2 = byId(store2.list_items);
+  assert(lists2.mig_projects && lists2.mig_projects_star && items2.mig_prompt_global,
+    'a global prompt alone must still build the section and the * list');
+  assert(!store2.lists.some((l) => l.id.startsWith('mig_') && l.id !== 'mig_projects' && l.id !== 'mig_projects_star'),
+    'no project lists may appear when there are no projects');
+  // Local backend: the same edge fixture, against the real schema.
+  let Database;
+  try {
+    ({ Database } = await import('bun:sqlite'));
+  } catch {
+    console.log('  (skip: bun:sqlite unavailable for the local half of the 2.32.190 edge cases)');
+    return;
+  }
+  const { LOCAL_MIGRATIONS } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'local-migrations.js')).href);
+  const db = new Database(':memory:');
+  db.exec(fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf8'));
+  db.exec(`INSERT INTO projects VALUES ('p1', 'Gamma', NULL, NULL, NULL, '[{"label":"A]B","url":"https://en.wikipedia.org/wiki/X_(y)"}]', 0, NULL, '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO tasks VALUES ('t1', 'p1', 'First added', 'todo', NULL, NULL, NULL, 0, NULL, '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO tasks VALUES ('t2', 'p1', 'Second added', 'todo', NULL, NULL, NULL, -2, NULL, '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO tasks VALUES ('t3', 'p1', 'Third added', 'todo', NULL, NULL, NULL, NULL, NULL, '2026-01-01', '2026-01-02')`);
+  db.exec(`INSERT INTO prompts VALUES ('Gamma', 'Prompt keyed by name', NULL, '2026-01-02')`);
+  db.exec(`INSERT INTO prompts VALUES ('stale-key', 'Lost prompt', NULL, '2026-01-02')`);
+  db.exec(`INSERT INTO settings VALUES ('archived_project_ids', '[not json', NULL, '2026-01-02')`);
+  db.exec(`INSERT INTO settings VALUES ('schema_version', '2.32.189', NULL, '2026-01-02')`);
+  LOCAL_MIGRATIONS['2.32.190'](db);
+  const lrows = byId(db.prepare('SELECT * FROM list_items').all());
+  assert(lrows.mig_prompt_p1 && lrows.mig_prompt_p1.sort_order === -4
+    && lrows.mig_info_p1 && lrows.mig_info_p1.sort_order === -3
+    && lrows.mig_info_p1.note === '[AB](https://en.wikipedia.org/wiki/X_(y%29)',
+    'local migration must offset the top items and escape the link the same way');
+  assert(lrows['mig_prompt_stale-key'] && lrows['mig_prompt_stale-key'].list_id === 'mig_projects_star',
+    'local migration must place the orphan prompt in the * list');
+  const itemsBeforeLocal = db.prepare('SELECT COUNT(*) AS n FROM list_items').get().n;
+  LOCAL_MIGRATIONS['2.32.190'](db);
+  assert(db.prepare('SELECT COUNT(*) AS n FROM list_items').get().n === itemsBeforeLocal,
+    'local second run must not duplicate rows');
+  db.close();
+});
+
+test('demo adapter: restoring a pre-2.0.9 backup runs the full migration chain', async () => {
+  const { createDemoAdapter } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'js', 'adapters', 'demo.js')).href);
+  const { DRIVE_MIGRATIONS } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+  const { compareVersions } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'version-compare.js')).href);
+  // A backup from before the first Drive-context migration: every table
+  // the store would carry, with vestiaire + projects rows to migrate.
+  const seed = {};
+  for (const t of ['projects', 'tasks', 'todos', 'habits', 'habit_completions',
+    'flashcards', 'flashcard_notes', 'texts', 'text_line_progress',
+    'birthdays', 'events', 'lists', 'list_items',
+    'settings', 'prompts', 'daily_visits',
+    'todo_categories', 'habit_categories', 'flashcard_decks',
+    'gcal_sync', 'agent_grants', 'groups',
+    'vestiaire', 'vestiaire_categories', 'nvidia_usage']) seed[t] = [];
+  seed.vestiaire_categories = [
+    { id: 'c1', name: 'Jackets', shortname: null, color: null, sort_order: 0, is_protected: 0, owner_id: null, created_at: '2026-01-01', updated_at: '2026-01-02' },
+  ];
+  seed.vestiaire = [
+    { id: 'v1', name: 'Coat', category_id: 'c1', brand: 'Acne', size: 'M', color: 'Black', purchase_status: 'achete', note: null, sort_order: 0, owner_id: null, created_at: '2026-01-01', updated_at: '2026-01-02' },
+  ];
+  seed.nvidia_usage = [{ id: 'n1' }];
+  seed.projects = [
+    { id: 'p1', name: 'Alpha', shortname: null, color: null, tech: null, links: '[]', sort_order: 0, owner_id: null, created_at: '2026-01-01', updated_at: '2026-01-02' },
+  ];
+  seed.tasks = [
+    { id: 't1', project: 'p1', text: 'Do thing', status: 'todo', plan_note: null, hatch_response: null, context: null, sort_order: 0, owner_id: null },
+  ];
+  seed.prompts = [{ key: 'global', text: 'Pickup prompt' }];
+  seed.settings = [{ key: 'schema_version', value: '2.0.8' }];
+  const adapter = createDemoAdapter(seed);
+  const ran = await adapter.runPendingMigrations();
+  const expected = Object.keys(DRIVE_MIGRATIONS).filter((v) => compareVersions(v, '2.0.8') > 0).length;
+  assert(ran === expected,
+    `every migration after 2.0.8 must run in demo restores, not stop at a Drive-context one (ran ${ran} of ${expected})`);
+  const store = adapter._store;
+  const byId = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]));
+  const lists = byId(store.lists);
+  const items = byId(store.list_items);
+  assert(!('nvidia_usage' in store), '2.0.9 must drop its tables in demo restores');
+  assert(lists.vest_wardrobe && lists.vest_wardrobe.name === 'Wardrobe',
+    '2.9.17 must build the Wardrobe section in demo restores, not stop at its Drive context');
+  assert(items.vest_v1 && items.vest_v1.list_id === 'vest_c1'
+    && items.vest_v1.note === 'Brand / Make: Acne\nSize: M\nColor: Black\nStatus: Purchased',
+    'wardrobe items must move into their category lists with the folded note');
+  assert(lists.mig_projects && items.mig_prompt_global,
+    '2.32.190 must run after the older Drive-context migrations');
+  assert(!('projects' in store) && !('vestiaire' in store),
+    'the source tables must be deleted by their migrations');
+  assert(store.settings.find((s) => s.key === 'schema_version').value === '2.32.199',
+    'schema_version must end at the latest migration');
 });
 
 test('Chunk scores: editing a chunk clears its score history with the rest of the revision state', () => {
@@ -3065,7 +3528,6 @@ test('All reorderable pages call initItemDragDrop with correct item selectors', 
   // Pages that MUST have drag-drop reorder, with expected item selector substring
   const expected = {
     'js/lists.js': '.list-item',
-    'js/projects.js': '.task-item',
     'js/todos.js': '.todo-item',
   };
 
@@ -3077,7 +3539,7 @@ test('All reorderable pages call initItemDragDrop with correct item selectors', 
   }
 
   // idAttr must be camelCase (dataset API), never raw 'data-xxx-yyy'
-  const allFiles = ['js/lists.js', 'js/projects.js', 'js/todos.js'];
+  const allFiles = ['js/lists.js', 'js/todos.js'];
   for (const file of allFiles) {
     const src = fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
     const idAttrMatches = src.match(/idAttr:\s*['"]([^'"]+)['"]/g) || [];
@@ -3108,8 +3570,8 @@ test('Day modal is wide enough for three columns, and inline edits size to conte
   const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.css'), 'utf8');
   assert(css.includes('.modal-wide.cal-day-modal { width: 1200px; max-width: 94vw; }'),
     'the day modal must be 1200px wide on desktop so its three columns are not squeezed');
-  assert(css.includes('grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));'),
-    'day-modal columns must be at least 360px wide, so narrow viewports drop to a single column instead of two squeezed ones');
+  assert(css.includes('grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));'),
+    'day-modal columns must be at least 360px wide, so narrow viewports drop to a single column instead of two squeezed ones — except on a phone, where the column yields to the panel instead of overflowing it (v2.32.200)');
   assert(css.includes('.modal.modal-wide textarea:not(.task-edit-input){min-height:200px;resize:none;}'),
     'the wide-modal textarea floor must not apply to inline-edit fields, which size to their content');
   assert(css.includes('.modal textarea:not(.task-edit-input){width:100%;'),
@@ -3183,7 +3645,6 @@ test('Drag clones are globally tagged and cleaned before drag-enabled re-renders
   const renderChecks = {
     'lists.js': 'function renderLists',
     'todos.js': 'function renderTodos',
-    'projects.js': 'function buildProjectCards',
   };
   for (const [file, marker] of Object.entries(renderChecks)) {
     const src = jsFiles[file];
@@ -3273,16 +3734,19 @@ test('BACKUP_TABLES covers every schema table except derived/credential tables',
 
   // Excluded by design: gcal_sync is a derived ledger rebuilt on connect
   // (reconcileLedger); agent_grants holds token hashes that must never
-  // travel in a backup export. Sharing tables live only on Drive, so they
-  // are listed in BACKUP_TABLES although they are not in schema.sql.
-  const excluded = new Set(['gcal_sync', 'agent_grants']);
-  const sharingTables = new Set(['sharing_groups', 'sharing_members', 'sharing_items', 'groups']);
+  // travel in a backup export. The groups table lives only on Drive, so
+  // it is listed in BACKUP_TABLES although it is not in schema.sql.
+  // projects/tasks/prompts are legacy migration-only tables (emptied by
+  // the 2.32.190 Projects removal; they hold no data and are deliberately
+  // left out of backups).
+  const excluded = new Set(['gcal_sync', 'agent_grants', 'projects', 'tasks', 'prompts']);
+  const driveOnlyTables = new Set(['groups']);
   for (const t of schemaTables) {
     if (excluded.has(t)) continue;
     assert(backupTables.includes(t), `BACKUP_TABLES is missing schema table '${t}' — exports would silently drop it`);
   }
   for (const t of backupTables) {
-    assert(schemaTables.includes(t) || sharingTables.has(t), `BACKUP_TABLES lists unknown table '${t}'`);
+    assert(schemaTables.includes(t) || driveOnlyTables.has(t), `BACKUP_TABLES lists unknown table '${t}'`);
   }
 });
 
@@ -3295,6 +3759,32 @@ test('generateBackupJSON retries once, then throws naming the failed tables', ()
   assert(/if \(failed\.length\)[\s\S]*?throw/.test(mainSrc), 'generateBackupJSON must throw when a table failed after retry');
   assert(mainSrc.includes('err.failedTables = failed'), 'the thrown error must carry failedTables for the toast');
   assert(mainSrc.includes("e.failedTables?.length ? e.message"), 'exportBackup must show the incomplete message naming the tables');
+});
+
+test('restore skips the legacy sharing tables by name', () => {
+  const mainSrc = fs.readFileSync(path.resolve(__dirname, '..', 'js', 'main.js'), 'utf8');
+  // The Supabase-era names are filtered out of the restore manifest:
+  // no adapter stores or reads them, and backups only ever contain
+  // them empty — the skip is explicit rather than relying on that.
+  assert(mainSrc.includes("const LEGACY_BACKUP_TABLES = new Set(['sharing_groups', 'sharing_members', 'sharing_items'])"),
+    'performImportFromText must name the legacy tables it skips');
+  assert(mainSrc.includes('const metaTables = (backup._meta.tables || []).filter('),
+    'restore must filter the backup manifest through the legacy skip');
+  assert(mainSrc.includes('const importOrder = metaTables;') && mainSrc.includes('for (const table of metaTables)'),
+    'the insert order and the demo/drive reseed must both use the filtered manifest');
+});
+
+test('sharing isReady is only ever called through the optional-call guard', () => {
+  // isReady exists only on the Drive sharing adapter — it is not part of
+  // SHARING_INTERFACE, so the demo stub and the cached adapter do not
+  // implement it. Every call site must use the sharing?.isReady?.() form
+  // (as calendar-sync does); an unguarded call throws on those adapters
+  // (it aborted demo-mode restores with "Import failed" before v2.32.224).
+  for (const f of fs.readdirSync(JS_DIR).filter(x => x.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
+    const unguarded = src.split('\n').filter(line => /isReady\(\)/.test(line) && !line.includes('isReady() {'));
+    assert(unguarded.length === 0, `${f} calls isReady() unguarded: ${unguarded[0]?.trim()}`);
+  }
 });
 
 test('settings_backup_incomplete exists in EN, FR and ES', () => {
@@ -3629,10 +4119,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(sz > 5*1024, `CODEMAP.json suspiciously small: ${sz} bytes`);
   });
 
-  test('CODEMAP features include all 7 core features', () => {
+  test('CODEMAP features include all 6 core features', () => {
     const p = path.join(__dirname, '..', '.agents', 'CODEMAP.json');
     const j = JSON.parse(fs.readFileSync(p, 'utf-8'));
-    const expected = ['todos','habits','projects','birthdays','flashcards','lists','welcome'];
+    const expected = ['todos','habits','birthdays','flashcards','lists','welcome'];
     for (const f of expected) {
       assert(j.features[f], `Missing feature in CODEMAP: ${f}`);
       assert(j.features[f].entry, `${f} missing entry`);
@@ -5148,12 +5638,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'didascalies text must be left-aligned inside the bubble');
     });
 
-    test('auto-repair heals count-mismatched chunk progress', () => {
+    test('auto-repair heals count-mismatched chunk progress by delta, never by delete-all', () => {
       const flashJs = jsFiles['flashcards.js'];
-      assert(flashJs.includes('existing.length !== chunkCount'),
+      const start = flashJs.indexOf('async function refreshFlashcards()');
+      const end = flashJs.indexOf('// ── Deck Nav Buttons ──', start);
+      assert(start !== -1 && end > start, 'could not find refreshFlashcards in flashcards.js');
+      const body = flashJs.slice(start, end);
+      assert(body.includes('planChunkProgressRepair(existing, chunkCount)'),
         'auto-repair must detect count-mismatched progress, not just missing progress');
-      assert(flashJs.includes("await state.db.from('text_line_progress').delete().eq('text_id', tx.id);"),
-        'auto-repair must drop stale rows before regenerating');
+      assert(!body.includes(".delete().eq('text_id'"),
+        'auto-repair must never drop a whole text\'s progress rows at once (Intégrale, 2026-11-28)');
     });
 
     test('scene parser: one block is one unit, inner newlines preserved', async () => {
@@ -5187,6 +5681,25 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'revealed block HTML must turn inner newlines into breaks');
       assert(flashJs.includes(".split('\\n')") && flashJs.includes(".join('<br>');"),
         'masked bullets must follow the block line structure');
+    });
+
+    test('drafts: [text](url) renders as a link in Draft items (v2.32.202)', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('renderMd, showToast'),
+        'flashcards.js must import renderMd from utils.js');
+      // renderDraftItem: the draft content and the proposed Q/A go
+      // through renderMd (which escapes internally) instead of plain
+      // esc, so a [text](url) in any of them renders as a link — like
+      // TODO text and list items. The 120-char truncation still happens
+      // before rendering, so a link cut mid-pattern stays literal text.
+      assert(flashJs.includes("${renderMd(d.content.length > 120 ? d.content.slice(0, 120) + '…' : d.content)}"),
+        'draft content must render through renderMd');
+      assert(flashJs.includes('${renderMd(d.proposed_front)}') && flashJs.includes('${renderMd(d.proposed_back)}'),
+        'the proposed Q/A must render through renderMd');
+      assert(!flashJs.includes('${esc(d.proposed_front)}') && !flashJs.includes('${esc(d.proposed_back)}'),
+        'the proposed Q/A must no longer be plain-escaped');
+      assert(!flashJs.includes('esc(d.content.length > 120'),
+        'draft content must no longer be plain-escaped');
     });
 
     test('scene parser: NFD speaker cues parse (NFC-normalized)', async () => {
@@ -5850,6 +6363,73 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(fn[1].indexOf('bucketKey(el)') < fn[1].indexOf("closest('[id]')"), 'the container\'s own id must win over the shared ancestor id');
     });
 
+    test('scroll-edge shadows: overlay cue while a list has more above/below', () => {
+      const iu = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
+      assert(iu.includes('export function updateScrollEdgeShadows(') && iu.includes('export function refreshScrollEdgeShadows(') && iu.includes('export function initScrollEdgeShadows('),
+        'scroll-edge helpers must exist in item-utils.js');
+      // One delegated capture-phase scroll listener, not per-element ones
+      // (elements are recreated on every re-render).
+      assert(iu.includes("window.addEventListener('scroll'") && iu.includes("t.matches(SCROLL_EDGE_SELECTOR)"),
+        'scroll-edge updates must come from one delegated capture-phase listener');
+      // Re-renders must re-apply the classes: every list render goes
+      // through the shared restore, including first renders (empty map).
+      assert(iu.includes('refreshScrollEdgeShadows(gridEl)') && iu.slice(iu.indexOf('export function restoreInnerScrollPositions')).includes('refreshScrollEdgeShadows(gridEl)'),
+        'restoreInnerScrollPositions must re-apply scroll-edge shadows');
+      // A measurement goes stale when the scroller changes size after
+      // it (bucket-card height transitions on render, window resizes):
+      // a ResizeObserver re-measures every host on resize and drops
+      // hosts that leave the DOM.
+      assert(iu.includes('new ResizeObserver(') && iu.includes('observeScrollEdgeHost(el)'),
+        'scroll-edge hosts must be re-measured on resize');
+      assert(iu.includes('entry.target.isConnected') && iu.includes('unobserve(entry.target)'),
+        'the scroll-edge observer must unobserve disconnected hosts');
+      assert(iu.includes('_scrollEdgeObserved.delete(entry.target)'),
+        'the scroll-edge observer must forget disconnected hosts, so an element reinserted later is observed again');
+      assert(iu.includes('.welcome-calendar-strip'), 'the shadow selector must also cover .welcome-calendar-strip');
+      // The cue is an overlay: sticky pseudo-element strips painting
+      // above the items. An inset box-shadow on the scroller paints
+      // under its children and is hidden wherever a row covers the edge.
+      assert(iu.includes("el.classList.add('scroll-edge-host')"),
+        'scroll-edge updates must mark the scroller as a strip host');
+      const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      assert(css.includes('.scroll-edge-host::before') && css.includes('position:sticky'),
+        'scroll-edge shadows must be sticky overlay strips');
+      assert(css.includes('.scroll-edge-host.scrollable--more-above::before{opacity:1;}') && css.includes('.scroll-edge-host.scrollable--more-below::after{opacity:1;}'),
+        'the more-above/below classes must light the matching strip');
+      assert(css.includes('[data-theme="light"] .scroll-edge-host::before'),
+        'scroll-edge shadows must have a light-theme value');
+      // Sticky strips are constrained to the scroller's content box:
+      // padded scrollers translate them flush with the padding-box
+      // edge via per-container --edge-pad vars (v2.32.209).
+      assert(css.includes('transform:translateY(var(--edge-pad-bottom,0px))') && css.includes('--edge-pad-bottom:10px'),
+        'padded scrollers must compensate the strip placement with --edge-pad vars');
+      const main = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      assert(main.includes('initScrollEdgeShadows()'), 'boot must install the scroll-edge listener');
+    });
+
+    test('inline edit: a modal above the edit keeps focus, the edit refocuses on close', () => {
+      const iu = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
+      const focusout = iu.slice(iu.indexOf("root.addEventListener('focusout'"));
+      // The modal check runs before the refocus guards: while a modal
+      // above the edit is open it owns focus, and the guards below
+      // would steal it back into the textarea behind the dialog. An
+      // overlay the edit lives inside (the calendar day panel) does
+      // not count as a modal above.
+      assert(focusout.indexOf('modalAtBlur || modalAboveEdit()') > -1 && focusout.indexOf('modalAtBlur || modalAboveEdit()') < focusout.indexOf('if (_clickedInsideContainer)'),
+        'the modal guard must run before the refocus guards in the focusout handler');
+      assert(iu.includes('!m.contains(root)'),
+        'the modal guard must exclude overlays that contain the edit (the day panel)');
+      assert(focusout.includes('const modalAtBlur = modalAboveEdit();'),
+        'the modal state must be snapshotted at blur time (the modal closes inside the blurring click)');
+      const modalGuard = focusout.slice(focusout.indexOf('modalAtBlur || modalAboveEdit()'), focusout.indexOf('if (_clickedInsideContainer)'));
+      assert(!modalGuard.includes('input.focus(); return;'),
+        'the modal guard must not refocus the input while the modal is open');
+      // Focus returns when the modal closes (one-shot watcher), so the
+      // edit is not left focus-less with click-away cancel broken.
+      assert(iu.includes('_modalFocusWatcher') && modalGuard.includes('setInterval'),
+        'a one-shot watcher must restore focus to the input when the modal closes');
+    });
+
     test('calendar grid: chips sort Birthday > Events > TODOs > Habits', () => {
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
       assert(cal.includes('const TYPE_ORDER = { birthday: 0, event: 1, todo: 2, habit: 3 };'),
@@ -5895,7 +6475,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
-    test('calendar search (2.32.42): title-only match, notes never matched, Welcome excluded', async () => {
+    test('calendar search (2.32.42, attachment names v2.32.199): title and attachment names match, notes never matched, Welcome excluded', async () => {
       // Same DOM stubs as the show-override test above (calendar.js
       // touches DOM at import).
       const saved = { document: globalThis.document, localStorage: globalThis.localStorage, window: globalThis.window, addEventListener: globalThis.addEventListener };
@@ -5914,7 +6494,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         const state = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
         const prevB = state.allBirthdays, prevE = state.allEvents;
         state.allBirthdays = [{ id: 'b1', name: 'Alice Test', birthday: '1990-10-28' }];
-        state.allEvents = [{ id: 'e1', title: 'Dentist appointment', note: 'bring insurance card', all_day: 1, start_date: '2026-10-28', end_date: '2026-10-28', start_ts: null, end_ts: null, timezone: null }];
+        state.allEvents = [{ id: 'e1', title: 'Dentist appointment', note: 'bring insurance card', all_day: 1, start_date: '2026-10-28', end_date: '2026-10-28', start_ts: null, end_ts: null, timezone: null, attachments: [{ drive_file_id: 'f1', name: 'reservation.pdf', size: 100, url: 'https://drive.google.com/file/d/f1/view', uploaded_by: 'demo' }] }];
         try {
           const show = { todo: true, habit: true, birthday: true, event: true };
           const day = (map) => map.get('2026-10-28') || [];
@@ -5923,6 +6503,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           assert(day(alice).some(e => e.type === 'birthday' && e.title === 'Alice Test'), 'search must match a birthday by name, case-insensitively');
           const dentist = cal.collectRangeEvents('2026-10-26', '2026-11-01', show, 'dentist');
           assert(day(dentist).some(e => e.type === 'event'), 'search must match an event by title');
+          // Attachment names are matched too (events carry theirs).
+          const reservation = cal.collectRangeEvents('2026-10-26', '2026-11-01', show, 'reservation');
+          assert(day(reservation).some(e => e.type === 'event'), 'search must match an event by attachment name');
           // Notes are never matched — the word lives only in the note.
           const insurance = cal.collectRangeEvents('2026-10-26', '2026-11-01', show, 'insurance');
           assert(!day(insurance).some(e => e.type === 'event'), 'search must not match an event note');
@@ -5946,8 +6529,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           'year view must pass the search query');
         assert(calSrc.includes("collectRangeEvents(dateStr, dateStr, calShow, calSearch)"),
           'day view/panel must pass the search query');
-        assert(calSrc.includes("const kept = evs.filter(ev => (ev.title || '').toLowerCase().includes(search));"),
-          'the filter must consult the title only — notes and category names are never read');
+        assert(calSrc.includes("const kept = evs.filter(ev => (ev.title || '').toLowerCase().includes(search)"),
+          'the filter must consult the title — notes and category names are never read');
+        assert(calSrc.includes("(ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search))"),
+          'the filter must also match attachment names (v2.32.199)');
         assert(calSrc.includes("JSON.stringify({ view: calView, show: calShow })"),
           'calendar prefs must persist only view and filters, never the search query');
         const welcomeSrc = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
@@ -8487,8 +9072,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     test('delegation: read-only allowlist blocks mutations, keeps navigation', () => {
       assert(delegationSrc.includes('READ_ONLY_ALLOWED') && delegationSrc.includes('function isReadOnly()'),
         'delegation must gate data-actions in read-only mode');
-      assert(delegationSrc.includes("'close-and-open-revision'") ,
-        'the mutating close-and-open-revision action must be explicitly denied despite its close- prefix');
+      // (The old 'close-and-open-revision' exception went with the Projects
+      // removal in 2.32.190 — no live close- action mutates anymore.)
       assert(delegationSrc.includes("isReadOnly() && !readOnlyAllows(action)"),
         'click handler must consult the allowlist before dispatch');
       for (const studyAction of ['start-practice', 'toggle-card', 'rate-card', 'continue-free-practice',
@@ -8497,6 +9082,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(delegationSrc.includes(`'${studyAction}': 1`),
           `study action ${studyAction} must be allowed in read-only mode (sessions run, ratings don't persist)`);
       }
+    });
+
+    test('main: refreshCurrentView exists and unknown views fall back to Welcome', () => {
+      assert(mainSrc.includes('function refreshCurrentView()'),
+        'refreshCurrentView must be defined — the auth-recovery handler calls it (it was missing in 2.32.190)');
+      assert(mainSrc.includes('refreshCurrentView();'),
+        'the auth-recovery handler must call refreshCurrentView, not the removed refreshAll');
+      assert(!mainSrc.includes('refreshAll'),
+        'no refreshAll reference may remain: it lived in the deleted projects.js');
+      assert(mainSrc.includes("if (!VALID_VIEWS.includes(view)) view = 'welcome';"),
+        'switchView must default an unknown view to Welcome, or a stale saved view shows a blank page');
     });
 
     const flashcardsSrc = fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8');
@@ -8880,7 +9476,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       ]) {
         assert(chooser.includes(text), `demo chooser prompt must ask for events in ${lang}`);
       }
-      assert(chooser.includes("['projects', 'tasks', 'todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items']"),
+      assert(chooser.includes("['todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items']"),
         'parseCustomJSON must recognise the events table');
       assert(chooser.includes('wallTimeToInstant(r.date, r.start_time, r.timezone)') && chooser.includes('r.all_day = r.all_day ? 1 : 0'),
         'normalizeCustomData must convert LLM event times to UTC instants and coerce all_day to 0/1');
@@ -9211,6 +9807,81 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'every 6 months first Monday, done Aug 1 → first Monday of Feb 2027');
     });
 
+    test('computeNextDue: every_N_weeks anchors — a completion covers its own week', async () => {
+      const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
+      const { computeNextDue } = freq;
+      // Reported live-test case (Dec 4, 2026): 'every 12 weeks on Fri'
+      // with last done manually set to Wed Dec 2 read 'Due today' —
+      // the N>1 branch returned the Friday of the completion's own
+      // week and never applied the interval. The completion covers
+      // its whole ISO week (the every_N_months premise); the next
+      // due is a full interval on.
+      assert(computeNextDue('every_N_weeks:12:Fri', '2026-12-02') === '2027-02-26',
+        'every 12 weeks on Fri, done Wed Dec 2 → Fri Feb 26, 2027');
+      assert(computeNextDue('every_N_weeks:12:Fri', '2026-12-03') === '2027-02-26',
+        'done Thu (the day before) → still Feb 26');
+      // An occurrence date as base (Calendar expansion cursor) is stable.
+      assert(computeNextDue('every_N_weeks:12:Fri', '2026-12-04') === '2027-02-26',
+        'stepping from an occurrence date advances a full interval');
+      // Whole week covered: a Monday completion also covers that
+      // week's Friday (Antoine's call, Dec 4, 2026).
+      assert(computeNextDue('every_N_weeks:2:Mon,Fri', '2026-11-30') === '2026-12-14',
+        'every 2 weeks Mon,Fri, done Mon Nov 30 → Mon Dec 14 (that Friday covered)');
+      assert(computeNextDue('every_N_weeks:2:Mon,Fri', '2026-12-04') === '2026-12-14',
+        'every 2 weeks Mon,Fri, done Fri Dec 4 → Mon Dec 14');
+      // N = 1 weekly is exempt: its same-week next day IS the interval.
+      assert(computeNextDue('every_N_weeks:1:Fri', '2026-12-02') === '2026-12-04',
+        'weekly Fri, done Wed → this Friday (unchanged)');
+    });
+
+    test('computeNextDue: no history — the interval never applies to the first occurrence', async () => {
+      const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
+      const { computeNextDue } = freq;
+      // With no completion there is no anchor, so the first due date
+      // is the earliest occurrence on or after today, whatever N is.
+      // The old branches applied the interval when the current
+      // week's/month's occurrence had passed: a habit created on
+      // Monday for 'every 12 weeks on Mon' was first due 11 weeks
+      // later, and one created Aug 30 for 'every 6 months on the
+      // 28th' was first due Feb 28 instead of Sep 28 (audit of
+      // v2.32.204; the weeks case predates it). The clock is frozen
+      // by patching the global Date — computeNextDue reads it at
+      // call time.
+      const RealDate = Date;
+      const freezeToday = (iso) => {
+        const fixed = new RealDate(iso + 'T12:00:00');
+        globalThis.Date = class extends RealDate {
+          constructor(...a) { super(...(a.length ? a : [fixed.getTime()])); }
+          static now() { return fixed.getTime(); }
+        };
+      };
+      try {
+        freezeToday('2026-12-07'); // a Monday
+        assert(computeNextDue('every_N_weeks:12:Mon', null) === '2026-12-07',
+          'Mon: every 12 weeks on Mon, no history → today');
+        assert(computeNextDue('every_N_weeks:12:Fri', null) === '2026-12-11',
+          'Mon: every 12 weeks on Fri, no history → Friday this week');
+        freezeToday('2026-12-05'); // a Saturday
+        assert(computeNextDue('every_N_weeks:12:Fri', null) === '2026-12-11',
+          'Sat: every 12 weeks on Fri, no history → Friday next week, not 12 weeks on');
+        freezeToday('2026-12-06'); // a Sunday
+        assert(computeNextDue('every_N_weeks:2:Mon', null) === '2026-12-07',
+          'Sun: every 2 weeks on Mon, no history → Monday next week');
+        freezeToday('2026-08-30'); // after the 28th and the first Monday
+        assert(computeNextDue('every_N_months:6:28', null) === '2026-09-28',
+          'every 6 months on the 28th, created Aug 30 → Sep 28, not Feb 28');
+        assert(computeNextDue('every_N_months:6:first:Mon', null) === '2026-09-07',
+          'every 6 months first Monday, created Aug 30 → Sep 7, not Feb 1');
+        assert(computeNextDue('every_N_months:1:28', null) === '2026-09-28',
+          'monthly on the 28th, created Aug 30 → Sep 28 (unchanged)');
+        freezeToday('2026-08-14'); // this month's occurrences still ahead
+        assert(computeNextDue('every_N_months:6:28', null) === '2026-08-28',
+          'every 6 months on the 28th, created Aug 14 → Aug 28');
+      } finally {
+        globalThis.Date = RealDate;
+      }
+    });
+
     test('migration 2.27.0: habit next_due recompute (helper, Drive and Local)', async () => {
       const freq = await import(pathToFileURL(path.join(JS_DIR, 'frequency-rule.js')).href);
       const { recomputeNextDueForMigration } = freq;
@@ -9299,9 +9970,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(state.includes('export const COMING_SOON = { groups: true, agents: true };'),
         'the release gate flags must live in state.js, both on');
       const groups = fs.readFileSync(path.join(JS_DIR, 'groups.js'), 'utf-8');
-      const gateAt = groups.indexOf('if (COMING_SOON.groups) {');
+      const gateAt = groups.indexOf('groupsGateOpen({ gateOn: COMING_SOON.groups');
       assert(gateAt !== -1 && gateAt < groups.indexOf("activeMode === 'demo'"),
-        'renderGroups must render the coming soon state before any group UI');
+        'renderGroups must apply the release gate before any group UI');
       assert(groups.includes("t('coming_soon.groups_title')") && groups.includes("t('coming_soon.groups_hint')"),
         'the groups gate must use the coming_soon i18n strings');
       const agents = fs.readFileSync(path.join(JS_DIR, 'agents-ui.js'), 'utf-8');
@@ -9311,7 +9982,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(agents.includes("t('coming_soon.agents_title')") && agents.includes("t('coming_soon.agents_hint')"),
         'the agents gate must use the coming_soon i18n strings');
       const i18n = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
-      for (const key of ['groups_title', 'groups_hint', 'agents_title', 'agents_hint']) {
+      for (const key of ['groups_title', 'groups_hint', 'groups_unlock_label', 'groups_unlock_placeholder', 'agents_title', 'agents_hint']) {
         assert(i18n.split(`${key}:`).length - 1 >= 3, `coming_soon.${key} must exist in EN, FR and ES`);
       }
     });
@@ -9830,12 +10501,116 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // List item attachments (v2.32.122)
     // ===================================================================
     function loadAttachmentHelpers() {
-      const listsJs = jsFiles['lists.js'];
-      const start = listsJs.indexOf('// ── Pure attachment helpers ──');
-      const end = listsJs.indexOf('// ── End pure attachment helpers ──');
-      assert(start !== -1 && end > start, 'could not find the pure attachment helpers block in lists.js');
-      return new Function(`${listsJs.slice(start, end)}; return { normalizeAttachments, serializeAttachments, formatFileSize, isDriveAttachmentUrl, sharedListItemPayload, ownAttachmentFiles, referencedFileIdsFromItems, memberDisplayName, listItemMatchesSearch };`)();
+      // The pure helpers moved to the shared module (v2.32.193); the
+      // list-item-specific ones stayed in lists.js (loadListItemHelpers).
+      const attJs = jsFiles['attachments.js'];
+      const start = attJs.indexOf('// ── Pure attachment helpers ──');
+      const end = attJs.indexOf('// ── End pure attachment helpers ──');
+      assert(start !== -1 && end > start, 'could not find the pure attachment helpers block in attachments.js');
+      return new Function(`${attJs.slice(start, end)}; return { normalizeAttachments, serializeAttachments, formatFileSize, isDriveAttachmentUrl, ownAttachmentFiles, referencedFileIdsFromItems, batchExcludeKeys, memberDisplayName, simpleCaptureName };`)();
     }
+
+    function loadAttachmentQueue() {
+      // Evaluate the queue with fake globals: the pure helpers through
+      // createAttachmentQueue, minus the export block. Each call gets
+      // fresh module-level queue state (pending maps, running set).
+      const attJs = jsFiles['attachments.js'];
+      const start = attJs.indexOf('// ── Pure attachment helpers ──');
+      const end = attJs.indexOf('\nexport {');
+      assert(start !== -1 && end > start, 'could not find the attachment queue block in attachments.js');
+      return new Function('state', 'document', 'showToast', 'showConfirmAction', 't',
+        `${attJs.slice(start, end)}; return { createAttachmentQueue };`);
+    }
+
+    function loadListItemHelpers() {
+      // The list-item helpers call normalizeAttachments, which now lives
+      // in the shared module — concatenate both pure blocks.
+      const attJs = jsFiles['attachments.js'];
+      const attStart = attJs.indexOf('// ── Pure attachment helpers ──');
+      const attEnd = attJs.indexOf('// ── End pure attachment helpers ──');
+      const listsJs = jsFiles['lists.js'];
+      const start = listsJs.indexOf('// ── Pure list-item helpers ──');
+      const end = listsJs.indexOf('// ── End pure list-item helpers ──');
+      assert(attStart !== -1 && attEnd > attStart, 'could not find the pure attachment helpers block in attachments.js');
+      assert(start !== -1 && end > start, 'could not find the pure list-item helpers block in lists.js');
+      return new Function(`${attJs.slice(attStart, attEnd)}; ${listsJs.slice(start, end)}; return { sharedListItemPayload, listItemMatchesSearch };`)();
+    }
+
+    function loadGroupsHelpers() {
+      const groupsJs = jsFiles['groups.js'];
+      const start = groupsJs.indexOf('// ── Pure groups helpers ──');
+      const end = groupsJs.indexOf('// ── End pure groups helpers ──');
+      assert(start !== -1 && end > start, 'could not find the pure groups helpers block in groups.js');
+      return new Function(`${groupsJs.slice(start, end)}; return { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY };`)();
+    }
+
+    test('groups: early-access phrase match and gate decision', () => {
+      const { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY } = loadGroupsHelpers();
+      assert(isGroupsAlphaPhrase('Alpha Group'), 'exact phrase matches');
+      assert(isGroupsAlphaPhrase('alpha group'), 'match is case-insensitive');
+      assert(isGroupsAlphaPhrase('  Alpha Group  '), 'surrounding whitespace is trimmed');
+      assert(!isGroupsAlphaPhrase('Alpha'), 'partial phrase rejected');
+      assert(!isGroupsAlphaPhrase('Alpha Groups'), 'longer phrase rejected');
+      assert(!isGroupsAlphaPhrase(''), 'empty rejected');
+      assert(!isGroupsAlphaPhrase(null), 'non-string rejected');
+      assert(GROUPS_UNLOCK_KEY === 'claw_cc_groups_unlocked', 'unlock persists under the claw_cc_ key');
+      assert(groupsGateOpen({ gateOn: false, unlocked: false, groupCount: 0 }) === true, 'gate off opens for everyone');
+      assert(groupsGateOpen({ gateOn: true, unlocked: true, groupCount: 0 }) === true, 'phrase unlock opens');
+      assert(groupsGateOpen({ gateOn: true, unlocked: false, groupCount: 2 }) === true, 'existing group members get in automatically');
+      assert(groupsGateOpen({ gateOn: true, unlocked: false, groupCount: 0 }) === false, 'gate holds otherwise');
+      assert(jsFiles['groups.js'].includes('data-action="groups-alpha-phrase"'), 'gate renders the phrase box');
+      assert(jsFiles['delegation.js'].includes("'groupsAlphaPhrase'"), 'delegation routes the phrase box input');
+    });
+
+    function loadGroupAcl() {
+      // driveGet + driveListPermissions + the group ACL helpers, with a
+      // fake fetch injected — the module itself can't be imported in node.
+      const src = jsFiles['sharing-drive.js'];
+      const gStart = src.indexOf('async function driveGet');
+      const gEnd = src.indexOf('async function driveAboutUser');
+      const lStart = src.indexOf('async function driveListPermissions');
+      const lEnd = src.indexOf('async function driveRemovePermission');
+      assert(gStart !== -1 && gEnd > gStart, 'could not find driveGet in sharing-drive.js');
+      assert(lStart !== -1 && lEnd > lStart, 'could not find the permissions/ACL block in sharing-drive.js');
+      return new Function('fetch', `${src.slice(gStart, gEnd)}; ${src.slice(lStart, lEnd)}; return { driveListGroupAcl, groupAclFileIds };`);
+    }
+
+    test('sharing: member emails come from the group.json ACL, folder is fallback', async () => {
+      const makeFetch = (handlers, calls) => async (url) => {
+        calls.push(url);
+        const id = url.match(/\/files\/([^/]+)\/permissions/)?.[1];
+        const perms = handlers[id];
+        if (!perms) return { ok: false, status: 404, json: async () => ({ error: { errors: [{ reason: 'notFound' }] } }) };
+        return { ok: true, status: 200, json: async () => ({ permissions: perms }) };
+      };
+      const entry = { gMeta: { fileId: 'GF' }, folderId: 'FOLD' };
+      const { groupAclFileIds } = loadGroupAcl()(async () => { throw new Error('unused'); });
+      assert(groupAclFileIds(entry).join(',') === 'GF,FOLD', 'group.json is tried before the folder');
+      assert(groupAclFileIds({ folderId: 'FOLD' }).join(',') === 'FOLD', 'folder only when no group.json id is known');
+      assert(groupAclFileIds({ gMeta: { fileId: 'X' }, folderId: 'X' }).join(',') === 'X', 'the same id is not tried twice');
+
+      const memberPerms = [{ id: 'p1', type: 'user', emailAddress: 'a@x.com', role: 'writer' }];
+      // Member case: the folder is invisible through the API (drive.file
+      // scope — members picked the files at join, never the folder).
+      const calls = [];
+      let acl = loadGroupAcl()(makeFetch({ GF: memberPerms }, calls));
+      const perms = await acl.driveListGroupAcl('tok', entry);
+      assert(perms.length === 1 && perms[0].emailAddress === 'a@x.com', 'group.json ACL answers for a joined member');
+      assert(!calls.some(u => u.includes('/files/FOLD/')), 'folder is not called once group.json answered');
+      // Fallback: group.json fails, the folder answers (creator path).
+      acl = loadGroupAcl()(makeFetch({ FOLD: memberPerms }, []));
+      const perms2 = await acl.driveListGroupAcl('tok', entry);
+      assert(perms2.length === 1, 'folder ACL is the fallback');
+      // Both unreachable: named error carrying the Drive status.
+      acl = loadGroupAcl()(makeFetch({}, []));
+      let threw = null;
+      try { await acl.driveListGroupAcl('tok', entry); } catch (e) { threw = e; }
+      assert(threw && threw.message.includes('group ACL not reachable') && threw.code === 404,
+        'both unreachable throws the named error with the Drive status');
+      // Both grant/revoke call sites go through the helper.
+      assert(jsFiles['sharing-drive.js'].split('await driveListGroupAcl(tok, e)').length - 1 === 2,
+        'shareFileWithGroup and revokeFileWithGroup both use the ACL helper');
+    });
 
     test('lists: normalizeAttachments accepts string, array and missing; drops invalid entries', () => {
       const { normalizeAttachments, serializeAttachments } = loadAttachmentHelpers();
@@ -9874,8 +10649,68 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'an empty uploaded_by must be dropped');
     });
 
+    test('attachments: a camera capture taken on the fly gets a simple name (v2.32.200)', () => {
+      const { simpleCaptureName } = loadAttachmentHelpers();
+      const cap = (name, type) => simpleCaptureName({ name, type });
+      // The observed iOS capture shape: att.d_<token> with an image type.
+      assert(cap('att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC.jpg', 'image/jpeg') === 'Photo.jpg',
+        'a JPEG capture must become Photo.jpg');
+      assert(cap('att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC', 'image/heic') === 'Photo.heic',
+        'a HEIC capture with no suffix takes the extension from its type');
+      assert(cap('att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC.mov', 'video/quicktime') === 'Video.mov',
+        'a video capture must become Video.mov');
+      assert(cap('att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC.png', '') === 'Photo.png',
+        'a capture with no reported type falls back to its suffix');
+      // Everything else is left alone.
+      assert(cap('holiday.jpg', 'image/jpeg') === 'holiday.jpg', 'a real filename must not be renamed');
+      assert(cap('IMG_20261128_025600.jpg', 'image/jpeg') === 'IMG_20261128_025600.jpg', 'a camera filename must not be renamed');
+      assert(cap('att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC.pdf', 'application/pdf') === 'att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC.pdf',
+        'a generated name on a non-photo file must not be renamed');
+      assert(cap('att.d_short.jpg', 'image/jpeg') === 'att.d_short.jpg', 'a short token is not a capture name');
+      assert(cap('att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC', '') === 'att.d_Z1XBUY2AdkVNNbrFUvnnlG9G8h1OCEmx8HvfkllC',
+        'a capture with neither type nor suffix is left alone rather than guessed');
+    });
+
+    test('attachments: saved chips wrap the name so it can shrink, and the day-panel row cannot be pushed wide (v2.32.200)', () => {
+      const attSrc = jsFiles['attachments.js'];
+      // The name used to be a bare text node inside the flex link — an
+      // anonymous item whose minimum width is the whole unbroken string,
+      // so a long filename pushed the row past the panel edge with no
+      // ellipsis. Both saved branches now wrap it in a real element.
+      assert(attSrc.includes('<span class="attachment-name">${esc(a.name)}</span>'),
+        'both saved chip branches must wrap the name in .attachment-name');
+      assert((attSrc.match(/<span class="attachment-name">\$\{esc\(a\.name\)\}<\/span>/g) || []).length === 2,
+        'the name span must appear in exactly the two saved branches');
+      // The queue renames a capture before queuing, so the pending chip,
+      // the Drive file and the saved record all carry the simple name.
+      assert(attSrc.includes('const renamed = simpleCaptureName(file);'),
+        'attach() must rename a capture before queuing it');
+      assert(attSrc.includes('new File([file], renamed, { type: file.type, lastModified: file.lastModified })'),
+        'attach() must re-wrap the renamed file preserving type and date');
+      const css = fs.readFileSync(STYLE_FILE, 'utf-8');
+      // inline-block is a block container, so the declared ellipsis
+      // renders; inline-flex made the name text an anonymous item the
+      // ellipsis could never reach.
+      assert(css.includes('.attachment-chip .attachment-name{display:inline-block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'),
+        '.attachment-name must be a block container so ellipsis renders');
+      assert(css.includes('.attachment-chip a, .attachment-chip .attachment-link{display:inline-flex;'),
+        'the non-Drive chip span must share the link flex rule');
+      assert(css.includes('.cal-row-wrap{min-width:0;background:var(--surface);'),
+        'the day-panel row wrapper must not let a wide child push it past the panel, and it carries the card background so event chips sit inside the row’s card');
+      assert(css.includes('.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}'),
+        'the day-panel wrapper is the card: it takes the row hover, not the button inside it');
+      assert(css.includes('.cal-row:has(> .item-attachments){flex-wrap:wrap;}'),
+        'TODO/habit day rows must wrap so their chips take a second line inside the card');
+      // The day-panel sections grid floored its columns at 360px even
+      // when the panel itself is narrower — on a 390px phone the whole
+      // Events section sat 27px past the list edge, so even a capped
+      // chip was cut off. The floor now yields to the container.
+      assert(css.includes('grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));'),
+        'the day-panel sections grid must let its column shrink to the container on phones');
+    });
+
     test('lists: listItemMatchesSearch matches text, note and attachment names', () => {
-      const { listItemMatchesSearch } = loadAttachmentHelpers();
+      const { listItemMatchesSearch } = loadListItemHelpers();
       const item = {
         text: 'Train ticket',
         note: 'Booked for Friday',
@@ -9912,17 +10747,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     });
 
     test('lists: attachment chips show the uploader in the tooltip on shared items', () => {
-      const listsSrc = jsFiles['lists.js'];
-      const chipStart = listsSrc.indexOf('const attachmentsHtml');
-      const chipEnd = listsSrc.indexOf('\n  }\n', chipStart);
-      const chipFn = listsSrc.slice(chipStart, chipEnd);
+      const attSrc = jsFiles['attachments.js'];
+      const chipStart = attSrc.indexOf('function attachmentsHtml');
+      const chipEnd = attSrc.indexOf('\n}\n', chipStart);
+      const chipFn = attSrc.slice(chipStart, chipEnd);
       assert(chipFn.includes('attachmentUploaderName(item, a.uploaded_by)'),
         'each chip must resolve its uploader from the record');
-      assert(chipFn.includes("t('lists.attachment_uploaded_by', uploader)"),
+      assert(chipFn.includes("t(`${i18nPrefix}.attachment_uploaded_by`, uploader)"),
         'the tooltip must name the uploader');
-      const helperStart = listsSrc.indexOf('function attachmentUploaderName');
-      const helperEnd = listsSrc.indexOf('\n}\n', helperStart);
-      const helperFn = listsSrc.slice(helperStart, helperEnd);
+      const helperStart = attSrc.indexOf('function attachmentUploaderName');
+      const helperEnd = attSrc.indexOf('\n}\n', helperStart);
+      const helperFn = attSrc.slice(helperStart, helperEnd);
       assert(helperFn.includes('state.sharing?.getGroup?.(item.shared_group_id)'),
         'the uploader must resolve from the group row');
       assert(helperFn.includes('if (!item?.shared_group_id || !uploadedBy) return null;'),
@@ -9952,6 +10787,367 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(withoutA.size === 0, 'excluding every referrer leaves nothing referenced');
     });
 
+    test('attachments: batchExcludeKeys builds raw id + shared_id keys', () => {
+      const { batchExcludeKeys } = loadAttachmentHelpers();
+      const keys = batchExcludeKeys([
+        { id: 't1', shared_id: 'sh-1' },
+        { id: 't2' },
+        { shared_id: 'sh-3' },
+        null,
+        { id: '' },
+      ]);
+      assert(keys.has('t1') && keys.has('sh-1') && keys.has('t2') && keys.has('sh-3'), 'every local and shared id must be a key');
+      assert(keys.size === 4, 'null items and empty ids must not add keys');
+      assert(!keys.has('todos:t1') && !keys.has('habits:t2'), 'keys must be raw ids, never prefixed');
+      assert(batchExcludeKeys(null).size === 0 && batchExcludeKeys([]).size === 0, 'a missing or empty batch has no keys');
+    });
+
+    test('attachments: batch deletes exclude the whole batch from the reference check', () => {
+      const { referencedFileIdsFromItems, batchExcludeKeys } = loadAttachmentHelpers();
+      const rec = (id) => ({ drive_file_id: id, name: `${id}.pdf`, size: 1, url: 'https://x', uploaded_by: 'm' });
+      const items = [
+        { id: 't1', attachments: [rec('f1')] },
+        { id: 't2', shared_id: 'sh-2', attachments: [rec('f2')] },
+        { id: 't3', attachments: [rec('f3')] },
+      ];
+      const batch = [items[0], items[1]];
+      const referenced = referencedFileIdsFromItems(items, batchExcludeKeys(batch));
+      assert(!referenced.has('f1') && !referenced.has('f2'), 'the batch’s own files must not count as referenced');
+      assert(referenced.has('f3'), 'a surviving item’s files must still count as referenced');
+      // The old shape: prefixed keys never matched the raw-id comparison,
+      // so the batch stayed referenced and nothing was ever trashed.
+      const prefixed = new Set(batch.map(i => `todos:${i.id}`));
+      const stillReferenced = referencedFileIdsFromItems(items, prefixed);
+      assert(stillReferenced.has('f1') && stillReferenced.has('f2'), 'prefixed keys must not exclude anything (the bug this fixes)');
+    });
+
+    test('batch deletes run one unawaited cleanup after the refresh', () => {
+      const todosSrc = jsFiles['todos.js'];
+      const habitsSrc = jsFiles['habits.js'];
+      const listsSrc = jsFiles['lists.js'];
+      const sites = [
+        ['todos.js', todosSrc, 'deleteAllDoneTodos', 'trashBatchItemAttachments(doneTodos, allTodos)'],
+        ['todos.js', todosSrc, 'deleteCategory', 'trashBatchItemAttachments(todosInCat, allTodos)'],
+        ['todos.js', todosSrc, 'deleteSectionSubtree', 'trashBatchItemAttachments(itemRows, allTodos)'],
+        ['habits.js', habitsSrc, 'deleteHabitCategory', 'trashBatchItemAttachments(habitsInCat, state.allHabits)'],
+        ['habits.js', habitsSrc, 'deleteHabitSectionSubtree', 'trashBatchItemAttachments(itemRows, state.allHabits)'],
+        ['lists.js', listsSrc, 'deleteList', 'trashBatchItemAttachments(items, state.allListItems)'],
+        ['lists.js', listsSrc, 'deleteListSectionSubtree', 'trashBatchItemAttachments(itemRows, state.allListItems)'],
+      ];
+      for (const [name, src, fnName, call] of sites) {
+        const start = src.indexOf(`async function ${fnName}(`);
+        assert(start !== -1, `${name}: ${fnName} not found`);
+        const end = src.indexOf('\n}\n', start);
+        const fn = src.slice(start, end);
+        assert(fn.includes(call), `${name}: ${fnName} must clean up the batch via ${call}`);
+        assert(fn.indexOf(call) > fn.indexOf('await refresh'), `${name}: ${fnName} must run the cleanup after the refresh, not before the toast`);
+        assert(!fn.includes('await trashOwnItemAttachments'), `${name}: ${fnName} must not await the per-item trash before the refresh`);
+      }
+      for (const [name, src] of [['todos.js', todosSrc], ['habits.js', habitsSrc], ['lists.js', listsSrc]]) {
+        assert(!src.includes('todos:${') && !src.includes('habits:${'), `${name} must not build prefixed exclusion keys`);
+      }
+      // Only the three single-item deletes still await the trash.
+      const awaited = [todosSrc, habitsSrc, listsSrc].map(s => (s.match(/await trashOwnItemAttachments/g) || []).length);
+      assert(JSON.stringify(awaited) === JSON.stringify([1, 1, 1]), 'exactly one awaited trash per view (the single-item delete) must remain');
+    });
+
+    test('attachments: processQueue saves onto the live item, not the held one', async () => {
+      const loadQueue = loadAttachmentQueue();
+      const recA = { drive_file_id: 'f-A', name: 'a.pdf', size: 1, url: 'https://x/a', uploaded_by: 'me' };
+      const recB = { drive_file_id: 'f-B', name: 'b.pdf', size: 1, url: 'https://x/b', uploaded_by: 'me' };
+      const held = { id: 'todo-1', attachments: [recA] };
+      let current = held;
+      let uploadResolve;
+      const fakeFile = { name: 'b.pdf', size: 1 };
+      const fakeInput = { type: '', multiple: false, className: '', style: {}, files: [fakeFile],
+        click() { if (this.onchange) this.onchange(); }, remove() {}, onchange: null };
+      const fakeState = {
+        driveAdapter: { uploadAttachment: async () => new Promise(r => { uploadResolve = r; }) },
+        sharing: { getCurrentUserMemberId: async () => 'me' },
+      };
+      const fakeDocument = { createElement: () => fakeInput, body: { appendChild: () => {} }, querySelector: () => null };
+      const saves = [];
+      const { createAttachmentQueue } = loadQueue(fakeState, fakeDocument, () => {}, () => {}, (k) => k);
+      const queue = createAttachmentQueue({
+        getItem: (id) => (id === 'todo-1' ? current : undefined),
+        getLocalItems: () => [current],
+        saveAttachments: async (item, next) => { saves.push({ item, next }); },
+        render: () => {},
+        actions: {},
+        i18nPrefix: 'todos',
+      });
+      queue.attach('todo-1');
+      // Wait for the upload to start (processQueue reached its await).
+      for (let i = 0; i < 50 && !uploadResolve; i++) await new Promise(r => setTimeout(r, 10));
+      assert(uploadResolve, 'the upload must have started before the refresh');
+      // Refresh + remove meanwhile: the live object now has no attachments.
+      const live = { id: 'todo-1', attachments: [] };
+      current = live;
+      uploadResolve(recB);
+      for (let i = 0; i < 100 && saves.length === 0; i++) await new Promise(r => setTimeout(r, 10));
+      assert(saves.length === 1, 'the finished upload must save exactly once');
+      assert(saves[0].item === live, 'the save must go to the live object, not the held one');
+      assert(saves[0].next.map(a => a.drive_file_id).join(',') === 'f-B', 'the removed record must not be resurrected');
+      assert(live.attachments.map(a => a.drive_file_id).join(',') === 'f-B', 'the live object must carry the new chip');
+      assert(held.attachments.map(a => a.drive_file_id).join(',') === 'f-A', 'the detached object must be untouched');
+      assert(queue.pendingFor('todo-1').length === 0, 'the pending entry must be gone');
+    });
+
+    test('attachments: processQueue drops the entry when the item was deleted', async () => {
+      const loadQueue = loadAttachmentQueue();
+      const recB = { drive_file_id: 'f-B', name: 'b.pdf', size: 1, url: 'https://x/b', uploaded_by: 'me' };
+      let current = { id: 'todo-1', attachments: [] };
+      let uploadResolve;
+      const fakeFile = { name: 'b.pdf', size: 1 };
+      const fakeInput = { type: '', multiple: false, className: '', style: {}, files: [fakeFile],
+        click() { if (this.onchange) this.onchange(); }, remove() {}, onchange: null };
+      const fakeState = {
+        driveAdapter: { uploadAttachment: async () => new Promise(r => { uploadResolve = r; }) },
+        sharing: { getCurrentUserMemberId: async () => 'me' },
+      };
+      const fakeDocument = { createElement: () => fakeInput, body: { appendChild: () => {} }, querySelector: () => null };
+      const saves = [];
+      const { createAttachmentQueue } = loadQueue(fakeState, fakeDocument, () => {}, () => {}, (k) => k);
+      const queue = createAttachmentQueue({
+        getItem: (id) => (id === 'todo-1' ? current : undefined),
+        getLocalItems: () => (current ? [current] : []),
+        saveAttachments: async (item, next) => { saves.push({ item, next }); },
+        render: () => {},
+        actions: {},
+        i18nPrefix: 'todos',
+      });
+      queue.attach('todo-1');
+      for (let i = 0; i < 50 && !uploadResolve; i++) await new Promise(r => setTimeout(r, 10));
+      assert(uploadResolve, 'the upload must have started before the delete');
+      current = undefined; // the item was deleted meanwhile
+      uploadResolve(recB);
+      for (let i = 0; i < 100 && queue.pendingFor('todo-1').length > 0; i++) await new Promise(r => setTimeout(r, 10));
+      assert(saves.length === 0, 'a deleted item must not be saved to');
+      assert(queue.pendingFor('todo-1').length === 0, 'the pending entry must be dropped');
+    });
+
+    test('attachments: remove() confirms against the live item, not the call-time snapshot', async () => {
+      const loadQueue = loadAttachmentQueue();
+      const recA = { drive_file_id: 'f-A', name: 'a.pdf', size: 1, url: 'https://x/a', uploaded_by: 'me' };
+      const recB = { drive_file_id: 'f-B', name: 'b.pdf', size: 1, url: 'https://x/b', uploaded_by: 'me' };
+      const recC = { drive_file_id: 'f-C', name: 'c.pdf', size: 1, url: 'https://x/c', uploaded_by: 'me' };
+      const held = { id: 'todo-1', attachments: [recA, recC] };
+      let current = held;
+      let capturedConfirm;
+      const fakeState = {
+        driveAdapter: { trashAttachmentFile: async () => {} },
+        sharing: { getCurrentUserMemberId: async () => 'me', getAllSharedItems: () => [] },
+      };
+      const fakeDocument = { createElement: () => ({}), body: { appendChild: () => {} }, querySelector: () => null };
+      const saves = [];
+      const { createAttachmentQueue } = loadQueue(fakeState, fakeDocument, () => {},
+        (title, msg, cb) => { capturedConfirm = cb; }, (k) => k);
+      const queue = createAttachmentQueue({
+        getItem: (id) => (id === 'todo-1' ? current : undefined),
+        getLocalItems: () => [current],
+        saveAttachments: async (item, next) => { saves.push({ item, next }); },
+        render: () => {},
+        actions: {},
+        i18nPrefix: 'todos',
+      });
+      await queue.remove('todo-1', 'f-A');
+      assert(capturedConfirm, 'remove must ask for confirmation');
+      // An upload finished between the tap and the confirm, adding B via
+      // the fresh object — the confirm must keep it.
+      const live = { id: 'todo-1', attachments: [recA, recC, recB] };
+      current = live;
+      await capturedConfirm();
+      assert(saves.length === 1, 'the confirm must save exactly once');
+      assert(saves[0].item === live, 'the confirm must save to the live object');
+      assert(saves[0].next.map(a => a.drive_file_id).join(',') === 'f-C,f-B', 'the removed record goes, the newer record stays');
+      assert(live.attachments.map(a => a.drive_file_id).join(',') === 'f-C,f-B', 'the live object must carry the result');
+      assert(held.attachments.map(a => a.drive_file_id).join(',') === 'f-A,f-C', 'the detached object must be untouched');
+    });
+
+    test('attachments: processQueue and remove re-resolve the item via getItem', () => {
+      const attSrc = jsFiles['attachments.js'];
+      assert(attSrc.includes('const live = getItem(item.id);'), 'processQueue must re-resolve the item before saving');
+      assert(attSrc.includes('const live = getItem(itemId);'), 'remove must re-resolve the item inside the confirm');
+      assert(!attSrc.includes('itemAlive'), 'the itemAlive guard must be gone — the getItem null check replaces it');
+      assert(!attSrc.includes('the save reads the freshly-stored list'), 'the false doc comment about the save must be gone');
+      assert(attSrc.includes('saveAttachments(live, next)'), 'both saves must go to the live object');
+      assert(attSrc.includes('live.attachments = next;'), 'both in-memory writes must land on the live object');
+    });
+
+    test('attachments: trashBatchItemAttachments computes the reference set once', async () => {
+      const attJs = jsFiles['attachments.js'];
+      const start = attJs.indexOf('// ── Pure attachment helpers ──');
+      const end = attJs.indexOf('\nexport {');
+      const loadTrash = new Function('state', 'document', 'showToast', 'showConfirmAction', 't',
+        `${attJs.slice(start, end)}; return { trashBatchItemAttachments, trashOwnItemAttachments };`);
+      const rec = (id) => ({ drive_file_id: id, name: `${id}.pdf`, size: 1, url: `https://x/${id}`, uploaded_by: 'me' });
+      const itemA = { id: 'a', attachments: [rec('f1'), rec('f2')] };
+      const itemB = { id: 'b', attachments: [rec('f2'), rec('f3')] };
+      const itemC = { id: 'c', attachments: [rec('f4')] };
+      const survivor = { id: 's', attachments: [rec('f3')] };
+      let sharedScans = 0;
+      const trashedFiles = [];
+      const trashedFolders = [];
+      const fakeState = {
+        driveAdapter: {
+          trashAttachmentFile: async (id) => { trashedFiles.push(id); },
+          trashItemAttachmentsFolder: async (key, referenced) => { trashedFolders.push({ key, referenced }); },
+        },
+        sharing: {
+          getCurrentUserMemberId: async () => 'me',
+          getAllSharedItems: () => { sharedScans++; return []; },
+        },
+      };
+      const { trashBatchItemAttachments, trashOwnItemAttachments } = loadTrash(fakeState, {}, () => {}, () => {}, (k) => k);
+      await trashBatchItemAttachments([itemA, itemB, itemC], [itemA, itemB, itemC, survivor]);
+      assert(sharedScans === 1, 'the shared scan must run once for the batch, not once per item');
+      assert(JSON.stringify([...new Set(trashedFiles)].sort()) === JSON.stringify(['f1', 'f2', 'f4']),
+        'the batch files must be trashed and the survivor-referenced file spared');
+      assert(!trashedFiles.includes('f3'), 'a file the survivor still references must never be trashed');
+      assert(trashedFolders.length === 3, 'each batch item folder must be visited once');
+      assert(trashedFolders.every(f => f.referenced.has('f3') && !f.referenced.has('f1')),
+        'every folder trash must see the same once-computed reference set');
+      // The precomputed path skips the scan entirely.
+      sharedScans = 0;
+      const trashed2 = [];
+      fakeState.driveAdapter.trashAttachmentFile = async (id) => { trashed2.push(id); };
+      await trashOwnItemAttachments(itemA, [itemA, survivor], null, new Set(['f1']));
+      assert(sharedScans === 0, 'a precomputed reference set must not rescan the shared items');
+      assert(JSON.stringify(trashed2) === JSON.stringify(['f2']), 'the precomputed set must spare f1 and trash f2');
+    });
+
+    test('attachments: cancelling during the group share drops the pending chip', async () => {
+      const loadQueue = loadAttachmentQueue();
+      const recB = { drive_file_id: 'f-B', name: 'b.pdf', size: 1, url: 'https://x/b', uploaded_by: 'me' };
+      const item = { id: 'todo-1', shared_id: 'sh-1', shared_group_id: 'g-1', attachments: [] };
+      let shareResolve;
+      const revoked = [];
+      let renders = 0;
+      const fakeFile = { name: 'b.pdf', size: 1 };
+      const fakeInput = { type: '', multiple: false, className: '', style: {}, files: [fakeFile],
+        click() { if (this.onchange) this.onchange(); }, remove() {}, onchange: null };
+      const fakeState = {
+        driveAdapter: { uploadAttachment: async () => recB },
+        sharing: {
+          getCurrentMemberId: async () => 'me',
+          getCurrentUserMemberId: async () => 'me',
+          shareFileWithGroup: async () => new Promise(r => { shareResolve = r; }),
+          revokeFileWithGroup: async (groupId, fileId, memberIds) => { revoked.push({ groupId, fileId, memberIds }); },
+        },
+      };
+      const fakeDocument = { createElement: () => fakeInput, body: { appendChild: () => {} }, querySelector: () => null };
+      const saves = [];
+      const { createAttachmentQueue } = loadQueue(fakeState, fakeDocument, () => {}, () => {}, (k) => k);
+      const queue = createAttachmentQueue({
+        getItem: (id) => (id === 'todo-1' ? item : undefined),
+        getLocalItems: () => [item],
+        saveAttachments: async (i, next) => { saves.push({ item: i, next }); },
+        render: () => { renders++; },
+        actions: {},
+        i18nPrefix: 'todos',
+      });
+      queue.attach('todo-1');
+      let entry;
+      for (let i = 0; i < 100; i++) {
+        entry = queue.pendingFor('todo-1')[0];
+        if (entry && entry.status === 'sharing') break;
+        await new Promise(r => setTimeout(r, 10));
+      }
+      assert(entry && entry.status === 'sharing', 'the queue must be awaiting the group share before the cancel');
+      queue.cancel('todo-1', entry.id);
+      assert(queue.pendingFor('todo-1')[0].status === 'cancelled', 'cancel must mark the entry cancelled');
+      shareResolve(['member-x']);
+      for (let i = 0; i < 100 && queue.pendingFor('todo-1').length > 0; i++) await new Promise(r => setTimeout(r, 10));
+      assert(queue.pendingFor('todo-1').length === 0, 'the cancelled entry must leave the pending map once the share settles');
+      assert(renders > 0, 'the chip must re-render away after the cancel');
+      assert(saves.length === 0, 'a cancelled attach must not save a record');
+      assert(revoked.length === 1 && revoked[0].fileId === 'f-B', 'the grant issued for the cancelled file must be rolled back');
+    });
+
+    test('attachments: cancelling during the upload drops the pending chip when it resolves', async () => {
+      const loadQueue = loadAttachmentQueue();
+      const recB = { drive_file_id: 'f-B', name: 'b.pdf', size: 1, url: 'https://x/b', uploaded_by: 'me' };
+      const item = { id: 'todo-1', attachments: [] };
+      let uploadResolve;
+      let renders = 0;
+      const fakeFile = { name: 'b.pdf', size: 1 };
+      const fakeInput = { type: '', multiple: false, className: '', style: {}, files: [fakeFile],
+        click() { if (this.onchange) this.onchange(); }, remove() {}, onchange: null };
+      const fakeState = {
+        driveAdapter: { uploadAttachment: async () => new Promise(r => { uploadResolve = r; }) },
+        sharing: { getCurrentUserMemberId: async () => 'me' },
+      };
+      const fakeDocument = { createElement: () => fakeInput, body: { appendChild: () => {} }, querySelector: () => null };
+      const saves = [];
+      const { createAttachmentQueue } = loadQueue(fakeState, fakeDocument, () => {}, () => {}, (k) => k);
+      const queue = createAttachmentQueue({
+        getItem: (id) => (id === 'todo-1' ? item : undefined),
+        getLocalItems: () => [item],
+        saveAttachments: async (i, next) => { saves.push({ item: i, next }); },
+        render: () => { renders++; },
+        actions: {},
+        i18nPrefix: 'todos',
+      });
+      queue.attach('todo-1');
+      let entry;
+      for (let i = 0; i < 100; i++) {
+        entry = queue.pendingFor('todo-1')[0];
+        if (entry && entry.status === 'uploading') break;
+        await new Promise(r => setTimeout(r, 10));
+      }
+      assert(entry && entry.status === 'uploading', 'the queue must be uploading before the cancel');
+      queue.cancel('todo-1', entry.id);
+      // The fake upload ignores the abort signal, so it stays pending until resolved.
+      uploadResolve(recB);
+      for (let i = 0; i < 100 && queue.pendingFor('todo-1').length > 0; i++) await new Promise(r => setTimeout(r, 10));
+      assert(queue.pendingFor('todo-1').length === 0, 'the cancelled entry must leave the pending map once the upload resolves');
+      assert(saves.length === 0, 'a cancelled upload must not save a record');
+      assert(renders > 0, 'the chip must re-render away after the cancel');
+    });
+
+    test('attachments: drive adapter caches missing attachment folders per session', () => {
+      const driveSrc = fs.readFileSync(path.join(JS_DIR, 'adapters/drive.js'), 'utf-8');
+      assert(driveSrc.includes('const missingItemAttachmentsFolders = new Set();'), 'the adapter must keep a per-session set of missing per-item folders');
+      assert(driveSrc.includes('let attachmentsFolderMissing = false;'), 'the adapter must keep a per-session flag for a missing parent folder');
+      assert(driveSrc.includes('if (missingItemAttachmentsFolders.has(itemId)) return false;'), 'a known-missing per-item folder must not be re-searched');
+      assert(driveSrc.includes('if (attachmentsFolderMissing) return false;'), 'a known-missing parent folder must not be re-searched');
+      assert(driveSrc.includes('missingItemAttachmentsFolders.add(itemId);'), 'a folder lookup that misses must join the negative cache');
+      assert(driveSrc.includes('missingItemAttachmentsFolders.delete(itemId);'), 'creating a per-item folder must invalidate its negative entry');
+      assert(driveSrc.includes('attachmentsFolderMissing = false;'), 'creating the parent folder must invalidate its negative flag');
+      assert(driveSrc.includes('if (trashed) missingItemAttachmentsFolders.add(itemId);'), 'a trashed folder must join the negative cache');
+    });
+
+    test('attachments: bulk-share toasts count skipped items in the total', () => {
+      for (const [name, src, total] of [['todos.js', jsFiles['todos.js'], 'items.length'], ['habits.js', jsFiles['habits.js'], 'items.length'], ['lists.js', jsFiles['lists.js'], 'listItems.length']]) {
+        assert(src.includes(`if (ok === ${total} && ok > 0) showToast(t('sharing.share_all_done', ok), 'success');`),
+          `${name}: the done toast must compare against every item attempted, not just the staged ones`);
+        assert(src.includes(`showToast(t('sharing.share_all_partial', ok, ${total}), 'error');`),
+          `${name}: the partial toast must report against every item attempted`);
+        assert(src.includes(`showToast(t('sharing.share_all_partial', 0, ${total}), 'error');`),
+          `${name}: an all-skipped run must still get a toast`);
+        assert(!src.includes(`showToast(t('sharing.share_all_partial', ok, staged.length), 'error');`),
+          `${name}: no toast may report against staged.length any more`);
+      }
+      assert(jsFiles['lists.js'].includes('The final toast counts the'), 'the lists comment must state the toast counts the skipped items');
+    });
+
+    test('attachments: remove confirm is translated and Welcome chips sit before the meta', () => {
+      const i18nSrc = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
+      assert((i18nSrc.match(/remove_attachment_confirm:/g) || []).length === 12, 'the remove confirm must be defined in all 3 locales x 4 namespaces');
+      const attSrc = jsFiles['attachments.js'];
+      assert(attSrc.includes('t(`${i18nPrefix}.remove_attachment_confirm`, target.name)'), 'remove() must ask through the translated key');
+      assert(!attSrc.includes('Remove "${'), 'no hardcoded English remove confirm may remain');
+      assert(!jsFiles['todos.js'].includes('{ error } = await state.sharing.updateItem'), 'the dead destructure in saveTodoAttachments must stay gone');
+      assert(jsFiles['todos.js'].includes('canAttach && !td.done'), 'Attach must not render on done TODOs, like Share/Unshare/Copy');
+      const welcomeSrc = jsFiles['welcome.js'];
+      const todoStart = welcomeSrc.indexOf('function renderFocusTodoItem');
+      const todoFn = welcomeSrc.slice(todoStart, welcomeSrc.indexOf('\n}\n', todoStart));
+      assert(todoFn.indexOf('attachmentsHtml(td,') !== -1 && todoFn.indexOf('attachmentsHtml(td,') < todoFn.indexOf('todo-meta'), 'Welcome focus TODO chips must come before the meta, like the TODOs page');
+      const habitStart = welcomeSrc.indexOf('function renderFocusHabitItem');
+      const habitFn = welcomeSrc.slice(habitStart, welcomeSrc.indexOf('\n}\n', habitStart));
+      assert(habitFn.indexOf('attachmentsHtml(habit,') !== -1 && habitFn.indexOf('attachmentsHtml(habit,') < habitFn.indexOf('habit-meta'), 'Welcome focus habit chips must come before the meta, like the Habits page');
+    });
+
     test('sharing: folderTrashPlan spares referenced files and keeps the folder when one remains', () => {
       const driveSrc = fs.readFileSync(path.join(JS_DIR, 'adapters/drive.js'), 'utf-8');
       const start = driveSrc.indexOf('function folderTrashPlan');
@@ -9971,29 +11167,30 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('lists: deleting or unchipping never trashes a file another item still references', () => {
       const listsSrc = jsFiles['lists.js'];
-      const helperStart = listsSrc.indexOf('async function trashOwnItemAttachments');
-      const helperEnd = listsSrc.indexOf('\n}\n', helperStart);
-      const helperFn = listsSrc.slice(helperStart, helperEnd);
+      const attSrc = jsFiles['attachments.js'];
+      const helperStart = attSrc.indexOf('async function trashOwnItemAttachments');
+      const helperEnd = attSrc.indexOf('\n}\n', helperStart);
+      const helperFn = attSrc.slice(helperStart, helperEnd);
       assert(helperFn.includes('if (referenced.has(a.drive_file_id)) continue;'),
         'the trash helper must skip every file another item still references');
       assert(helperFn.includes('trashItemAttachmentsFolder?.(item.shared_id || item.id, referenced)'),
         'the trash helper must hand the reference set to the folder trash');
-      const rmStart = listsSrc.indexOf('async function removeListItemAttachment');
-      const rmEnd = listsSrc.indexOf('\n}\n', rmStart);
-      const rmFn = listsSrc.slice(rmStart, rmEnd);
-      assert(rmFn.includes('referencedAttachmentFileIds(new Set([item.id, item.shared_id].filter(Boolean)))'),
+      const rmStart = attSrc.indexOf('async function remove(itemId, driveFileId, btnEl)');
+      const rmEnd = attSrc.indexOf("showToast(t(`${i18nPrefix}.attachment_removed`), 'success');", rmStart);
+      const rmFn = attSrc.slice(rmStart, rmEnd);
+      assert(rmFn.includes('referencedAttachmentFileIds(getLocalItems(), new Set([live.id, live.shared_id].filter(Boolean)))'),
         'removing a chip must check whether another item still references the file');
       assert(rmFn.includes('if (!referenced.has(driveFileId))'),
         'removing a chip must skip the trash when the file is still referenced');
       const listStart = listsSrc.indexOf('async function deleteList(');
       const listEnd = listsSrc.indexOf('\n}\n', listStart);
       const listFn = listsSrc.slice(listStart, listEnd);
-      assert(listFn.includes('await trashOwnItemAttachments(item, excludeKeys)'),
+      assert(listFn.includes('trashBatchItemAttachments(items, state.allListItems)'),
         'deleting a list must exclude the whole batch from the reference check');
       const secStart = listsSrc.indexOf('async function deleteListSectionSubtree');
       const secEnd = listsSrc.indexOf('\n}\n', secStart);
       const secFn = listsSrc.slice(secStart, secEnd);
-      assert(secFn.includes('await trashOwnItemAttachments(item, excludeKeys)'),
+      assert(secFn.includes('trashBatchItemAttachments(itemRows, state.allListItems)'),
         'deleting a section must exclude the whole subtree from the reference check');
     });
 
@@ -10016,18 +11213,19 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const delStart = listsSrc.indexOf('async function deleteListItem');
       const delEnd = listsSrc.indexOf('// ── List item attachments', delStart);
       const delFn = listsSrc.slice(delStart, delEnd);
-      assert(delFn.includes('await trashOwnItemAttachments(item)'),
+      assert(delFn.includes('await trashOwnItemAttachments(item, state.allListItems)'),
         'item deletion must trash only my own attachments');
       assert(!delFn.includes("normalizeAttachments(item.attachments)) {\n        try { await state.driveAdapter?.trashAttachmentFile"),
         'item deletion must not trash the unfiltered attachment list');
-      const helperStart = listsSrc.indexOf('async function trashOwnItemAttachments');
-      const helperEnd = listsSrc.indexOf('\n}\n', helperStart);
-      const helperFn = listsSrc.slice(helperStart, helperEnd);
+      const attSrc = jsFiles['attachments.js'];
+      const helperStart = attSrc.indexOf('async function trashOwnItemAttachments');
+      const helperEnd = attSrc.indexOf('\n}\n', helperStart);
+      const helperFn = attSrc.slice(helperStart, helperEnd);
       assert(helperFn.includes('trashItemAttachmentsFolder?.(item.shared_id || item.id, referenced)'),
         'the shared trash helper must still trash my own attachments folder');
-      const remStart = listsSrc.indexOf('async function removeListItemAttachment');
-      const remEnd = listsSrc.indexOf('// ===================================================================\n// CRUD — LISTS', remStart);
-      const remFn = listsSrc.slice(remStart, remEnd);
+      const remStart = attSrc.indexOf('async function remove(itemId, driveFileId, btnEl)');
+      const remEnd = attSrc.indexOf("showToast(t(`${i18nPrefix}.attachment_removed`), 'success');", remStart);
+      const remFn = attSrc.slice(remStart, remEnd);
       assert(remFn.includes('target.uploaded_by === myId'),
         'removing a chip must trash the file only when it is mine');
     });
@@ -10090,14 +11288,15 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('lists: a failed share rolls back the grants already issued, and only those', async () => {
       const listsSrc = jsFiles['lists.js'];
-      const start = listsSrc.indexOf('async function shareAttachmentsWithGroup');
-      assert(start !== -1, 'could not find shareAttachmentsWithGroup in lists.js');
-      const rbStart = listsSrc.indexOf('async function rollbackAttachmentGrants', start);
-      assert(rbStart !== -1, 'could not find rollbackAttachmentGrants in lists.js');
-      const end = listsSrc.indexOf('\n}\n', rbStart);
+      const attSrc = jsFiles['attachments.js'];
+      const start = attSrc.indexOf('async function shareAttachmentsWithGroup');
+      assert(start !== -1, 'could not find shareAttachmentsWithGroup in attachments.js');
+      const rbStart = attSrc.indexOf('async function rollbackAttachmentGrants', start);
+      assert(rbStart !== -1, 'could not find rollbackAttachmentGrants in attachments.js');
+      const end = attSrc.indexOf('\n}\n', rbStart);
       assert(end !== -1, 'could not find the end of rollbackAttachmentGrants');
       const makeFns = (sharing) => new Function('state',
-        `${listsSrc.slice(start, end + 3)}; return { shareAttachmentsWithGroup, rollbackAttachmentGrants };`)({ sharing });
+        `${attSrc.slice(start, end + 3)}; return { shareAttachmentsWithGroup, rollbackAttachmentGrants };`)({ sharing });
       const revoked = [];
       const sharing = {
         shareFileWithGroup: async (groupId, fileId) => {
@@ -10136,7 +11335,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'bulk share must roll back on staging failures');
       assert(listsSrc.includes('await rollbackAttachmentGrants(groupId, s.granted);'),
         'bulk share must roll back a staged item whose upload later fails');
-      assert(listsSrc.includes("await rollbackAttachmentGrants(item.shared_group_id, [{ fileId: record.drive_file_id, memberIds: grantedIds }]);"),
+      assert(attSrc.includes("await rollbackAttachmentGrants(item.shared_group_id, [{ fileId: record.drive_file_id, memberIds: grantedIds }]);"),
         'the upload path must roll back when the attach does not land');
       // The targeted revoke must only touch the members passed in.
       const driveSrc = jsFiles['sharing-drive.js'];
@@ -10167,17 +11366,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const delStart = listsSrc.indexOf('async function deleteListItem');
       const delEnd = listsSrc.indexOf('// ── List item attachments', delStart);
       const delFn = listsSrc.slice(delStart, delEnd);
-      assert(delFn.includes('await trashOwnItemAttachments(item)'), 'item deletion must use the shared trash helper');
+      assert(delFn.includes('await trashOwnItemAttachments(item, state.allListItems)'), 'item deletion must use the shared trash helper');
       assert(!delFn.includes('trashAttachmentFile?.('), 'item deletion must not keep its own inline trash loop');
       const listStart = listsSrc.indexOf('async function deleteList(');
       const listEnd = listsSrc.indexOf('\n}\n', listStart);
       const listFn = listsSrc.slice(listStart, listEnd);
-      assert(listFn.includes('for (const item of items)') && listFn.includes('await trashOwnItemAttachments(item, excludeKeys)'),
+      assert(listFn.includes('trashBatchItemAttachments(items, state.allListItems)'),
         'deleting a list must trash my own attachments on every item in it');
       const secStart = listsSrc.indexOf('async function deleteListSectionSubtree');
       const secEnd = listsSrc.indexOf('\n}\n', secStart);
       const secFn = listsSrc.slice(secStart, secEnd);
-      assert(secFn.includes('for (const item of itemRows)') && secFn.includes('await trashOwnItemAttachments(item, excludeKeys)'),
+      assert(secFn.includes('trashBatchItemAttachments(itemRows, state.allListItems)'),
         'deleting a section must trash my own attachments on every item in the subtree');
     });
 
@@ -10201,8 +11400,120 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the unshare personal copy must carry the original attachment records');
     });
 
+    test('sharing: keep-copies carries TODO, habit and event attachments', () => {
+      const uiSrc = fs.readFileSync(path.join(JS_DIR, 'sharing-ui.js'), 'utf-8');
+      const fnStart = uiSrc.indexOf('async function _convertGroupItemsToPersonal');
+      const todoStart = uiSrc.indexOf('// ── Todos ──', fnStart);
+      const habitStart = uiSrc.indexOf('// ── Habits ──', todoStart);
+      const listStart = uiSrc.indexOf('// ── List items ──', habitStart);
+      const eventStart = uiSrc.indexOf('// ── Events ──', listStart);
+      const todoSec = uiSrc.slice(todoStart, habitStart);
+      const habitSec = uiSrc.slice(habitStart, listStart);
+      const eventSec = uiSrc.slice(eventStart);
+      assert(todoSec.includes('serializeAttachments(sh.payload?.attachments)'),
+        'keep-copies must carry a TODO’s attachment records from the payload');
+      assert(habitSec.includes('serializeAttachments(sh.attachments)'),
+        'keep-copies must carry a habit’s attachment records from the shared habit object');
+      assert(eventSec.includes('serializeAttachments(p.attachments)'),
+        'keep-copies must carry an event’s attachment records from the payload');
+    });
+
+    test('sharing: keep-copies conversion carries TODO and habit attachments into the personal rows', async () => {
+      const uiSrc = fs.readFileSync(path.join(JS_DIR, 'sharing-ui.js'), 'utf-8');
+      const start = uiSrc.indexOf('async function _convertGroupItemsToPersonal');
+      assert(start >= 0, '_convertGroupItemsToPersonal must be defined in sharing-ui.js');
+      const end = uiSrc.indexOf('\n}\n', start) + 3;
+      const todoAtts = [{ drive_file_id: 'f-todo', name: 'list.pdf', size: 100, url: 'https://drive.google.com/file/d/f-todo/view', uploaded_by: 'member-aaa' }];
+      const habitAtts = [{ drive_file_id: 'f-habit', name: 'plan.pdf', size: 200, url: 'https://drive.google.com/file/d/f-habit/view', uploaded_by: 'member-bbb' }];
+      const listAtts = [{ drive_file_id: 'f-list', name: 'notes.pdf', size: 300, url: 'https://drive.google.com/file/d/f-list/view', uploaded_by: 'member-ccc' }];
+      const eventAtts = [{ drive_file_id: 'f-event', name: 'menu.pdf', size: 400, url: 'https://drive.google.com/file/d/f-event/view', uploaded_by: 'member-ddd' }];
+      const rows = {
+        todo_categories: [
+          { id: 'tc-shared', name: '__shared__', is_protected: 1 },
+          { id: 'tc-gen', name: 'General', is_protected: 1 },
+        ],
+        habit_categories: [
+          { id: 'hc-shared', name: '__shared__', is_protected: 1 },
+          { id: 'hc-gen', name: 'General', is_protected: 1 },
+        ],
+        todos: [
+          { id: 't1', text: '', shared_id: 'sh-t1', shared_group_id: 'g1', category_id: 'tc-shared' },
+          { id: 't2', text: 'plain', shared_id: 'sh-t2', shared_group_id: 'g1', category_id: 'tc-gen' },
+        ],
+        habits: [
+          { id: 'h1', name: '', shared_id: 'sh-h1', shared_group_id: 'g1', category_id: 'hc-shared', frequency_rule: '' },
+        ],
+        list_items: [
+          { id: 'l1', text: '', note: '', shared_id: 'sh-l1', shared_group_id: 'g1' },
+        ],
+        events: [
+          { id: 'e1', title: '', shared_id: 'sh-e1', shared_group_id: 'g1' },
+        ],
+      };
+      const sharedTodos = [
+        { id: 'sh-t1', group_id: 'g1', payload: { text: 'Buy milk', priority: 'high', due_date: '2026-12-01', attachments: todoAtts } },
+        { id: 'sh-t2', group_id: 'g1', payload: { text: 'plain', priority: 'normal' } },
+      ];
+      const sharedHabits = [
+        { id: 'sh-h1', group_id: 'g1', item_type: 'habit', name: 'Run', frequency_rule: 'weekly', attachments: habitAtts, completions: [] },
+      ];
+      const sharedListItems = [
+        { id: 'sh-l1', group_id: 'g1', payload: { text: 'Item', attachments: listAtts } },
+      ];
+      const sharedEvents = [
+        { id: 'sh-e1', group_id: 'g1', item_type: 'event', payload: { title: 'Dinner', note: 'Italian', all_day: 0, start_ts: '2026-11-28T18:00:00.000Z', end_ts: '2026-11-28T19:30:00.000Z', start_date: null, end_date: null, timezone: 'Europe/London', attachments: eventAtts } },
+      ];
+      const updates = [];
+      const db = {
+        from: (table) => ({
+          select: () => {
+            const p = Promise.resolve({ data: rows[table] || [], error: null });
+            p.eq = (k, v) => Promise.resolve({ data: (rows[table] || []).filter(r => r[k] === v), error: null });
+            return p;
+          },
+          update: (patch) => ({
+            eq: (k, v) => { updates.push({ table, id: v, patch }); return Promise.resolve({ data: null, error: null }); },
+          }),
+          insert: (row) => Promise.resolve({ data: null, error: null }),
+        }),
+      };
+      const fakeState = {
+        sharing: {
+          getAllSharedItems: () => [...sharedTodos, ...sharedListItems, ...sharedEvents],
+          getAllSharedHabits: () => sharedHabits,
+        },
+        db,
+      };
+      // The conversion reads serializeAttachments as a module import — pull the
+      // real pure helpers out of attachments.js so the test exercises the
+      // actual validation, not a stub.
+      const attSrc = fs.readFileSync(path.join(JS_DIR, 'attachments.js'), 'utf-8');
+      const normStart = attSrc.indexOf('function normalizeAttachments(value) {');
+      const normEnd = attSrc.indexOf('\n}\n', normStart) + 3;
+      const serStart = attSrc.indexOf('function serializeAttachments(list) {');
+      const serEnd = attSrc.indexOf('\n}\n', serStart) + 3;
+      const serializeAttachments = new Function(`${attSrc.slice(normStart, normEnd)}; ${attSrc.slice(serStart, serEnd)}; return serializeAttachments;`)();
+      const convert = new Function('state', 'serializeAttachments', `${uiSrc.slice(start, end)}; return _convertGroupItemsToPersonal;`)(fakeState, serializeAttachments);
+      await convert('g1');
+      const todoPatch = updates.find(u => u.table === 'todos' && u.id === 't1')?.patch;
+      assert(todoPatch && todoPatch.shared_id === null && todoPatch.shared_group_id === null, 'the kept TODO must be unlinked from the group');
+      assert(todoPatch && todoPatch.text === 'Buy milk' && todoPatch.priority === 'high' && todoPatch.due_date === '2026-12-01', 'the kept TODO must keep its shared text, priority and due date');
+      assert(todoPatch && todoPatch.attachments === JSON.stringify(todoAtts), 'the kept TODO must carry the original attachment records');
+      assert(todoPatch && todoPatch.category_id === 'tc-gen', 'a __shared__ TODO must move to General');
+      const plainPatch = updates.find(u => u.table === 'todos' && u.id === 't2')?.patch;
+      assert(plainPatch && !('attachments' in plainPatch), 'a TODO without attachments must not gain an attachments field');
+      const habitPatch = updates.find(u => u.table === 'habits' && u.id === 'h1')?.patch;
+      assert(habitPatch && habitPatch.name === 'Run' && habitPatch.frequency_rule === 'weekly', 'the kept habit must keep its shared name and frequency');
+      assert(habitPatch && habitPatch.attachments === JSON.stringify(habitAtts), 'the kept habit must carry the original attachment records');
+      const listPatch = updates.find(u => u.table === 'list_items' && u.id === 'l1')?.patch;
+      assert(listPatch && listPatch.attachments === JSON.stringify(listAtts), 'the kept list item must still carry the original attachment records');
+      const eventPatch = updates.find(u => u.table === 'events' && u.id === 'e1')?.patch;
+      assert(eventPatch && eventPatch.title === 'Dinner' && eventPatch.note === 'Italian', 'the kept event must keep its shared title and note');
+      assert(eventPatch && eventPatch.attachments === JSON.stringify(eventAtts), 'the kept event must carry the original attachment records');
+    });
+
     test('lists: sharedListItemPayload carries attachments only when the item has any', () => {
-      const { sharedListItemPayload } = loadAttachmentHelpers();
+      const { sharedListItemPayload } = loadListItemHelpers();
       const item = { text: 'Train ticket', note: 'refundable', attachments: [
         { drive_file_id: 'f1', name: 'a.pdf', size: 120, url: 'https://drive.google.com/file/d/f1/view', uploaded_by: 'member-abc123' },
       ] };
@@ -10313,19 +11624,49 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the Drive migration must normalize list_items attachments');
     });
 
+    test('migrations: todos and habits gain the attachments column in 2.32.193', () => {
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      assert(/CREATE TABLE IF NOT EXISTS todos \([^;]*attachments TEXT/.test(schema),
+        'schema.sql must add attachments TEXT to todos');
+      assert(/CREATE TABLE IF NOT EXISTS habits \([^;]*attachments TEXT/.test(schema),
+        'schema.sql must add attachments TEXT to habits');
+      const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(local.includes("'2.32.193'") && local.includes('ALTER TABLE todos ADD COLUMN attachments TEXT'),
+        'the local migration must add the attachments column to todos');
+      assert(local.includes('ALTER TABLE habits ADD COLUMN attachments TEXT'),
+        'the local migration must add the attachments column to habits');
+      const driveMig = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+      assert(driveMig.includes("'2.32.193'") && driveMig.includes('store.todos') && driveMig.includes('store.habits'),
+        'the Drive migration must normalize todos and habits attachments');
+    });
+
+    test('migrations: events gain the attachments column in 2.32.199', () => {
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      assert(/CREATE TABLE IF NOT EXISTS events \([^;]*attachments TEXT/.test(schema),
+        'schema.sql must add attachments TEXT to events');
+      const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(local.includes("'2.32.199'") && local.includes('ALTER TABLE events ADD COLUMN attachments TEXT'),
+        'the local migration must add the attachments column to events');
+      const driveMig = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+      assert(driveMig.includes("'2.32.199'") && driveMig.includes('store.events'),
+        'the Drive migration must normalize events attachments');
+    });
+
     test('lists: attachment UI is wired, Drive-gated, and shared items carry the payload', () => {
       const listsSrc = jsFiles['lists.js'];
+      const attSrc = jsFiles['attachments.js'];
       assert(listsSrc.includes('data-action="attach-to-list-item"'), 'items must offer an attach button');
-      assert(listsSrc.includes('data-action="remove-list-item-attachment"'), 'attachment chips must offer removal');
+      assert(listsSrc.includes("'remove-list-item-attachment'"), 'the list item queue must wire the remove action');
+      assert(attSrc.includes('data-action="${actions.remove}"'), 'attachment chips must offer removal');
       assert(listsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(listsSrc.includes('list-item-attachments'), 'attachments must render as chips under the item');
+      assert(listsSrc.includes('attachmentsChipsHtml = attachmentsHtml(item, {'), 'attachments must render as chips under the item');
       assert(listsSrc.includes('item.attachments = normalizeAttachments(sh.payload?.attachments)'),
         'shared items must read attachments from the sharing payload');
-      assert(listsSrc.includes("shareFileWithGroup(item.shared_group_id, record.drive_file_id, 'reader')"),
+      assert(attSrc.includes("shareFileWithGroup(item.shared_group_id, record.drive_file_id, 'reader')"),
         'an attachment on a shared item must be shared with the group before the payload update');
-      assert(listsSrc.includes('window.attachToListItem = attachToListItem'), 'the attach flow must be window-exposed for delegation');
-      assert(listsSrc.includes('window.removeListItemAttachment = removeListItemAttachment'), 'the remove flow must be window-exposed for delegation');
+      assert(listsSrc.includes('window.attachToListItem = (id, el) => listItemAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(listsSrc.includes('window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el)'), 'the remove flow must be window-exposed for delegation');
       const delSrc = jsFiles['delegation.js'];
       assert(delSrc.includes("case 'attach-to-list-item':"), 'delegation must route the attach action');
       assert(delSrc.includes("case 'remove-list-item-attachment':"), 'delegation must route the remove action');
@@ -10340,10 +11681,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // the uploader's group member id onto every upload; the adapter
       // threads it into the record on both paths. The normalizer drops
       // any record without it.
-      assert(listsSrc.includes('getCurrentMemberId(item.shared_group_id)'), 'the queue must read the uploader’s member id for shared items');
-      assert(listsSrc.includes('getCurrentUserMemberId()'), 'the queue must read the group-independent uploader id for personal items');
-      assert(listsSrc.includes('uploadedBy,'), 'the queue must pass uploadedBy to the adapter');
-      assert(listsSrc.includes("t('lists.attachment_no_uploader')"), 'a missing uploader id must refuse the upload with a toast, not orphan a file');
+      assert(attSrc.includes('getCurrentMemberId(item.shared_group_id)'), 'the queue must read the uploader’s member id for shared items');
+      assert(attSrc.includes('getCurrentUserMemberId()'), 'the queue must read the group-independent uploader id for personal items');
+      assert(attSrc.includes('uploadedBy,'), 'the queue must pass uploadedBy to the adapter');
+      assert(attSrc.includes("t(`${i18nPrefix}.attachment_no_uploader`)"), 'a missing uploader id must refuse the upload with a toast, not orphan a file');
       assert(driveSrc.includes('uploadedBy = null'), 'the adapter must accept uploadedBy in the upload opts');
       assert(driveSrc.includes('const opts = { onProgress, signal, uploadedBy }'), 'the adapter must thread uploadedBy into the upload call');
       assert(driveSrc.includes('attachmentRecordFromUpload(JSON.parse(res.responseText), file, uploadedBy)'), 'the resumable path must stamp uploaded_by on the record');
@@ -10382,8 +11723,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(driveSrc.includes('function claimAttachmentName(fileName, takenNames, claimed)'), 'names must be claimed, not deduped against raw names');
       assert(!driveSrc.includes('inFlightNames'), 'the raw-name in-flight dedupe must be gone from the adapter');
       assert(!listsSrc.includes('inFlightNames'), 'the raw-name in-flight dedupe must be gone from the caller');
-      assert(listsSrc.includes('item.shared_id || item.id'), 'the folder key must be the shared_id for shared items, the local id otherwise');
-      assert(listsSrc.includes('trashItemAttachmentsFolder?.(item.shared_id || item.id, referenced)'), 'deleting an item must trash its attachments folder');
+      assert(attSrc.includes('item.shared_id || item.id'), 'the folder key must be the shared_id for shared items, the local id otherwise');
+      assert(attSrc.includes('trashItemAttachmentsFolder?.(item.shared_id || item.id, referenced)'), 'deleting an item must trash its attachments folder');
       // Progress: the transfer runs over XHR (fetch cannot report upload
       // progress), in 1 MB chunks for the resumable path.
       assert(driveSrc.includes('new XMLHttpRequest()'), 'the upload transport must be XHR for progress events');
@@ -10393,20 +11734,20 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!driveSrc.includes('attachment_too_large'), 'the adapter must no longer refuse large files');
       assert(!listsSrc.includes('attachment_too_large'), 'the caller must no longer toast a size refusal');
       assert(!listsSrc.includes('_pendingAttachmentUploads'), 'the per-item upload block must be replaced by the pending queue');
-      assert(listsSrc.includes('_pendingAttachments'), 'pending uploads must live in a per-item map');
-      assert(listsSrc.includes('processAttachmentQueue'), 'picked files must drain through a per-item queue');
-      assert(listsSrc.includes('attachmentProgressRing'), 'pending chips must render a progress ring');
-      assert(listsSrc.includes('updateAttachmentProgress'), 'progress must patch the ring in place');
-      assert(listsSrc.includes('data-pending-id'), 'pending chips must be addressable by pending id');
+      assert(attSrc.includes('_pendingAttachments'), 'pending uploads must live in a per-item map');
+      assert(attSrc.includes('async function processQueue(item)'), 'picked files must drain through a per-item queue');
+      assert(attSrc.includes('attachmentProgressRing'), 'pending chips must render a progress ring');
+      assert(attSrc.includes('updateAttachmentProgress'), 'progress must patch the ring in place');
+      assert(attSrc.includes('data-pending-id'), 'pending chips must be addressable by pending id');
       assert(delSrc.includes("case 'cancel-list-item-attachment':"), 'delegation must route the cancel action');
       assert(delSrc.includes("case 'retry-list-item-attachment':"), 'delegation must route the retry action');
-      assert(listsSrc.includes('window.cancelListItemAttachment = cancelListItemAttachment'), 'cancel must be window-exposed for delegation');
-      assert(listsSrc.includes('window.retryListItemAttachment = retryListItemAttachment'), 'retry must be window-exposed for delegation');
-      assert(listsSrc.includes('new AbortController()'), 'each pending upload must own an AbortController');
+      assert(listsSrc.includes('window.cancelListItemAttachment = (id, pid, el) => listItemAttachments.cancel(id, pid, el)'), 'cancel must be window-exposed for delegation');
+      assert(listsSrc.includes('window.retryListItemAttachment = (id, pid, el) => listItemAttachments.retry(id, pid, el)'), 'retry must be window-exposed for delegation');
+      assert(attSrc.includes('new AbortController()'), 'each pending upload must own an AbortController');
       const styleSrc = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
       assert(styleSrc.includes('.att-progress-ring'), 'the ring must be styled');
-      assert(styleSrc.includes('.list-attachment-chip.pending'), 'pending chips must be styled');
-      assert(styleSrc.includes('.list-attachment-chip.error'), 'failed chips must be styled');
+      assert(styleSrc.includes('.attachment-chip.pending'), 'pending chips must be styled');
+      assert(styleSrc.includes('.attachment-chip.error'), 'failed chips must be styled');
       assert(driveSrc.includes('uploadType=multipart&fields=id,name,size,webViewLink'), 'the upload must request the link back');
       const iface = fs.readFileSync(path.join(JS_DIR, 'sharing-interface.js'), 'utf-8');
       assert(iface.includes('shareFileWithGroup:'), 'the sharing interface must declare shareFileWithGroup');
@@ -10417,10 +11758,217 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // The keys are picked by variable in places, so the t()-scan test
       // cannot see them all — pin their presence in all three locales directly.
       const i18nSrc = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
+      // One definition per locale per namespace (lists, todos, habits, events):
+      // 3 locales x 4 namespaces = 12.
       for (const key of ['attach_file', 'remove_attachment', 'attach_unavailable', 'attachment_upload_failed', 'attachment_share_failed', 'attachment_added', 'attachment_removed', 'cancel_upload', 'retry_upload', 'attachment_no_uploader', 'share_attachments_failed']) {
         const count = (i18nSrc.match(new RegExp(`${key}:`, 'g')) || []).length;
-        assert(count === 3, `${key} must be defined in all three locales, found ${count}`);
+        assert(count === 12, `${key} must be defined in all three locales for lists, todos, habits and events, found ${count}`);
       }
+    });
+
+    test('todos: attachment UI is wired, Drive-gated, and shared items carry the payload', () => {
+      const todosSrc = jsFiles['todos.js'];
+      assert(todosSrc.includes('data-action="attach-to-todo"'), 'TODOs must offer an attach button');
+      assert(todosSrc.includes("'remove-todo-attachment'"), 'the TODO queue must wire the remove action');
+      assert(todosSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
+        'the attach button must hide without a Drive adapter');
+      assert(todosSrc.includes('attachmentsChipsHtml = attachmentsHtml(td, {'), 'attachments must render as chips under the TODO');
+      assert(todosSrc.includes('todo.attachments = normalizeAttachments(sh.payload?.attachments)'),
+        'shared TODOs must read attachments from the sharing payload');
+      assert(todosSrc.includes('sharedTodoPayload(todo, { attachments: payload })'),
+        'shared TODO attachment writes must go through the live payload');
+      assert(todosSrc.includes('window.attachToTodo = (id, el) => todoAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(todosSrc.includes('window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
+      assert(todosSrc.includes('shareAttachmentsWithGroup(groupId, todoAttachmentsShare)'), 'sharing a TODO must grant its files first');
+      assert(todosSrc.includes('attachments: serializeAttachments(todo.attachments)'), 'unshare and copy-to-personal must carry the records');
+      assert(todosSrc.includes('await trashOwnItemAttachments(todo, allTodos)'), 'deleting a TODO must trash only the deleter’s own files');
+      assert(todosSrc.includes('normalizeAttachments(t.attachments).some(a => (a.name || \'\').toLowerCase().includes(q))'),
+        'TODO search must match attachment names');
+      const delSrc = jsFiles['delegation.js'];
+      assert(delSrc.includes("case 'attach-to-todo':"), 'delegation must route the attach action');
+      assert(delSrc.includes("case 'remove-todo-attachment':"), 'delegation must route the remove action');
+      assert(delSrc.includes("case 'cancel-todo-attachment':"), 'delegation must route the cancel action');
+      assert(delSrc.includes("case 'retry-todo-attachment':"), 'delegation must route the retry action');
+    });
+
+    test('sharedTodoPayload merges onto the live payload and throws when it is missing', () => {
+      const todosSrc = jsFiles['todos.js'];
+      const start = todosSrc.indexOf('function sharedTodoPayload(todo, overrides = {}) {');
+      assert(start >= 0, 'sharedTodoPayload must be defined in todos.js');
+      const end = todosSrc.indexOf('\n}\n', start) + 3;
+      assert(end > start, 'sharedTodoPayload must have a closing brace');
+      const livePayload = { text: 'Buy milk', category: 'Errands', priority: 'high', note: 'oat', due_date: '2026-12-01', snooze_until: null, attachments: [{ drive_file_id: 'f1', name: 'list.pdf', size: 10, url: 'https://x', uploaded_by: 'm1' }] };
+      let getItemsArgs = null;
+      let items = [{ id: 'sh-1', payload: livePayload }];
+      const fakeState = { sharing: { getItems: (groupId, type) => { getItemsArgs = [groupId, type]; return items; } } };
+      const sharedTodoPayload = new Function('state', `${todosSrc.slice(start, end)}; return sharedTodoPayload;`)(fakeState);
+      const todo = { shared_group_id: 'g-1', shared_id: 'sh-1' };
+      const merged = sharedTodoPayload(todo, { priority: 'urgent' });
+      assert(JSON.stringify(merged) === JSON.stringify({ ...livePayload, priority: 'urgent' }), 'overrides must win while every other field (attachments, note, due date) survives');
+      assert(merged !== livePayload, 'the merge must copy, never mutate the live payload');
+      assert(JSON.stringify(getItemsArgs) === JSON.stringify(['g-1', 'todo']), 'the live read must query the sharing adapter for this group and type');
+      // Missing live item → throw, never a stub payload.
+      items = [];
+      let threw = null;
+      try { sharedTodoPayload(todo, { priority: 'urgent' }); } catch (e) { threw = e; }
+      assert(threw && threw.message === 'shared payload unavailable', 'a missing live item must throw, not write a stub');
+      // Live item without a payload → throw too.
+      items = [{ id: 'sh-1', payload: null }];
+      threw = null;
+      try { sharedTodoPayload(todo, {}); } catch (e) { threw = e; }
+      assert(threw && threw.message === 'shared payload unavailable', 'a live item without a payload must throw, not write a stub');
+    });
+
+    test('shared TODO updates build the payload from the live payload, never from scratch', () => {
+      const todosSrc = jsFiles['todos.js'];
+      assert(todosSrc.includes('sharedTodoPayload(todo, { priority: level })'), 'setTodoPriority must merge onto the live payload');
+      assert(todosSrc.includes('sharedTodoPayload(todo, driveUpdates)'), 'editTodoInline must merge onto the live payload');
+      assert(todosSrc.includes('sharedTodoPayload(todo, { snooze_until: snoozeUntil.toISOString() })'), 'doSnooze must merge onto the live payload');
+      assert(todosSrc.includes('sharedTodoPayload(todo, { snooze_until: null })'), 'unsnoozeTodo must merge onto the live payload');
+      assert(todosSrc.includes('sharedTodoPayload(todo, { attachments: payload })'), 'saveTodoAttachments must merge onto the live payload');
+      assert(!todosSrc.includes('const currentPayload = { text: todo.text'), 'no from-scratch currentPayload may remain');
+      assert(!todosSrc.includes('payload: { text: todo.text, category: todo.category'), 'no from-scratch payload literal may remain');
+      assert(!todosSrc.includes('todo._shared?.payload'), 'attachment writes must not read the _shared snapshot');
+    });
+
+    test('sharedEventPayload merges onto the live payload and throws when it is missing', () => {
+      const eventsSrc = jsFiles['events.js'];
+      const start = eventsSrc.indexOf('function sharedEventPayload(ev, overrides = {}) {');
+      assert(start >= 0, 'sharedEventPayload must be defined in events.js');
+      const end = eventsSrc.indexOf('\n}\n', start) + 3;
+      assert(end > start, 'sharedEventPayload must have a closing brace');
+      const livePayload = { title: 'Dinner', note: 'Italian', all_day: 0, start_ts: '2026-11-28T18:00:00.000Z', end_ts: '2026-11-28T19:30:00.000Z', start_date: null, end_date: null, timezone: 'Europe/London', attachments: [{ drive_file_id: 'f1', name: 'menu.pdf', size: 10, url: 'https://x', uploaded_by: 'm1' }] };
+      let getItemsArgs = null;
+      let items = [{ id: 'sh-1', payload: livePayload }];
+      const fakeState = { sharing: { getItems: (groupId, type) => { getItemsArgs = [groupId, type]; return items; } } };
+      const sharedEventPayload = new Function('state', `${eventsSrc.slice(start, end)}; return sharedEventPayload;`)(fakeState);
+      const ev = { shared_group_id: 'g-1', shared_id: 'sh-1' };
+      const merged = sharedEventPayload(ev, { title: 'Dinner moved' });
+      assert(JSON.stringify(merged) === JSON.stringify({ ...livePayload, title: 'Dinner moved' }), 'overrides must win while every other field (attachments, times, timezone) survives');
+      assert(merged !== livePayload, 'the merge must copy, never mutate the live payload');
+      assert(JSON.stringify(getItemsArgs) === JSON.stringify(['g-1', 'event']), 'the live read must query the sharing adapter for this group and type');
+      items = [];
+      let threw = null;
+      try { sharedEventPayload(ev, { title: 'x' }); } catch (e) { threw = e; }
+      assert(threw && threw.message === 'shared payload unavailable', 'a missing live item must throw, not write a stub');
+      items = [{ id: 'sh-1', payload: null }];
+      threw = null;
+      try { sharedEventPayload(ev, {}); } catch (e) { threw = e; }
+      assert(threw && threw.message === 'shared payload unavailable', 'a live item without a payload must throw, not write a stub');
+    });
+
+    test('eventPayload carries the attachment records and drops invalid ones', () => {
+      const eventsSrc = jsFiles['events.js'];
+      const start = eventsSrc.indexOf('function eventPayload(ev) {');
+      assert(start >= 0, 'eventPayload must be defined in events.js');
+      const end = eventsSrc.indexOf('\n}\n', start) + 3;
+      assert(end > start, 'eventPayload must have a closing brace');
+      const attSrc = fs.readFileSync(path.join(JS_DIR, 'attachments.js'), 'utf-8');
+      const normStart = attSrc.indexOf('function normalizeAttachments(value) {');
+      const normEnd = attSrc.indexOf('\n}\n', normStart) + 3;
+      const normalizeAttachments = new Function(`${attSrc.slice(normStart, normEnd)}; return normalizeAttachments;`)();
+      const eventPayload = new Function('normalizeAttachments', `${eventsSrc.slice(start, end)}; return eventPayload;`)(normalizeAttachments);
+      const valid = { drive_file_id: 'f1', name: 'menu.pdf', size: 120, url: 'https://drive.google.com/file/d/f1/view', uploaded_by: 'member-abc' };
+      const p = eventPayload({ title: 'Dinner', note: null, all_day: 0, start_ts: 'x', end_ts: 'y', start_date: null, end_date: null, timezone: 'Europe/London', attachments: [valid, { drive_file_id: 'f2', name: 'no-uploader.pdf', size: 1, url: 'https://x' }] });
+      assert(p.title === 'Dinner' && p.timezone === 'Europe/London', 'the payload must keep the event fields');
+      assert(Array.isArray(p.attachments) && p.attachments.length === 1 && p.attachments[0].drive_file_id === 'f1',
+        'the payload must carry the valid records and drop the one without an uploader');
+      const bare = eventPayload({ title: 'x', attachments: [] });
+      assert(Array.isArray(bare.attachments) && bare.attachments.length === 0, 'an event without attachments keeps an empty array in the payload');
+    });
+
+    test('habits: attachment UI is wired, Drive-gated, and shared habits carry attachments top-level', () => {
+      const habitsSrc = jsFiles['habits.js'];
+      assert(habitsSrc.includes('data-action="attach-to-habit"'), 'habits must offer an attach button');
+      assert(habitsSrc.includes("'remove-habit-attachment'"), 'the habit queue must wire the remove action');
+      assert(habitsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
+        'the attach button must hide without a Drive adapter');
+      assert(habitsSrc.includes('attachmentsChipsHtml = attachmentsHtml(habit, {'), 'attachments must render as chips under the habit');
+      assert(habitsSrc.includes('habit.attachments = normalizeAttachments(sh.attachments)'),
+        'shared habits must read attachments top-level, not from a payload');
+      assert(habitsSrc.includes('await state.sharing.updateSharedHabit(habit.shared_group_id, habit.shared_id, { attachments: payload })'),
+        'shared habit attachment writes must publish the array top-level');
+      assert(habitsSrc.includes('window.attachToHabit = (id, el) => habitAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(habitsSrc.includes('window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
+      assert(habitsSrc.includes('shareAttachmentsWithGroup(groupId, habitAttachmentsShare)'), 'sharing a habit must grant its files first');
+      assert(habitsSrc.includes('attachments: serializeAttachments(habit.attachments)'), 'unshare and copy-to-personal must carry the records');
+      assert(habitsSrc.includes('await trashOwnItemAttachments(habit, state.allHabits)'), 'deleting a habit must trash only the deleter’s own files');
+      assert(habitsSrc.includes('normalizeAttachments(c.attachments).some(a => (a.name || \'\').toLowerCase().includes(q))'),
+        'habit search must match attachment names');
+      const delSrc = jsFiles['delegation.js'];
+      assert(delSrc.includes("case 'attach-to-habit':"), 'delegation must route the attach action');
+      assert(delSrc.includes("case 'remove-habit-attachment':"), 'delegation must route the remove action');
+      assert(delSrc.includes("case 'cancel-habit-attachment':"), 'delegation must route the cancel action');
+      assert(delSrc.includes("case 'retry-habit-attachment':"), 'delegation must route the retry action');
+    });
+
+    test('events: attachment UI is wired in the edit modal, Drive-gated, and shared events carry the payload', () => {
+      const eventsSrc = jsFiles['events.js'];
+      assert(eventsSrc.includes('data-action="attach-to-event"'), 'events must offer an attach button in the edit modal');
+      assert(eventsSrc.includes("'remove-event-attachment'"), 'the event queue must wire the remove action');
+      assert(eventsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
+        'the attach button must hide without a Drive adapter');
+      assert(eventsSrc.includes("attachmentsHtml(ev, { pending: eventAttachments.pendingFor(ev.id), actions: { remove: 'remove-event-attachment', cancel: 'cancel-event-attachment', retry: 'retry-event-attachment' }, i18nPrefix: 'events' })"),
+        'attachments must render as chips in the edit modal');
+      assert(eventsSrc.includes('ev.attachments = normalizeAttachments(sh.payload?.attachments)'),
+        'shared events must read attachments from the sharing payload');
+      assert(eventsSrc.includes('sharedEventPayload(ev, { attachments: payload })'),
+        'shared event attachment writes must go through the live payload');
+      assert(eventsSrc.includes('attachments: normalizeAttachments(ev.attachments)'),
+        'eventPayload must carry the records so share, unshare and copy carry them');
+      assert(eventsSrc.includes('payload: sharedEventPayload(ev, { ...fields, all_day: !!fields.all_day })'),
+        'saving an edit on a shared event must merge onto the live payload, never a from-scratch one');
+      assert(eventsSrc.includes('window.attachToEvent = (id, el) => eventAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(eventsSrc.includes('window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
+      assert(eventsSrc.includes('shareAttachmentsWithGroup(groupId, evAttachmentsShare)'), 'sharing an event must grant its files first');
+      assert(eventsSrc.includes('attachments: serializeAttachments(fields.attachments)'), 'unshare and copy-to-personal must carry the records');
+      assert(eventsSrc.includes('await trashOwnItemAttachments(ev, state.allEvents || [])'), 'deleting an event must trash only the deleter’s own files');
+      assert(eventsSrc.includes('revokeFileWithGroup(ev.shared_group_id, file.drive_file_id)'), 'unsharing an event must revoke the group’s access to the unsharer’s own files');
+      const delSrc = jsFiles['delegation.js'];
+      assert(delSrc.includes("case 'attach-to-event':"), 'delegation must route the attach action');
+      assert(delSrc.includes("case 'remove-event-attachment':"), 'delegation must route the remove action');
+      assert(delSrc.includes("case 'cancel-event-attachment':"), 'delegation must route the cancel action');
+      assert(delSrc.includes("case 'retry-event-attachment':"), 'delegation must route the retry action');
+      // Calendar slice: read-only chips under the day-panel row, and the
+      // search matches attachment names as well as titles.
+      const calSrc = jsFiles['calendar.js'];
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'events' })"),
+        'the day panel must show read-only chips under event rows');
+      assert(calSrc.includes("(ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search))"),
+        'calendar search must match attachment names');
+      // Day-panel TODO/habit rows show the same read-only chips (their
+      // items must carry the records into the panel first).
+      assert(calSrc.includes('attachments: td.attachments || []'),
+        'day-panel TODO items must carry their attachments');
+      assert(calSrc.includes('attachments: h.attachments || []'),
+        'day-panel habit items must carry their attachments');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })"),
+        'the day panel must show read-only chips inside TODO rows');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })"),
+        'the day panel must show read-only chips inside habit rows');
+      // The day panel's inline edit is the TODO/habit editor there, so
+      // it manages attachments in its form (the day rows themselves
+      // stay read-only): the calendar wrappers opt in, and each view's
+      // edit builds a live attachments box re-rendered by its queue.
+      assert(calSrc.includes('refreshFn: refreshCalendarSurfaces, attachments: true'),
+        'calendar inline edits must opt into attachment management');
+      const todosSrc = jsFiles['todos.js'];
+      assert(todosSrc.includes('_todoInlineAttachRerender') && todosSrc.includes("data-action=\"attach-to-todo\""),
+        'the TODO inline edit must render a live attachments box when opted in');
+      const habitsSrc = jsFiles['habits.js'];
+      assert(habitsSrc.includes('_habitInlineAttachRerender') && habitsSrc.includes("data-action=\"attach-to-habit\""),
+        'the habit inline edit must render a live attachments box when opted in');
+    });
+
+    test('welcome: focus rows show read-only attachment chips for TODOs and habits', () => {
+      const welcomeSrc = jsFiles['welcome.js'];
+      assert(welcomeSrc.includes("import { attachmentsHtml } from './attachments.js';"), 'welcome must import the chips renderer');
+      assert(welcomeSrc.includes("attachmentsHtml(td, { removable: false, i18nPrefix: 'todos' })"),
+        'focus TODO rows must show read-only chips');
+      assert(welcomeSrc.includes("attachmentsHtml(habit, { removable: false, i18nPrefix: 'habits' })"),
+        'focus habit rows must show read-only chips');
+      assert(!welcomeSrc.includes("data-action=\"attach-to-todo\""), 'welcome must not offer attaching');
+      assert(!welcomeSrc.includes("data-action=\"attach-to-habit\""), 'welcome must not offer attaching');
     });
 
     test('sharing: the sweep toasts the file owner when it grants a new member', () => {
@@ -10458,8 +12006,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         { id: 'c', payload: { text: 'no attachments' } },
         { id: 'd', payload: { attachments: 'not-an-array' } },
         { id: 'e' },
+        // Shared habits carry attachments top-level, not in a payload.
+        { id: 'f', attachments: [
+          { drive_file_id: 'f4', name: 'd.pdf', uploaded_by: 'me' },
+          { drive_file_id: 'f5', name: 'e.pdf', uploaded_by: 'other' },
+        ] },
       ];
-      assert(JSON.stringify(ownAttachmentFileIds(items, 'me').sort()) === JSON.stringify(['f1', 'f3']),
+      assert(JSON.stringify(ownAttachmentFileIds(items, 'me').sort()) === JSON.stringify(['f1', 'f3', 'f4']),
         'the sweep must collect my files only, once each, ignoring other members and malformed payloads');
       assert(ownAttachmentFileIds(items, null).length === 0, 'no member id means no files to sweep');
       assert(ownAttachmentFileIds(null, 'me').length === 0, 'no items means no files to sweep');
@@ -10470,7 +12023,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(iface.includes('sweepAttachmentGrants:'), 'the sharing interface must declare sweepAttachmentGrants');
       const driveSrc = jsFiles['sharing-drive.js'];
       assert(driveSrc.includes('async sweepAttachmentGrants(groupId)'), 'the Drive adapter must implement sweepAttachmentGrants');
-      assert(driveSrc.includes("ownAttachmentFileIds(e.typeData['lists'] || [], myId)"), 'the sweep must scan my list-item payloads');
+      assert(driveSrc.includes("for (const type of ['lists', 'todos', 'habits', 'events'])"), 'the sweep must scan lists, todos, habits and events');
+      assert(driveSrc.includes('ownAttachmentFileIds(e.typeData[type] || [], myId)'), 'the sweep must scan each type for my files');
       assert(driveSrc.includes("this.shareFileWithGroup(groupId, fileId, 'reader')"), 'the sweep must grant each file reader');
       // Load-time trigger: post-load repairs in loadAll.
       const loadStart = driveSrc.indexOf('async loadAll()');
@@ -10837,6 +12391,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('rank changes FLIP-animate rows: habit Done and list tick', () => {
+      // Marking a habit done / ticking a list item re-sorts the row, and
+      // the render rebuilds the rows — so the move must be FLIP-animated
+      // from a snapshot taken before the save (see item-utils.js).
+      const itemUtils = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
+      assert(itemUtils.includes('export function snapshotRows(') && itemUtils.includes('export function animateRowsFromSnapshot('),
+        'row FLIP helpers must exist in item-utils.js');
+      for (const [name, src, fn, grid, row, key] of [
+        ['habits.js', fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8'), 'markHabitDoneNow', 'habitCategoryGrid', '.habit-item', 'data-habit-id'],
+        ['lists.js', fs.readFileSync(path.join(JS_DIR, 'lists.js'), 'utf-8'), 'toggleListItemCheck', 'listsGrid', '.list-item', 'data-item-id'],
+      ]) {
+        const start = src.indexOf(`async function ${fn}(`);
+        const fnSlice = src.slice(start, start + 9000);
+        assert(fnSlice.includes('snapshotRows(') && fnSlice.includes('animateRowsFromSnapshot('),
+          `${name} ${fn} must snapshot rows before the save and animate after the re-render`);
+        assert(fnSlice.includes(grid) && fnSlice.includes(`'${row}'`) && fnSlice.includes(`'${key}'`),
+          `${name} ${fn} must FLIP the ${row} rows of #${grid} keyed by ${key}`);
+      }
+    });
+
     test('sections: chips rows always render — collapsed for ≤1 child, revealed during chip drags', () => {
       // A single child has nothing to navigate between and nothing to
       // reorder, so its row is collapsed in normal rendering — but it
@@ -10926,6 +12500,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const hex = crypto.createHash('sha256').update(der).digest('hex').slice(0, 32);
     return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
   }
+
+  test('version.js exports APP_VERSION matching the repo VERSION', () => {
+    // utils.js imports { APP_VERSION } from version.js — a regenerated
+    // file with the wrong export name passes every other check and
+    // still breaks the app at boot (v2.32.206 shipped exactly that).
+    const version = readRepoVersion();
+    const src = fs.readFileSync(path.join(__dirname, '..', 'js', 'version.js'), 'utf8');
+    assert(src.includes(`export const APP_VERSION = '${version}';`),
+      'js/version.js must export APP_VERSION equal to the repo VERSION');
+  });
 
   test('extension: both stamped manifests parse with the right names and repo version', () => {
     const prod = JSON.parse(fs.readFileSync(path.join(EXT_PROD, 'manifest.json'), 'utf8'));

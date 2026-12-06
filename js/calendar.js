@@ -12,6 +12,7 @@ import { lucideIcon } from './icons.js';
 import { sharedBadge } from './sharing-ui.js';
 import { t, getLang } from './i18n.js';
 import { getTodos, catIdForTodo, getCategoryColor, getTodoCatPath, getTodoCatOrderKey, editTodoInline } from './todos.js';
+import { normalizeAttachments, attachmentsHtml } from './attachments.js';
 import { computeNextDue, isStructuredRule, normalizeFrequencyRule, catIdForHabit, getHabitCategoryColor, getHabitCatPath, getHabitCatOrderKey, isAutoHabit, editHabitInline } from './habits.js';
 import { compareOrderKeys } from './sections-pure.js';
 import { captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
@@ -149,6 +150,7 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
       type: 'todo', id: td.id, title: td.text || '', sub: '', dueDate: d,
       catId, catColor: getCategoryColor(catId), catName: getTodoCatPath(catId), catOrder: getTodoCatOrderKey(catId),
       shared_id: td.shared_id || null, shared_group_id: td.shared_group_id || null,
+      attachments: td.attachments || [],
     };
     const overdue = d < today;
     if (d >= start && d <= end) push(d, { ...evBase, ...(overdue ? { overdue: true } : {}) });
@@ -168,6 +170,7 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
       catId: hCatId, catColor: getHabitCategoryColor(hCatId), catName: getHabitCatPath(hCatId), catOrder: getHabitCatOrderKey(hCatId),
       next_due: (h.next_due || '').slice(0, 10) || null,
       shared_id: h.shared_id || null, shared_group_id: h.shared_group_id || null,
+      attachments: h.attachments || [],
       is_auto: isAutoHabit(h),
     };
     // While a snooze is active, occurrences inside the window are hidden;
@@ -231,6 +234,7 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
         start_ts: ev.start_ts || null, end_ts: ev.end_ts || null,
         start_date: ev.start_date || null, end_date: ev.end_date || null,
         timezone: ev.timezone || null,
+        attachments: normalizeAttachments(ev.attachments),
         startTimeLabel: ev.all_day ? '' : instantToTimeStr(ev.start_ts, viewerTz),
         shared_id: ev.shared_id || null, shared_group_id: ev.shared_group_id || null,
       };
@@ -248,7 +252,8 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
   for (const evs of map.values()) evs.sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type]);
   if (search) {
     for (const [date, evs] of map) {
-      const kept = evs.filter(ev => (ev.title || '').toLowerCase().includes(search));
+      const kept = evs.filter(ev => (ev.title || '').toLowerCase().includes(search)
+        || (ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search)));
       if (kept.length) map.set(date, kept);
       else map.delete(date);
     }
@@ -341,11 +346,14 @@ function dayCellHTML(date, inMonth, events, dowLabel) {
   // Week view passes its weekday label: on narrow screens the week
   // grid wraps to two rows, the 7-column header no longer aligns,
   // and the weekday is shown inside the cell instead (CSS reveals
-  // .cal-day-dow only in that layout).
+  // .cal-day-dow in that layout; the Welcome strip reveals it at
+  // every width). The number and the weekday share one header row
+  // (.cal-day-head), so the weekday always sits next to the number,
+  // never below it.
   const dow = dowLabel ? `<span class="cal-day-dow">${esc(dowLabel)}</span>` : '';
   return `<button class="cal-day${inMonth ? '' : ' cal-out'}${date === todayStr() ? ' cal-today' : ''}"
       data-action="open-calendar-day" data-date="${date}">
-    <span class="cal-day-num">${dayNum}</span>${dow}
+    <span class="cal-day-head"><span class="cal-day-num">${dayNum}</span>${dow}</span>
     <span class="cal-chips">${chips}${more}</span>
     <span class="cal-dots">${dots}</span>
   </button>`;
@@ -736,11 +744,16 @@ function calOverdueSub(ev) {
 
 function dayPanelRow(ev, dateStr) {
   if (ev.type === 'event') {
-    return `<button class="cal-row" data-action="calendar-event-edit" data-id="${esc(ev.id)}">
+    // Read-only chips under the row, not inside the button (a link inside
+    // a button is invalid HTML and the button's click would fire too).
+    // The wrapper is the card (see .cal-row-wrap in style.css): it carries
+    // the surface background so the chips sit inside the same white card
+    // as the row, like the chips on the other tabs.
+    return `<div class="cal-row-wrap"><button class="cal-row" data-action="calendar-event-edit" data-id="${esc(ev.id)}">
       <span class="cal-row-avatar cal-row-icon">${lucideIcon(ev.allDay ? 'calendar-days' : 'clock', 15)}</span>
       <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong><span class="cal-row-sub">${esc(calEventSub(ev))}</span></span>
       ${lucideIcon('pencil', 15)}
-    </button>`;
+    </button>${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'events' })}</div>`;
   }
   if (ev.type === 'birthday') {
     const thumb = ev.avatar
@@ -760,6 +773,7 @@ function dayPanelRow(ev, dateStr) {
         data-done="true" data-date="${dateStr}" title="${t('common.done')}">
         ${lucideIcon('circle-check', 18)}
       </button>
+      ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })}
     </div>`;
   }
   // Only the next due occurrence can be marked done — plus its overdue
@@ -772,6 +786,7 @@ function dayPanelRow(ev, dateStr) {
       <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong>${calOverdueSub(ev)}</span>
       ${calRowActions('habit', ev.id)}
       <span class="habit-auto-badge">${lucideIcon('zap', 12)} ${t('habits.auto_badge')}</span>
+      ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })}
     </div>`;
   }
   const isNextDue = ev.next_due && dateStr === ev.next_due;
@@ -789,6 +804,7 @@ function dayPanelRow(ev, dateStr) {
       data-date="${dateStr}" ${doneAttrs}>
       ${lucideIcon('circle-check', 18)}
     </button>
+    ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })}
   </div>`;
 }
 
@@ -817,7 +833,7 @@ function editCalendarTodoInline(row, id) {
   if (!titleEl) return;
   const actionsEl = row.querySelector('.cal-row-actions');
   if (actionsEl) actionsEl.classList.remove('visible');
-  editTodoInline(id, row, { textEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces });
+  editTodoInline(id, row, { textEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
 function editCalendarHabitInline(row, id) {
@@ -825,7 +841,7 @@ function editCalendarHabitInline(row, id) {
   if (!titleEl) return;
   const actionsEl = row.querySelector('.cal-row-actions');
   if (actionsEl) actionsEl.classList.remove('visible');
-  editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces });
+  editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
 function editCalendarRowInline(row, type, id) {

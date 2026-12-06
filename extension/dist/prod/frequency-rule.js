@@ -126,15 +126,26 @@ export function computeNextDue(frequencyRule, lastDoneDate) {
       return null;
     }
 
-    // N > 1: check remaining matching days this ISO week first
-    const isoDow = baseDay.getDay() || 7; // Mon=1..Sun=7
-    for (let offset = 1; offset <= 7 - isoDow; offset++) {
-      const candidate = new Date(baseDay); candidate.setDate(candidate.getDate() + offset);
-      if (dayIndices.includes(candidate.getDay())) {
-        return localDateStr(candidate);
+    // N > 1: with a completion, the completion covers its own ISO
+    // week — the same premise as every_N_months covering its month —
+    // so the next due is the first matching day of the week N weeks
+    // after the completion's week, never a remaining matching day
+    // later in the completion's own week ('every 12 weeks on Fri'
+    // done Wed is due the Friday 12 weeks on, not that Friday).
+    // Without history there is no week to cover and no anchor for
+    // the interval: the first occurrence is simply the earliest
+    // matching day on or after today, whatever N is.
+    if (noHistory) {
+      for (let offset = 1; offset <= 7; offset++) {
+        const candidate = new Date(baseDay); candidate.setDate(candidate.getDate() + offset);
+        if (dayIndices.includes(candidate.getDay())) {
+          return localDateStr(candidate);
+        }
       }
+      return null; // unreachable: a 7-day scan covers every weekday
     }
-    // No more matching days this week — jump to Nth week after
+    const isoDow = baseDay.getDay() || 7; // Mon=1..Sun=7
+    // Jump to the matching week: next Monday, then skip N-1 more weeks.
     const nextWeekMon = new Date(baseDay);
     nextWeekMon.setDate(nextWeekMon.getDate() + (8 - isoDow)); // next Monday
     nextWeekMon.setDate(nextWeekMon.getDate() + (n - 1) * 7);  // skip N-1 more weeks
@@ -156,8 +167,12 @@ export function computeNextDue(frequencyRule, lastDoneDate) {
       const dom = parseInt(parts[2], 10);
       if (!dom || dom < 1 || dom > 31) return null;
       if (noHistory) {
+        // No anchor yet: the first occurrence is this month's date if
+        // it is still ahead, otherwise NEXT month's — advancing N
+        // months here would skip the first occurrence entirely (the
+        // interval applies only once a completion anchors a cycle).
         let next = new Date(baseDay.getFullYear(), baseDay.getMonth(), dom);
-        if (next <= baseDay) next = new Date(baseDay.getFullYear(), baseDay.getMonth() + n, dom);
+        if (next <= baseDay) next = new Date(baseDay.getFullYear(), baseDay.getMonth() + 1, dom);
         return localDateStr(next);
       }
       // A completion anchors the cycle in its own month and covers that
@@ -205,8 +220,10 @@ export function computeNextDue(frequencyRule, lastDoneDate) {
       let candidates = findPositionWeekdays(baseDay.getFullYear(), baseDay.getMonth(), dayIndices, position)
         .filter(d => d > baseDay);
       if (candidates.length === 0) {
-        // Advance N months
-        const nextMonth = new Date(baseDay.getFullYear(), baseDay.getMonth() + n, 1);
+        // No history: no anchor yet, so the first occurrence is next
+        // month's — advance one month, not N (the interval applies
+        // only once a completion anchors a cycle).
+        const nextMonth = new Date(baseDay.getFullYear(), baseDay.getMonth() + 1, 1);
         candidates = findPositionWeekdays(nextMonth.getFullYear(), nextMonth.getMonth(), dayIndices, position);
       }
       if (candidates.length === 0) return null;

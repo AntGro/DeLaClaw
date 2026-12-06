@@ -8,6 +8,7 @@ import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnooz
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
 import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit } from './habits.js';
 import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories } from './todos.js';
+import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
 import { getFlashcards, getTexts, getTextProgress } from './flashcards.js';
 import { sharedBadge } from './sharing-ui.js';
@@ -22,7 +23,6 @@ let wFlashcards = [];
 let wTexts = [];
 let wTextProgress = [];
 let wBirthdays = [];
-let wProjectCount = 0;
 // Weeks from the current week shown in the Welcome calendar strip.
 // Welcome-owned: navigating here never moves the Calendar tab's anchor.
 let wCalWeekOffset = 0;
@@ -101,8 +101,6 @@ async function refreshWelcome() {
   wTexts = getTexts();
   wTextProgress = getTextProgress();
   wBirthdays = state.allBirthdays;
-  const archivedIds = state.archivedProjectIds || [];
-  wProjectCount = state.PROJECTS.filter(p => !archivedIds.includes(p.id)).length;
 }
 
 // ── Listen for todo mutations from the TODOs module ──
@@ -275,6 +273,7 @@ function renderFocusTodoItem(td) {
         <button data-action="welcome-delete-todo" data-todo-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
+    ${attachmentsHtml(td, { removable: false, i18nPrefix: 'todos' })}
     ${dueDateStr || snoozeInfo ? `<div class="todo-meta">${dueDateStr}${snoozeInfo}</div>` : ''}
   </div>`;
 }
@@ -361,6 +360,7 @@ function renderFocusHabitItem(habit) {
         <button data-action="welcome-delete-habit" data-habit-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
+    ${attachmentsHtml(habit, { removable: false, i18nPrefix: 'habits' })}
     <div class="habit-meta">
       ${dueHtml}
       ${!habit.is_draft ? `<span class="habit-last-done habit-last-done-editable" data-action="edit-habit-last-done" data-id="${esc(habit.id)}" title="${t('habits.click_to_edit_last_done')}">${lastDoneStr}</span>` : ''}
@@ -755,7 +755,6 @@ function renderWelcome() {
     { icon: 'circle-check', value: todosDoneWeek, label: t('welcome.todos_done_week'), color: '#10b981' },
     { icon: 'repeat', value: wHabitCompletionsWeek, label: t('welcome.habits_done_week'), color: '#ec4899' },
     { type: 'memory', color: '#06b6d4' },
-    { icon: 'layout-grid', value: wProjectCount, label: t('welcome.projects'), color: '#6366f1' },
     { icon: 'calendar-days', value: eventsNext7.size, label: t('welcome.events_next_7_days'), color: 'var(--event-color)' },
   ];
   for (const s of stats) {

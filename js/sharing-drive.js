@@ -306,6 +306,43 @@ async function driveListPermissions(token, fileId) {
   return permissions || [];
 }
 
+// ── Group ACL helpers ──
+
+/**
+ * Ordered Drive ids whose permission lists can reveal the group's
+ * member emails: group.json first — under the drive.file scope a
+ * joined member's app cannot see the group FOLDER through the API
+ * (the creator's app created it; members picked the group's FILES in
+ * the join picker, never the folder), while group.json was picked by
+ * every member and its ACL carries the same emails, inherited from
+ * the folder share. The folder is the fallback (the creator's app
+ * can always see it).
+ */
+function groupAclFileIds(e) {
+  const ids = [];
+  if (e?.gMeta?.fileId) ids.push(e.gMeta.fileId);
+  if (e?.folderId && e.folderId !== e?.gMeta?.fileId) ids.push(e.folderId);
+  return ids;
+}
+
+/**
+ * List the permissions that reveal the group's member emails, trying
+ * group.json then the group folder (see groupAclFileIds). Throws a
+ * named error when neither is reachable, so grant/revoke failures
+ * blame the group ACL instead of surfacing a raw folder 404.
+ */
+async function driveListGroupAcl(tok, e) {
+  let lastErr = null;
+  for (const id of groupAclFileIds(e)) {
+    try { return await driveListPermissions(tok, id); }
+    catch (err) { lastErr = err; }
+  }
+  const err = new Error('group ACL not reachable: group.json and the group folder both failed');
+  if (lastErr) { err.code = lastErr.code; err.reason = lastErr.reason; }
+  throw err;
+}
+// ── End group ACL helpers ──
+
 async function driveRemovePermission(token, fileId, permissionId) {
   await fetch(
     `https://www.googleapis.com/drive/v3/files/${fileId}/permissions/${permissionId}`,
@@ -332,7 +369,9 @@ function ownAttachmentFileIds(items, myId) {
   const ids = new Set();
   if (!myId || !Array.isArray(items)) return [];
   for (const item of items) {
-    const atts = item?.payload?.attachments;
+    // Shared TODOs and list items carry attachments in the payload;
+    // shared habits carry them top-level (v2.32.193).
+    const atts = item?.payload?.attachments ?? item?.attachments;
     if (!Array.isArray(atts)) continue;
     for (const a of atts) {
       if (a && a.drive_file_id && a.uploaded_by === myId) ids.add(a.drive_file_id);
@@ -1689,8 +1728,9 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
      * Share a Drive file (e.g. a list item attachment, which lives in the
      * uploader's own Drive) with every other joined member of the group,
      * as reader. Member emails are permission material: they are read at
-     * runtime from the group folder's permission list and matched to the
-     * roster via memberIdFromEmail — never stored, never returned.
+     * runtime from group.json's permission list (the group folder's as
+     * fallback — see driveListGroupAcl) and matched to the roster via
+     * memberIdFromEmail — never stored, never returned.
      * Members who already have access are skipped. Returns the member_ids
      * the file was shared with; a group with no other joined members is
      * a no-op returning []. Any member may call it (the file is theirs);
@@ -1716,9 +1756,9 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
           }
         }
       } catch { /* treat as none already shared */ }
-      const folderPerms = await driveListPermissions(tok, e.folderId);
+      const aclPerms = await driveListGroupAcl(tok, e);
       const shared = [];
-      for (const p of folderPerms || []) {
+      for (const p of aclPerms || []) {
         if (p.type !== 'user' || !p.emailAddress) continue;
         const id = await memberIdFromEmail(p.emailAddress).catch(() => null);
         if (!id || !others.has(id) || already.has(id)) continue;
@@ -1752,10 +1792,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         others = new Set([...others].filter(id => wanted.has(id)));
       }
       if (others.size === 0) return [];
-      // The group members' emails, from the group folder's permission list.
-      const folderPerms = await driveListPermissions(tok, e.folderId);
+      // The group members' emails, from the group ACL (group.json
+      // first, the group folder as fallback — see driveListGroupAcl).
+      const aclPerms = await driveListGroupAcl(tok, e);
       const idByEmail = new Map();
-      for (const p of folderPerms || []) {
+      for (const p of aclPerms || []) {
         if (p.type !== 'user' || !p.emailAddress) continue;
         const id = await memberIdFromEmail(p.emailAddress).catch(() => null);
         if (id && others.has(id)) idByEmail.set(p.emailAddress, id);
@@ -1791,11 +1832,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       const myId = await currentMemberId(groupId).catch(() => null);
       if (!myId) return [];
       const granted = [];
-      for (const fileId of ownAttachmentFileIds(e.typeData['lists'] || [], myId)) {
-        try {
-          granted.push(...await this.shareFileWithGroup(groupId, fileId, 'reader'));
-        } catch (err) {
-          console.warn(`sharing: attachment grant sweep failed for ${fileId}:`, err);
+      // Lists, TODOs and events carry attachments in the payload; habits
+      // top-level (ownAttachmentFileIds reads both shapes). One pass per type.
+      for (const type of ['lists', 'todos', 'habits', 'events']) {
+        for (const fileId of ownAttachmentFileIds(e.typeData[type] || [], myId)) {
+          try {
+            granted.push(...await this.shareFileWithGroup(groupId, fileId, 'reader'));
+          } catch (err) {
+            console.warn(`sharing: attachment grant sweep failed for ${fileId}:`, err);
+          }
         }
       }
       const memberIds = [...new Set(granted)];

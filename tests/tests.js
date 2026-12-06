@@ -4230,6 +4230,36 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'CODEMAP.json is stale — it has just been regenerated; commit the updated file');
   });
 
+  test('privacy.html is generated from docs-site/privacy.md and never stale', () => {
+    const { renderPrivacyHtml, renderInline } = require('../scripts/generate-privacy.js');
+    const htmlPath = path.join(__dirname, '..', 'privacy.html');
+    // Same snapshot pattern as the CODEMAP freshness test: compare the
+    // committed file against a fresh render, so a hand edit or a
+    // markdown edit without regeneration fails instead of drifting.
+    const committed = fs.readFileSync(htmlPath, 'utf-8');
+    const md = fs.readFileSync(path.join(__dirname, '..', 'docs-site', 'privacy.md'), 'utf-8');
+    assert(renderPrivacyHtml(md) === committed,
+      'privacy.html is stale — run node scripts/generate-privacy.js and commit the result');
+    // Converter pins: bold-wrapped code (the scopes bullets), a link,
+    // and HTML escaping of a bare ampersand.
+    assert(renderInline('**`drive.file`** (default)') === '<strong><code>drive.file</code></strong> (default)',
+      'the privacy converter must render bold-wrapped code');
+    assert(renderInline('See [the policy](https://example.com/p)') === 'See <a href="https://example.com/p">the policy</a>',
+      'the privacy converter must render links');
+    assert(renderInline('A & B') === 'A &amp; B', 'the privacy converter must escape ampersands');
+    // Link hardening (review of a4cbfc2): quotes in a URL must not
+    // break out of the href attribute, and non-allowlisted schemes
+    // render as label text with no anchor.
+    assert(renderInline('[x](https://example.com/a"b)') === '<a href="https://example.com/a&quot;b">x</a>',
+      'the privacy converter must escape quotes in link URLs');
+    assert(renderInline('[x](javascript:alert%281%29)') === 'x',
+      'the privacy converter must not emit a javascript: link');
+    assert(renderInline('[x](data:text/html;base64,AAAA)') === 'x',
+      'the privacy converter must not emit a data: link');
+    assert(renderInline('[x](//evil.example.com/p)') === 'x',
+      'the privacy converter must not emit a protocol-relative link');
+  });
+
   // ===================================================================
   // SHARING: unshare/copy-to-personal guards
   // ===================================================================
@@ -6446,7 +6476,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the scroll-edge observer must unobserve disconnected hosts');
       assert(iu.includes('_scrollEdgeObserved.delete(entry.target)'),
         'the scroll-edge observer must forget disconnected hosts, so an element reinserted later is observed again');
-      assert(iu.includes('.welcome-calendar-strip'), 'the shadow selector must also cover .welcome-calendar-strip');
+      assert(iu.includes('const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR;'),
+        'the shadow selector must cover exactly the scrollable-list containers');
+      assert(!iu.includes("SCROLLABLE_LIST_SELECTOR + ', .welcome-calendar-strip'"),
+        'the Welcome calendar strip must NOT be a scroll-edge host: it is a grid, and the host pseudo-elements would become grid items and displace its day cells');
       // The cue is an overlay: sticky pseudo-element strips painting
       // above the items. An inset box-shadow on the scroller paints
       // under its children and is hidden wherever a row covers the edge.

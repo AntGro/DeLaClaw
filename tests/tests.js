@@ -4247,6 +4247,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(renderInline('See [the policy](https://example.com/p)') === 'See <a href="https://example.com/p">the policy</a>',
       'the privacy converter must render links');
     assert(renderInline('A & B') === 'A &amp; B', 'the privacy converter must escape ampersands');
+    // Link hardening (review of a4cbfc2): quotes in a URL must not
+    // break out of the href attribute, and non-allowlisted schemes
+    // render as label text with no anchor.
+    assert(renderInline('[x](https://example.com/a"b)') === '<a href="https://example.com/a&quot;b">x</a>',
+      'the privacy converter must escape quotes in link URLs');
+    assert(renderInline('[x](javascript:alert%281%29)') === 'x',
+      'the privacy converter must not emit a javascript: link');
+    assert(renderInline('[x](data:text/html;base64,AAAA)') === 'x',
+      'the privacy converter must not emit a data: link');
+    assert(renderInline('[x](//evil.example.com/p)') === 'x',
+      'the privacy converter must not emit a protocol-relative link');
   });
 
   // ===================================================================

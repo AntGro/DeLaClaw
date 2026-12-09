@@ -4260,6 +4260,1114 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the privacy converter must not emit a protocol-relative link');
   });
 
+  test('lists.svg renderer: kit primitives match the app', () => {
+    const kit = require('../scripts/svg-kit.js');
+    // Escaping (AGENTS §3 — user data is always escaped).
+    assert(kit.escXml('A & <B>') === 'A &amp; &lt;B&gt;', 'escXml must escape &, <, >');
+    assert(kit.escAttr('a"b') === 'a&quot;b', 'escAttr must escape quotes');
+    // onColorFor: compare against the real function sliced from js/utils.js.
+    const utilsSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'utils.js'), 'utf-8');
+    const ocAt = utilsSrc.indexOf('function onColorFor');
+    let ocEnd = ocAt, ocDepth = 0;
+    for (let i = utilsSrc.indexOf('{', ocAt); i < utilsSrc.length; i++) {
+      if (utilsSrc[i] === '{') ocDepth++;
+      else if (utilsSrc[i] === '}') { ocDepth--; if (ocDepth === 0) { ocEnd = i + 1; break; } }
+    }
+    const realOnColor = new Function(`'use strict';\n${utilsSrc.slice(ocAt, ocEnd)}\nreturn onColorFor;`)();
+    for (const c of [...kit.LIST_COLORS, '#ffffff', '#000000', '#3b82f6', 'bogus', '']) {
+      assert(kit.onColorFor(c) === realOnColor(c), `onColorFor(${c}) must match the app`);
+    }
+    // listColorFor: compare against getListColor sliced from js/lists.js.
+    const listsSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'lists.js'), 'utf-8');
+    const lcAt = listsSrc.indexOf('const LIST_COLORS');
+    const gfAt = listsSrc.indexOf('function getListColor');
+    let gfEnd = gfAt; ocDepth = 0;
+    for (let i = listsSrc.indexOf('{', gfAt); i < listsSrc.length; i++) {
+      if (listsSrc[i] === '{') ocDepth++;
+      else if (listsSrc[i] === '}') { ocDepth--; if (ocDepth === 0) { gfEnd = i + 1; break; } }
+    }
+    const realGetColor = new Function(`'use strict';\n${listsSrc.slice(lcAt, listsSrc.indexOf(';', lcAt) + 1)}\n${listsSrc.slice(gfAt, gfEnd)}\nreturn getListColor;`)();
+    for (const row of [{ id: 'demo-list-001' }, { id: 'sc-garden' }, { id: '__shared__' }, { id: 'x' }, { id: 'demo-list-wardrobe' }, { color: '#123456', id: 'z' }, {}]) {
+      assert(kit.listColorFor(row, 3) === realGetColor(row, 3), `listColorFor(${JSON.stringify(row)}) must match getListColor`);
+    }
+    // OKLCH theme tokens (style.css states --accent in oklch).
+    assert(kit.oklchToHex(0.55, 0.18, 264) === '#3969d9', 'oklch accent must convert to the pinned hex');
+    // Text measurement comes from the font the app loads: pin a known string.
+    assert(Math.abs(kit.textWidth('Tokyo', 14.08, 500) - 40.4) < 0.6, 'DM Sans metrics must measure Tokyo at its real width');
+    const wrapped = kit.wrapText('Charcoal Cashmere Sweater with a very long name indeed', 300, 16, 400);
+    assert(wrapped.length === 2 && wrapped.every(l => kit.textWidth(l, 16, 400) <= 300), 'wrapText must wrap within the measured width');
+    // File sizes, ported from js/attachments.js.
+    assert(kit.formatFileSize(184320) === '180 KB' && kit.formatFileSize(48210) === '47.1 KB' && kit.formatFileSize(500) === '500 B',
+      'formatFileSize must match the app');
+    // Icons are parsed from js/icons.js (single source).
+    const icons = kit.loadLucide();
+    assert(Object.keys(icons).length >= 100, 'loadLucide must parse the icon table');
+    // LUCIDE_COLORS: compare against the real map sliced from js/icons.js.
+    const iconsSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'icons.js'), 'utf-8');
+    const colAt = iconsSrc.indexOf('export const LUCIDE_COLORS = {');
+    let colEnd = colAt; ocDepth = 0;
+    for (let i = iconsSrc.indexOf('{', colAt); i < iconsSrc.length; i++) {
+      if (iconsSrc[i] === '{') ocDepth++;
+      else if (iconsSrc[i] === '}') { ocDepth--; if (ocDepth === 0) { colEnd = i + 1; break; } }
+    }
+    const realColors = new Function(`'use strict';\nreturn (${iconsSrc.slice(iconsSrc.indexOf('{', colAt), colEnd)});`)();
+    const kitColors = kit.loadLucideColors();
+    assert(Object.keys(kitColors).length === Object.keys(realColors).length, 'loadLucideColors must parse every entry');
+    for (const [name, hex] of Object.entries(realColors)) {
+      assert(kitColors[name] === hex, `loadLucideColors(${name}) must match js/icons.js`);
+    }
+    assert(kit.iconSvg('plus', 16, '#000', 0, 0).includes('M5 12h14'), 'the plus icon path must come from js/icons.js');
+    assertThrows(() => kit.iconSvg('no-such-icon', 16, '#000', 0, 0), 'an unknown icon must fail loudly');
+    // The embedded storm logo must equal js/logo.js generateStorm() output.
+    const logoSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'logo.js'), 'utf-8');
+    const lgStart = logoSrc.indexOf('export const LOGO_DEFAULTS');
+    const gsAt = logoSrc.indexOf('export function generateStorm', lgStart);
+    let lgEnd = gsAt; ocDepth = 0;
+    // Brace-match from the body brace (the signature has a {} default).
+    for (let i = logoSrc.indexOf('{', logoSrc.indexOf(')', gsAt)); i < logoSrc.length; i++) {
+      if (logoSrc[i] === '{') ocDepth++;
+      else if (logoSrc[i] === '}') { ocDepth--; if (ocDepth === 0) { lgEnd = i + 1; break; } }
+    }
+    const realStorm = new Function(`'use strict';\n${logoSrc.slice(lgStart, lgEnd).replace(/export (const|function)/g, '$1')}\nreturn generateStorm({}, 400);`)();
+    assert(realStorm === kit.STORM_LOGO_INNER, 'the embedded storm logo must match js/logo.js generateStorm()');
+  });
+
+  test('lists.svg renderer: demo render is deterministic and the committed file is fresh', () => {
+    const gen = require('../scripts/generate-lists-svg.js');
+    const data = gen.extractDemoLists();
+    assert(data.lists.length >= 10 && data.items.length >= 20, 'the demo extraction must find the generic dataset');
+    const first = gen.renderListsSvg(data);
+    const second = gen.renderListsSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'lists.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/lists.svg is stale — run node scripts/generate-lists-svg.js and commit the result');
+    // The layout engine is the app's own (sliced from js/sections-pure.js):
+    // a section with two buckets spans 2 blocks at cap 3.
+    const engine = gen.loadLayoutEngine();
+    const lay = engine.layoutLevel([
+      { id: 'a', kind: 'bucket', children: [] },
+      { id: 's', kind: 'section', children: [{ id: 'b', kind: 'bucket', children: [] }, { id: 'c', kind: 'bucket', children: [] }] },
+      { id: 'd', kind: 'bucket', children: [] },
+    ], 3);
+    assert(lay.placements.map(p => p.cols).join(',') === '1,2,1', 'layoutLevel must span the section over 2 blocks');
+  });
+
+  test('svg replicas: the backend mode drives the banner, the footer badge and the LOCAL chip', () => {
+    const gen = require('../scripts/generate-lists-svg.js');
+    const data = gen.extractDemoLists();
+    const demo = gen.renderListsSvg(data, { mode: 'demo' });
+    const gdrive = gen.renderListsSvg(data, { mode: 'gdrive' });
+    const local = gen.renderListsSvg(data, { mode: 'local' });
+    // Banner: demo only.
+    assert(demo.includes('Demo — changes are not saved'), 'demo mode paints the demo banner');
+    assert(!gdrive.includes('Demo — changes are not saved') && !local.includes('Demo — changes are not saved'),
+      'gdrive and local modes have no demo banner');
+    // Without the banner the canvas is one banner-height (36) shorter.
+    assert(demo.includes('viewBox="0 0 1440 1916.8"') && gdrive.includes('viewBox="0 0 1440 1880.8"') && local.includes('viewBox="0 0 1440 1880.8"'),
+      'non-demo canvases drop the 36px banner');
+    // Footer: storage stat and backend badge follow the mode.
+    assert(demo.includes('>Demo</text>') && demo.includes('DB v0.000'), 'demo footer: Demo badge, no schema version');
+    assert(gdrive.includes('Google Drive · —') && gdrive.includes('>Google Drive</text>'), 'gdrive footer: Drive storage stat and badge');
+    assert(local.includes('DB: — / 500 MB') && local.includes('>Local</text>'), 'local footer: DB size stat and Local badge');
+    const migSrc = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+    const migKeys = [...migSrc.matchAll(/'(\d+)\.(\d+)\.(\d+)':/g)].map(m => [+m[1], +m[2], +m[3]]).sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const latestMig = migKeys[migKeys.length - 1].join('.');
+    assert(gdrive.includes(`DB v${latestMig}`) && local.includes(`DB v${latestMig}`), 'gdrive/local footers report the latest migration as the DB version');
+    // LOCAL chip: local mode only.
+    assert(local.includes('>LOCAL</text>'), 'local mode paints the LOCAL chip');
+    assert(!demo.includes('>LOCAL</text>') && !gdrive.includes('>LOCAL</text>'), 'the LOCAL chip is local-only');
+    // Every mode paints the identity row.
+    for (const svg of [demo, gdrive, local]) assert(svg.includes('© 2026 DeLaClaw'), 'the footer identity row renders in every mode');
+  });
+
+  test('svg replicas: the canvas size drives the layout, 1440 gdrive by default', () => {
+    const gen = require('../scripts/generate-lists-svg.js');
+    const data = gen.extractDemoLists();
+    const def = gen.renderListsSvg(data);
+    assert(def === gen.renderListsSvg(data, { mode: 'gdrive', width: 1440, height: 900 }),
+      'the default render is gdrive on the 1440×900 canvas');
+    assert(def.includes('viewBox="0 0 1440 1880.8"'), 'the default canvas is 1440 wide');
+    const legacy = gen.renderListsSvg(data, { mode: 'demo', width: 1280 });
+    assert(legacy.includes('viewBox="0 0 1280 1916.8"'), 'a 1280 demo render reproduces the earlier golden');
+    const narrow = gen.renderListsSvg(data, { mode: 'gdrive', width: 1000 });
+    assert(narrow.includes('viewBox="0 0 1000 '), 'the canvas follows the requested width');
+    assert(!narrow.includes('viewBox="0 0 1000 1880.8"'), 'a narrower canvas re-flows the grid (different height)');
+  });
+
+  test('lists.svg renderer: the DM Sans subset is embedded and covers the canonical renders', () => {
+    const gen = require('../scripts/generate-lists-svg.js');
+    const covered = new Set(gen.FONT_SUBSET.codepoints);
+    const woff2 = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'dmsans-subset.woff2'));
+    assert(woff2.toString('base64') === gen.FONT_WOFF2_B64, 'the exported font must be the checked-in subset file');
+    assert(gen.FONT_SUBSET.bytes === woff2.length, 'the subset sidecar must describe the checked-in subset file');
+    const textChars = (svg) => {
+      const chars = new Set();
+      for (const m of svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)) {
+        const decoded = m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+        for (const ch of decoded) chars.add(ch);
+      }
+      return chars;
+    };
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'lists-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['demo', gen.extractDemoLists()], ['showcase', showcase]]) {
+      const svg = gen.renderListsSvg(data);
+      assert(svg.includes('@font-face') && svg.includes('data:font/woff2;base64,' + gen.FONT_WOFF2_B64.slice(0, 64)),
+        `${label}: the render must embed the subset font`);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The TODOs replica embeds the same subset and is held to the
+    // same coverage rule (one union subset across canonical renders).
+    const todosGen = require('../scripts/generate-todos-svg.js');
+    assert(todosGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'both replicas must embed the same subset file');
+    const todosShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'todos-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['todos demo', todosGen.extractDemoTodos()], ['todos showcase', todosShowcase]]) {
+      const svg = todosGen.renderTodosSvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The HABITS replica embeds the same subset under the same rule.
+    const habitsGen = require('../scripts/generate-habits-svg.js');
+    assert(habitsGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const habitsShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'habits-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['habits demo', habitsGen.extractDemoHabits()], ['habits showcase', habitsShowcase]]) {
+      const svg = habitsGen.renderHabitsSvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The TODAY replica embeds the same subset under the same rule.
+    const todayGen = require('../scripts/generate-today-svg.js');
+    assert(todayGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const todayShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'today-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['today demo', todayGen.extractDemoToday()], ['today showcase', todayShowcase]]) {
+      const svg = todayGen.renderTodaySvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The CALENDAR replica embeds the same subset under the same rule.
+    const calGen = require('../scripts/generate-calendar-svg.js');
+    assert(calGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const calShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'calendar-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['calendar demo', calGen.extractDemoCalendar()], ['calendar showcase', calShowcase]]) {
+      const svg = calGen.renderCalendarSvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The MEMORY replica embeds the same subset under the same rule.
+    const memGen = require('../scripts/generate-memory-svg.js');
+    assert(memGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const memShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'memory-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['memory demo', memGen.extractDemoMemory()], ['memory showcase', memShowcase]]) {
+      const svg = memGen.renderMemorySvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The SETTINGS replica embeds the same subset under the same rule.
+    const setGen = require('../scripts/generate-settings-svg.js');
+    assert(setGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const setShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'settings-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['settings demo', setGen.extractDemoSettings()], ['settings showcase', setShowcase]]) {
+      const svg = setGen.renderSettingsSvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The REVISION replica embeds the same subset under the same rule.
+    const revGen = require('../scripts/generate-revision-svg.js');
+    assert(revGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const revShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'revision-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['revision demo', revGen.extractDemoRevision()], ['revision showcase', revShowcase]]) {
+      const svg = revGen.renderRevisionSvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The TEXT REVISION replica embeds the same subset under the same rule.
+    const revTextGen = require('../scripts/generate-revision-text-svg.js');
+    assert(revTextGen.FONT_WOFF2_B64 === gen.FONT_WOFF2_B64, 'all replicas must embed the same subset file');
+    const revTextShowcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'revision-text-svg-showcase.json'), 'utf-8'));
+    for (const [label, data] of [['text revision demo', revTextGen.extractDemoTextRevision()], ['text revision showcase', revTextShowcase]]) {
+      const svg = revTextGen.renderTextRevisionSvg(data);
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+    // The iPhone renders (402 wide, the narrow layout, generated
+    // at 820 so the frame's status bar brings the total to 874)
+    // draw on the same subset: every character they paint must
+    // be covered too.
+    const phoneOpts = { mode: 'gdrive', width: 402, height: 820 };
+    const phoneRenders = [
+      ['lists iphone', gen.renderListsSvg(gen.extractDemoLists(), phoneOpts)],
+      ['todos iphone', todosGen.renderTodosSvg(todosGen.extractDemoTodos(), phoneOpts)],
+      ['habits iphone', habitsGen.renderHabitsSvg(habitsGen.extractDemoHabits(), phoneOpts)],
+      ['today iphone', todayGen.renderTodaySvg(todayGen.extractDemoToday(), phoneOpts)],
+      ['calendar iphone', calGen.renderCalendarSvg(calGen.extractDemoCalendar(), phoneOpts)],
+      ['memory iphone', memGen.renderMemorySvg(memGen.extractDemoMemory(), phoneOpts)],
+      ['settings iphone', setGen.renderSettingsSvg(setGen.extractDemoSettings(), phoneOpts)],
+      ['revision iphone', revGen.renderRevisionSvg(revGen.extractDemoRevision(), { width: 402, height: 820 })],
+      ['text revision iphone', revTextGen.renderTextRevisionSvg(revTextGen.extractDemoTextRevision(), { width: 402, height: 820 })],
+      ['text revision plain iphone', revTextGen.renderTextRevisionSvg(revTextShowcase, { width: 402, height: 820 })],
+    ];
+    for (const [label, svg] of phoneRenders) {
+      for (const ch of textChars(svg)) {
+        assert(covered.has(ch.codePointAt(0)),
+          `${label}: character ${JSON.stringify(ch)} is not in the embedded subset — extend UNICODES in scripts/build-dmsans-subset.py and re-run it`);
+      }
+    }
+  });
+
+  test('todos.svg renderer: demo render is deterministic and the committed file is fresh', () => {
+    const gen = require('../scripts/generate-todos-svg.js');
+    const data = gen.extractDemoTodos();
+    assert(data.todos.length === 14, 'the demo extraction must find the 14 generic todos');
+    const first = gen.renderTodosSvg(data);
+    const second = gen.renderTodosSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'todos.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/todos.svg is stale — run node scripts/generate-todos-svg.js and commit the result');
+    // Golden geometry: the default canvas (1440 wide, gdrive) over
+    // the grid measured live at that width with the real DM Sans.
+    assert(first.includes('viewBox="0 0 1440 1604.1"'), 'the default render must match the measured live height');
+  });
+
+  test('todos.svg renderer: category derivation matches the demo seed', () => {
+    const gen = require('../scripts/generate-todos-svg.js');
+    const roots = gen.buildTree(gen.normalizeData(gen.extractDemoTodos()))
+      .filter(n => n.name !== '__shared__' || n.total > 0); // the renderer's filter
+    const names = roots.map(n => n.name || 'General');
+    assert(names.join(',') === 'General,Personal,Health,Family,Work,Home,Reading',
+      'root order must follow buildCatRows (protected first, then first-appearance)');
+    const byName = new Map();
+    const walk = n => { byName.set(n.name, n); n.children.forEach(walk); };
+    roots.forEach(walk);
+    // Palette in creation order (js/state.js DEFAULT_CATEGORY_PALETTE);
+    // sections always #3b82f6.
+    const colors = { Personal: '#3b82f6', Health: '#ef4444', Family: '#22c55e', Work: '#eab308', Home: '#8b5cf6', Fiction: '#ec4899', Essays: '#f97316', History: '#14b8a6', Science: '#6366f1', Reading: '#3b82f6', 'Non-Fiction': '#3b82f6', '': '#6c6f7e' };
+    for (const [name, hex] of Object.entries(colors)) {
+      assert(byName.get(name) && byName.get(name).color === hex, `category ${name || 'General'} must derive colour ${hex}`);
+    }
+    const personal = byName.get('Personal');
+    assert(personal.pending === 1 && personal.doneCount === 1, 'Personal stats: 1 pending, 1 done');
+    const reading = byName.get('Reading');
+    assert(reading.pending === 6 && reading.total === 6, 'Reading section totals: 6 pending of 6');
+    assert(reading.children.map(c => c.name).join(',') === 'Fiction,Essays,Non-Fiction', 'Reading children in creation order');
+  });
+
+  test('todos.svg renderer: due labels freeze at the reference date', () => {
+    const gen = require('../scripts/generate-todos-svg.js');
+    assert(gen.relativeLabel('2026-12-08') === 'Tomorrow', 'dateOnly(+1) is Tomorrow');
+    assert(gen.relativeLabel('2026-12-14') === 'in 7 days', 'dateOnly(+7) stays relative');
+    assert(gen.relativeLabel('2026-12-21') === 'Dec 21', 'dateOnly(+14) formats as a short date');
+    assert(gen.relativeLabel('2026-12-05') === '2 days ago', 'dateOnly(-2) is 2 days ago');
+    const dueToday = gen.dueInfo({ due_date: '2026-12-07', done: false });
+    assert(dueToday.text === 'Due Today' && dueToday.icon === 'bell', 'a date-only due today is due-soon (bell)');
+    const overdue = gen.dueInfo({ due_date: '2026-12-05', done: false });
+    assert(overdue.text === 'Overdue (2 days ago)' && overdue.color === '#ef4444', 'an overdue pending todo shows Overdue (label) in red');
+    const doneOverdue = gen.dueInfo({ due_date: '2026-12-05', done: true });
+    assert(doneOverdue.text === '2 days ago', 'a done todo never shows Overdue');
+  });
+
+  test('todos.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-todos-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'todos-svg-showcase.json'), 'utf-8'));
+    const svg = gen.renderTodosSvg(showcase);
+    assert(svg.includes('Overdue (2 days ago)'), 'the overdue todo must render its Overdue label');
+    assert(svg.includes('Due Today'), 'the due-today todo must render the due-soon bell label');
+    assert(svg.includes('Done (1)'), 'the category with a done todo must render the collapsed Done toggle');
+    assert(!svg.includes('Renew the parking permit'), 'a snoozed todo is hidden by the Pending filter');
+    assert(svg.includes('4 pending · 1 done'), 'the snoozed todo still counts as pending in the stats');
+    assert(svg.includes('ChatChon 501'), 'shared todos must render their group badge');
+    assert(svg.includes('>Shared<'), 'the shared category renders as the Shared card');
+    assert(!svg.includes('support crew') && svg.includes('…'), 'a >150-char text renders cut at 150 visible chars with the … affordance');
+    // Escaping: user text never reaches the output raw.
+    const evil = gen.renderTodosSvg({ todos: [{ id: 'x1', text: '<script>alert(1)</script>', category: 'Pwn', sort_order: 0 }] });
+    assert(evil.includes('&lt;script&gt;') && !evil.includes('<script>alert'), 'todo text must be XML-escaped');
+    assertThrows(() => gen.renderTodosSvg({ todos: [{ id: 'x2', text: 'ok', priority: 'mega' }] }),
+      'an unknown priority must fail the render');
+    assertThrows(() => gen.renderTodosSvg({ todos: [{ id: 'x3', text: 'a' }, { id: 'x3', text: 'b' }] }),
+      'duplicate todo ids must fail the render');
+  });
+
+  test('habits.svg renderer: demo render is deterministic and the committed file is fresh', () => {
+    const gen = require('../scripts/generate-habits-svg.js');
+    const data = gen.extractDemoHabits();
+    assert(data.habits.length === 11, 'the demo extraction must find the 11 generic habits');
+    assert(data.habit_completions.length === 42, 'the demo extraction must find the 42 generic completions');
+    const first = gen.renderHabitsSvg(data);
+    const second = gen.renderHabitsSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'habits.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/habits.svg is stale — run node scripts/generate-habits-svg.js and commit the result');
+    // Golden geometry: the default canvas (1440 wide, gdrive) over
+    // the grid measured live at that width with the real DM Sans.
+    assert(first.includes('viewBox="0 0 1440 1339.9"'), 'the default render must match the measured live height');
+  });
+
+  test('habits.svg renderer: category derivation and frozen next_due match the demo seed', () => {
+    const gen = require('../scripts/generate-habits-svg.js');
+    const { habits } = gen.normalizeData(gen.extractDemoHabits());
+    const { roots } = gen.buildTree(habits, []);
+    const names = roots.map(n => n.name || 'General');
+    assert(names.join(',') === 'General,Fitness,Learning,Wellbeing,Creative,Home,Health',
+      'root order must follow buildCatRows (protected first, then first-appearance)');
+    // Palette in creation order (js/state.js DEFAULT_CATEGORY_PALETTE).
+    const colors = { General: '#6c6f7e', Fitness: '#3b82f6', Learning: '#ef4444', Wellbeing: '#22c55e', Creative: '#eab308', Home: '#8b5cf6', Health: '#ec4899' };
+    for (const node of roots) {
+      assert(node.color === colors[node.name || 'General'], `category ${node.name || 'General'} must derive its palette colour`);
+    }
+    const byName = new Map(roots.map(n => [n.name || 'General', n]));
+    assert(byName.get('Wellbeing').overdue === 1 && byName.get('Health').overdue === 1,
+      'Wellbeing and Health each carry one overdue habit at the reference date');
+    assert(byName.get('General').total === 2 && byName.get('Home').total === 2, 'card totals follow the seed');
+    // next_due is the seed's own computation (computeNextDue over the
+    // latest completion), frozen at Mon 7 Dec 2026 noon; the values
+    // below were cross-checked against the live app's state dump.
+    const due = Object.fromEntries(habits.map(h => [h.id, `${h.next_due}|${gen.habitStatus(h)}`]));
+    const expected = {
+      'demo-habit-001': '2026-12-07|due-today',
+      'demo-habit-002': '2026-12-07|due-today',
+      'demo-habit-003': '2026-12-06|overdue',
+      'demo-habit-004': '2026-12-07|due-today',
+      'demo-habit-005': '2026-12-09|snoozed',
+      'demo-habit-006': '2026-12-06|overdue',
+      'demo-habit-007': '2026-12-07|due-today',
+      'demo-habit-008': '2026-12-12|due-soon',
+      'demo-habit-009': '2026-12-15|on-track',
+      'demo-habit-010': '2027-01-04|on-track',
+      'demo-habit-011': '2027-03-15|on-track',
+    };
+    for (const [id, want] of Object.entries(expected)) {
+      assert(due[id] === want, `${id} must derive ${want} (got ${due[id]})`);
+    }
+    // Frequency labels are the app's formatFrequency port.
+    assert(gen.formatFrequency('every_N_days:1') === 'Daily', 'daily label');
+    assert(gen.formatFrequency('every_N_days:2') === 'Every 2 days', 'every-N-days label');
+    assert(gen.formatFrequency('every_N_weeks:1:Mon,Wed,Fri') === 'Every Mon, Wed, Fri', 'weekly-days label');
+    assert(gen.formatFrequency('every_N_months:1:15') === '15th of each month', 'monthly-day label');
+    assert(gen.formatFrequency('every_N_months:3:first:Mon') === 'Every 3 months on the first Mon', 'monthly-nth label');
+    assert(gen.formatFrequency('yearly:03-15') === 'Every March 15', 'yearly label');
+    assert(gen.formatFrequency('every other weekend') === 'every other weekend', 'a free-text rule renders as-is');
+  });
+
+  test('habits.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-habits-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'habits-svg-showcase.json'), 'utf-8'));
+    const svg = gen.renderHabitsSvg(showcase);
+    assert(svg.includes('>Shared<') && svg.includes('ChatChon 501'), 'the shared deck renders first with its group badges');
+    assert(svg.includes('>Draft<'), 'a draft habit renders its Draft meta');
+    assert(svg.includes('>Finished<'), 'a finished habit renders its Finished meta');
+    assert(svg.includes('Awaiting schedule'), 'a free-text rule renders Awaiting schedule');
+    assert(svg.includes('Never done'), 'an anchored habit with no completions renders Never done');
+    assert(svg.includes('Snoozed until Dec 20, 2026'), 'a snoozed habit renders its snooze line');
+    assert(svg.includes('Ends Mar 31, 2027'), 'an auto habit with an end date renders Ends …');
+    assert(svg.includes('>Auto<'), 'an automatic habit renders the Auto badge');
+    assert(svg.includes('No habits here'), 'an empty category renders the empty line');
+    assert(svg.includes('Overdue (Dec 2, 5d ago)'), 'an overdue habit renders the compact Overdue label');
+    assert(svg.includes('Tomorrow (Dec 8)'), 'a due-tomorrow habit renders Tomorrow (date)');
+    // A markdown link in a habit name paints its words in the accent.
+    assert(/<text[^>]*fill="#3969d9"[^>]*>release<\/text>/.test(svg), 'the markdown link words must carry the accent colour');
+    // Escaping: user text never reaches the output raw.
+    const evil = gen.renderHabitsSvg({ habits: [{ id: 'e1', name: '<script>alert(1)</script>', rule_type: 'simple', frequency_rule: 'Daily' }] });
+    assert(evil.includes('&lt;script&gt;') && !evil.includes('<script>alert'), 'habit names must be XML-escaped');
+    assertThrows(() => gen.renderHabitsSvg({ habits: [{ id: 'x', name: 'a' }, { id: 'x', name: 'b' }] }),
+      'duplicate habit ids must fail the render');
+    assertThrows(() => gen.renderHabitsSvg({ habits: [{ id: 'x' }] }),
+      'a habit row without a name must fail the render');
+    assertThrows(() => gen.renderHabitsSvg({ habits: 'nope' }),
+      'a non-array habits input must fail the render');
+  });
+
+  test('today.svg renderer: demo render is deterministic and the committed file is fresh', () => {
+    const gen = require('../scripts/generate-today-svg.js');
+    const data = gen.extractDemoToday();
+    assert(data.todos.length === 14 && data.habits.length === 11 && data.habit_completions.length === 42,
+      'the demo extraction must find the generic todos, habits and completions');
+    assert(data.flashcards.length === 12 && data.events.length === 5 && data.texts.length === 3 && data.text_line_progress.length === 7,
+      'the demo extraction must find the generic flashcards, events and texts');
+    const first = gen.renderTodaySvg(data);
+    const second = gen.renderTodaySvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'today.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/today.svg is stale — run node scripts/generate-today-svg.js and commit the result');
+    // Golden geometry from the live demo page (measured with the real
+    // DM Sans): the container caps at 1200 wide and centres, so the
+    // 1440 default canvas only moves it sideways — both item columns
+    // cap at 750, the strip cells at 170, the flash/birthday row at
+    // 239.8 and Overview at 258.2.
+    assert(first.includes('viewBox="0 0 1440 1819.2"'), 'the default render must match the measured live height');
+    assert(first.includes('Good afternoon'), 'the greeting freezes at the noon reference');
+    assert(first.includes('Monday, 7 December 2026'), 'the header date is the frozen reference date');
+  });
+
+  test('today.svg renderer: derivations match the live demo page', () => {
+    const gen = require('../scripts/generate-today-svg.js');
+    const ctx = gen.derive(gen.normalizeData(gen.extractDemoToday()));
+    // Focus TODOs: flagged or due, sorted by priority then due date,
+    // grouped by category in first-appearance order (live-verified).
+    assert(ctx.focusGroups.map(g => g.node.path || 'General').join(',') === 'Personal,Work,Family,Reading > Fiction,Reading > Non-Fiction > History',
+      'focus groups must follow the sorted focus list');
+    assert(ctx.focusGroups[0].items[0].text.startsWith('Buy groceries'), 'the urgent grocery todo leads the focus list');
+    assert(ctx.focusGroups.reduce((a, g) => a + g.items.length, 0) === 5, 'five focus todos in the demo');
+    // Habits due: next_due order, grouped by first appearance; the nav
+    // count uses the looser filter (snoozed/auto included).
+    assert(ctx.habitGroups.map(g => g.node.path || 'General').join(',') === 'Wellbeing,Health,General,Fitness,Learning,Creative',
+      'habit groups must follow the due order');
+    assert(ctx.habitGroups.map(g => g.items[0].name).join(',') === 'Meditate,Weekly meal prep,Journal,Morning run (5 km),Read 30 minutes,Practice guitar',
+      'the six due habits in live order');
+    assert(ctx.habitsDueNavCount === 6, 'the nav count matches the live page');
+    // Flashcards: 3 due + 3 new, avg retrievability 84%; one chunk due.
+    assert(ctx.flash.due === 3 && ctx.flash.newCount === 3 && Math.round(ctx.flash.avgR * 100) === 84,
+      'flashcard counts and retrievability match the live page');
+    assert(ctx.flash.textDue === 1 && ctx.flash.textNew === 2 && ctx.flash.textTotal === 7, 'text chunk counts match the live page');
+    // Stats. habitCompletionsWeek is 21 at the frozen noon: four
+    // completions sit exactly on the 7-day boundary at noon, so an
+    // evening live run shows 17 — the rule (rolling 7 days) is the
+    // app's own.
+    assert(ctx.stats.todosPending === 12 && ctx.stats.todosDoneWeek === 0 && ctx.stats.habitCompletionsWeek === 21 && ctx.stats.eventsNext7 === 3,
+      'overview stats match the frozen reference');
+    assert(ctx.upcomingBirthdays.length === 1 && ctx.upcomingBirthdays[0].row.name === 'Sophie Müller'
+      && ctx.upcomingBirthdays[0].daysUntil === 3 && ctx.upcomingBirthdays[0].turningAge === 38,
+      'the demo birthday falls in the window (Sophie Müller, Dec 10, in 3 days, turning 38)');
+    // The strip: type-ordered entries, 3 painted + the +N remainder.
+    const dec7 = ctx.strip.get('2026-12-07');
+    assert(dec7.length === 7 && dec7.slice(0, 3).map(e => e.type).join(',') === 'event,habit,habit',
+      'Dec 7 leads with the timed event, then habits');
+    assert(dec7.filter(e => e.overdue).length === 2, 'the two overdue habits mirror onto today');
+    const svg = gen.renderTodaySvg(gen.extractDemoToday());
+    assert(svg.includes('+4'), 'Dec 7 renders its +4 remainder');
+    assert(svg.includes('>19:00<') && svg.includes('>Dinner<'), 'timed events carry their start label on the strip');
+  });
+
+  test('today.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-today-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'today-svg-showcase.json'), 'utf-8'));
+    const svg = gen.renderTodaySvg(showcase);
+    assert(svg.includes('>Alpha<'), 'shared items render their group badge');
+    assert(svg.includes('Practiced today (10 cards reviewed)'), 'the practiced-today state renders');
+    assert(svg.includes('2 cards still due'), 'remaining due cards render under the practiced line');
+    assert(svg.includes('Revised today (1 chunks)'), 'the revised-today text state renders (the app keeps the plural)');
+    assert(svg.includes('Today!') && svg.includes('Turning 36'), 'a birthday today renders its badge and age');
+    assert(svg.includes('in 3 days') && svg.includes('Turning 114'), 'a birthday in 3 days renders badge and turning age');
+    assert(svg.includes('Habits Due (4)'), 'the nav count includes the snoozed and auto habits the list hides');
+    assert(!svg.includes('Water the plants') && !svg.includes('Budget review'), 'snoozed and auto habits stay out of the due list');
+    assert(!svg.includes('somewhere safe') && svg.includes('…'), 'a >150-char todo renders cut with the … affordance');
+    assert(svg.includes('Q&amp;A') && !svg.includes('>Q&A<'), 'event titles are XML-escaped on the strip');
+    // Empty states.
+    const empty = gen.renderTodaySvg({});
+    assert(empty.includes('All clear') && empty.includes('No habits due today') && empty.includes('No upcoming birthdays this week'),
+      'empty sections render their empty lines');
+    // Escaping: user text never reaches the output raw.
+    const evil = gen.renderTodaySvg({ todos: [{ id: 'e1', text: '<script>alert(1)</script>', priority: 'high' }] });
+    assert(evil.includes('&lt;script&gt;') && !evil.includes('<script>alert'), 'todo text must be XML-escaped');
+    assertThrows(() => gen.renderTodaySvg({ todos: [{ id: 'x', text: 'a' }, { id: 'x', text: 'b' }] }),
+      'duplicate todo ids must fail the render');
+    assertThrows(() => gen.renderTodaySvg({ habits: [{ id: 'x' }] }),
+      'a habit row without a name must fail the render');
+    assertThrows(() => gen.renderTodaySvg({ todos: 'nope' }),
+      'a non-array todos input must fail the render');
+  });
+
+  test('calendar.svg renderer: demo render is deterministic and the committed file is fresh', () => {
+    const gen = require('../scripts/generate-calendar-svg.js');
+    const data = gen.extractDemoCalendar();
+    assert(data.todos.length === 14 && data.habits.length === 11 && data.birthdays.length === 6 && data.events.length === 5,
+      'the demo extraction must find the generic todos, habits, birthdays and events');
+    const first = gen.renderCalendarSvg(data);
+    const second = gen.renderCalendarSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'calendar.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/calendar.svg is stale — run node scripts/generate-calendar-svg.js and commit the result');
+    // Golden geometry: full-width grid on the default canvas (1440
+    // wide, gdrive), five week rows sized by their tallest cell.
+    assert(first.includes('viewBox="0 0 1440 1089.1"'), 'the default render must match the measured live height');
+    assert(first.includes('December') && first.includes('2026'), 'the toolbar label shows the anchor month');
+  });
+
+  test('calendar.svg renderer: derivations match the live demo page', () => {
+    const gen = require('../scripts/generate-calendar-svg.js');
+    // The live measurements behind this test were taken at 1280 wide.
+    const month = gen.buildMonth(gen.extractDemoCalendar(), 1280);
+    assert(month.rows.length === 5, 'December 2026 spans five week rows');
+    assert(month.rows[0].cells[0].date === '2026-11-30' && month.rows[4].cells[6].date === '2027-01-03',
+      'the grid runs Mon Nov 30 to Sun Jan 3');
+    // Row heights are the tallest cell's full content (the app's chip
+    // fitter converges to showing every chip — see the generator's
+    // header), floored at the 92px cell minimum.
+    assert(month.rows.map(r => Math.round(r.h * 10) / 10).join(',') === '92,224.1,202.4,206.4,145.4',
+      'row heights match the live page (0.1 rounding class)');
+    const cell = d => month.rows.flatMap(r => r.cells).find(c => c.date === d);
+    const dec7 = cell('2026-12-07');
+    assert(dec7.isToday && dec7.chips.length === 7, 'today shows all seven entries (no +N cutoff in the month grid)');
+    assert(dec7.chips.map(c => c.e.type).join(',') === 'event,habit,habit,habit,habit,habit,habit',
+      'Dec 7 leads with the timed event, then habits (type order)');
+    assert(dec7.chips.filter(c => c.e.overdue).map(c => c.e.title).join(',') === 'Meditate,Weekly meal prep',
+      'the two overdue habits mirror onto today with the dashed outline');
+    assert(cell('2026-12-10').chips[0].e.type === 'birthday' && cell('2026-12-10').chips[0].e.title === 'Sophie Müller',
+      'birthdays sort first in their cell');
+    // Category colours: sections are #3b82f6 and consume no palette
+    // slot, so Fiction (under Reading) takes palette slot 5.
+    const novel = cell('2026-12-11').chips.find(c => c.e.title.startsWith('Pick a novel'));
+    assert(novel && novel.e.catColor === '#ec4899', 'the Fiction bucket colour matches buildCatRows (sections skip the palette)');
+    // Out-of-month cells collect nothing: the collection range is the
+    // month itself, not the grid's span.
+    assert(cell('2026-11-30').chips.length === 0 && cell('2027-01-01').chips.length === 0,
+      'out-of-month cells stay empty');
+    const svg = gen.renderCalendarSvg(gen.extractDemoCalendar());
+    assert(!svg.includes('>+4<'), 'the month grid never paints a +N counter (the fitter hides it)');
+  });
+
+  test('calendar.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-calendar-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'calendar-svg-showcase.json'), 'utf-8'));
+    const month = gen.buildMonth(showcase);
+    assert(month.rows[0].cells[0].date === '2027-03-01' && month.rows[0].cells[0].inMonth,
+      'March 2027 starts on a Monday — no leading out-of-month cell');
+    const cell = d => month.rows.flatMap(r => r.cells).find(c => c.date === d);
+    const mar15 = cell('2027-03-15');
+    assert(mar15.chips.map(c => c.e.type).join(',') === 'birthday,todo,todo,habit,habit,habit',
+      'today: birthday first, the due todo, the overdue mirror, then habits');
+    assert(mar15.chips.filter(c => c.e.dueToday).length === 2, 'the overdue todo and habit both mirror onto today');
+    assert(!mar15.chips.some(c => c.e.title === 'Evening stretch'), 'a snoozed habit hides its occurrences during the snooze');
+    assert(cell('2027-03-21').chips.some(c => c.e.title === 'Evening stretch'), 'the snoozed habit wakes on its snoozed_until date');
+    assert(!gen.renderCalendarSvg(showcase).includes('Secret project'), 'a draft habit never appears');
+    assert(cell('2027-04-02').chips.length === 0, 'a todo due next month is not collected into the trailing cell');
+    assert(cell('2027-03-20').chips.some(c => c.e.title === 'Book the dentist'), 'a free-text habit pins its next_due');
+    const svg = gen.renderCalendarSvg(showcase);
+    assert(svg.includes('22:45'), 'a timed event prefixes its start time on its first day');
+    assert(svg.includes('21:00'), 'a foreign-timezone event is placed by the viewer timezone');
+    assert(svg.includes('&amp;') && !svg.includes('lease & sign'), 'titles are XML-escaped');
+    assertThrows(() => gen.renderCalendarSvg({ todos: [{ id: 'x', text: 'a' }, { id: 'x', text: 'b' }] }),
+      'duplicate todo ids must fail the render');
+    assertThrows(() => gen.renderCalendarSvg({ habits: [{ id: 'x' }] }),
+      'a habit row without a name must fail the render');
+    assertThrows(() => gen.renderCalendarSvg({ anchor: '15/03/2027' }),
+      'a malformed anchor must fail the render');
+  });
+
+  test('memory.svg renderer: demo render is deterministic, fresh, and matches the golden canvas', () => {
+    const gen = require('../scripts/generate-memory-svg.js');
+    const data = gen.extractDemoMemory();
+    const first = gen.renderMemorySvg(data);
+    const second = gen.renderMemorySvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'memory.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/memory.svg is stale — run node scripts/generate-memory-svg.js and commit the result');
+    assert(first.includes('viewBox="0 0 1440 1290.5"'), 'the golden canvas is 1440×1290.5');
+    assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
+      'the render must embed the DM Sans subset');
+  });
+
+  test('memory.svg renderer: demo derivations — decks, order, badges, drafts, chunks', () => {
+    const gen = require('../scripts/generate-memory-svg.js');
+    const model = gen.buildModel(gen.extractDemoMemory());
+    const byName = n => [...model.deckById.values()].find(r => r.name === n);
+    // Deck synthesis (buildCatRows): the protected default deck keeps
+    // the app's General colour, sections are always the section blue
+    // and take no palette slot, buckets take the palette in order.
+    assert(byName('').color === '#6c6f7e', 'the default deck is #6c6f7e');
+    assert(byName('Geography').color === '#3b82f6', 'the Geography section is #3b82f6');
+    assert(byName('World Capitals').color === '#3b82f6', 'World Capitals takes palette[0]');
+    assert(byName('Vocabulary').color === '#ef4444', 'Vocabulary takes palette[1]');
+    assert(byName('History').color === '#22c55e', 'History takes palette[2]');
+    assert(byName('Poetry').color === '#eab308', 'Poetry takes palette[3]');
+    assert(byName('Theatre').color === '#8b5cf6', 'Theatre takes palette[4]');
+    // Cards sort by retrievability ascending, new cards last.
+    const wc = [...model.cardsOf(byName('World Capitals').id)].sort((a, b) => model.sortKey(a) - model.sortKey(b));
+    assert(wc.map(c => model.cardStatus(c).badge.label).join(',') === 'Due,7d,30d,New',
+      'World Capitals badges in render order: Due, 7d, 30d, New');
+    // Deck counts: unit counts plus new/due (chunk counts for texts).
+    assert(JSON.stringify(model.deckCounts(byName('Vocabulary').id)) ===
+      JSON.stringify({ total: 4, unit: 'cards', newCount: 1, dueCount: 1 }), 'Vocabulary counts');
+    assert(JSON.stringify(model.deckCounts(byName('Poetry').id)) ===
+      JSON.stringify({ total: 1, unit: 'texts', newCount: 2, dueCount: 0 }), 'Poetry counts new chunks');
+    assert(JSON.stringify(model.deckCounts(byName('Theatre').id)) ===
+      JSON.stringify({ total: 2, unit: 'texts', newCount: 0, dueCount: 1 }), 'Theatre counts a due chunk');
+    // Drafts: ready carries the proposal, pending is flagged, plain is neither.
+    assert(model.drafts.map(d => d.proposal_status || 'plain').join(',') === 'ready,pending,plain',
+      'the three demo drafts render in seed order with their statuses');
+    assert(model.proposalPaths.join('|') === '|Geography > World Capitals|Vocabulary|History|Poetry|Theatre',
+      'the proposal deck options are the flattened bucket paths (the default deck is the empty path, labelled General)');
+    // Text chunks: Ozymandias opens ok/ok then two new chunks (border
+    // follows the majority state); The Rehearsal is a single due chunk.
+    const ozy = model.data.texts.find(t => t.title === 'Ozymandias');
+    assert(model.chunkStates(ozy).map(s => s.cls).join(',') === 'ok,ok,new,new', 'Ozymandias chunk states');
+    const reh = model.data.texts.find(t => t.title === 'The Rehearsal');
+    assert(model.chunkStates(reh).length === 1 && model.chunkStates(reh)[0].cls === 'due',
+      'The Rehearsal is one due chunk');
+  });
+
+  test('memory.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-memory-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'memory-svg-showcase.json'), 'utf-8'));
+    const svg = gen.renderMemorySvg(showcase);
+    assert(svg.startsWith('<svg') && svg.trimEnd().endsWith('</svg>'), 'the render must be a complete SVG document');
+    assert(svg.includes('Show more (4)'), 'a 20-chunk text collapses its bar at 16 segments with the toggle');
+    assert(svg.includes('>12d<') && svg.includes('>29d<'), 'day badges derive from next_review against the frozen now');
+    assert(svg.includes('&amp;') && !svg.includes('bread & butter'), 'card fronts are XML-escaped');
+    assert(!svg.includes('in formal written French?'), 'a front past 90 chars is truncated');
+    assert(svg.includes('>Cooking<'), 'the proposal deck select shows the proposed deck');
+    assertThrows(() => gen.renderMemorySvg({ flashcards: [{ id: 'x', front: 'a' }, { id: 'x', front: 'b' }] }),
+      'duplicate flashcard ids must fail the render');
+    assertThrows(() => gen.renderMemorySvg({ flashcards: [{ id: 'x' }] }),
+      'a flashcard without a front must fail the render');
+    assertThrows(() => gen.renderMemorySvg({ texts: [{ id: 'x' }] }),
+      'a text without a title must fail the render');
+    assertThrows(() => gen.renderMemorySvg({ flashcards: 'nope' }),
+      'a non-array table must fail the render');
+  });
+
+  test('settings.svg renderer: demo render is deterministic, fresh, and matches the golden canvas', () => {
+    const gen = require('../scripts/generate-settings-svg.js');
+    const data = gen.extractDemoSettings();
+    const first = gen.renderSettingsSvg(data);
+    const second = gen.renderSettingsSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'settings.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/settings.svg is stale — run node scripts/generate-settings-svg.js and commit the result');
+    assert(first.includes('viewBox="0 0 1440 900"'), 'the golden canvas is 1440×900');
+    assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
+      'the render must embed the DM Sans subset');
+  });
+
+  test('settings.svg renderer: demo derivations — nav, tab rows, i18n labels', () => {
+    const gen = require('../scripts/generate-settings-svg.js');
+    const model = gen.buildModel(gen.extractDemoSettings());
+    // The Calendar nav entry shows for Drive/Demo backends; the
+    // General entry is active on open.
+    assert(model.nav.map(n => n.pane).join(',') === 'general,calendar,data,stats,agents,account',
+      'nav order with the Calendar entry shown');
+    assert(model.nav[0].active && model.nav[0].label === 'General', 'General is the active pane on open');
+    // Tab rows follow ALL_TABS (sliced from js/main.js): order,
+    // colours, labels — and welcome is the locked, always-visible row.
+    assert(model.tabRows.map(t => t.key).join(',') === 'welcome,todos,habits,calendar,flashcards,lists,groups',
+      'tab rows in ALL_TABS order');
+    assert(model.tabRows.map(t => t.color).join(',') === '#3b82f6,#22c55e,#ec4899,#f97316,#06b6d4,#14b8a6,#a855f7',
+      'tab icon colours from ALL_TABS');
+    assert(model.tabRows.map(t => t.label).join(',') === 'Today,TODOs,Habits,Calendar,Memory,Lists,Group',
+      'tab labels from the i18n nav group');
+    assert(model.tabRows[0].locked && model.tabRows[0].visible, 'the welcome row is locked visible');
+  });
+
+  test('settings.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-settings-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'settings-svg-showcase.json'), 'utf-8'));
+    const model = gen.buildModel(showcase);
+    assert(model.data.pane === 'data' && model.data.language === 'fr', 'the showcase is the French Data pane');
+    assert(model.tabRows.filter(t => !t.visible).map(t => t.key).join(',') === 'calendar,groups',
+      'hidden tabs stay hidden in the model (welcome cannot hide)');
+    const svg = gen.renderSettingsSvg(showcase);
+    assert(svg.startsWith('<svg') && svg.trimEnd().endsWith('</svg>'), 'the render must be a complete SVG document');
+    assert(svg.includes('Données'), 'the French pane title renders');
+    assert(svg.includes('Sauvegarder sur Google Drive'), 'the French Drive export button renders');
+    assert(svg.includes('Coller une sauvegarde en texte'), 'the French paste button renders');
+    assertThrows(() => gen.renderSettingsSvg({ pane: 'stats' }), 'an unpainted pane must fail the render');
+    assertThrows(() => gen.renderSettingsSvg({ language: 'de' }), 'an unknown language must fail the render');
+    assertThrows(() => gen.renderSettingsSvg({ tabs: [{ key: 'nope' }] }), 'an unknown tab key must fail the render');
+    assertThrows(() => gen.renderSettingsSvg({ tabs: [{ key: 'todos' }, { key: 'todos' }] }), 'a duplicate tab key must fail the render');
+  });
+
+  test('revision.svg renderer: demo render is deterministic, fresh, and matches the golden canvas', () => {
+    const gen = require('../scripts/generate-revision-svg.js');
+    const data = gen.extractDemoRevision();
+    const first = gen.renderRevisionSvg(data);
+    const second = gen.renderRevisionSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/revision.svg is stale — run node scripts/generate-revision-svg.js and commit the result');
+    assert(first.includes('viewBox="0 0 1440 900"'), 'the golden canvas is 1440×900');
+    assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
+      'the render must embed the DM Sans subset');
+  });
+
+  test('revision.svg renderer: demo session follows the app selection rules', () => {
+    const gen = require('../scripts/generate-revision-svg.js');
+    const data = gen.extractDemoRevision();
+    // Frozen at 7 Dec 2026 noon, the all-decks pool holds 3 due
+    // cards; the failed (relearning) group leads, and its first card
+    // in pool order is the Vocabulary card Sycophant — the same card
+    // the live app presents under the frozen clock.
+    assert(data.total === 3, 'three cards are due at the frozen instant');
+    assert(data.front === 'Sycophant' && data.deck === 'Vocabulary', 'the relearning Vocabulary card leads the session');
+    assert(data.relearning === true && data.done === 0 && data.flipped === true, 'first card, relearning, flipped');
+    const model = gen.buildModel(data);
+    assert(model.meta === '0 / 3 · Vocabulary · Relearning', 'the header meta reads done / total · deck · Relearning');
+    assert(model.pct === 0, 'no progress before the first rating');
+    assert(model.ratings.map(r => r.label).join(',') === 'Again,Hard,Good,Easy', 'the four FSRS ratings in order');
+    assert(model.ratings.map(r => r.color).join(',') === '#ef4444,#f97316,#22c55e,#3b82f6', 'the rating colours from the stylesheet');
+  });
+
+  test('revision.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-revision-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'revision-svg-showcase.json'), 'utf-8'));
+    const model = gen.buildModel(showcase);
+    assert(model.pct === 38, 'progress percentage rounds like the app (3/8 → 38)');
+    assert(model.meta === '3 / 8 · World Capitals', 'a mid-session meta without the relearning suffix');
+    const svg = gen.renderRevisionSvg(showcase);
+    assert(svg.startsWith('<svg') && svg.trimEnd().endsWith('</svg>'), 'the render must be a complete SVG document');
+    assert(svg.includes('Paris'), 'the answer face renders');
+    assert(svg.includes('BACK (ANSWER)'), 'the face label renders uppercased');
+    const front = gen.renderRevisionSvg({ ...showcase, flipped: false });
+    assert(front.includes('What is the capital of France?'), 'the unflipped face shows the question');
+    assert(front.includes('Tap to reveal answer'), 'the unflipped state shows the hint instead of the ratings');
+    assertThrows(() => gen.renderRevisionSvg({ deck: 'X', front: 'a', back: 'b', done: 2, total: 2 }), 'done must stay below total');
+    assertThrows(() => gen.renderRevisionSvg({ deck: 'X', front: 'a', back: 'b', done: 0, total: 0 }), 'total must be positive');
+    assertThrows(() => gen.renderRevisionSvg({ deck: '', front: 'a', back: 'b', done: 0, total: 1 }), 'an empty deck name must fail the render');
+  });
+
+  test('revision-text.svg renderer: demo render is deterministic, fresh, and matches the golden canvas', () => {
+    const gen = require('../scripts/generate-revision-text-svg.js');
+    const data = gen.extractDemoTextRevision();
+    const first = gen.renderTextRevisionSvg(data);
+    const second = gen.renderTextRevisionSvg(data);
+    assert(first === second, 'the render must be deterministic (byte-identical across runs)');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
+    assert(first === committed,
+      'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
+    assert(first.includes('viewBox="0 0 1440 1540.6"'), 'the golden canvas is 1440×1540.6 (the session scrolls past one screen)');
+    assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
+      'the render must embed the DM Sans subset');
+    // The plain-text companion render (showcase dataset) is pinned too.
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'revision-text-svg-showcase.json'), 'utf-8'));
+    const plain = gen.renderTextRevisionSvg(showcase);
+    const committedPlain = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-plain.svg'), 'utf-8');
+    assert(plain === committedPlain,
+      'screenshots/revision-text-plain.svg is stale — run node scripts/generate-revision-text-svg.js --dataset showcase --out screenshots/revision-text-plain.svg and commit the result');
+  });
+
+  test('revision-text.svg renderer: the animated render reveals the masked lines on a loop', () => {
+    // --animate replays the session with the app's dynamics
+    // (handleLineClick): only the revised role's lines are tapped
+    // — each tap marks its line known (green tint) and auto-
+    // reveals the following cues/directions up to the next own
+    // line, so the 20 masked lines fall into 7 tap batches. Two
+    // taps (the 3rd and 6th) are then marked failed (red tint,
+    // struck through), the header bar follows the app's progress
+    // rule (revealed / total), the blocks below the stage
+    // direction — whose shown box is 8px taller — step down when
+    // it reveals, and after the last tap the session submits and
+    // the summary screen (5/7, 71%, Hard, the scores curve) holds
+    // to the end of the 18.4s loop. The desktop canvas is a true
+    // 1440x900 screen: the header stays pinned and the content
+    // scrolls under it to follow the taps, settling at the
+    // bottom for the Submit swap; the phone render is the same
+    // treatment at 402 wide (820 + the frame status bar). Scroll geometry is in grown
+    // coordinates: a revealed line whose shown box is taller
+    // than its masked box (the stage direction at desktop
+    // widths; every wrapped line at phone widths, where the
+    // text now wraps inside its box instead of running off the
+    // edge) pushes the blocks below it down, so the travel is
+    // the grown height - the screen height.
+    const gen = require('../scripts/generate-revision-text-svg.js');
+    const data = gen.extractDemoTextRevision();
+    const svg = gen.renderTextRevisionSvg(data, { animate: true });
+    assert(svg === gen.renderTextRevisionSvg(data, { animate: true }), 'the animated render must be deterministic');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
+    assert(svg === committed,
+      'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1540.6)');
+    assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
+      'the session content is clipped to the screen below the pinned 66px header');
+    const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -648.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1540.6 + 8 growth - 900 = 648.6)');
+    assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
+      'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
+    assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
+      'the session swaps out via one opacity animation (its lines animate their own visibility, which would override an inherited hidden)');
+    assert((svg.match(/attributeName="width"/g) || []).length === 1, 'the progress bar fill steps at each tap');
+    assert((svg.match(/<animateTransform/g) || []).length === 20, 'the 19 blocks below the growing stage direction step down with it, plus the one scroll transform');
+    assert(svg.includes('dur="18.4s"'), 'the master timeline is 18.4s (7 taps, submit at 13.8, summary holds 4.6)');
+    const kit = require('../scripts/svg-kit.js');
+    assert(svg.includes(kit.compositeOver([34, 197, 94, 0.1], kit.THEME.bg)),
+      'a tapped own line lands with the app known tint (rgba(34,197,94,0.1))');
+    assert(svg.includes(kit.compositeOver([239, 68, 68, 0.1], kit.THEME.bg)),
+      'a re-tapped own line lands with the app failed tint (rgba(239,68,68,0.1))');
+    assert(svg.includes('>Submit<'), 'the completed session shows the Submit button');
+    assert(svg.includes('>Revision Complete<') && svg.includes('>5/7<') && svg.includes('>71%<') && svg.includes('>Hard<'),
+      'the summary scores the performance: 5 of 7 lines known, 71%, rated Hard');
+    assert(svg.includes('>Recent scores<') && svg.includes('>Another chunk<') && svg.includes('>Close<'),
+      'the summary carries the scores curve and the buttons the frozen state offers');
+    const phone = gen.renderTextRevisionSvg(data, { width: 402, height: 820, animate: true });
+    const committedPhone = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim-iphone.svg'), 'utf-8');
+    assert(phone === committedPhone,
+      'screenshots/revision-text-anim-iphone.svg is stale — regenerate it with --animate at 402x820 and commit the result');
+    assert(phone.includes('viewBox="0 0 402 874"'), 'the phone animated canvas is a true 402x874 screen (820 of app + the frame status bar)');
+    assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
+      'the phone content is clipped to the screen below the pinned header');
+    const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1044.2'),
+      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 1864.2; 1864.2 - 820 = 1044.2)');
+  });
+
+  test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
+    // The phone set renders each view the way the app lays it out
+    // on a narrow screen (single-column grids, wrapped toolbars,
+    // dots calendar, top-bar settings modal) at the iPhone 18 Pro
+    // logical size, in gdrive mode — not a squeezed desktop render.
+    // The app is generated at 820 tall; the frame's status bar
+    // brings the presented total to the 874 screen height.
+    const phoneOpts = { mode: 'gdrive', width: 402, height: 820 };
+    const cases = [
+      ['lists', require('../scripts/generate-lists-svg.js'), g => g.renderListsSvg(g.extractDemoLists(), phoneOpts)],
+      ['todos', require('../scripts/generate-todos-svg.js'), g => g.renderTodosSvg(g.extractDemoTodos(), phoneOpts)],
+      ['habits', require('../scripts/generate-habits-svg.js'), g => g.renderHabitsSvg(g.extractDemoHabits(), phoneOpts)],
+      ['today', require('../scripts/generate-today-svg.js'), g => g.renderTodaySvg(g.extractDemoToday(), phoneOpts)],
+      ['calendar', require('../scripts/generate-calendar-svg.js'), g => g.renderCalendarSvg(g.extractDemoCalendar(), phoneOpts)],
+      ['memory', require('../scripts/generate-memory-svg.js'), g => g.renderMemorySvg(g.extractDemoMemory(), phoneOpts)],
+      ['settings', require('../scripts/generate-settings-svg.js'), g => g.renderSettingsSvg(g.extractDemoSettings(), phoneOpts)],
+      ['revision', require('../scripts/generate-revision-svg.js'), g => g.renderRevisionSvg(g.extractDemoRevision(), { width: 402, height: 820 })],
+      ['revision-text', require('../scripts/generate-revision-text-svg.js'), g => g.renderTextRevisionSvg(g.extractDemoTextRevision(), { width: 402, height: 820 })],
+    ];
+    for (const [name, gen, render] of cases) {
+      const svg = render(gen);
+      assert(svg === render(gen), `${name}: the iPhone render must be deterministic`);
+      assert(svg.includes('viewBox="0 0 402 '), `${name}: the iPhone canvas is 402 wide`);
+      // The standalone phone presentation: the root displays at
+      // 90% and the canvas is clipped to the phoneFrame path —
+      // the iPhone continuous corner (radius 60, smoothing 0.6),
+      // whose path starts 96 units along the top edge.
+      assert(svg.includes('width="361.8"') && svg.includes('id="phoneFrameClip"'),
+        `${name}: the iPhone render carries the phone frame (90% root, continuous-corner clip)`);
+      assert(svg.includes('<path d="M 96 0'), `${name}: the frame clip is the continuous-corner path`);
+      assert(svg.includes('>9:41<'), `${name}: the frame paints the status bar clock over the reserved strip`);
+      const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', `${name}-iphone.svg`), 'utf-8');
+      assert(svg === committed,
+        `screenshots/${name}-iphone.svg is stale — regenerate it at 402x820 in gdrive mode and commit the result`);
+    }
+    // The plain-text companion has an iPhone render too.
+    const revTextGen = require('../scripts/generate-revision-text-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'revision-text-svg-showcase.json'), 'utf-8'));
+    const plainPhone = revTextGen.renderTextRevisionSvg(showcase, { width: 402, height: 820 });
+    const committedPlainPhone = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-plain-iphone.svg'), 'utf-8');
+    assert(plainPhone === committedPlainPhone,
+      'screenshots/revision-text-plain-iphone.svg is stale — regenerate it at 402x820 and commit the result');
+    // Golden phone canvases: the viewport replicas fill the screen;
+    // the lists page height follows the single-column layout
+    // (the demo-mode live page measures 3379 tall with its 61px
+    // wrapped banner; gdrive drops the banner) plus the frame's
+    // 54-unit status bar.
+    const listsSvg = cases[0][2](cases[0][1]);
+    assert(listsSvg.includes('viewBox="0 0 402 3371.1"'), 'lists iPhone golden height is 3371.1 (3317.1 of page + the status bar)');
+    const calSvg = cases[4][2](cases[4][1]);
+    assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
+    const setSvg = cases[6][2](cases[6][1]);
+    assert(setSvg.includes('viewBox="0 0 402 874"'), 'the settings iPhone canvas is the full screen');
+  });
+
+  test('svg replicas: the scrolling variants are fresh and pin the header', () => {
+    // The --scroll renders wrap the page body (background, toolbar,
+    // content, footer) in a clipped SMIL group on a 1440x900
+    // viewport and repaint the chrome shell after the group, so
+    // the header stays pinned while the page scrolls under it —
+    // the app's header is sticky, its toolbars are not.
+    const scrollOpts = { mode: 'gdrive', width: 1440, height: 900, scroll: true };
+    const cases = [
+      ['lists', require('../scripts/generate-lists-svg.js'), g => g.renderListsSvg(g.extractDemoLists(), scrollOpts)],
+      ['todos', require('../scripts/generate-todos-svg.js'), g => g.renderTodosSvg(g.extractDemoTodos(), scrollOpts)],
+      ['habits', require('../scripts/generate-habits-svg.js'), g => g.renderHabitsSvg(g.extractDemoHabits(), scrollOpts)],
+      ['today', require('../scripts/generate-today-svg.js'), g => g.renderTodaySvg(g.extractDemoToday(), scrollOpts)],
+      ['calendar', require('../scripts/generate-calendar-svg.js'), g => g.renderCalendarSvg(g.extractDemoCalendar(), scrollOpts)],
+      ['memory', require('../scripts/generate-memory-svg.js'), g => g.renderMemorySvg(g.extractDemoMemory(), scrollOpts)],
+    ];
+    for (const [name, gen, render] of cases) {
+      const svg = render(gen);
+      assert(svg === render(gen), `${name}: the scrolling render must be deterministic`);
+      assert(svg.includes('viewBox="0 0 1440 900"'), `${name}: the scrolling canvas is the 1440x900 viewport`);
+      assert(svg.includes('<animateTransform') && svg.includes('repeatCount="indefinite"'), `${name}: the page body animates on a loop`);
+      assert(svg.includes('url(#scrollClip)'), `${name}: the page body is clipped to the viewport`);
+      const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', `${name}-scroll.svg`), 'utf-8');
+      assert(svg === committed,
+        `screenshots/${name}-scroll.svg is stale — regenerate it with --scroll and commit the result`);
+    }
+    // Today's structure: the footer travels inside the group, the
+    // header is painted after it, and the travel is the static
+    // page's height minus the viewport height.
+    const todayGen = require('../scripts/generate-today-svg.js');
+    const todaySvg = todayGen.renderTodaySvg(todayGen.extractDemoToday(), scrollOpts);
+    const groupClose = todaySvg.lastIndexOf('</g></g>');
+    assert(todaySvg.indexOf('© 2026 DeLaClaw') < groupClose, 'the footer scrolls with the page');
+    assert(todaySvg.indexOf('>DeLaClaw<', groupClose) > groupClose, 'the header is painted after the scroll group (pinned)');
+    const staticToday = todayGen.renderTodaySvg(todayGen.extractDemoToday(), { mode: 'gdrive', width: 1440, height: 900 });
+    const pageH = Number(staticToday.match(/viewBox="0 0 1440 ([\d.]+)"/)[1]);
+    const travel = Math.round((pageH - 900) * 10) / 10;
+    assert(todaySvg.includes(`0 -${travel};`), 'the animation travels the full page height minus the viewport');
+    // The README's <picture> phone source: the same scrolling
+    // variant at the phone viewport (generated at 820; the
+    // frame's status bar presents it as the 874 screen).
+    const phoneScroll = todayGen.renderTodaySvg(todayGen.extractDemoToday(), { mode: 'gdrive', width: 402, height: 820, scroll: true });
+    assert(phoneScroll.includes('viewBox="0 0 402 874"'), 'the phone scrolling canvas is the phone viewport');
+    const committedPhone = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'today-scroll-iphone.svg'), 'utf-8');
+    assert(phoneScroll === committedPhone,
+      'screenshots/today-scroll-iphone.svg is stale — regenerate it with --scroll --width 402 --height 820 and commit the result');
+  });
+
+  test('svg replicas: the guided tour is fresh and follows its action list', () => {
+    // scripts/data/tour-svg.json scripts the tour: navigate holds a
+    // tab for its wait, scroll plays one scroll cycle on the
+    // current tab. All steps share one master timeline (the sum of
+    // the waits), the font is embedded once, and element ids are
+    // namespaced per step so the pages cannot collide.
+    const tour = require('../scripts/generate-tour-svg.js');
+    const script = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'tour-svg.json'), 'utf-8'));
+    const svg = tour.buildTourSvg(script);
+    assert(svg === tour.buildTourSvg(script), 'the tour render must be deterministic');
+    const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'tour.svg'), 'utf-8');
+    assert(svg === committed,
+      'screenshots/tour.svg is stale — regenerate it with scripts/generate-tour-svg.js and commit the result');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the tour canvas is the script viewport');
+    assert((svg.match(/@font-face/g) || []).length === 1, 'the embedded font is kept exactly once');
+    const visCount = (svg.match(/attributeName="visibility"/g) || []).length;
+    assert(visCount === script.actions.length, 'one visibility animation per action');
+    const durs = [...svg.matchAll(/dur="([\d.]+)s"/g)].map(m => m[1]);
+    assert(durs.length === visCount + 2 && durs.every(d => d === durs[0]),
+      'every animation runs on the same master timeline (8 steps + 2 scrolls)');
+    assert((svg.match(/<animateTransform/g) || []).length === 2, 'the two scroll actions animate');
+    assert(!svg.includes('id="bg0"') && svg.includes('id="seg0-bg0"'), 'element ids are namespaced per step');
+    assertThrows(() => tour.buildTourSvg({ actions: [{ action: 'navigate', view: 'nope', wait: 1 }] }),
+      'an unknown view is rejected');
+    assertThrows(() => tour.buildTourSvg({ actions: [{ action: 'scroll' }] }),
+      'a scroll before any navigate is rejected');
+    assertThrows(() => tour.buildTourSvg({ actions: [{ action: 'dance', wait: 1 }] }),
+      'an unknown action is rejected');
+    // The same action list at the phone viewport is the README's
+    // narrow-screen tour.
+    const phoneScript = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'tour-svg-phone.json'), 'utf-8'));
+    const phoneSvg = tour.buildTourSvg(phoneScript);
+    const committedPhone = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'tour-iphone.svg'), 'utf-8');
+    assert(phoneSvg === committedPhone,
+      'screenshots/tour-iphone.svg is stale — regenerate it from scripts/data/tour-svg-phone.json and commit the result');
+    assert(phoneSvg.includes('viewBox="0 0 402 874"'), 'the phone tour canvas is 402x874');
+    assert(phoneSvg.includes('width="361.8"') && phoneSvg.includes('id="phoneFrameClip"'),
+      'the phone tour carries the phone frame (90% root, continuous-corner clip)');
+    assert((phoneSvg.match(/phoneFrameClip/g) || []).length === 2,
+      'the phone tour is framed once — its composed pages render unframed');
+  });
+
+  test('revision-text.svg renderer: demo session follows the app picker and reveal rules', () => {
+    const gen = require('../scripts/generate-revision-text-svg.js');
+    const model = gen.buildModel(gen.extractDemoTextRevision());
+    // Frozen at 7 Dec 2026 noon, the only due chunk is The
+    // Rehearsal's chunk 0 (the Ozymandias chunks are new, and new
+    // chunks wait while anything is due) — the same pick the live
+    // app makes under the frozen clock.
+    assert(model.title === 'The Rehearsal' && model.chunkIndex === 0, 'the picker lands on The Rehearsal, chunk 0');
+    assert(model.meta === 'The Rehearsal — Demo', 'the header meta is title — author');
+    assert(model.sceneMode === true && model.context.beginning === true, 'a scene text at its first chunk shows the beginning marker');
+    // The leading stage direction and the DIRECTOR cue auto-reveal;
+    // ELENA's first line (the revised role) is the next line.
+    assert(model.lines[0].kind === 'dir' && model.lines[0].state === 'shown', 'the leading direction is auto-revealed');
+    assert(model.lines[1].kind === 'cue' && model.lines[1].state === 'shown', 'the leading cue is auto-revealed');
+    assert(model.lines[2].kind === 'mine' && model.lines[2].state === 'masked' && model.lines[2].next === true,
+      'the first line of the revised role is masked and marked next');
+    assert(model.pct === 9, 'progress counts revealed lines (2 of 22 → 9%)');
+    assert(model.groups.length === 22, 'one speaker group per line in this chunk');
+    assert(model.groups[0].header.text === 'Stage directions' && model.groups[0].header.align === 'center',
+      'direction groups get the centred Stage directions header');
+    assert(model.groups[2].header.color === '#3969d9', 'the revised role header takes the accent colour');
+  });
+
+  test('revision-text.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-revision-text-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'revision-text-svg-showcase.json'), 'utf-8'));
+    const model = gen.buildModel(showcase);
+    assert(model.chunkIndex === 1 && model.sceneMode === false, 'the showcase is the plain poem, second chunk');
+    assert(model.context.beginning === false && model.context.lines.length === 2,
+      'context shows the last context_blocks lines of the previous chunk');
+    assert(model.context.lines[1].text === 'And swallows wheel before the night.', 'the context tail is the previous chunk’s last lines');
+    assert(model.lines.every(l => l.state === 'masked'), 'a plain chunk opens fully masked');
+    assert(model.lines[0].next === true, 'the first line is next when nothing auto-reveals');
+    const svg = gen.renderTextRevisionSvg(showcase);
+    assert(svg.startsWith('<svg') && svg.trimEnd().endsWith('</svg>'), 'the render must be a complete SVG document');
+    assert(svg.includes('•'), 'masked lines render as bullets');
+    assertThrows(() => gen.renderTextRevisionSvg({ texts: [], text_line_progress: [] }), 'an empty text list must fail the render');
+    assertThrows(() => gen.renderTextRevisionSvg({ texts: [{ id: 'x', title: 'T', content: 'one line' }], text_line_progress: [] }),
+      'a dataset with nothing due must fail the render');
+    assertThrows(() => gen.renderTextRevisionSvg({ texts: [{ id: 'x', title: 'T' }], text_line_progress: [] }),
+      'a text without content must fail the render');
+  });
+
+  test('lists.svg renderer: paint fidelity — ghost toolbar buttons, section border, item left border', () => {
+    const gen = require('../scripts/generate-lists-svg.js');
+    const svg = gen.renderListsSvg(gen.extractDemoLists());
+    // Toolbar buttons are ghost at rest (.page-toolbar-right .btn):
+    // no painted box, and folder-plus carries its own LUCIDE_COLORS
+    // violet (js/icons.js), not the muted grey.
+    const fpAt = svg.indexOf('M12 10v6');
+    assert(fpAt > 0, 'the folder-plus icon must render');
+    const fpTag = svg.slice(svg.lastIndexOf('<svg', fpAt), svg.indexOf('>', fpAt));
+    assert(fpTag.includes('stroke="#8b5cf6"'), 'folder-plus must be painted #8b5cf6 (its LUCIDE_COLORS colour)');
+    // Section borders are filled geometry, never a centred stroke
+    // (a stroke would leave a pale strip between border and header).
+    assert(!svg.includes('stroke-width="5"'), 'the section border must not be a centred 5px stroke');
+    // Every item paints its 3px muted left border (.list-item).
+    const bars = svg.match(/width="3" height="[\d.]+" fill="#71717a"/g) || [];
+    const items = svg.match(/<clipPath id="itemclip-/g) || [];
+    assert(items.length >= 20 && bars.length === items.length,
+      'each item must clip-paint exactly one 3px #71717a left border');
+    // Icons the app colours via LUCIDE_COLORS (no explicit colour at
+    // the call site) must carry those colours, not the muted grey:
+    // quick-add plus #8b5cf6, quick-share #6366f1 (js/lists.js).
+    const iconTag = (haystack, frag) => {
+      const at = haystack.indexOf(frag);
+      assert(at > 0, `icon fragment ${frag.slice(0, 24)}… must render`);
+      return haystack.slice(haystack.lastIndexOf('<svg', at), haystack.indexOf('>', at));
+    };
+    assert(iconTag(svg, 'M5 12h14').includes('stroke="#8b5cf6"'), 'the quick-add plus must be #8b5cf6');
+    assert(iconTag(svg, '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12"').includes('stroke="#6366f1"'),
+      'the quick-share icon must be #6366f1');
+    // The shared badge's users icon is LUCIDE_COLORS too (its text and
+    // border stay on the accent): exercised by the showcase dataset.
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'lists-svg-showcase.json'), 'utf-8'));
+    const showSvg = gen.renderListsSvg(showcase);
+    const usersTags = [...showSvg.matchAll(/<svg[^>]*>(?:(?!<svg).)*?M16 21v-2a4 4 0 0 0-4-4H6/g)].map(m => m[0]);
+    assert(usersTags.some(t => t.includes('width="12"') && t.includes('stroke="#6366f1"')),
+      'the shared-badge users icon (12px) must be #6366f1');
+  });
+
+  test('lists.svg renderer: showcase features render and bad input fails', () => {
+    const gen = require('../scripts/generate-lists-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'lists-svg-showcase.json'), 'utf-8'));
+    const svg = gen.renderListsSvg(showcase);
+    assert(svg.startsWith('<svg') && svg.trimEnd().endsWith('</svg>'), 'the render must be a complete SVG document');
+    assert(svg.includes('ChatChon 501'), 'shared items must carry their group badge');
+    assert(svg.includes('No items yet'), 'an empty bucket must show the empty line');
+    assert(svg.includes('>Shared<'), 'the __shared__ list must render under its display name');
+    assert(svg.includes('>Persia<'), 'checked items must render (sunk to the bottom, struck through)');
+    // User text is escaped end-to-end, and link schemes never reach the output.
+    const evil = gen.renderListsSvg({ lists: [{ id: 'e', name: 'A & <B>', kind: 'bucket' }], items: [{ id: 'i', list_id: 'e', text: '[x](javascript:alert(1)) <script>' }] });
+    assert(evil.includes('A &amp; &lt;B&gt;'), 'list names must be XML-escaped in the render');
+    assert(!evil.includes('javascript:') && !evil.includes('<script>'), 'unsafe link schemes and markup must not reach the SVG');
+    // Validation is strict (plan §6).
+    assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A', kind: 'weird' }], items: [] }), 'an unknown kind must fail');
+    assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A', kind: 'bucket', parent_id: 'nope' }], items: [] }), 'a dangling parent_id must fail');
+    assertThrows(() => gen.renderListsSvg({ lists: [{ id: 's', name: 'S', kind: 'section' }], items: [{ id: 'i', list_id: 's', text: 'x' }] }), 'an item in a section must fail');
+    assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }], items: [] }), 'a duplicate list id must fail');
+  });
+
   // ===================================================================
   // SHARING: unshare/copy-to-personal guards
   // ===================================================================

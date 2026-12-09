@@ -1,0 +1,427 @@
+{
+  "birthdays": [
+    {
+      "avatar_url": null,
+      "birthday": "1990-12-07",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "id": "sc-bd-1",
+      "name": "Ada Lovelace",
+      "note": "",
+      "updated_at": "2026-10-01T12:00:00.000Z"
+    },
+    {
+      "avatar_url": null,
+      "birthday": "1912-12-10",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "id": "sc-bd-2",
+      "name": "Alan Turing",
+      "note": "",
+      "updated_at": "2026-10-01T12:00:00.000Z"
+    },
+    {
+      "avatar_url": null,
+      "birthday": "2000-12-13",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "id": "sc-bd-3",
+      "name": "Grace Hopper",
+      "note": "",
+      "updated_at": "2026-10-01T12:00:00.000Z"
+    }
+  ],
+  "events": [
+    {
+      "all_day": 0,
+      "created_at": "2026-12-01T12:00:00.000Z",
+      "end_date": null,
+      "end_ts": "2026-12-07T19:30:00.000Z",
+      "id": "sc-ev-1",
+      "note": "",
+      "start_date": null,
+      "start_ts": "2026-12-07T18:30:00.000Z",
+      "timezone": "Europe/London",
+      "title": "Design review & Q&A",
+      "updated_at": "2026-12-01T12:00:00.000Z"
+    },
+    {
+      "all_day": 1,
+      "created_at": "2026-12-01T12:00:00.000Z",
+      "end_date": "2026-12-11",
+      "end_ts": null,
+      "id": "sc-ev-2",
+      "note": "",
+      "start_date": "2026-12-09",
+      "start_ts": null,
+      "timezone": null,
+      "title": "Team offsite",
+      "updated_at": "2026-12-01T12:00:00.000Z"
+    }
+  ],
+  "flashcards": [
+    {
+      "back": "Oslo",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 4,
+      "front": "Capital of Norway?",
+      "id": "sc-fc-1",
+      "last_review": "2026-12-07T08:00:00.000Z",
+      "next_review": "2027-01-06",
+      "relearning": 0,
+      "review_count": 9,
+      "stability": 30,
+      "updated_at": "2026-12-07T08:00:00.000Z"
+    },
+    {
+      "back": "Helsinki",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 4,
+      "front": "Capital of Finland?",
+      "id": "sc-fc-2",
+      "last_review": "2026-12-07T08:05:00.000Z",
+      "next_review": "2027-01-01",
+      "relearning": 0,
+      "review_count": 8,
+      "stability": 25,
+      "updated_at": "2026-12-07T08:05:00.000Z"
+    },
+    {
+      "back": "Stockholm",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 3,
+      "front": "Capital of Sweden?",
+      "id": "sc-fc-3",
+      "last_review": "2026-12-07T08:10:00.000Z",
+      "next_review": "2027-01-16",
+      "relearning": 0,
+      "review_count": 11,
+      "stability": 40,
+      "updated_at": "2026-12-07T08:10:00.000Z"
+    },
+    {
+      "back": "Copenhagen",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 5,
+      "front": "Capital of Denmark?",
+      "id": "sc-fc-4",
+      "last_review": "2026-12-07T08:15:00.000Z",
+      "next_review": "2026-12-27",
+      "relearning": 0,
+      "review_count": 7,
+      "stability": 20,
+      "updated_at": "2026-12-07T08:15:00.000Z"
+    },
+    {
+      "back": "Reykjavik",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 5,
+      "front": "Capital of Iceland?",
+      "id": "sc-fc-5",
+      "last_review": "2026-12-07T08:20:00.000Z",
+      "next_review": "2026-12-22",
+      "relearning": 0,
+      "review_count": 6,
+      "stability": 15,
+      "updated_at": "2026-12-07T08:20:00.000Z"
+    },
+    {
+      "back": "Tallinn",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 3,
+      "front": "Capital of Estonia?",
+      "id": "sc-fc-6",
+      "last_review": "2026-12-07T08:25:00.000Z",
+      "next_review": "2027-01-26",
+      "relearning": 0,
+      "review_count": 12,
+      "stability": 50,
+      "updated_at": "2026-12-07T08:25:00.000Z"
+    },
+    {
+      "back": "Riga",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 4,
+      "front": "Capital of Latvia?",
+      "id": "sc-fc-7",
+      "last_review": "2026-12-07T08:30:00.000Z",
+      "next_review": "2027-01-11",
+      "relearning": 0,
+      "review_count": 9,
+      "stability": 35,
+      "updated_at": "2026-12-07T08:30:00.000Z"
+    },
+    {
+      "back": "Vilnius",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 3,
+      "front": "Capital of Lithuania?",
+      "id": "sc-fc-8",
+      "last_review": "2026-12-07T08:35:00.000Z",
+      "next_review": "2027-01-21",
+      "relearning": 0,
+      "review_count": 10,
+      "stability": 45,
+      "updated_at": "2026-12-07T08:35:00.000Z"
+    },
+    {
+      "back": "Warsaw",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 4,
+      "front": "Capital of Poland?",
+      "id": "sc-fc-9",
+      "last_review": "2026-12-07T08:40:00.000Z",
+      "next_review": "2027-01-04",
+      "relearning": 0,
+      "review_count": 8,
+      "stability": 28,
+      "updated_at": "2026-12-07T08:40:00.000Z"
+    },
+    {
+      "back": "Prague",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 5,
+      "front": "Capital of Czechia?",
+      "id": "sc-fc-10",
+      "last_review": "2026-12-07T08:45:00.000Z",
+      "next_review": "2026-12-29",
+      "relearning": 0,
+      "review_count": 7,
+      "stability": 22,
+      "updated_at": "2026-12-07T08:45:00.000Z"
+    },
+    {
+      "back": "Vienna",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 5,
+      "front": "Capital of Austria?",
+      "id": "sc-fc-11",
+      "last_review": "2026-12-01T12:00:00.000Z",
+      "next_review": "2026-12-06",
+      "relearning": 0,
+      "review_count": 6,
+      "stability": 18,
+      "updated_at": "2026-12-01T12:00:00.000Z"
+    },
+    {
+      "back": "Budapest",
+      "created_at": "2026-10-01T12:00:00.000Z",
+      "deck": "Geography",
+      "difficulty": 6,
+      "front": "Capital of Hungary?",
+      "id": "sc-fc-12",
+      "last_review": "2026-11-28T12:00:00.000Z",
+      "next_review": "2026-12-05",
+      "relearning": 0,
+      "review_count": 5,
+      "stability": 12,
+      "updated_at": "2026-11-28T12:00:00.000Z"
+    }
+  ],
+  "habit_completions": [
+    {
+      "completed_at": "2026-12-07T08:30:00.000Z",
+      "habit_id": "sc-habit-1",
+      "id": "sc-hc-1"
+    },
+    {
+      "completed_at": "2026-12-06T21:00:00.000Z",
+      "habit_id": "sc-habit-1",
+      "id": "sc-hc-2"
+    },
+    {
+      "completed_at": "2026-11-16T20:00:00.000Z",
+      "habit_id": "sc-habit-4",
+      "id": "sc-hc-3"
+    },
+    {
+      "completed_at": "2026-12-05T10:00:00.000Z",
+      "habit_id": "sc-habit-2",
+      "id": "sc-hc-4"
+    }
+  ],
+  "habits": [
+    {
+      "category": "Creative",
+      "created_at": "2026-09-01T12:00:00.000Z",
+      "frequency_rule": "every_N_days:1",
+      "id": "sc-habit-1",
+      "is_draft": false,
+      "name": "Write *500 words* of the novel",
+      "next_due": "2026-12-07",
+      "shared_group": "Alpha",
+      "updated_at": "2026-12-07T08:00:00.000Z"
+    },
+    {
+      "category": "Home",
+      "created_at": "2026-09-02T12:00:00.000Z",
+      "frequency_rule": "every_N_weeks:1:Sat",
+      "id": "sc-habit-2",
+      "is_draft": false,
+      "name": "Water the plants",
+      "next_due": "2026-12-05",
+      "snoozed_until": "2026-12-20",
+      "updated_at": "2026-12-05T12:00:00.000Z"
+    },
+    {
+      "category": "Finance",
+      "created_at": "2026-09-03T12:00:00.000Z",
+      "frequency_rule": "every_N_months:1:1",
+      "id": "sc-habit-3",
+      "is_auto": true,
+      "is_draft": false,
+      "name": "Budget review",
+      "next_due": "2026-12-06",
+      "updated_at": "2026-12-01T12:00:00.000Z"
+    },
+    {
+      "attachments": [
+        {
+          "drive_file_id": "sc-att-2",
+          "name": "nocturne-op9.pdf",
+          "size": 512000,
+          "uploaded_by": "demo",
+          "url": "https://example.com/nocturne.pdf"
+        },
+        {
+          "drive_file_id": "sc-att-3",
+          "name": "fingering-notes.txt",
+          "size": 1200,
+          "uploaded_by": "demo",
+          "url": "https://example.com/fingering.txt"
+        }
+      ],
+      "category": "Music",
+      "created_at": "2026-09-04T12:00:00.000Z",
+      "frequency_rule": "every_N_weeks:2:Mon,Thu",
+      "id": "sc-habit-4",
+      "is_draft": false,
+      "name": "Long evening practice session on the piano with the new Chopin nocturne",
+      "next_due": "2026-11-16",
+      "updated_at": "2026-11-16T12:00:00.000Z"
+    },
+    {
+      "category": "Creative",
+      "created_at": "2026-09-05T12:00:00.000Z",
+      "frequency_rule": "every_N_days:7",
+      "id": "sc-habit-5",
+      "is_draft": true,
+      "name": "Someday: learn the harmonica",
+      "next_due": "2026-12-01",
+      "updated_at": "2026-09-05T12:00:00.000Z"
+    }
+  ],
+  "text_line_progress": [
+    {
+      "chunk_index": 0,
+      "created_at": "2026-11-01T12:00:00.000Z",
+      "difficulty": 5,
+      "id": "sc-tlp-1",
+      "last_review": "2026-12-07T09:00:00.000Z",
+      "next_review": "2026-12-12",
+      "review_count": 2,
+      "stability": 5,
+      "text_id": "sc-text-1",
+      "updated_at": "2026-12-07T09:00:00.000Z"
+    },
+    {
+      "chunk_index": 1,
+      "created_at": "2026-11-01T12:00:00.000Z",
+      "difficulty": 5,
+      "id": "sc-tlp-2",
+      "last_review": "2026-12-03T12:00:00.000Z",
+      "next_review": "2026-12-06",
+      "review_count": 1,
+      "stability": 5,
+      "text_id": "sc-text-1",
+      "updated_at": "2026-12-03T12:00:00.000Z"
+    }
+  ],
+  "texts": [
+    {
+      "author": "William Shakespeare",
+      "content": "Shall I compare thee to a summer's day?\nThou art more lovely and more temperate.",
+      "created_at": "2026-10-02T12:00:00.000Z",
+      "deck": "Poetry",
+      "id": "sc-text-1",
+      "title": "Sonnet 18",
+      "updated_at": "2026-10-02T12:00:00.000Z"
+    }
+  ],
+  "todos": [
+    {
+      "attachments": [
+        {
+          "drive_file_id": "sc-att-1",
+          "name": "q4-report-final.pdf",
+          "size": 248000,
+          "uploaded_by": "demo",
+          "url": "https://example.com/q4-report-final.pdf"
+        }
+      ],
+      "category": "Work",
+      "created_at": "2026-12-01T12:00:00.000Z",
+      "done": false,
+      "due_date": "2026-12-07",
+      "id": "sc-todo-1",
+      "priority": "urgent",
+      "shared_group": "Alpha",
+      "sort_order": 0,
+      "text": "Review the **Q4 report** and send [the summary](https://example.com/q4) to the team",
+      "updated_at": "2026-12-01T12:00:00.000Z"
+    },
+    {
+      "category": "",
+      "created_at": "2026-11-28T12:00:00.000Z",
+      "done": false,
+      "due_date": "2026-12-06",
+      "id": "sc-todo-2",
+      "priority": "normal",
+      "sort_order": 1,
+      "text": "Book the train tickets for the whole family for the Christmas trip to Lyon, check the group discount, compare the morning and evening departures, and keep the booking reference somewhere safe",
+      "updated_at": "2026-11-28T12:00:00.000Z"
+    },
+    {
+      "category": "Home > Garden",
+      "created_at": "2026-11-20T12:00:00.000Z",
+      "done": false,
+      "due_date": null,
+      "id": "sc-todo-3",
+      "priority": "low",
+      "sort_order": 2,
+      "text": "Prune the apple tree",
+      "updated_at": "2026-11-20T12:00:00.000Z"
+    },
+    {
+      "category": "Work",
+      "created_at": "2026-11-15T12:00:00.000Z",
+      "done": true,
+      "due_date": null,
+      "id": "sc-todo-4",
+      "priority": "normal",
+      "sort_order": 3,
+      "text": "Renew the library card",
+      "updated_at": "2026-12-07T09:00:00.000Z"
+    },
+    {
+      "category": "Health",
+      "created_at": "2026-12-02T12:00:00.000Z",
+      "done": false,
+      "due_date": "2026-12-07",
+      "id": "sc-todo-5",
+      "priority": "normal",
+      "snooze_until": "2026-12-09",
+      "sort_order": 4,
+      "text": "Call the dentist",
+      "updated_at": "2026-12-02T12:00:00.000Z"
+    }
+  ]
+}

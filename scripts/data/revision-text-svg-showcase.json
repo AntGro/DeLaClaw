@@ -1,0 +1,18 @@
+{
+  "texts": [
+    {
+      "id": "show-poem",
+      "title": "The Hill Path",
+      "author": "E. Marlowe",
+      "content": "The path climbs slowly through the pine,\nPast stone and root and weathered sign,\nThe valley folds in evening light,\nAnd swallows wheel before the night.\nWe rested where the stream runs clear,\nAnd heard the bells of home draw near,\nThen turned, content, the hill to climb,\nKeeping step with the old, slow time.",
+      "deck": "Poetry",
+      "focus_role": null,
+      "context_blocks": 2,
+      "blocks_per_chunk": 4
+    }
+  ],
+  "text_line_progress": [
+    { "text_id": "show-poem", "chunk_index": 0, "stability": 12, "last_review": "2026-12-01T12:00:00.000Z", "next_review": "2026-12-20", "recent_scores": "[1,0.75]" },
+    { "text_id": "show-poem", "chunk_index": 1, "stability": 3, "last_review": "2026-12-04T12:00:00.000Z", "next_review": "2026-12-07", "recent_scores": "[0.5]" }
+  ]
+}

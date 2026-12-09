@@ -1,0 +1,43 @@
+{
+  "mode": "gdrive",
+  "width": 402,
+  "height": 820,
+  "actions": [
+    {
+      "action": "navigate",
+      "view": "today",
+      "wait": 4
+    },
+    {
+      "action": "scroll"
+    },
+    {
+      "action": "navigate",
+      "view": "lists",
+      "wait": 4
+    },
+    {
+      "action": "scroll"
+    },
+    {
+      "action": "navigate",
+      "view": "todos",
+      "wait": 4
+    },
+    {
+      "action": "navigate",
+      "view": "habits",
+      "wait": 4
+    },
+    {
+      "action": "navigate",
+      "view": "calendar",
+      "wait": 4
+    },
+    {
+      "action": "navigate",
+      "view": "memory",
+      "wait": 4
+    }
+  ]
+}

@@ -143,7 +143,7 @@ function en() {
   const birthdays = [
     { id: 'demo-bd-001', name: 'Emma Richardson', birthday: '1990-04-15', note: 'Likes botanical gardens', avatar_url: null, created_at: d(-60), updated_at: d(-60) },
     { id: 'demo-bd-002', name: 'Marcus Chen', birthday: '1993-06-02', note: 'Invite for BBQ', avatar_url: null, created_at: d(-50), updated_at: d(-50) },
-    { id: 'demo-bd-003', name: 'Sophie Müller', birthday: '1988-12-19', note: 'Gift idea: cookbook', avatar_url: null, created_at: d(-45), updated_at: d(-45) },
+    { id: 'demo-bd-003', name: 'Sophie Müller', birthday: '1988-12-10', note: 'Gift idea: cookbook', avatar_url: null, created_at: d(-45), updated_at: d(-45) },
     { id: 'demo-bd-004', name: 'Liam O\'Brien', birthday: '1995-08-30', note: '', avatar_url: null, created_at: d(-40), updated_at: d(-40) },
     { id: 'demo-bd-005', name: 'Aisha Patel', birthday: '1991-05-31', note: 'Turning 35 — surprise party?', avatar_url: null, created_at: d(-35), updated_at: d(-35) },
     { id: 'demo-bd-006', name: 'Carlos Reyes', birthday: '1987-11-07', note: 'Met at the conference', avatar_url: null, created_at: d(-30), updated_at: d(-30) },
@@ -259,7 +259,7 @@ function fr() {
   const birthdays = [
     { id: 'demo-bd-001', name: 'Emma Durand', birthday: '1990-04-15', note: 'Aime les jardins botaniques', avatar_url: null, created_at: d(-60), updated_at: d(-60) },
     { id: 'demo-bd-002', name: 'Marc Lefèvre', birthday: '1993-06-02', note: 'Inviter au barbecue', avatar_url: null, created_at: d(-50), updated_at: d(-50) },
-    { id: 'demo-bd-003', name: 'Sophie Müller', birthday: '1988-12-19', note: 'Idée cadeau : livre de cuisine', avatar_url: null, created_at: d(-45), updated_at: d(-45) },
+    { id: 'demo-bd-003', name: 'Sophie Müller', birthday: '1988-12-10', note: 'Idée cadeau : livre de cuisine', avatar_url: null, created_at: d(-45), updated_at: d(-45) },
     { id: 'demo-bd-004', name: 'Liam O\'Brien', birthday: '1995-08-30', note: '', avatar_url: null, created_at: d(-40), updated_at: d(-40) },
     { id: 'demo-bd-005', name: 'Aïcha Benali', birthday: '1991-05-31', note: 'Fête ses 35 ans — surprise ?', avatar_url: null, created_at: d(-35), updated_at: d(-35) },
     { id: 'demo-bd-006', name: 'Carlos Reyes', birthday: '1987-11-07', note: 'Rencontré à la conférence', avatar_url: null, created_at: d(-30), updated_at: d(-30) },
@@ -375,7 +375,7 @@ function es() {
   const birthdays = [
     { id: 'demo-bd-001', name: 'Elena Vásquez', birthday: '1990-04-15', note: 'Le gustan los jardines botánicos', avatar_url: null, created_at: d(-60), updated_at: d(-60) },
     { id: 'demo-bd-002', name: 'Marco Torres', birthday: '1993-06-02', note: 'Invitar a la parrillada', avatar_url: null, created_at: d(-50), updated_at: d(-50) },
-    { id: 'demo-bd-003', name: 'Sophie Müller', birthday: '1988-12-19', note: 'Idea de regalo: libro de cocina', avatar_url: null, created_at: d(-45), updated_at: d(-45) },
+    { id: 'demo-bd-003', name: 'Sophie Müller', birthday: '1988-12-10', note: 'Idea de regalo: libro de cocina', avatar_url: null, created_at: d(-45), updated_at: d(-45) },
     { id: 'demo-bd-004', name: 'Liam O\'Brien', birthday: '1995-08-30', note: '', avatar_url: null, created_at: d(-40), updated_at: d(-40) },
     { id: 'demo-bd-005', name: 'Aisha Patel', birthday: '1991-05-31', note: 'Cumple 35 — ¿fiesta sorpresa?', avatar_url: null, created_at: d(-35), updated_at: d(-35) },
     { id: 'demo-bd-006', name: 'Carlos Reyes', birthday: '1987-11-07', note: 'Lo conocí en la conferencia', avatar_url: null, created_at: d(-30), updated_at: d(-30) },

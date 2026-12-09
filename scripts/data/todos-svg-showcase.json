@@ -1,0 +1,98 @@
+{
+ "todos": [
+  {
+   "category": "Projects",
+   "done": false,
+   "due_date": "2026-12-05",
+   "id": "sc-todo-001",
+   "priority": "normal",
+   "sort_order": 0,
+   "text": "Submit the expense report"
+  },
+  {
+   "category": "Projects",
+   "done": false,
+   "due_date": "2026-12-07",
+   "id": "sc-todo-002",
+   "priority": "medium",
+   "sort_order": 1,
+   "text": "Call the venue about Friday"
+  },
+  {
+   "category": "Projects",
+   "done": false,
+   "due_date": null,
+   "id": "sc-todo-003",
+   "priority": "low",
+   "sort_order": 2,
+   "text": "Water the balcony plants"
+  },
+  {
+   "category": "Projects",
+   "done": true,
+   "due_date": "2026-12-06",
+   "id": "sc-todo-004",
+   "priority": "normal",
+   "sort_order": 3,
+   "text": "Book the train tickets"
+  },
+  {
+   "category": "Projects",
+   "done": false,
+   "due_date": "2026-12-28",
+   "id": "sc-todo-005",
+   "priority": "normal",
+   "snooze_until": "2026-12-20T00:00:00.000Z",
+   "sort_order": 4,
+   "text": "Renew the parking permit"
+  },
+  {
+   "category": "Roadmap > Alpha",
+   "done": false,
+   "due_date": "2026-12-09",
+   "id": "sc-todo-006",
+   "priority": "high",
+   "sort_order": 5,
+   "text": "Draft the release notes for the winter update and circulate them to the whole team for review before the freeze, then fold in the feedback from the support crew and publish the final version on the site"
+  },
+  {
+   "attachments": [
+    {
+     "name": "checklist.pdf",
+     "size": 20480
+    },
+    {
+     "name": "notes.txt",
+     "size": 900
+    }
+   ],
+   "category": "Roadmap > Alpha",
+   "done": false,
+   "due_date": null,
+   "id": "sc-todo-007",
+   "priority": "normal",
+   "sort_order": 6,
+   "text": "Read the [release checklist](https://example.com/checklist) before shipping"
+  },
+  {
+   "category": "__shared__",
+   "done": false,
+   "due_date": "2026-12-08",
+   "id": "sc-todo-008",
+   "priority": "normal",
+   "shared_group": "ChatChon 501",
+   "sort_order": 7,
+   "text": "Pick up the shared keys"
+  },
+  {
+   "category": "__shared__",
+   "done": false,
+   "due_date": null,
+   "id": "sc-todo-009",
+   "priority": "urgent",
+   "shared_group": "ChatChon 501",
+   "sort_order": 8,
+   "text": "Confirm the group booking"
+  }
+ ]
+}

@@ -11,7 +11,10 @@ A personal life OS that runs in the browser. Your data lives in your Google Driv
 </p>
 
 <p align="center">
-  <img src="screenshots/welcome.gif" alt="DeLaClaw Today dashboard" width="720">
+  <picture>
+    <source media="(max-width: 768px)" srcset="screenshots/today-scroll-iphone.svg">
+    <img src="screenshots/today-scroll.svg" alt="DeLaClaw Today dashboard">
+  </picture>
 </p>
 
 ## What it does
@@ -41,14 +44,20 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 - **Keyboard shortcuts** for common actions
 - **Zero frameworks**: vanilla JavaScript with ES modules, no build step
 
-## Screenshots
+## Gallery
 
 <p align="center">
-  <img src="screenshots/tabs.gif" alt="Switching between tabs" width="720">
+  <picture>
+    <source media="(max-width: 768px)" srcset="screenshots/tour-iphone.svg">
+    <img src="screenshots/tour.svg" alt="Switching between tabs">
+  </picture>
 </p>
 
 <p align="center">
-  <img src="screenshots/text-revision.gif" alt="Text revision mode" width="720">
+  <picture>
+    <source media="(max-width: 768px)" srcset="screenshots/revision-text-anim-iphone.svg">
+    <img src="screenshots/revision-text-anim.svg" alt="Text revision mode">
+  </picture>
 </p>
 
 ## Quick start

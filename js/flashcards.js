@@ -1876,10 +1876,10 @@ function showNextCard() {
     </div>
     <div class="practice-hint" id="practiceHint">${t('flashcards.tap_to_reveal')}</div>
     <div class="practice-buttons" id="practiceButtons" style="display:none;">
-      <button class="rating-btn rating-again" data-action="rate-card" data-rating="1"><span class="rating-num">1</span> ${t('flashcards.again')}</button>
-      <button class="rating-btn rating-hard" data-action="rate-card" data-rating="2"><span class="rating-num">2</span> ${t('flashcards.hard')}</button>
-      <button class="rating-btn rating-good" data-action="rate-card" data-rating="3"><span class="rating-num">3</span> ${t('flashcards.good')}</button>
-      <button class="rating-btn rating-easy" data-action="rate-card" data-rating="4"><span class="rating-num">4</span> ${t('flashcards.easy')}</button>
+      <button class="rating-btn rating-again" data-action="rate-card" data-rating="1">${t('flashcards.again')}</button>
+      <button class="rating-btn rating-hard" data-action="rate-card" data-rating="2">${t('flashcards.hard')}</button>
+      <button class="rating-btn rating-good" data-action="rate-card" data-rating="3">${t('flashcards.good')}</button>
+      <button class="rating-btn rating-easy" data-action="rate-card" data-rating="4">${t('flashcards.easy')}</button>
     </div>`;
   initMarquee();
 }

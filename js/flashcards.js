@@ -1,7 +1,7 @@
 import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fetchAll, isMobileUA, isTouchDevice, backfillCategoryColors, nextPaletteColor, autoResizeTextarea, onColorFor } from './utils.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fetchAll, isTouchDevice, backfillCategoryColors, nextPaletteColor, autoResizeTextarea, onColorFor } from './utils.js';
 import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
@@ -3840,7 +3840,8 @@ function parseImportJSON(raw, deckType) {
 
 window.openImportModal = async function() {
   closeAllFlashModals();
-  const { LLM_SERVICES, escHtml } = await import('./demo-chooser.js');
+  const { escHtml } = await import('./demo-chooser.js');
+  const { llmServiceButtons } = await import('./llm-services.js');
 
   // Bucket-only, tree order, path labels — like deckOptionsForEdit.
   // (Import targets a deck, never a section.)
@@ -3852,11 +3853,7 @@ window.openImportModal = async function() {
       return `<option value="${esc(n.id)}">${esc(label)}</option>`;
     }).join('');
 
-  const isMobile = isMobileUA();
-  const serviceButtons = LLM_SERVICES.map(s => {
-    const href = isMobile && s.appUrl ? s.appUrl : s.url;
-    return `<a href="${href}" target="_blank" rel="noopener" class="dc-llm-btn">${s.svg}<span>${s.name}</span></a>`;
-  }).join('');
+  const serviceButtons = llmServiceButtons();
 
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay visible';

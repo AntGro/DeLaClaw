@@ -11,7 +11,7 @@
 // ===================================================================
 
 import state, { SHARED_CATEGORY } from './state.js';
-import { esc, nextPaletteColor, showToast, isMobileUA } from './utils.js';
+import { esc, nextPaletteColor, showToast } from './utils.js';
 import { lucideIcon } from './icons.js';
 import { parseImportArray } from './import-pure.js';
 import { isDateOnly } from './calendar-pure.js';
@@ -125,13 +125,9 @@ function isoToLocalInput(iso) {
 //
 export async function openBatchImportModal(cfg) {
   const parse = cfg.parse || parseImportArray;
-  const { LLM_SERVICES } = await import('./demo-chooser.js');
+  const { llmServiceButtons } = await import('./llm-services.js');
 
-  const isMobile = isMobileUA();
-  const serviceButtons = LLM_SERVICES.map(s => {
-    const href = isMobile && s.appUrl ? s.appUrl : s.url;
-    return `<a href="${href}" target="_blank" rel="noopener" class="dc-llm-btn">${s.svg}<span>${s.name}</span></a>`;
-  }).join('');
+  const serviceButtons = llmServiceButtons();
 
   const catChecks = cfg.categories
     .map(c => `<label class="import-cat-check"><input type="checkbox" data-cat-name="${esc(c.name === '' ? cfg.promptDefaultCategory : c.name)}" checked> ${esc(c.display)}</label>`)

@@ -7488,6 +7488,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(r.item.category === 'General' && !r.item.categoryIsNew, 'real "General" category must win');
     });
 
+    test('llm-services: one shared service list and button markup', async () => {
+      const mod = await import(pathToFileURL(path.join(JS_DIR, 'llm-services.js')).href);
+      assert(mod.LLM_SERVICES.length === 4, 'four LLM services are offered');
+      const html = mod.llmServiceButtons();
+      for (const s of mod.LLM_SERVICES) {
+        assert(html.includes(`href="${s.url}"`), `button for ${s.name} links to its web URL on a desktop UA`);
+        assert(html.includes(`<span>${s.name}</span>`), `button for ${s.name} shows its name`);
+      }
+      assert((html.match(/dc-llm-btn/g) || []).length === 4, 'one button per service');
+    });
+
     test('todo-import: date-only due_date preserved, snooze stays ISO', async () => {
       const imp = await import(pathToFileURL(path.join(JS_DIR, 'import-pure.js')).href);
       const mod = await import(pathToFileURL(path.join(JS_DIR, 'todo-import.js')).href);

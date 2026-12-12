@@ -110,7 +110,8 @@ const G = {
   badgeH: 21.2,           // .shared-badge padding 2 + 0.68rem/1.4 + border
   badgeGap: 4,            // .shared-badge margin-bottom
   sectionBorder: 5,       // .section-block border
-  sectionPad: 10,         // .section-block padding
+  sectionPad: 10,         // .section-block vertical padding
+  sectionPadX: 10,        // .section-block side padding (4 on phone)
   sectionHeaderH: 42.5,   // .section-header (measured with DM Sans)
   sectionGap: 10,         // .section-block flex gap
   quickPadX: 16,          // .list-quick-add horizontal padding
@@ -121,12 +122,12 @@ const G = {
 // quick-add 58.8 with 32px buttons, task-list padding 10/4) and
 // bigger bucket-item tap targets (padding 10px, row min 40).
 const G_PHONE = {
-  mainPad: 4, mainPadY: 6, gridGap: 10, cardHeaderH: 36,
+  mainPad: 4, mainPadY: 6, gridGap: 10, sectionPadX: 4, cardHeaderH: 36,
   quickAddH: 58.8, quickInputH: 40.8, quickBtn: 32, quickPadX: 12,
   itemsPadTop: 10, itemsPadBottom: 4, itemPadX: 10, itemPadY: 10, rowMinH: 40,
 };
 const G_DESKTOP = {
-  mainPad: 16, mainPadY: 16, gridGap: 14, cardHeaderH: 40,
+  mainPad: 16, mainPadY: 16, gridGap: 14, sectionPadX: 10, cardHeaderH: 40,
   quickAddH: 56.8, quickInputH: 36.8, quickBtn: 34, quickPadX: 16,
   itemsPadTop: 4, itemsPadBottom: 12, itemPadX: 12, itemPadY: 8, rowMinH: 48,
 };
@@ -568,7 +569,7 @@ function sectionChromeH(node) {
 }
 
 function measureSection(node, w, engine) {
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   let levelH;
   if (node.children.length === 0) {
     levelH = 8 + 18.4 + 8; // .empty-msg
@@ -597,8 +598,8 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX + textWidth(node.row.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), `(${node.total})`, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
-  const innerX = x + G.sectionBorder + G.sectionPad;
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerX = x + G.sectionBorder + G.sectionPadX;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   if (node.children.length > 1) {
     paintChipRow(out, node.children.map(c => ({ label: chipLabel(c), count: c.total, color: listColorFor(c.row, 0) })), innerX, cy, innerW);
     cy += G.chipH + G.sectionGap;

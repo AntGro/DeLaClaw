@@ -147,7 +147,7 @@ const G = {
   chipFont: 12.48, chipH: 23, navRowH: 31,
   fcChipSize: 11.2, fcChipH: 18,
   badgeSize: 10.88, badgeH: 18,
-  sectionHeaderH: 42.5,
+  sectionHeaderH: 42.5, sectionPadX: 10,
   rootGap: 14,            // root row gap (10 on phone, as .project-grid)
 };
 let PHONE = false;
@@ -597,7 +597,7 @@ function abstractNode(model, node) {
 }
 
 function measureSection(model, node, w, spanCols) {
-  const levelW = w - 30;
+  const levelW = w - 2 * (5 + G.sectionPadX);
   const abs = node.children.map(ch => abstractNode(model, ch));
   const lay = SECT.layoutLevel(abs, Math.max(1, spanCols));
   const m = Math.max(1, lay.maxBlocks);
@@ -1068,7 +1068,7 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   let cy = y + 5 + meas.headerH + 10;
   if (node.children.length > 1) {
     // Chips row: one chip per child, left-aligned at the level inset.
-    let cx = x + 15;
+    let cx = x + 5 + G.sectionPadX;
     for (const child of node.children) {
       const crow = model.deckById.get(child.id);
       const ccolor = crow?.color || FLASH_DEFAULT_COLOR;
@@ -1088,7 +1088,7 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   // Level rows.
   for (let r = 0; r < meas.rows.length; r++) {
     for (const cell of meas.rows[r]) {
-      const cx = x + 15 + cell.x;
+      const cx = x + 5 + G.sectionPadX + cell.x;
       if (cell.meas.isSection) paintSection(out, model, cell.meas, cx, cy, cell.w, cell.meas.natural);
       else paintBucket(out, model, cell.meas, cx, cy, cell.w, cell.meas.natural);
     }
@@ -1121,6 +1121,7 @@ function renderMemorySvg(input, opts = {}) {
   G.gridX = phone ? 4 : 16;
   G.rootGap = phone ? 10 : 14;
   G.colGap = phone ? 10 : 14;
+  G.sectionPadX = phone ? 4 : 10;
   G.gridW = width - 2 * G.gridX;
   itemFrame.n = 0;
   paintBucket.n = 0;

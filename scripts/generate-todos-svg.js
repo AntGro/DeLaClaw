@@ -104,7 +104,8 @@ const G = {
   badgeGap: 4,
   archiveH: 39,           // .archive-toggle (measured)
   sectionBorder: 5,       // .section-block border
-  sectionPad: 10,         // .section-block padding
+  sectionPad: 10,         // .section-block vertical padding
+  sectionPadX: 10,        // .section-block side padding (4 on phone)
   sectionHeaderH: 42.5,   // .section-header (measured with DM Sans)
   sectionGap: 10,         // .section-block flex gap
   filterH: 29,            // .filter-btn / .page-sort (measured with DM Sans)
@@ -117,8 +118,8 @@ const G = {
 // and main padding shrink, the todo row's min height drops to 44
 // (smaller touch action buttons), quick-add buttons are 32px and
 // the meta row indents 38px instead of 56.
-const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, rowMinH: 44, quickBtn: 32, quickPadX: 12 };
-const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, rowMinH: 49.4, quickBtn: 34, quickPadX: 16 };
+const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, sectionPadX: 4, rowMinH: 44, quickBtn: 32, quickPadX: 12 };
+const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, sectionPadX: 10, rowMinH: 49.4, quickBtn: 34, quickPadX: 16 };
 let PHONE = false;
 
 // ── The app's own level-layout engine + category palette, sliced
@@ -637,7 +638,7 @@ function sectionChromeH(node) {
 }
 
 function measureSection(node, w, engine) {
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   let levelH;
   if (node.children.length === 0) {
     levelH = 8 + 18.4 + 8; // .empty-msg
@@ -663,8 +664,8 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX + textWidth(node.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
-  const innerX = x + G.sectionBorder + G.sectionPad;
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerX = x + G.sectionBorder + G.sectionPadX;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   if (node.children.length > 1) {
     paintChipRow(out, node.children.map(c => ({ label: nodeDisplayName(c), count: c.total, color: nodeColor(c) })), innerX, cy, innerW);
     cy += G.chipH + G.sectionGap;

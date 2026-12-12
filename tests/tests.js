@@ -1236,8 +1236,10 @@ test('Header actions: two actions plus one shared kebab, hover on desktop and vi
     'one-line list headers and header icons must centre in the band');
   assert(styleCss.includes('.welcome-container{padding-left:4px;padding-right:4px;}')
       && styleCss.includes('.welcome-grid{gap:10px;margin-bottom:10px;}')
+      && styleCss.includes('.section-block{padding-left:4px;padding-right:4px;}')
+      && styleCss.includes('.section-header{margin-left:-4px;margin-right:-4px;}')
       && styleCss.includes('.section-level{gap:10px;}'),
-    'phone buckets must use 4px viewport sides and 10px gaps on every page and nesting level');
+    'phone buckets must use 4px viewport and section sides and 10px gaps on every page and nesting level');
   assert(styleCss.includes('html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}'),
     'touch-first devices must show header management actions');
   assert(styleCss.includes('.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}')

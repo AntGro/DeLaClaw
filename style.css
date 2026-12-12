@@ -1869,12 +1869,14 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 }
 
 /* Phone bucket spacing is one standard on every page: 4px at the
-   viewport sides and 10px between buckets, nested levels included. */
+   viewport sides and inside each section border, 10px between buckets. */
 @media(max-width:480px){
   .welcome-container{padding-left:4px;padding-right:4px;}
   .welcome-grid{gap:10px;margin-bottom:10px;}
   .welcome-section{margin-bottom:10px;}
   .welcome-grid .welcome-section{margin-bottom:0;}
+  .section-block{padding-left:4px;padding-right:4px;}
+  .section-header{margin-left:-4px;margin-right:-4px;}
   .section-level{gap:10px;}
 }
 

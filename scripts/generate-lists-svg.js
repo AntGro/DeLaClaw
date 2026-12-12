@@ -51,7 +51,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, compositeOver, onColorFor, listColorFor, oklchToHex, textWidth, iconSvg, stormLogoSvg, r1, formatFileSize, loadLucideColors, wrapText, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, compositeOver, onColorFor, listColorFor, oklchToHex, textWidth, iconSvg, paintHeaderActions, stormLogoSvg, r1, formatFileSize, loadLucideColors, wrapText, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 // Per-icon colours, parsed from js/icons.js LUCIDE_COLORS — the colour
 // lucideIcon() paints when a call site passes none. Used only where
@@ -465,13 +465,18 @@ function chipLabel(node) {
 
 // ── Measure + paint: buckets and sections ────────────────────────────
 
+// Title width on phone: the icon zone plus, except on the shared
+// list, the always-visible header kebab.
+function bucketTitleW(node, w) {
+  return w - (node.row.name === SHARED_LIST_NAME ? 58 : 86);
+}
+
 // Bucket header height: a constant on desktop; on phone the title
-// wraps inside the narrower header (icon zone + the always-visible
-// action buttons), growing the header by 20.8 per extra line.
+// wraps inside the narrower header, growing it by 20.8 per extra line.
 function bucketHeaderH(node, w) {
   if (!PHONE) return G.cardHeaderH;
   const name = node.row.name === SHARED_LIST_NAME ? S.shared : node.row.name;
-  const avail = w - 182;
+  const avail = bucketTitleW(node, w);
   const lines = wrapText(name, avail, 16, 700);
   let n = lines.length;
   const countW = textWidth(`(${node.items.length})`, 12.48, 400) + 6;
@@ -507,26 +512,21 @@ function paintBucket(out, node, x, y, w, stretchH) {
   const nameX = x + 16 + 18 + 8;
   if (PHONE) {
     out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + 10 + (20.8 - 18) / 2));
-    const lines = wrapText(name, w - 182, 16, 700);
+    const lines = wrapText(name, bucketTitleW(node, w), 16, 700);
     lines.forEach((line, li) => {
       out.push(textEl(nameX, baseline(y + 10 + li * 20.8, 20.8, 16), line, { size: 16, weight: 700, fill: on }));
     });
     const lastW = textWidth(lines[lines.length - 1], 16, 700);
     const countY = y + 10 + (lines.length - 1) * 20.8;
-    const countOnOwnLine = lastW + 6 + textWidth(`(${node.items.length})`, 12.48, 400) > w - 182;
+    const countOnOwnLine = lastW + 6 + textWidth(`(${node.items.length})`, 12.48, 400) > bucketTitleW(node, w);
     if (countOnOwnLine) {
       out.push(textEl(nameX, baseline(countY + 20.8, 20.8, 12.48), `(${node.items.length})`, { size: 12.48, fill: on, opacity: 0.75 }));
     } else {
       out.push(textEl(nameX + lastW + 6, baseline(countY, 20.8, 12.48), `(${node.items.length})`, { size: 12.48, fill: on, opacity: 0.75 }));
     }
-    // Touch layouts always show the card-header actions (they are
-    // hover-only on desktop, which the desktop render omits).
-    const acts = [['share', 14], ['link', 14], ['pencil', 14], ['trash-2', 16]];
-    let ax = x + w - 12 - acts.length * 28 + 6;
-    for (const [a, sz] of acts) {
-      out.push(iconSvg(a, sz, on, ax + (28 - sz) / 2, y + (headerH - sz) / 2));
-      ax += 28;
-    }
+    // Touch shows the header kebab (hover-only on desktop, which
+    // the desktop render omits); the shared list has no actions.
+    if (!isShared) paintHeaderActions(out, [['more-vertical', 16]], x + w - 13, y + 20.5, on);
   } else {
     out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + (G.cardHeaderH - 18) / 2));
     out.push(textEl(nameX, baseline(y, G.cardHeaderH, 16), name, { size: 16, weight: 700, fill: on }));
@@ -595,6 +595,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   const nameX = hx + 14 + 16 + 6;
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.row.name, { size: 16, weight: 700, fill: on }));
   out.push(textEl(nameX + textWidth(node.row.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), `(${node.total})`, { size: 12, fill: on, opacity: 0.75 }));
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
   const innerX = x + G.sectionBorder + G.sectionPad;
   const innerW = w - (G.sectionBorder + G.sectionPad) * 2;

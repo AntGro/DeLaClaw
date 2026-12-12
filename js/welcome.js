@@ -10,7 +10,7 @@ import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, form
 import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories } from './todos.js';
 import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
-import { getFlashcards, getTexts, getTextProgress } from './flashcards.js';
+import { getFlashcards, getTexts, getRevisableTextProgress } from './flashcards.js';
 import { sharedBadge } from './sharing-ui.js';
 import { parseLocalDate, isHabitSnoozed, toDateStr, isDateOnly, isDueOverdue, isDueSoon, compareDueDates, addDays } from './calendar-pure.js';
 import { collectRangeEvents, dayCellHTML } from './calendar.js';
@@ -99,7 +99,7 @@ async function refreshWelcome() {
   wHabitCompletionsWeek = state.allHabitCompletions.filter(c => new Date(c.completed_at) >= weekAgo).length;
   wFlashcards = getFlashcards();
   wTexts = getTexts();
-  wTextProgress = getTextProgress();
+  wTextProgress = getRevisableTextProgress();
   wBirthdays = state.allBirthdays;
 }
 

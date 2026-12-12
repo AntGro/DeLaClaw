@@ -681,7 +681,7 @@ input,select,button{font-family:inherit;}
 .archived-tasks{display:none;padding:0 16px 8px;}
 .archived-tasks.visible{display:block;max-height:300px;overflow-y:auto;}
 .project-card-header .project-header-actions{display:flex;align-items:center;gap:6px;opacity:0;transition:opacity 0.2s;}
-.project-card-header:hover .project-header-actions{opacity:1;}
+.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}
 .project-card.expanded .project-header-actions{opacity:1;}
 .project-card-header .archive-project-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
 .project-card-header .archive-project-btn:hover{color:var(--red);background:var(--surface2);}
@@ -999,9 +999,6 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .project-card-header{padding:10px 12px 0;}
   .project-info strong{font-size:0.88rem;}
 
-  /* Always show project header actions on touch (no hover) */
-  .project-card-header .project-header-actions{opacity:1;}
-
   /* Task list */
   .task-list{padding:10px 12px 4px;}
 
@@ -1023,7 +1020,6 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .list-quick-add{padding:10px 12px 8px;}
   .list-quick-input{padding:10px 12px;}
   .list-quick-add button{width:32px;height:32px;}
-  .todo-cat-header-actions{opacity:1;}
 
   /* Bucket items: bigger tap targets on mobile */
   .bucket-item{padding:10px 10px;}
@@ -1151,8 +1147,13 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
    stroke colour (folder amber, pencil amber, trash red, folder-plus
    violet) that would otherwise clash with the header band. */
 .section-header svg.lucide-icon{stroke:var(--cat-on-color,#fff);}
+.section-header-right{display:flex;align-items:center;gap:6px;flex:none;}
+.section-practice-actions{display:flex;align-items:center;gap:6px;}
+.section-practice-actions:empty{display:none;}
+.section-header .fc-practice-btn{background:color-mix(in srgb, var(--cat-on-color,#fff) 20%, transparent);backdrop-filter:blur(4px);}
+.section-header .fc-practice-btn:hover{background:color-mix(in srgb, var(--cat-on-color,#fff) 30%, transparent);opacity:1;}
 .section-header-actions{display:flex;align-items:center;gap:4px;opacity:0;transition:opacity 0.2s;}
-.section-block:hover > .section-header > .section-header-actions,.section-block:focus-within > .section-header > .section-header-actions{opacity:1;}
+.section-block:hover > .section-header .section-header-actions,.section-block:focus-within > .section-header .section-header-actions{opacity:1;}
 .section-chips{padding:0 4px;}
 /* Rows of sections with at most one child are normally collapsed
    (no navigation or reordering is possible), but they are revealed
@@ -1181,7 +1182,10 @@ body.item-drag-active,body.item-drag-active *{cursor:grabbing;}
 .todo-cat-name{font-size:0.95rem;font-weight:600;color:var(--text);margin:0;}
 .todo-cat-stats{font-size:0.75rem;color:var(--muted);}
 .todo-cat-header-actions{display:flex;align-items:center;gap:4px;opacity:0;transition:opacity 0.2s;}
-.project-card:hover .todo-cat-header-actions{opacity:1;}
+.project-card:hover .todo-cat-header-actions,.project-card:focus-within .todo-cat-header-actions{opacity:1;}
+/* Header management actions reveal on hover/focus with a mouse and
+   stay visible on touch-first devices, where hover is not an entry point. */
+html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}
 .todo-cat-delete-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
 .todo-cat-delete-btn:hover{color:var(--red);background:var(--surface2);}
 .todo-cat-shortname-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}

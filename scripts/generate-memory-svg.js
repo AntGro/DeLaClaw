@@ -45,7 +45,7 @@ const fs = require('fs');
 const path = require('path');
 const kit = require('./svg-kit.js');
 const {
-  THEME: T, escXml, r1, textEl, pathEl, roundRectPath, iconSvg, textWidth,
+  THEME: T, escXml, r1, textEl, pathEl, roundRectPath, iconSvg, paintHeaderActions, textWidth,
   baseline, mixSrgb, onColorFor,
   FONT_WOFF2_B64, FONT_SUBSET, paintBackground, paintChromeShell, paintFooter, FOOTER_H, loadLucideColors, viewOpts,
   chromeHeights, footerHeight, scrollClipDef, scrollAnimEl,
@@ -370,7 +370,7 @@ function buildModel(input) {
 
   function deckCounts(id) {
     if (deckType(id) === 'text') {
-      const chunks = textsOf(id).flatMap(tx => chunkStates(tx));
+      const chunks = textsOf(id).flatMap(tx => chunkStates(tx).filter(ch => ch.revisable));
       return {
         total: textsOf(id).length, unit: 'texts',
         newCount: chunks.filter(ch => ch.isNew).length,
@@ -389,7 +389,8 @@ function buildModel(input) {
   // from scene-parse's getTextChunks; progress rows join by index,
   // a missing row is a blank (new) chunk, as after auto-repair.
   function chunkStates(tx) {
-    const total = SCENE.getTextChunks(tx).length;
+    const chunks = SCENE.getTextChunks(tx);
+    const total = chunks.length;
     const rows = data.text_line_progress.filter(p => p.text_id === tx.id);
     const states = [];
     for (let i = 0; i < total; i++) {
@@ -398,9 +399,25 @@ function buildModel(input) {
       const isDue = !isNew && (!ch.next_review || new RealDate(ch.next_review) <= NOW);
       const cls = isNew ? 'new' : isDue ? 'due' : (ch.stability >= 21 ? 'mastered' : 'ok');
       const scores = parseScores(ch.recent_scores);
-      states.push({ isNew, isDue, cls, stability: ch.stability || 0, last_review: ch.last_review || null, next_review: ch.next_review || null, latest: scores.length ? scores[scores.length - 1] : null });
+      const revisable = !tx.focus_role || (chunks[i] || []).some(ln => SCENE.sceneSpeakersEqual(ln.speaker, tx.focus_role));
+      states.push({ isNew, isDue, revisable, cls, stability: ch.stability || 0, last_review: ch.last_review || null, next_review: ch.next_review || null, latest: scores.length ? scores[scores.length - 1] : null });
     }
     return states;
+  }
+
+  // One section practice pill per deck type anywhere below it, even
+  // at zero; counts are the decks' due+new totals.
+  function sectionPractice(node) {
+    const ids = SECT.descendantBucketIds(node);
+    return ['flashcard', 'text'].flatMap(type => {
+      const decks = ids.filter(id => deckType(id) === type);
+      if (!decks.length) return [];
+      const count = decks.reduce((sum, id) => {
+        const c = deckCounts(id);
+        return sum + c.newCount + c.dueCount;
+      }, 0);
+      return [{ type, count }];
+    });
   }
 
   // Buckets in render order (tree roots, drafts spliced first — the
@@ -417,7 +434,7 @@ function buildModel(input) {
   return {
     data, deckById, treeById, defaultDeckId, sharedDeckId,
     cardsOf, textsOf, deckType, itemCount, sectionCount, displayName,
-    cardStatus, sortKey, deckCounts, chunkStates, nodes, drafts,
+    cardStatus, sortKey, deckCounts, chunkStates, sectionPractice, nodes, drafts,
     proposalPaths: SECT.flattenTree(tree.roots)
       .filter(n => n.kind === 'bucket' && n.id !== sharedDeckId)
       .map(n => SECT.pathLabelOf(n, treeById)),
@@ -508,7 +525,7 @@ function measureTextItem(model, tx, itemW) {
   const states = model.chunkStates(tx);
   const total = states.length;
   const mastered = states.filter(s => s.cls === 'mastered').length;
-  const dueCount = states.filter(s => s.isNew || s.isDue).length;
+  const dueCount = states.filter(s => s.revisable && (s.isNew || s.isDue)).length;
   const metaH = tx.focus_role ? 19 : 16;
   const infoH = titleLines.length * LINE + 2 + metaH;
   const rowH = Math.max(infoH, G.act2RowH);
@@ -603,8 +620,10 @@ function measureSection(model, node, w, spanCols) {
   const rowHs = rows.map(r => Math.max(...r.map(c => c.meas.natural)));
   const levelH = rowHs.reduce((s, h) => s + h, 0) + G.colGap * (rows.length - 1);
   const chipsZone = 10 + (node.children.length > 1 ? G.chipH : 0) + 10;
-  const natural = 5 + G.sectionHeaderH + chipsZone + levelH + 15;
-  return { node, w, rows, rowHs, levelH, natural, isSection: true };
+  const practice = model.sectionPractice(node);
+  const headerH = practice.length ? 46 : G.sectionHeaderH;
+  const natural = 5 + headerH + chipsZone + levelH + 15;
+  return { node, w, rows, rowHs, levelH, natural, practice, headerH, isSection: true };
 }
 
 function measureNode(model, node, w, spanCols) {
@@ -891,6 +910,16 @@ function paintItem(out, m, x, y, w) {
 
 const RED = '#ef4444';
 
+function paintPracticePill(out, type, count, right, top, on, color) {
+  const label = String(count);
+  const bw = 28 + 14 + 4 + textWidth(label, G.chipFont, 600);
+  const bx = right - bw;
+  out.push(pathEl(roundRectPath(bx, top, bw, 26, 8, 8, 8, 8), mixSrgb(on, color, 20)));
+  out.push(iconSvg(type === 'text' ? 'book-open' : 'play', 14, on, bx + 14, top + 6));
+  out.push(textEl(bx + 14 + 14 + 4, baseline(top, 26, G.chipFont), label, { size: G.chipFont, weight: 600, fill: on }));
+  return bw;
+}
+
 function paintBucketHeader(out, model, meas, x, y, w) {
   const node = meas.node;
   const isDrafts = node.kind === 'drafts';
@@ -927,17 +956,22 @@ function paintBucketHeader(out, model, meas, x, y, w) {
     if (meas.counts.newCount > 0) chip(`${meas.counts.newCount} new`, 'new');
     if (meas.counts.dueCount > 0) chip(`${meas.counts.dueCount} due`, 'due');
   }
-  // Practice button (or the all-done check) at the right.
+  // Practice button (or the all-done check), then the management
+  // cluster: add item plus kebab, or copy link direct when it is the
+  // only remaining action. Desktop reserves the cluster's width
+  // while hover-hidden; touch paints it.
   const practice = meas.counts.newCount + meas.counts.dueCount;
+  const acts = isDrafts ? [['link', 14]]
+    : node.id === model.defaultDeckId ? [['plus', 16], ['link', 14]]
+      : [['plus', 16], ['more-vertical', 16]];
+  const actsW = acts.reduce((sum, [, size]) => sum + size + 12, 0) + 6 * (acts.length - 1);
+  const right = x + w - (PHONE ? 13 : 17);
+  if (PHONE) paintHeaderActions(out, acts, right, y + (!isDrafts && practice > 0 ? 27 : 24.5), on, 6);
+  const practiceRight = right - actsW - 6;
   if (!isDrafts && practice > 0) {
-    const label = String(practice);
-    const bw = 28 + 14 + 4 + textWidth(label, G.chipFont, 600);
-    const bx = x + w - 17 - bw;
-    out.push(pathEl(roundRectPath(bx, y + 14, bw, 26, 8, 8, 8, 8), mixSrgb(on, color, 20)));
-    out.push(iconSvg(type === 'text' ? 'book-open' : 'play', 14, on, bx + 14, y + 14 + 6));
-    out.push(textEl(bx + 14 + 14 + 4, baseline(y + 14, 26, G.chipFont), label, { size: G.chipFont, weight: 600, fill: on }));
+    paintPracticePill(out, type, practice, practiceRight, y + 14, on, color);
   } else if (!isDrafts && meas.counts.total > 0) {
-    out.push(iconSvg('circle-check', 14, mixSrgb(on, color, 85), x + w - 17 - 14, y + 14 + 6));
+    out.push(iconSvg('circle-check', 14, mixSrgb(on, color, 85), practiceRight - 14, y + 17.5));
   }
 }
 
@@ -1017,12 +1051,21 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   // around the 6%-tinted body (inner radius 6).
   out.push(pathEl(roundRectPath(x, y, w, h, 11, 11, 11, 11), color));
   out.push(pathEl(roundRectPath(x + 5, y + 5, w - 10, h - 10, 6, 6, 6, 6), mixSrgb(color, T.surface, 6)));
-  out.push(pathEl(roundRectPath(x + 5, y + 5, w - 10, G.sectionHeaderH, 6, 6, 6, 6), color));
+  out.push(pathEl(roundRectPath(x + 5, y + 5, w - 10, meas.headerH, 6, 6, 6, 6), color));
   out.push(iconSvg('folder', 16, on, x + 5 + 14, y + 5 + (G.sectionHeaderH - 16) / 2));
   const name = row.name || '';
   out.push(textEl(x + 5 + 14 + 16 + 8, baseline(y + 5, G.sectionHeaderH, 16), name, { size: 16, weight: 700, fill: on }));
   out.push(textEl(x + 5 + 14 + 16 + 8 + textWidth(name, 16, 700) + 6, baseline(y + 5, G.sectionHeaderH, G.chipFont), `(${model.sectionCount(node)})`, { size: G.chipFont, fill: on, opacity: 0.75 }));
-  let cy = y + 5 + G.sectionHeaderH + 10;
+  // Practice pills stay visible; add deck + kebab are hover-hidden
+  // on desktop (their width reserved) and painted on touch.
+  const acts = [['folder-plus', 14], ['more-vertical', 16]];
+  const right = x + w - 5 - 14;
+  if (PHONE) paintHeaderActions(out, acts, right, y + 5 + (meas.practice.length ? 23 : 20.5), on);
+  let practiceRight = right - 58 - 6;
+  for (const pill of [...meas.practice].reverse()) {
+    practiceRight -= paintPracticePill(out, pill.type, pill.count, practiceRight, y + 15, on, color) + 6;
+  }
+  let cy = y + 5 + meas.headerH + 10;
   if (node.children.length > 1) {
     // Chips row: one chip per child, left-aligned at the level inset.
     let cx = x + 15;

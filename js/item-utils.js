@@ -2,7 +2,7 @@
 // SHARED ITEM UTILITIES — used by todos.js, habits.js, lists.js and flashcards.js
 // ===================================================================
 
-import { showToast, isTouchDevice } from './utils.js';
+import { esc, showToast, isTouchDevice } from './utils.js';
 import { t } from './i18n.js';
 import { lucideIcon } from './icons.js';
 import db from './db.js';
@@ -170,6 +170,17 @@ function compactRowActionsForTouch(item, actions) {
   actions.appendChild(kebab);
 }
 
+// Header overflow: primary actions stay in the header, the rest sit
+// behind one kebab. A single remaining action stays direct — a
+// one-item menu would only add a tap. The hidden buttons keep their
+// original data-action and ids; the shared menu clones them.
+export function overflowActionsHtml(buttons) {
+  const present = (buttons || []).filter(Boolean);
+  if (present.length <= 1) return present[0] || '';
+  const label = esc(t('common.more_actions'));
+  return `<span class="actions-overflow" hidden>${present.join('')}</span><button type="button" class="todo-cat-shortname-btn actions-kebab" data-action="open-actions-menu" title="${label}" aria-label="${label}" aria-haspopup="menu" aria-expanded="false" aria-controls="rowActionsMenu">${lucideIcon('more-vertical', 16)}</button>`;
+}
+
 // Single shared kebab menu (same popover pattern as the chunk panel in
 // flashcards.js: fixed, positioned by the trigger, flipped above when
 // space below is short, clamped to the viewport). Menu rows are clones of
@@ -211,7 +222,7 @@ function closeRowActionsMenu(restoreFocus = false) {
 
 function openRowActionsMenu(kebab, actions) {
   const menu = getRowActionsMenu();
-  const overflowBtns = [...actions.querySelectorAll(':scope > button.row-action-overflow')];
+  const overflowBtns = [...actions.querySelectorAll(':scope > button.row-action-overflow, :scope > .actions-overflow > button')];
   if (!overflowBtns.length) return;
   // Tapping the kebab again closes the menu.
   if (menu.classList.contains('open') && menu._forActions === actions) {
@@ -226,6 +237,9 @@ function openRowActionsMenu(kebab, actions) {
     const clone = btn.cloneNode(true);
     clone.classList.remove('row-action-overflow', 'todo-done-btn', 'habit-done-btn', 'habit-history-btn');
     clone.classList.add('header-menu-item');
+    // A handler that opens its own popover must anchor to the visible
+    // kebab, not this clone inside a menu that closes on choice.
+    clone._actionsAnchor = kebab;
     clone.setAttribute('role', 'menuitem');
     // Roving tabindex: only the first item is tabbable; arrows move focus.
     clone.tabIndex = i === 0 ? 0 : -1;
@@ -283,6 +297,11 @@ function openRowActionsMenu(kebab, actions) {
   // pointer users alike (a button takes focus without opening a keyboard).
   menu.querySelector('[role="menuitem"]')?.focus();
 }
+
+export function openActionsMenu(kebab) {
+  if (kebab?.parentElement) openRowActionsMenu(kebab, kebab.parentElement);
+}
+window.openActionsMenu = openActionsMenu;
 
 
 // ===================================================================

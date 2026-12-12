@@ -158,6 +158,16 @@ export function descendantBucketIds(node) {
   return ids;
 }
 
+/** Bucket ids covered by a scope: the whole tree for the root scope
+ *  ('__all' or no scope), otherwise the named node's subtree — a
+ *  bucket covers itself, a section every bucket below it. An unknown
+ *  scope covers nothing. */
+export function bucketIdsInScope(tree, scope) {
+  if (!tree) return [];
+  if (!scope || scope === '__all') return tree.roots.flatMap(node => descendantBucketIds(node));
+  return descendantBucketIds(tree.byId.get(scope));
+}
+
 /** Every node in display order (pre-order DFS from the roots). */
 export function flattenTree(roots) {
   const out = [];

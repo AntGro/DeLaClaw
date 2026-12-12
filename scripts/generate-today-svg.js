@@ -395,9 +395,17 @@ function derive(data) {
   if (reviewedCards.length) {
     avgR = reviewedCards.reduce((acc, c) => acc + Math.pow(0.9, ((REFERENCE_DATE - new Date(c.last_review)) / 86400000) / c.stability), 0) / reviewedCards.length;
   }
-  const textDueChunks = data.text_line_progress.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
-  const textNewChunks = data.text_line_progress.filter(c => !c.last_review);
-  const textReviewedToday = data.text_line_progress.filter(c => c.last_review && new Date(c.last_review) >= new Date(fcDayStartMs));
+  // Welcome counts only chunks a picker can serve: scene chunks
+  // with none of the focus role's lines stay out.
+  const textProgress = data.texts.flatMap(tx => {
+    const rows = data.text_line_progress.filter(c => c.text_id === tx.id);
+    if (!tx.focus_role) return rows;
+    const chunks = SCENE.getTextChunks(tx);
+    return rows.filter(c => (chunks[c.chunk_index] || []).some(ln => SCENE.sceneSpeakersEqual(ln.speaker, tx.focus_role)));
+  });
+  const textDueChunks = textProgress.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
+  const textNewChunks = textProgress.filter(c => !c.last_review);
+  const textReviewedToday = textProgress.filter(c => c.last_review && new Date(c.last_review) >= new Date(fcDayStartMs));
   const flash = {
     due: dueCards.length, newCount: newCards.length,
     practicedToday, practicedCount: reviewedToday.length,
@@ -407,7 +415,7 @@ function derive(data) {
     textTotalDue: textDueChunks.length + textNewChunks.length,
     textPracticedToday: textReviewedToday.length >= 1,
     textRevisedCount: textReviewedToday.length,
-    textTotal: data.text_line_progress.length,
+    textTotal: textProgress.length,
     hasTexts: data.texts.length > 0,
   };
 

@@ -30,6 +30,7 @@ User jobs:
 - **Draft workflow:** `proposal_status=pending|ready`, feedback loop via `===FEEDBACK===` marker parsed by background worker
 - **`__shared__` deck:** hidden when empty, shown only when it has items
 - **Touch row actions (v2.32.146):** on touch-first devices (`html.touch`, set at boot from `isTouchDevice()`), a row shows two primary actions plus a kebab menu holding the rest (see todos.md for the shared mechanism in `item-utils.js`). Cards: Edit + Delete (copy link in the menu). Texts: Revise + Revise all (copy link/expand/edit/delete in the menu; Expand was the second primary until v2.32.162). Drafts: Propose + Edit, or Edit + Delete once a proposal exists. The proposal bar (Accept/Edit/Feedback/Reject) is not a row action and is untouched. Desktop unchanged.
+- **Header actions:** section practice pills stay visible, sections also keep add-deck, and decks keep practice/all-done plus add item; copy-link/edit/delete use the shared kebab in todos.md. A single remaining action stays direct (Drafts and the default deck's copy link). Management clusters reveal on hover/focus with a mouse and stay visible on touch.
 
 ## Interaction Guards
 - **Pending sets:** CODEMAP reports `pendingSet` — used for draft and card actions to block same-ID double-clicks while allowing concurrent different IDs
@@ -60,6 +61,7 @@ User jobs:
 
 ### Decks
 - Default decks: Général, Histoire de France, Vocabulaire + user-created decks
+- **Practice scopes:** root (`__all`), section and deck are one scope language (`bucketIdsInScope`): the toolbar covers every bucket of the requested type, a section its nested subtree, a deck itself. A section shows a flashcard and/or text pill whenever that deck type exists below it, even at zero or with empty decks; zero opens the caught-up notice. Search and page filters never narrow a session, Continue stays in scope, and no-new-material applies inside the chosen scope. Drafts never enter; default/shared buckets do. Scene chunks with none of the focus role's lines stay on the chunk bar but out of revision counts, filters, Continue and Welcome.
 - **Deck FK**: `flashcards.deck_id` and `texts.deck_id` FK → `flashcard_decks(id)`, CASCADE on delete — deleting a deck deletes all its flashcards and texts
 - **Grouping is by FK, not name**: all grouping, filtering, nav, practice pools, and counts use the resolved `deck_id` (`deckIdForCard()` / `deckIdForText()` helpers); the `deck` string is a display/backward-compatibility cache only and never decides grouping. Use `??` (not `||`) when deriving the name from a deck row, since the protected default row has `name=''`
 - Protected default row (`name=''`, `is_protected=1`) cannot be deleted

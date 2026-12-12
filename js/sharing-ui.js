@@ -1103,6 +1103,7 @@ function positionSharePopover(popover, anchorEl) {
 
 /** Open a share-to-group popover near the given button element. */
 export function openSharePopover(anchorEl, onShare, opts = {}) {
+  anchorEl = anchorEl?._actionsAnchor || anchorEl;
   closeSharePopover();
   if (!state.sharing) return;
   const groups = state.sharing.getAllGroups();

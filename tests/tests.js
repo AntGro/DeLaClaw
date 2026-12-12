@@ -1213,6 +1213,48 @@ test('Touch row actions: compaction runs in the touch branch and the kebab menu 
     'i18n.js: common.more_actions must exist in EN/FR/ES');
 });
 
+test('Header actions: primary actions plus one shared kebab, hover on desktop and visible on touch', () => {
+  const itemUtils = jsFiles['item-utils.js'];
+  assert(itemUtils.includes('export function overflowActionsHtml') && itemUtils.includes('if (present.length <= 1) return present[0]'),
+    'a single remaining header action must stay direct instead of a one-item menu');
+  assert(itemUtils.includes('class="actions-overflow" hidden') && itemUtils.includes('data-action="open-actions-menu"'),
+    'overflow header buttons must keep their original actions behind the kebab');
+  assert(itemUtils.includes("':scope > button.row-action-overflow, :scope > .actions-overflow > button'"),
+    'rows and headers must share the one actions menu');
+  assert(itemUtils.includes('clone._actionsAnchor = kebab') && jsFiles['sharing-ui.js'].includes('anchorEl?._actionsAnchor || anchorEl'),
+    'a share popover chosen from the menu must anchor to the visible kebab');
+  const delegation = jsFiles['delegation.js'];
+  assert(delegation.includes("case 'open-actions-menu': callWindow('openActionsMenu', [el]);")
+      && delegation.includes("'open-actions-menu': 1"),
+    'the header kebab must route through delegation and stay available read-only');
+  for (const [name, count] of [['todos.js', 2], ['habits.js', 2], ['lists.js', 2], ['flashcards.js', 3]]) {
+    assert((jsFiles[name].match(/overflowActionsHtml\(\[/g) || []).length === count,
+      `${name}: section and bucket headers must use the shared overflow helper`);
+  }
+  assert(styleCss.includes('html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}'),
+    'touch-first devices must show header management actions');
+  assert(styleCss.includes('.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}')
+      && styleCss.includes('.project-card:hover .todo-cat-header-actions,.project-card:focus-within .todo-cat-header-actions{opacity:1;}'),
+    'desktop header management actions must reveal on hover or focus');
+});
+
+test('Memory practice scopes: root, section and deck share one pool language', () => {
+  const flash = jsFiles['flashcards.js'];
+  assert(flash.includes('bucketIdsInScope(getDeckTree(), scope)') && flash.includes('function sectionPracticeButtons(sectionId)'),
+    'section practice must resolve through the shared scope helper');
+  assert(flash.includes("if (practiceDeckIds(sectionId, 'flashcard').length)")
+      && flash.includes("if (practiceDeckIds(sectionId, 'text').length)"),
+    'a section pill must depend on the deck type existing, not on a positive count');
+  assert(flash.includes('data-scope="${esc(sectionId)}"') && flash.includes('cardsInPracticeScope(deckFilter')
+      && flash.includes('textPracticePool(deckFilter'),
+    'section pills and sessions must carry the same scope');
+  assert(flash.includes('data-scope="${esc(sessionScope') && flash.includes('data-scope="${esc(trSessionScope'),
+    'Continue buttons must stay inside the chosen scope');
+  assert(flash.includes('function revisableChunkProgress(tx)') && flash.includes('getRevisableTextProgress')
+      && jsFiles['welcome.js'].includes('wTextProgress = getRevisableTextProgress();'),
+    'no-role scene chunks must stay out of Memory and Welcome revision counts');
+});
+
 // ===================================================================
 // 22d. Swipe navigation: left/right swipes switch tabs (touch only)
 // ===================================================================
@@ -5184,12 +5226,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(plainPhone === committedPlainPhone,
       'screenshots/revision-text-plain-iphone.svg is stale — regenerate it at 402x820 and commit the result');
     // Golden phone canvases: the viewport replicas fill the screen;
-    // the lists page height follows the single-column layout
-    // (the demo-mode live page measures 3379 tall with its 61px
-    // wrapped banner; gdrive drops the banner) plus the frame's
-    // 54-unit status bar.
+    // the lists page height follows the single-column layout,
+    // with the header kebab giving long list names one line, plus
+    // the frame's 54-unit status bar.
     const listsSvg = cases[0][2](cases[0][1]);
-    assert(listsSvg.includes('viewBox="0 0 402 3371.1"'), 'lists iPhone golden height is 3371.1 (3317.1 of page + the status bar)');
+    assert(listsSvg.includes('viewBox="0 0 402 3350.3"'), 'lists iPhone golden height is 3350.3 (3296.3 of page + the status bar)');
     const calSvg = cases[4][2](cases[4][1]);
     assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
     const setSvg = cases[6][2](cases[6][1]);
@@ -10379,6 +10420,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(JSON.stringify(m.orderKeyOf(byId.get('b1'), byId)) === '[1,0]', 'order key follows the path');
       assert(m.compareOrderKeys([1, 0], [2]) < 0 && m.compareOrderKeys([1], [1, 0]) < 0, 'order keys compare lexicographically, prefix first');
       assert(m.descendantBucketIds(byId.get('s1')).join(',') === 'b1,b2', 'descendant buckets of a section');
+      const tree = { roots, byId };
+      assert(m.bucketIdsInScope(tree, '__all').join(',') === 'g,b1,b2,b3,orphan,underbucket', 'root scope covers every bucket');
+      assert(m.bucketIdsInScope(tree, 's1').join(',') === 'b1,b2', 'section scope covers its subtree');
+      assert(m.bucketIdsInScope(tree, 'b1').join(',') === 'b1', 'bucket scope covers itself');
+      assert(m.bucketIdsInScope(tree, 'missing').length === 0, 'unknown scope covers nothing');
       assert(m.resolveSectionPath(roots, ['Reading', 'Fiction'])?.id === 'b1', 'path resolution descends sections');
       assert(m.resolveSectionPath(roots, ['Cooking', 'Fiction']) === null, 'cannot descend into a bucket');
       assert(m.siblingNameTaken(rows, 's1', 'fiction', null) === true, 'sibling names are unique per parent (case-insensitive)');
@@ -13605,9 +13651,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // header: a plain descendant selector made hovering an outer
       // section reveal the buttons of every nested section too.
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.section-block:hover > .section-header > .section-header-actions'),
+      assert(css.includes('.section-block:hover > .section-header .section-header-actions'),
         'hover reveal must be scoped to the section’s own header');
-      assert(css.includes('.section-block:focus-within > .section-header > .section-header-actions'),
+      assert(css.includes('.section-block:focus-within > .section-header .section-header-actions'),
         'focus-within reveal must be scoped to the section’s own header');
       assert(!css.includes('.section-block:hover .section-header-actions'),
         'the unscoped descendant hover rule must not come back');

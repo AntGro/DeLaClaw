@@ -43,7 +43,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 const LC = loadLucideColors();
 const T = THEME;
@@ -592,13 +592,10 @@ function paintBucket(out, node, x, y, w, stretchH) {
   out.push(textEl(x + 17, baseline(y + 14, 20, 15.2), name, { size: 15.2, weight: 600, fill: on }));
   out.push(textEl(x + 17, baseline(y + 36, 16, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) {
-    // Touch layouts always show the card-header actions.
-    const acts = [['share', 14], ['link', 14], ['pencil', 14], ['trash-2', 16]];
-    let ax = x + w - 12 - acts.length * 28 + 6;
-    for (const [a, sz] of acts) {
-      out.push(iconSvg(a, sz, on, ax + (28 - sz) / 2, y + (G.cardHeaderH - sz) / 2));
-      ax += 28;
-    }
+    // Touch shows the header kebab; a bucket whose only management
+    // action is copy link keeps that button direct.
+    const direct = node.name === SHARED_CATEGORY || (node.name === '' && node.pending === 0);
+    paintHeaderActions(out, [[direct ? 'link' : 'more-vertical', direct ? 14 : 16]], x + w - 17, y + 24.5, on);
   }
   // Quick-add row: input + priority / deadline / add / share buttons.
   const inputX = x + 1 + G.quickPadX, inputW = w - 2 - G.quickPadX * 2 - G.quickBtn * 4 - 6 * 4;
@@ -663,6 +660,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.name, { size: 16, weight: 700, fill: on }));
   const stats = `${node.pending} ${S.pending.toLowerCase()} · ${node.total}`;
   out.push(textEl(nameX + textWidth(node.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
   const innerX = x + G.sectionBorder + G.sectionPad;
   const innerW = w - (G.sectionBorder + G.sectionPad) * 2;

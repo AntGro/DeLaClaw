@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated 2026-12-12T00:30:37.121Z from 51 modules (v2.32.281). Total LOC 41364. Do not hand-edit.
+> Generated 2026-12-12T01:57:09.155Z from 51 modules (v2.32.282). Total LOC 41365. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -30,7 +30,7 @@
 | i18n | 2606 | - |  | agents-ui.js,attachments.js,birthdays.js,calendar-sync.js | pendingSet |
 | drive | 2063 | - | ../migrations/drive-migrations.js,../migrations/version-compare.js,./../migrations/drive-migrations,./../migrations/version-compare | - | pendingSet |
 | item-utils | 1755 | - | db,i18n,icons,state | agents-ui.js,attachments.js,batch-import.js,birthdays.js | - |
-| sharing-ui | 1287 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,backend-logos,i18n,icons | calendar.js,events.js,groups.js,habits.js | esc:38,guard+pendingSet,window:8 |
+| sharing-ui | 1288 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,backend-logos,i18n,icons | calendar.js,events.js,groups.js,habits.js | esc:38,pendingSet,window:8 |
 | calendar-sync | 1269 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n | main.js | - |
 | utils | 1064 | flashcards,x | calendar-pure,i18n,icons,sections-pure | - | esc:8,window:6 |
 | calendar | 1062 | - | attachments,calendar-pure,habits,i18n | main.js,welcome.js | esc:26,window:8 |

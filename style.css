@@ -2181,6 +2181,8 @@ a.sharing-drive-link{text-decoration:none;}
 .sharing-invite-input{flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--settings-bg);color:var(--text);font-size:0.9rem;}
 .sharing-invite-btn{display:inline-flex;align-items:center;gap:4px;padding:7px 11px;border-radius:8px;border:1px solid var(--accent);background:color-mix(in srgb, var(--accent) 12%, var(--settings-bg));color:var(--accent);cursor:pointer;font-size:0.86rem;font-weight:600;transition:all 0.15s;white-space:nowrap;flex-shrink:0;}
 .sharing-invite-btn:hover{background:color-mix(in srgb, var(--accent) 20%, transparent);}
+.sharing-invite-btn.loading svg{display:none;}
+.sharing-invite-btn.loading::before{content:'';width:14px;height:14px;flex:0 0 14px;border:2px solid color-mix(in srgb, var(--accent) 30%, transparent);border-top-color:var(--accent);border-radius:50%;animation:btnSpin 0.6s linear infinite;}
 .sharing-delete-btn{display:inline-flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:0.84rem;padding:5px 0;transition:color 0.15s;}
 .sharing-delete-btn:hover{color:#ef4444;}
 .sharing-bottom-actions{display:flex;gap:8px;margin-top:12px;}

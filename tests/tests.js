@@ -3109,17 +3109,29 @@ test('sharing i18n keys used in code exist in every locale', () => {
   }
 });
 
-test('sharing async buttons use the standard busy shimmer', () => {
-  // Invite / join / reconnect buttons must use the shared saving/is-pending
-  // shimmer (same as guard() in main.js), not ad-hoc opacity/text swaps, so
-  // it's always clear something is happening.
+test('sharing async buttons use the standard busy spinner', () => {
+  // Invite / join buttons must show an unambiguous spinner as well as the
+  // shared saving/is-pending shimmer: the pale shimmer alone can be nearly
+  // invisible on the light invite button.
   const sui = fs.readFileSync(path.join(JS_DIR, 'sharing-ui.js'), 'utf-8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
   assert(!sui.includes("btn.style.opacity = '0.5'"),
-    'sharing buttons must not use manual opacity instead of the busy shimmer');
-  assert(sui.includes('function setBtnBusy(btn, busy)'),
-    'sharing-ui.js must define the setBtnBusy helper');
+    'sharing buttons must not use manual opacity instead of the busy state');
+  assert(sui.includes('function setBtnBusy(btn, busy)')
+    && sui.includes("btn.classList.toggle('loading', busy)")
+    && sui.includes("btn.classList.toggle('saving', busy)")
+    && sui.includes("btn.classList.toggle('is-pending', busy)"),
+    'setBtnBusy must toggle the spinner and shimmer classes together');
+  assert(css.includes('.modal-save.loading:not(.confirm-action-btn)::before')
+    && css.includes('.sharing-invite-btn.loading::before')
+    && css.includes('.sharing-invite-btn.loading svg{display:none;}'),
+    'modal and invite buttons must both render a loading spinner');
   const uses = (sui.match(/setBtnBusy\(btn, true\)/g) || []).length;
   assert(uses >= 4, `expected at least 4 setBtnBusy(btn, true) uses, found ${uses}`);
+  const joinCode = sui.slice(sui.indexOf('async function sharingJoinCodeSubmit'),
+    sui.indexOf('function showJoinConfirmModal'));
+  assert(joinCode.includes('setBtnBusy(btn, false)') && !joinCode.includes('btn.disabled = false'),
+    'a failed invite-code submit must clear every busy class, not only disabled');
 });
 
 test('Group tab shows with loading state while init is pending', () => {

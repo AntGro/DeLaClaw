@@ -1868,6 +1868,16 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   .welcome-section .habit-info,.welcome-section .todo-text{min-width:0;overflow:hidden;text-overflow:ellipsis;}
 }
 
+/* Phone bucket spacing is one standard on every page: 4px at the
+   viewport sides and 10px between buckets, nested levels included. */
+@media(max-width:480px){
+  .welcome-container{padding-left:4px;padding-right:4px;}
+  .welcome-grid{gap:10px;margin-bottom:10px;}
+  .welcome-section{margin-bottom:10px;}
+  .welcome-grid .welcome-section{margin-bottom:0;}
+  .section-level{gap:10px;}
+}
+
 /* Below ~854px a two-column card is too narrow for the quick-add to
    fit on one line (measured: the + button drops to a second row at
    852px, fitting exactly at 854px — the calendar button added in

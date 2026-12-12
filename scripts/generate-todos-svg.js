@@ -692,7 +692,7 @@ function layoutLevelPx(nodes, W, cap, engine, paint, ox = 0, oy = 0, stretchRows
   const abstract = nodes.map(n => ({ id: n.id, kind: n.kind, children: n.children }));
   const lay = engine.layoutLevel(abstract, Math.max(1, cap));
   const m = Math.max(1, lay.maxBlocks);
-  const gap = isRoot ? G.gridGap : 14;
+  const gap = G.gridGap;
   let colW, gridW;
   if (m <= 1 && isRoot) { colW = W; gridW = W; }
   else { colW = Math.min(G.gridMax, (W - (m - 1) * gap) / m); gridW = m * colW + (m - 1) * gap; }

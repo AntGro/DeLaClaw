@@ -1120,6 +1120,7 @@ function renderMemorySvg(input, opts = {}) {
   G.listPadX = phone ? 12 : 16;
   G.gridX = phone ? 4 : 16;
   G.rootGap = phone ? 10 : 14;
+  G.colGap = phone ? 10 : 14;
   G.gridW = width - 2 * G.gridX;
   itemFrame.n = 0;
   paintBucket.n = 0;

@@ -1234,6 +1234,10 @@ test('Header actions: two actions plus one shared kebab, hover on desktop and vi
   assert(styleCss.includes('.project-card.list-bucket > .project-card-header{align-items:center;padding-top:9.5px;padding-bottom:9.5px;}')
       && styleCss.includes('.section-header-actions button,.project-header-actions button,.todo-cat-header-actions button{display:inline-flex;'),
     'one-line list headers and header icons must centre in the band');
+  assert(styleCss.includes('.welcome-container{padding-left:4px;padding-right:4px;}')
+      && styleCss.includes('.welcome-grid{gap:10px;margin-bottom:10px;}')
+      && styleCss.includes('.section-level{gap:10px;}'),
+    'phone buckets must use 4px viewport sides and 10px gaps on every page and nesting level');
   assert(styleCss.includes('html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}'),
     'touch-first devices must show header management actions');
   assert(styleCss.includes('.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}')
@@ -5233,7 +5237,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // with two header actions plus the kebab, plus
     // the frame's 54-unit status bar.
     const listsSvg = cases[0][2](cases[0][1]);
-    assert(listsSvg.includes('viewBox="0 0 402 3371.1"'), 'lists iPhone golden height is 3371.1 (3317.1 of page + the status bar)');
+    assert(listsSvg.includes('viewBox="0 0 402 3355.1"'), 'lists iPhone golden height is 3355.1 (3301.1 of page + the status bar)');
     const calSvg = cases[4][2](cases[4][1]);
     assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
     const setSvg = cases[6][2](cases[6][1]);

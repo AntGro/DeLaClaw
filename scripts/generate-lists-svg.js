@@ -630,8 +630,8 @@ function layoutLevelPx(nodes, W, cap, engine, paint, ox = 0, oy = 0, stretchRows
   const lay = engine.layoutLevel(abstract, Math.max(1, cap));
   const m = Math.max(1, lay.maxBlocks);
   // The root level is the .project-grid (gap 10 on phone); section
-  // levels run through applySectionGrid, whose gap stays 14.
-  const gap = isRoot ? G.gridGap : 14;
+  // levels use the same phone/desktop gap.
+  const gap = G.gridGap;
   let colW, gridW;
   if (m <= 1 && isRoot) { colW = W; gridW = W; } // applySectionGrid: '1fr' at the root
   else { colW = Math.min(G.gridMax, (W - (m - 1) * gap) / m); gridW = m * colW + (m - 1) * gap; }

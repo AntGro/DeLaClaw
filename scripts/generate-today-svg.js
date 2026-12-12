@@ -564,13 +564,13 @@ const G = {
 // under the header and 15px above the section foot, item rows use
 // the 44px touch row, and the strip days stack full-width.
 const G_PHONE = {
-  containerPadX: 8, containerPadTop: 0, greetingH: 25,
+  containerPadX: 4, containerPadTop: 0, greetingH: 25, gridGap: 10,
   sectionHeaderH: 38, sectionHeaderNavH: 42, sectionPadX: 10,
   contentMargin: 10, bottomPad: 15, todoRowMinH: 44, habitRowMinH: 44,
   mainPadY: 6,
 };
 const G_DESKTOP = {
-  containerPadX: 16, containerPadTop: 16, greetingH: 31,
+  containerPadX: 16, containerPadTop: 16, greetingH: 31, gridGap: 14,
   sectionHeaderH: 46, sectionHeaderNavH: 50, sectionPadX: 20,
   contentMargin: 12, bottomPad: 19, todoRowMinH: 49.4, habitRowMinH: 77.4,
   mainPadY: 16,
@@ -1430,7 +1430,7 @@ function renderTodaySvg(rawData, opts = {}) {
   PHONE = phone;
   Object.assign(G, phone ? G_PHONE : G_DESKTOP);
   CANVAS_W = width;
-  G.containerW = phone ? width - 8 : Math.min(1200, width);
+  G.containerW = phone ? width : Math.min(1200, width);
   G.containerX = (width - G.containerW) / 2;
   G.contentW = G.containerW - 2 * G.containerPadX;
   G.colW = phone ? G.contentW : (G.contentW - G.gridGap) / 2;

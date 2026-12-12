@@ -15,6 +15,8 @@ Today / Welcome aggregation — focus TODOs, due habits, flashcard reviews, text
 ## UI / UX
 - **Reused components:** `.modal`, `.app-header`, `.btn`, toast
 - **Aggregates:** focus TODOs (urgent/high), due-today habits, due flashcard reviews, text reading progress, upcoming birthdays
+- **Header contrast:** every coloured section sets `--cat-on-color` from its own band colour; titles, icons and header buttons never hardcode white
+- **Text revision counts:** only revisable chunks count; scene chunks with none of the focus role's lines are excluded, as in Memory
 - **Scroll stability:** `renderWelcome` preserves `window.scrollY` and each bucket's inner `.welcome-items` scroll across re-renders (same pattern as Lists), so marking a habit done or toggling a TODO doesn't jump the page or the bucket to the top
 
 ## Interaction Guards

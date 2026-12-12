@@ -28,14 +28,15 @@ import { serializeAttachments } from './attachments.js';
 // ── Helpers ──────────────────────────────────────────────────────
 
 /**
- * Standard busy styling for async buttons: disable + shimmer sweep via the
- * shared `saving`/`is-pending` classes + aria-busy. Same visual language as
- * guard() in main.js — use for every mutating action instead of ad-hoc
- * opacity/text swaps.
+ * Standard busy styling for async buttons: disable + spinner + shimmer
+ * sweep via the shared `loading`/`saving`/`is-pending` classes + aria-busy.
+ * The spinner is the unambiguous signal; the pale shimmer alone can be
+ * nearly invisible on light sharing buttons.
  */
 function setBtnBusy(btn, busy) {
   if (!btn) return;
   btn.disabled = busy;
+  btn.classList.toggle('loading', busy);
   btn.classList.toggle('saving', busy);
   btn.classList.toggle('is-pending', busy);
   if (busy) btn.setAttribute('aria-busy', 'true');
@@ -296,6 +297,8 @@ async function sharingInvite(groupId, btnEl, inputEl) {
       || (result?.token && state.sharing.getMemberInviteLink ? state.sharing.getMemberInviteLink(groupId, result.token, result.expiresAt) : null)
       || state.sharing.getInviteLink?.(groupId)
       || null;
+    // The render is not awaited: the invite has succeeded, so a slow or
+    // failed re-render must neither delay feedback nor turn it into an error.
     window.renderGroups?.();
     if (inviteCode) {
       showInviteCodeModal(name, inviteCode);
@@ -304,7 +307,8 @@ async function sharingInvite(groupId, btnEl, inputEl) {
     }
   } catch (e) {
     showToast(e.message, 'error');
-    setBtnBusy(btn, false);
+  } finally {
+    if (btn && document.body.contains(btn)) setBtnBusy(btn, false);
   }
 }
 
@@ -817,7 +821,7 @@ async function sharingJoinCodeSubmit() {
     showJoinCodeError(e.message || t('sharing.join_failed'), errEl);
   } finally {
     if (btn && document.body.contains(btn)) {
-      btn.disabled = false;
+      setBtnBusy(btn, false);
       btn.innerHTML = `${lucideIcon('log-in', 16)} ${t('sharing.join_confirm_btn')}`;
     }
   }
@@ -1099,6 +1103,7 @@ function positionSharePopover(popover, anchorEl) {
 
 /** Open a share-to-group popover near the given button element. */
 export function openSharePopover(anchorEl, onShare, opts = {}) {
+  anchorEl = anchorEl?._actionsAnchor || anchorEl;
   closeSharePopover();
   if (!state.sharing) return;
   const groups = state.sharing.getAllGroups();

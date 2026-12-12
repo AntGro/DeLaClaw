@@ -56,7 +56,7 @@ Five modules, layered:
 - **Identity invariant:** emails are permission material, not identity. Shared identity is `memberId` + group-local `displayName`. Raw emails must not be stored in shared group state
 
 ## Interaction Guards
-- **sharing-ui:** pendingSet per CODEMAP. Share/unshare popovers disable buttons until fulfilled
+- **sharing-ui:** pendingSet per CODEMAP. Share/unshare popovers disable buttons until fulfilled. Async sharing buttons use `setBtnBusy()` for disabled + `aria-busy` + spinner/shimmer; a button still in the DOM clears the whole busy state when its operation settles, without depending on a re-render. The pale shimmer alone is not the loading signal
 
 ## UI Actions
 - **Settings pane:** create group, delete group, invite member, revoke member, unjoin group, edit own display name

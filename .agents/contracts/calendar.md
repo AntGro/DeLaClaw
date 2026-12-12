@@ -122,6 +122,7 @@ for the Google Calendar mirror.)
   through the item modal's close function, which clears the behind
   state — so the user returns to the day modal, never to the tab view.
   Delete paths no longer close the day modal either.
+- **Header contrast:** day-panel group bands and coloured item modals carry `--cat-on-color` beside `--cat-color`; pale bands take near-black text, not hardcoded white
 - **Panel freshness**: an open day panel re-renders after add/edit/
   delete. On the Calendar tab `renderCalendar()` inside
   `refreshEvents()`/`refreshBirthdays()` covers it; on other views

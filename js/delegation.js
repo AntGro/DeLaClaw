@@ -51,7 +51,7 @@
     'clear-search': 1, 'switch-settings-pane': 1, 'toggle-theme': 1, 'export-backup': 1, 'copy-backup': 1,
     'navigate-to-category': 1, 'toggle-done-todos': 1, 'navigate-to-habit-category': 1,
     'navigate-to-todo-section': 1, 'navigate-to-habit-section': 1, 'navigate-to-list-section': 1,
-    'toggle-section-chips': 1,
+    'toggle-section-chips': 1, 'open-actions-menu': 1,
     'navigate-to-flash-deck': 1, 'navigate-to-flash-section': 1, 'open-habit-history': 1,
     'copy-item-link': 1,
     'show-todo-general-card': 1, 'calendar-prev': 1, 'calendar-next': 1, 'calendar-today': 1,
@@ -148,6 +148,7 @@
       // Only a click on the header itself — not on its title, stats
       // or buttons (those are children with their own behaviour).
       case 'toggle-section-chips': if (e.target === el) toggleSectionChipsReveal(el); break;
+      case 'open-actions-menu': callWindow('openActionsMenu', [el]); break;
       case 'open-add-category-in-section': callWindow('openAddCategoryInSection', [getCat(el)]); break;
       case 'delete-section': callWindow('deleteSection', [getCat(el)]); break;
       case 'delete-category': callWindow('deleteCategory', [getCat(el)]); break;

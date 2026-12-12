@@ -2,10 +2,10 @@ import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST } from './state.js';
 import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fetchAll, isTouchDevice, backfillCategoryColors, nextPaletteColor, autoResizeTextarea, onColorFor } from './utils.js';
-import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval } from './item-utils.js';
+import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
-import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, descendantBucketIds, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed } from './sections-pure.js';
+import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed } from './sections-pure.js';
 
 // ===================================================================
 // FLASHCARDS — Spaced Repetition (Algo-style intervals)
@@ -134,9 +134,9 @@ let sessionRatedIds = new Set(); // unique cards rated this session (summary cou
 let sessionDone = 0;
 let sessionCorrect = 0;
 let sessionTotal = 0;
-let sessionDeck = null;
+let sessionScope = null; // '__all', a section id, or a deck id
 let trSessionActive = false;
-let trSessionDeck = null;
+let trSessionScope = null; // '__all', a section id, or a deck id
 let trSessionTextId = null;
 let trFreePractice = false;      // extra practice: revision without scheduling updates
 let trFreePracticeLastChunk = null; // chunk_index just practiced (excluded from re-sampling)
@@ -481,6 +481,68 @@ function getDeckType(deckId) {
   return 'flashcard'; // default
 }
 
+// ── Practice scopes ──
+// One scope language for every revision button: '__all' is the root,
+// a section id covers its whole subtree, and a deck id covers itself.
+// The toolbar is therefore the root case, not a separate pool. Drafts
+// are not a deck row, so they never enter a scope; the default and
+// shared buckets do. Type filtering also keeps an invisible legacy
+// card in a text deck (or the reverse) out of the session.
+function practiceDeckIds(scope, type) {
+  return bucketIdsInScope(getDeckTree(), scope).filter(id => getDeckType(id) === type);
+}
+function cardsInPracticeScope(scope) {
+  const ids = new Set(practiceDeckIds(scope, 'flashcard'));
+  return allCards.filter(c => ids.has(deckIdForCard(c)));
+}
+function textsInPracticeScope(scope) {
+  const ids = new Set(practiceDeckIds(scope, 'text'));
+  return allTexts.filter(tx => ids.has(deckIdForText(tx)));
+}
+function isNewOrDue(item, now) {
+  return !item.last_review || !item.next_review || new Date(item.next_review) <= now;
+}
+function practiceCounts(items, now) {
+  return {
+    newCount: items.filter(item => !item.last_review).length,
+    dueCount: items.filter(item => item.last_review && (!item.next_review || new Date(item.next_review) <= now)).length,
+  };
+}
+
+// Progress rows a revision picker can actually serve. A scene chunk
+// with none of the focus role's lines stays on the chunk bar, but it
+// must not inflate due/new counts or keep a Continue button alive.
+function revisableChunkProgress(tx) {
+  const progress = allChunkProgress.filter(ch => ch.text_id === tx.id);
+  if (!tx.focus_role) return progress;
+  const chunks = getTextChunks(tx);
+  return progress.filter(ch => (chunks[ch.chunk_index] || [])
+    .some(ln => sceneSpeakersEqual(ln.speaker, tx.focus_role)));
+}
+function textPracticePool(scope, now) {
+  return textsInPracticeScope(scope).flatMap(tx => revisableChunkProgress(tx)
+    .filter(ch => isNewOrDue(ch, now))
+    .map(chunk => ({ chunk, text: tx })));
+}
+
+// A section carries one practice pill per deck type anywhere below
+// it, even at zero: the pill is the section's revision entry point,
+// and zero clicks through to the caught-up notice like the toolbar.
+function sectionPracticeButtons(sectionId) {
+  const now = new Date();
+  const buttons = [];
+  if (practiceDeckIds(sectionId, 'flashcard').length) {
+    const counts = practiceCounts(cardsInPracticeScope(sectionId), now);
+    buttons.push(`<button class="fc-practice-btn" data-action="start-practice" data-scope="${esc(sectionId)}" title="${t('flashcards.practice')}">${lucideIcon('play', 14, 'currentColor')} ${counts.newCount + counts.dueCount}</button>`);
+  }
+  if (practiceDeckIds(sectionId, 'text').length) {
+    const chunks = textsInPracticeScope(sectionId).flatMap(tx => revisableChunkProgress(tx));
+    const counts = practiceCounts(chunks, now);
+    buttons.push(`<button class="fc-practice-btn tr-practice-btn" data-action="start-text-practice" data-scope="${esc(sectionId)}" title="${t('text_revision.practice')}">${lucideIcon('book-open', 14, 'currentColor')} ${counts.newCount + counts.dueCount}</button>`);
+  }
+  return buttons.join('');
+}
+
 // Deck options for the edit modals: only same-type buckets, never
 // __shared__ and never sections (bucket-only pickers). A card in a
 // text deck (or a text in a flashcard deck) would be invisible, since
@@ -709,11 +771,16 @@ function renderFlashSection(node, childrenHtml) {
         <h3 class="section-name">${lucideIcon('folder', 16)} ${esc(section.name || '')}</h3>
         <span class="section-stats">(${total})</span>
       </div>
-      <div class="section-header-actions">
-        <button class="todo-cat-shortname-btn" data-action="open-add-flash-deck-in-section" data-deck="${esc(section.id)}" title="${esc(t('flashcards.new_deck'))}">${lucideIcon('folder-plus', 14)}</button>
-        <button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashsection" data-id="${esc(section.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
-        <button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(section.id)}" title="${esc(t('flashcards.edit_deck'))}">${lucideIcon('pencil', 14)}</button>
-        <button class="todo-cat-delete-btn" data-action="delete-flash-section" data-deck="${esc(section.id)}" title="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14)}</button>
+      <div class="section-header-right">
+        <div class="section-practice-actions">${sectionPracticeButtons(section.id)}</div>
+        <div class="section-header-actions">
+          ${overflowActionsHtml([
+            `<button class="todo-cat-shortname-btn" data-action="open-add-flash-deck-in-section" data-deck="${esc(section.id)}" title="${esc(t('flashcards.new_deck'))}">${lucideIcon('folder-plus', 14)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(section.id)}" title="${esc(t('flashcards.edit_deck'))}">${lucideIcon('pencil', 14)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashsection" data-id="${esc(section.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            `<button class="todo-cat-delete-btn" data-action="delete-flash-section" data-deck="${esc(section.id)}" title="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14)}</button>`,
+          ])}
+        </div>
       </div>
     </div>
     <div class="category-nav-buttons section-chips${node.children.length > 1 ? '' : ' section-chips-collapsed'}" id="flashSectionChips-${esc(section.id)}">${chips}</div>
@@ -883,7 +950,7 @@ function renderDraftsBucket(q) {
   if (pendingCount > 0) chips.push(`<span class="fc-chip fc-chip-due">${pendingCount} ${t('flashcards.generating')}</span>`);
   if (readyCount > 0) chips.push(`<span class="fc-chip fc-chip-new">${readyCount} ready</span>`);
 
-  return `<div class="project-card" id="flashDraftsDeck" data-node-kind="bucket" data-node-id="__drafts" style="--cat-color:${DRAFT_COLOR}">
+  return `<div class="project-card" id="flashDraftsDeck" data-node-kind="bucket" data-node-id="__drafts" style="--cat-color:${DRAFT_COLOR};--cat-on-color:${onColorFor(DRAFT_COLOR)}">
     <div class="project-card-header">
       <div style="display:flex;align-items:flex-start;gap:6px;">
         <div class="project-info">
@@ -997,8 +1064,7 @@ function renderFlashcardDeck(deckId, q) {
 
   const color = getDeckColorById(deckId);
   const allDeckCards = allCards.filter(c => deckIdForCard(c) === deckId);
-  const newCount = allDeckCards.filter(c => !c.last_review).length;
-  const dueCount = allDeckCards.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= now)).length;
+  const { newCount, dueCount } = practiceCounts(allDeckCards, now);
 
   const chips = [];
   if (newCount > 0) chips.push(`<span class="fc-chip fc-chip-new">${newCount} ${t('flashcards.new_count')}</span>`);
@@ -1007,12 +1073,12 @@ function renderFlashcardDeck(deckId, q) {
   const practiceCount = dueCount + newCount;
   let practiceButton = '';
   if (practiceCount > 0) {
-    practiceButton = `<button class="fc-practice-btn" data-action="start-practice" data-deck="${esc(deckId)}" title="${t('flashcards.practice')}">${lucideIcon('play', 14, '#fff')} ${practiceCount}</button>`;
+    practiceButton = `<button class="fc-practice-btn" data-action="start-practice" data-deck="${esc(deckId)}" title="${t('flashcards.practice')}">${lucideIcon('play', 14, 'currentColor')} ${practiceCount}</button>`;
   } else if (allDeckCards.length > 0) {
     practiceButton = `<span class="fc-all-done">${lucideIcon('circle-check', 14, '#22c55e')}</span>`;
   }
 
-  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color}">
+  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color};--cat-on-color:${onColorFor(color)}">
     <div class="project-card-header">
       <div style="display:flex;align-items:flex-start;gap:6px;">
         <div class="project-info">
@@ -1023,10 +1089,12 @@ function renderFlashcardDeck(deckId, q) {
       <div style="display:flex;align-items:center;gap:6px;">
         ${practiceButton}
         <div class="project-header-actions">
-          <button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
-          ${deckId !== _defaultDeckId ? `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${t('flashcards.edit_deck')}">${lucideIcon("pencil",14)}</button>` : ''}
-          <button class="archive-project-btn" data-action="open-add-flashcard" data-deck="${esc(deckId)}" title="${t('flashcards.add_card')}">${lucideIcon('plus', 16)}</button>
-          ${deckId !== _defaultDeckId ? `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>` : ''}
+          ${overflowActionsHtml([
+            `<button class="archive-project-btn" data-action="open-add-flashcard" data-deck="${esc(deckId)}" title="${t('flashcards.add_card')}">${lucideIcon('plus', 16)}</button>`,
+            deckId !== _defaultDeckId ? `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${t('flashcards.edit_deck')}">${lucideIcon("pencil",14)}</button>` : '',
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            deckId !== _defaultDeckId ? `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>` : '',
+          ])}
         </div>
       </div>
     </div>
@@ -1046,17 +1114,17 @@ function renderTextDeck(deckId, q) {
   const now = new Date();
   if (flashcardFilter === 'due') {
     texts = texts.filter(tx => {
-      const chunks = allChunkProgress.filter(ch => ch.text_id === tx.id);
+      const chunks = revisableChunkProgress(tx);
       return chunks.some(ch => ch.last_review && (!ch.next_review || new Date(ch.next_review) <= now));
     });
   } else if (flashcardFilter === 'new') {
     texts = texts.filter(tx => {
-      const chunks = allChunkProgress.filter(ch => ch.text_id === tx.id);
+      const chunks = revisableChunkProgress(tx);
       return chunks.some(ch => !ch.last_review);
     });
   } else if (flashcardFilter === 'mastered') {
     texts = texts.filter(tx => {
-      const chunks = allChunkProgress.filter(ch => ch.text_id === tx.id);
+      const chunks = revisableChunkProgress(tx);
       return chunks.length > 0 && chunks.every(ch => ch.last_review && ch.stability >= 21 && ch.next_review && new Date(ch.next_review) > now);
     });
   }
@@ -1067,9 +1135,8 @@ function renderTextDeck(deckId, q) {
   const allDeckTexts = allTexts.filter(tx => deckIdForText(tx) === deckId);
 
   // Text due/new counts
-  const textChunks = allDeckTexts.flatMap(tx => allChunkProgress.filter(ch => ch.text_id === tx.id));
-  const textNewCount = textChunks.filter(ch => !ch.last_review).length;
-  const textDueCount = textChunks.filter(ch => ch.last_review && (!ch.next_review || new Date(ch.next_review) <= now)).length;
+  const textChunks = allDeckTexts.flatMap(tx => revisableChunkProgress(tx));
+  const { newCount: textNewCount, dueCount: textDueCount } = practiceCounts(textChunks, now);
 
   const chips = [];
   if (textNewCount > 0) chips.push(`<span class="fc-chip fc-chip-new">${textNewCount} ${t('flashcards.new_count')}</span>`);
@@ -1078,12 +1145,12 @@ function renderTextDeck(deckId, q) {
   const trPracticeCount = textDueCount + textNewCount;
   let practiceButton = '';
   if (trPracticeCount > 0) {
-    practiceButton = `<button class="fc-practice-btn tr-practice-btn" data-action="start-text-practice" data-deck="${esc(deckId)}" title="${t('text_revision.practice')}">${lucideIcon('book-open', 14, '#fff')} ${trPracticeCount}</button>`;
+    practiceButton = `<button class="fc-practice-btn tr-practice-btn" data-action="start-text-practice" data-deck="${esc(deckId)}" title="${t('text_revision.practice')}">${lucideIcon('book-open', 14, 'currentColor')} ${trPracticeCount}</button>`;
   } else if (allDeckTexts.length > 0) {
     practiceButton = `<span class="fc-all-done">${lucideIcon('circle-check', 14, '#22c55e')}</span>`;
   }
 
-  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color}">
+  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color};--cat-on-color:${onColorFor(color)}">
     <div class="project-card-header">
       <div style="display:flex;align-items:flex-start;gap:6px;">
         <div class="project-info">
@@ -1094,10 +1161,12 @@ function renderTextDeck(deckId, q) {
       <div style="display:flex;align-items:center;gap:6px;">
         ${practiceButton}
         <div class="project-header-actions">
-          <button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
-          ${deckId !== _defaultDeckId ? `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${t('flashcards.edit_deck')}">${lucideIcon("pencil",14)}</button>` : ''}
-          <button class="archive-project-btn" data-action="open-add-text" data-deck="${esc(deckId)}" title="${t('text_revision.add_text')}">${lucideIcon('plus', 16)}</button>
-          ${deckId !== _defaultDeckId ? `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>` : ''}
+          ${overflowActionsHtml([
+            `<button class="archive-project-btn" data-action="open-add-text" data-deck="${esc(deckId)}" title="${t('text_revision.add_text')}">${lucideIcon('plus', 16)}</button>`,
+            deckId !== _defaultDeckId ? `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${t('flashcards.edit_deck')}">${lucideIcon("pencil",14)}</button>` : '',
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            deckId !== _defaultDeckId ? `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>` : '',
+          ])}
         </div>
       </div>
     </div>
@@ -1779,11 +1848,11 @@ function orderSessionQueue(groups) {
 // ── Practice Session ──
 function startPractice(deckFilter, anchorEl) {
   const now = new Date();
-  let pool = allCards.filter(c => !c.last_review || !c.next_review || new Date(c.next_review) <= now);
-  if (deckFilter && deckFilter !== '__all') pool = pool.filter(c => deckIdForCard(c) === deckFilter);
+  const pool = cardsInPracticeScope(deckFilter || '__all')
+    .filter(c => !c.last_review || !c.next_review || new Date(c.next_review) <= now);
   if (pool.length === 0) { showAllCaughtUp('cards', anchorEl); return; }
 
-  sessionDeck = deckFilter || null;
+  sessionScope = deckFilter || null;
 
   const SESSION_SIZE = 10;
   sessionQueue = orderSessionQueue(selectSessionCards(pool, SESSION_SIZE));
@@ -1960,12 +2029,12 @@ function showSessionSummary() {
 
   // Check if there are more cards due for continue option
   const now = new Date();
-  let remainingPool = allCards.filter(c => !c.next_review || new Date(c.next_review) <= now);
-  if (sessionDeck && sessionDeck !== '__all') remainingPool = remainingPool.filter(c => deckIdForCard(c) === sessionDeck);
+  const remainingPool = cardsInPracticeScope(sessionScope || '__all')
+    .filter(c => !c.next_review || new Date(c.next_review) <= now);
   const hasMore = remainingPool.length > 0;
 
   const continueBtn = hasMore
-    ? `<button class="btn practice-continue-btn" data-action="start-practice" data-deck="${esc(sessionDeck || '')}">${t('flashcards.continue_session')}</button>`
+    ? `<button class="btn practice-continue-btn" data-action="start-practice" data-scope="${esc(sessionScope || '')}">${t('flashcards.continue_session')}</button>`
     : '';
 
   overlay.innerHTML = `
@@ -2039,7 +2108,7 @@ function renderTextItem(tx, color) {
   const now = new Date();
   const totalChunks = chunks.length;
   const masteredChunks = chunks.filter(ch => ch.last_review && ch.stability >= 21 && ch.next_review && new Date(ch.next_review) > now).length;
-  const dueChunks = chunks.filter(ch => !ch.last_review || !ch.next_review || new Date(ch.next_review) <= now).length;
+  const dueChunks = revisableChunkProgress(tx).filter(ch => isNewOrDue(ch, now)).length;
   const lines = tx.content.split('\n');
   const lineCount = lines.length;
 
@@ -2141,9 +2210,9 @@ function chunkFmtDate(s) {
 // carries .chunk-panel-open, which freezes its row actions in whatever
 // state they had (see item-utils: the hover timer skips panel-open
 // items and mouseleave never hides them, and segment hover never shows
-// them) so the bar never shifts under the panel. Moving to another
-// segment while the pointer stays inside the bar opens that segment's
-// panel at once; leaving the bar breaks that chain.
+// them) so the bar never shifts under the panel. An open panel never
+// shortens the hover delay for another segment: crossing chunks on the
+// way to the panel must not change which chunk it belongs to.
 let _chunkPanelEl = null, _chunkPanelSeg = null, _chunkPanelItem = null;
 let _chunkPanelTextId = null, _chunkPanelIndex = null, _chunkPanelView = 'options';
 // Side the panel opened on ('above' | 'below'), frozen for its
@@ -2151,11 +2220,6 @@ let _chunkPanelTextId = null, _chunkPanelIndex = null, _chunkPanelView = 'option
 let _chunkPanelSide = null;
 let _chunkPanelHideTimer = null, _chunkPanelHoverBound = false;
 let _chunkPanelHoverTimer = null, _chunkPanelHoverSeg = null;
-// True while the pointer stays inside the segments area (the bar, gaps
-// included) with a panel open: moving to another segment then opens its
-// panel at once, without paying the 2s hover delay again. Leaving the
-// bar resets it, so the next segment hover costs 2s again.
-let _chunkPanelSegChain = false;
 // Same 2s delay as the item row actions: hovering a segment must not
 // pop the panel open on a mere pass-over; a click opens it at once.
 const CHUNK_PANEL_HOVER_DELAY_MS = 2000;
@@ -2381,7 +2445,6 @@ window.openChunkPanel = function(textId, chunkIndex, segEl) {
   _chunkPanelEl = panel; _chunkPanelSeg = seg;
   _chunkPanelItem = seg.closest('.tr-text-item');
   _chunkPanelTextId = textId; _chunkPanelIndex = chunkIndex; _chunkPanelView = 'options';
-  _chunkPanelSegChain = true;
   if (_chunkPanelItem) {
     // Marker only: it tells the row-action hover timer to stay out
     // (see item-utils.js). It must NOT hide already-visible actions —
@@ -2425,18 +2488,17 @@ window.backToChunkPanel = function(textId, chunkIndex) {
 // Hover / focus handling for segments (delegation covers clicks only).
 // Click opens the panel at once; mouse hover waits 2s (same delay as
 // the item row actions) so passing over a segment does not pop it open.
-// Moving to another segment restarts the timer for that segment, and
-// leaving segment and panel cancels it. Focus opens at once for
+// The full delay applies to a different segment even while a panel is
+// already open, so crossing chunks to reach that panel cannot retarget
+// it; entering the panel cancels the pending switch. Moving to another
+// segment restarts the timer for that segment, and leaving segment and
+// panel cancels it. Focus opens at once for
 // keyboard users (tabbing through segments must not wait 2s per stop).
 // The 150ms grace lets the pointer travel from a segment to the panel
 // without it flickering shut.
 if (!_chunkPanelHoverBound) {
   _chunkPanelHoverBound = true;
   const _chunkPanelInPanelOrSeg = (el) => !!el && !!el.closest && !!(el.closest('#chunkPanel') || el.closest('.tr-seg'));
-  // The segments area is the whole bar (segments plus the 2px gaps
-  // between them), so sliding from one segment to the next never
-  // counts as leaving it.
-  const _chunkPanelInSegArea = (el) => !!el && !!el.closest && !!(el.closest('.tr-progress-bar') || el.closest('.tr-seg'));
   const _chunkPanelScheduleClose = () => {
     if (_chunkPanelHideTimer) clearTimeout(_chunkPanelHideTimer);
     _chunkPanelHideTimer = setTimeout(() => { if (_chunkPanelEl) window.closeChunkPanel(); }, 150);
@@ -2448,13 +2510,6 @@ if (!_chunkPanelHoverBound) {
       if (_chunkPanelEl && _chunkPanelTextId === seg.dataset.textId
         && _chunkPanelIndex === parseInt(seg.dataset.chunkIndex || '0', 10)) {
         _chunkPanelCancelHoverTimer();
-        return;
-      }
-      // Chain: the panel is already open and the pointer never left
-      // the bar since it opened, so the newly hovered segment's panel
-      // opens at once instead of costing another 2s.
-      if (_chunkPanelEl && _chunkPanelSegChain) {
-        window.openChunkPanel(seg.dataset.textId, parseInt(seg.dataset.chunkIndex || '0', 10), seg);
         return;
       }
       if (_chunkPanelHoverSeg !== seg) {
@@ -2479,9 +2534,6 @@ if (!_chunkPanelHoverBound) {
     // the panel ~150ms after every tap. Touch closes via outside tap,
     // Escape, or scrolling the segment off-screen instead.
     if (isTouchDevice()) return;
-    // Leaving the bar (to the item body, the panel, or elsewhere)
-    // breaks the chain: the next segment hover costs 2s again.
-    if (_chunkPanelInSegArea(e.target) && !_chunkPanelInSegArea(e.relatedTarget)) _chunkPanelSegChain = false;
     if (_chunkPanelInPanelOrSeg(e.target) && !_chunkPanelInPanelOrSeg(e.relatedTarget)) {
       _chunkPanelCancelHoverTimer();
       if (_chunkPanelEl) _chunkPanelScheduleClose();
@@ -2523,7 +2575,7 @@ window.reviseChunk = function(textId, chunkIndex) {
   if (!chunkHasRoleLines(tx, chunkIndex)) return;
   window.closeChunkPanel();
   trSessionActive = true;
-  trSessionDeck = deckIdForText(tx);
+  trSessionScope = deckIdForText(tx);
   trSessionTextId = tx.id;
   const mode = chunkReviseMode(chunk, new Date());
   if (mode === 'practice') trFreePracticeLastChunk = chunkIndex;
@@ -2879,22 +2931,8 @@ window.saveEditText = async function() {
 // ── Text Practice Session ──
 function startTextPractice(deckFilter, anchorEl) {
   const now = new Date();
-  let pool = [];
-
-  // Gather all chunks that are due or new, from texts in this deck
-  const deckTexts = deckFilter && deckFilter !== '__all'
-    ? allTexts.filter(tx => deckIdForText(tx) === deckFilter)
-    : allTexts;
-
-  for (const tx of deckTexts) {
-    const chunks = allChunkProgress.filter(ch => ch.text_id === tx.id);
-    for (const ch of chunks) {
-      if (!ch.last_review || !ch.next_review || new Date(ch.next_review) <= now) {
-        if (!chunkHasRoleLines(tx, ch.chunk_index)) continue;
-        pool.push({ chunk: ch, text: tx });
-      }
-    }
-  }
+  // Due/new chunks with role lines, from texts in this scope.
+  const pool = textPracticePool(deckFilter || '__all', now);
 
   if (pool.length === 0) { showAllCaughtUp('texts', anchorEl); return; }
   // New chunks wait until nothing is due: no new material while
@@ -2923,7 +2961,7 @@ function startTextPractice(deckFilter, anchorEl) {
 
   const picked = tied[0];
   trSessionActive = true;
-  trSessionDeck = deckFilter || null;
+  trSessionScope = deckFilter || null;
   trSessionTextId = picked.text.id;
   showTextPracticeOverlay(picked.text, picked.chunk);
 }
@@ -2970,7 +3008,7 @@ function startTextPracticeForText(textId) {
 
   const picked = tied[0];
   trSessionActive = true;
-  trSessionDeck = deckIdForText(tx);
+  trSessionScope = deckIdForText(tx);
   trSessionTextId = picked.text.id;
   showTextPracticeOverlay(picked.text, picked.chunk);
 }
@@ -2990,7 +3028,7 @@ function startTextPracticeAllChunks(textId, fromChunkIndex = 0) {
     .sort((a, b) => a.chunk_index - b.chunk_index);
   if (chunks.length === 0) { showToast(t('text_revision.no_chunks_due')); return; }
   trSessionActive = true;
-  trSessionDeck = deckIdForText(tx);
+  trSessionScope = deckIdForText(tx);
   trSessionTextId = tx.id;
   showTextPracticeOverlay(tx, chunks[0], {
     allChunks: true,
@@ -3024,7 +3062,7 @@ function startFreePractice(textId, excludeChunkIndex = null) {
   // different chunks instead of always returning the stalest one.
   const picked = candidates[Math.floor(Math.random() * candidates.length)];
   trSessionActive = true;
-  trSessionDeck = deckIdForText(tx);
+  trSessionScope = deckIdForText(tx);
   trSessionTextId = tx.id;
   trFreePracticeLastChunk = picked.chunk_index;
   showTextPracticeOverlay(tx, picked, { freePractice: true });
@@ -3540,18 +3578,14 @@ function practiceSummaryContinueButtons() {
   let anyMore = false;
 
   if (trSessionTextId) {
-    const sameTextChunks = allChunkProgress.filter(ch =>
-      ch.text_id === trSessionTextId &&
-      (!ch.last_review || !ch.next_review || new Date(ch.next_review) <= now)
-    );
+    const sameText = allTexts.find(tx => tx.id === trSessionTextId);
+    const sameTextChunks = sameText ? revisableChunkProgress(sameText).filter(ch => isNewOrDue(ch, now)) : [];
     sameTextMore = sameTextChunks.length > 0;
   }
 
-  const deckTexts = trSessionDeck && trSessionDeck !== '__all'
-    ? allTexts.filter(tx => deckIdForText(tx) === trSessionDeck)
-    : allTexts;
+  const deckTexts = textsInPracticeScope(trSessionScope || '__all');
   for (const tx of deckTexts) {
-    const chunks = allChunkProgress.filter(ch => ch.text_id === tx.id);
+    const chunks = revisableChunkProgress(tx);
     for (const ch of chunks) {
       if (!ch.last_review || !ch.next_review || new Date(ch.next_review) <= now) {
         anyMore = true;
@@ -3566,7 +3600,7 @@ function practiceSummaryContinueButtons() {
     html += `<button class="btn practice-continue-btn" data-action="continue-text-same-text">${t('text_revision.continue_same_text')}</button>`;
   }
   if (anyMore) {
-    html += `<button class="btn practice-continue-btn practice-continue-alt" data-action="start-text-practice" data-deck="${esc(trSessionDeck || '')}">${t('text_revision.continue_another')}</button>`;
+    html += `<button class="btn practice-continue-btn practice-continue-alt" data-action="start-text-practice" data-scope="${esc(trSessionScope || '')}">${t('text_revision.continue_another')}</button>`;
   }
   return html;
 }
@@ -4310,8 +4344,9 @@ function getFlashcardCounts() {
 function getFlashcards() { return allCards; }
 function getTexts() { return allTexts; }
 function getTextProgress() { return allChunkProgress; }
+function getRevisableTextProgress() { return allTexts.flatMap(tx => revisableChunkProgress(tx)); }
 
-export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, loadFlashcardDecks, getFlashcardDecks, getDeckColor };
+export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, loadFlashcardDecks, getFlashcardDecks, getDeckColor };
 window.renderFlashcards = renderFlashcards;
 window.setFlashcardFilter = setFlashcardFilter;
 window.refreshFlashcards = refreshFlashcards;

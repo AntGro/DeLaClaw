@@ -3,7 +3,7 @@ import state, { TODO_MAX_LEN, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY } from './
 import { esc, escQ, renderMd, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
 import { isDateOnly, isDueOverdue, isDueSoon, compareDueDates, dropInvalidDateOnly, nextSaturdayStr, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, orderKeyOf, compareOrderKeys } from './sections-pure.js';
-import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval } from './item-utils.js';
+import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
@@ -484,10 +484,12 @@ function renderTodoSection(node, ancestorMatched = false) {
         <span class="section-stats">${pending} ${t('todos.pending').toLowerCase()} · ${total}</span>
       </div>
       <div class="section-header-actions">
-        <button class="todo-cat-shortname-btn" data-action="open-add-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('todos.add_category'))}">${lucideIcon('folder-plus', 14)}</button>
-        <button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="todocat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
-        <button class="todo-cat-shortname-btn" data-action="open-edit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>
-        <button class="todo-cat-delete-btn" data-action="delete-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>
+        ${overflowActionsHtml([
+          `<button class="todo-cat-shortname-btn" data-action="open-add-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('todos.add_category'))}">${lucideIcon('folder-plus', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="open-edit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="todocat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          `<button class="todo-cat-delete-btn" data-action="delete-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
+        ])}
       </div>
     </div>
     <div class="category-nav-buttons section-chips${node.children.length > 1 ? '' : ' section-chips-collapsed'}" id="todoSectionChips-${esc(cat.id)}">${chips}</div>
@@ -643,7 +645,7 @@ function renderCategoryCard(catId) {
         </div>
       </div>
       <div class="todo-cat-header-actions">
-        ${shareAllBtn}${copyLinkBtn}${shortnameBtn}${deleteBtn}
+        ${overflowActionsHtml([shareAllBtn, shortnameBtn, copyLinkBtn, deleteBtn])}
       </div>
     </div>
     ${addRow}

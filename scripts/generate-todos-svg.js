@@ -43,7 +43,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 const LC = loadLucideColors();
 const T = THEME;
@@ -104,7 +104,8 @@ const G = {
   badgeGap: 4,
   archiveH: 39,           // .archive-toggle (measured)
   sectionBorder: 5,       // .section-block border
-  sectionPad: 10,         // .section-block padding
+  sectionPad: 10,         // .section-block vertical padding
+  sectionPadX: 10,        // .section-block side padding (4 on phone)
   sectionHeaderH: 42.5,   // .section-header (measured with DM Sans)
   sectionGap: 10,         // .section-block flex gap
   filterH: 29,            // .filter-btn / .page-sort (measured with DM Sans)
@@ -117,8 +118,8 @@ const G = {
 // and main padding shrink, the todo row's min height drops to 44
 // (smaller touch action buttons), quick-add buttons are 32px and
 // the meta row indents 38px instead of 56.
-const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, rowMinH: 44, quickBtn: 32, quickPadX: 12 };
-const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, rowMinH: 49.4, quickBtn: 34, quickPadX: 16 };
+const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, sectionPadX: 4, rowMinH: 44, quickBtn: 32, quickPadX: 12 };
+const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, sectionPadX: 10, rowMinH: 49.4, quickBtn: 34, quickPadX: 16 };
 let PHONE = false;
 
 // ── The app's own level-layout engine + category palette, sliced
@@ -592,13 +593,11 @@ function paintBucket(out, node, x, y, w, stretchH) {
   out.push(textEl(x + 17, baseline(y + 14, 20, 15.2), name, { size: 15.2, weight: 600, fill: on }));
   out.push(textEl(x + 17, baseline(y + 36, 16, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) {
-    // Touch layouts always show the card-header actions.
-    const acts = [['share', 14], ['link', 14], ['pencil', 14], ['trash-2', 16]];
-    let ax = x + w - 12 - acts.length * 28 + 6;
-    for (const [a, sz] of acts) {
-      out.push(iconSvg(a, sz, on, ax + (28 - sz) / 2, y + (G.cardHeaderH - sz) / 2));
-      ax += 28;
-    }
+    // Touch shows two management actions plus the kebab for extras.
+    const acts = node.name === SHARED_CATEGORY || (node.name === '' && node.pending === 0) ? [['link', 14]]
+      : node.name === '' ? [['share', 14], ['link', 14]]
+        : [['share', 14], ['pencil', 14], ['more-vertical', 16]];
+    paintHeaderActions(out, acts, x + w - 17, y + 24.5, on);
   }
   // Quick-add row: input + priority / deadline / add / share buttons.
   const inputX = x + 1 + G.quickPadX, inputW = w - 2 - G.quickPadX * 2 - G.quickBtn * 4 - 6 * 4;
@@ -639,7 +638,7 @@ function sectionChromeH(node) {
 }
 
 function measureSection(node, w, engine) {
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   let levelH;
   if (node.children.length === 0) {
     levelH = 8 + 18.4 + 8; // .empty-msg
@@ -663,9 +662,10 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.name, { size: 16, weight: 700, fill: on }));
   const stats = `${node.pending} ${S.pending.toLowerCase()} · ${node.total}`;
   out.push(textEl(nameX + textWidth(node.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
-  const innerX = x + G.sectionBorder + G.sectionPad;
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerX = x + G.sectionBorder + G.sectionPadX;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   if (node.children.length > 1) {
     paintChipRow(out, node.children.map(c => ({ label: nodeDisplayName(c), count: c.total, color: nodeColor(c) })), innerX, cy, innerW);
     cy += G.chipH + G.sectionGap;
@@ -693,7 +693,7 @@ function layoutLevelPx(nodes, W, cap, engine, paint, ox = 0, oy = 0, stretchRows
   const abstract = nodes.map(n => ({ id: n.id, kind: n.kind, children: n.children }));
   const lay = engine.layoutLevel(abstract, Math.max(1, cap));
   const m = Math.max(1, lay.maxBlocks);
-  const gap = isRoot ? G.gridGap : 14;
+  const gap = G.gridGap;
   let colW, gridW;
   if (m <= 1 && isRoot) { colW = W; gridW = W; }
   else { colW = Math.min(G.gridMax, (W - (m - 1) * gap) / m); gridW = m * colW + (m - 1) * gap; }

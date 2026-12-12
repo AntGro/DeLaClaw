@@ -934,11 +934,13 @@ function calendarDayNav(dir) {
 
 function dayGroupsHTML(dateStr) {
   const events = collectRangeEvents(dateStr, dateStr, calShow, calSearch).get(dateStr) || [];
+  // Token colours are not hex for onColorFor(): event, accent and pink
+  // clear the 3:1 white-text floor in both themes; green does not.
   const groups = [
-    { type: 'event', label: t('calendar.events'), color: 'var(--event-color)', icon: 'calendar-days' },
-    { type: 'habit', label: t('calendar.habits'), color: 'var(--green)', icon: 'repeat' },
-    { type: 'todo', label: t('calendar.todos'), color: 'var(--accent)', icon: 'list-checks' },
-    { type: 'birthday', label: t('calendar.birthdays'), color: 'var(--pink)', icon: 'cake' },
+    { type: 'event', label: t('calendar.events'), color: 'var(--event-color)', onColor: '#fff', icon: 'calendar-days' },
+    { type: 'habit', label: t('calendar.habits'), color: 'var(--green)', onColor: '#111', icon: 'repeat' },
+    { type: 'todo', label: t('calendar.todos'), color: 'var(--accent)', onColor: '#fff', icon: 'list-checks' },
+    { type: 'birthday', label: t('calendar.birthdays'), color: 'var(--pink)', onColor: '#fff', icon: 'cake' },
   ];
   let body = '';
   for (const g of groups) {
@@ -970,7 +972,7 @@ function dayGroupsHTML(dateStr) {
         items += catItems.map(e => dayPanelRow(e, dateStr)).join('');
       }
     }
-    body += `<div class="welcome-section cal-day-section" style="--cat-color:${g.color}">
+    body += `<div class="welcome-section cal-day-section" style="--cat-color:${g.color};--cat-on-color:${g.onColor}">
       <div class="welcome-section-header">${lucideIcon(g.icon, 18)}<span>${g.label}</span></div>
       <div class="welcome-items">${items}</div>
     </div>`;

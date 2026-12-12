@@ -46,7 +46,7 @@ const path = require('path');
 
 const kit = require('./svg-kit.js');
 const {
-  escXml, mixSrgb, onColorFor, oklchToHex,
+  escXml, hexToRgb, mixSrgb, onColorFor, oklchToHex,
   textWidth, wrapText,
   loadLucideColors, iconSvg,
   THEME: T, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
@@ -395,9 +395,17 @@ function derive(data) {
   if (reviewedCards.length) {
     avgR = reviewedCards.reduce((acc, c) => acc + Math.pow(0.9, ((REFERENCE_DATE - new Date(c.last_review)) / 86400000) / c.stability), 0) / reviewedCards.length;
   }
-  const textDueChunks = data.text_line_progress.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
-  const textNewChunks = data.text_line_progress.filter(c => !c.last_review);
-  const textReviewedToday = data.text_line_progress.filter(c => c.last_review && new Date(c.last_review) >= new Date(fcDayStartMs));
+  // Welcome counts only chunks a picker can serve: scene chunks
+  // with none of the focus role's lines stay out.
+  const textProgress = data.texts.flatMap(tx => {
+    const rows = data.text_line_progress.filter(c => c.text_id === tx.id);
+    if (!tx.focus_role) return rows;
+    const chunks = SCENE.getTextChunks(tx);
+    return rows.filter(c => (chunks[c.chunk_index] || []).some(ln => SCENE.sceneSpeakersEqual(ln.speaker, tx.focus_role)));
+  });
+  const textDueChunks = textProgress.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
+  const textNewChunks = textProgress.filter(c => !c.last_review);
+  const textReviewedToday = textProgress.filter(c => c.last_review && new Date(c.last_review) >= new Date(fcDayStartMs));
   const flash = {
     due: dueCards.length, newCount: newCards.length,
     practicedToday, practicedCount: reviewedToday.length,
@@ -407,7 +415,7 @@ function derive(data) {
     textTotalDue: textDueChunks.length + textNewChunks.length,
     textPracticedToday: textReviewedToday.length >= 1,
     textRevisedCount: textReviewedToday.length,
-    textTotal: data.text_line_progress.length,
+    textTotal: textProgress.length,
     hasTexts: data.texts.length > 0,
   };
 
@@ -556,13 +564,13 @@ const G = {
 // under the header and 15px above the section foot, item rows use
 // the 44px touch row, and the strip days stack full-width.
 const G_PHONE = {
-  containerPadX: 8, containerPadTop: 0, greetingH: 25,
+  containerPadX: 4, containerPadTop: 0, greetingH: 25, gridGap: 10,
   sectionHeaderH: 38, sectionHeaderNavH: 42, sectionPadX: 10,
   contentMargin: 10, bottomPad: 15, todoRowMinH: 44, habitRowMinH: 44,
   mainPadY: 6,
 };
 const G_DESKTOP = {
-  containerPadX: 16, containerPadTop: 16, greetingH: 31,
+  containerPadX: 16, containerPadTop: 16, greetingH: 31, gridGap: 14,
   sectionHeaderH: 46, sectionHeaderNavH: 50, sectionPadX: 20,
   contentMargin: 12, bottomPad: 19, todoRowMinH: 49.4, habitRowMinH: 77.4,
   mainPadY: 16,
@@ -948,13 +956,15 @@ function paintSectionFrame(out, x, y, w, h, color, headerH) {
   out.push(pathEl(roundRectPath(x, y, w, h, 11, 11, 11, 11), mixSrgb(color, T.surface, 6), `stroke="${T.border}"`));
   out.push(pathEl(roundRectPath(x, y, w, headerH, 11, 11, 0, 0), color));
 }
-function paintSectionTitle(out, x, y, headerH, icon, title) {
-  out.push(iconSvg(icon, 18, '#ffffff', x + 21, y + (headerH - 18) / 2));
-  out.push(textEl(x + 47, baseline(y, headerH, 15.2), title, { size: 15.2, weight: 600, fill: '#ffffff' }));
+function paintSectionTitle(out, x, y, headerH, icon, title, color) {
+  const on = onColorFor(color);
+  out.push(iconSvg(icon, 18, on, x + 21, y + (headerH - 18) / 2));
+  out.push(textEl(x + 47, baseline(y, headerH, 15.2), title, { size: 15.2, weight: 600, fill: on }));
   return x + 47 + textWidth(title, 15.2, 600);
 }
-function paintNavButton(out, x, y, w, painter) {
-  out.push(pathEl(roundRectPath(x, y, w, 24, 8, 8, 8, 8), 'none', 'stroke="rgba(255,255,255,0.45)"'));
+function paintNavButton(out, x, y, w, on, painter) {
+  const [r, g, b] = hexToRgb(on);
+  out.push(pathEl(roundRectPath(x, y, w, 24, 8, 8, 8, 8), 'none', `stroke="rgba(${r},${g},${b},0.45)"`));
   painter(x, y, w);
 }
 function paintQuickAdd(out, x, y, w, kind, catName) {
@@ -1012,7 +1022,7 @@ function paintItemsSection(out, x, y, w, color, icon, title, kind, groups, paint
   const headerH = G.sectionHeaderH;
   const sectionH = Math.max(itemsSectionHeight(groups.map(g => ({ layouts: g.layouts })), headerH), stretchH || 0);
   paintSectionFrame(out, x, y, w, sectionH, color, headerH);
-  paintSectionTitle(out, x, y, headerH, icon, title);
+  paintSectionTitle(out, x, y, headerH, icon, title, color);
   paintQuickAdd(out, x + G.sectionPadX + 1, y + headerH + G.quickAddMarginTop, w - 2 * (G.sectionPadX + 1), kind, firstCatName);
   const itemsY = y + headerH + 42.3;
   const contentW = w - 2 * (G.sectionPadX + 1);
@@ -1072,15 +1082,15 @@ function paintStripSection(out, x, y, w, sc) {
     const natural = headerH + G.contentMargin + G.stripMarginTop + sc.stackH + G.bottomPad;
     const sectionH = Math.min(natural, G.sectionCapH);
     paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-    const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp);
+    const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp, T.accent);
     const contentRight = x + w - (G.sectionPadX + 1);
     const todayBtnW = textWidth(S.today, 12.48, 500) + 20;
     const navW = 28 + 4 + todayBtnW + 4 + 28;
     const navX = contentRight - navW;
     const navY = y + (headerH - 24) / 2;
-    paintNavButton(out, navX, navY, 28, (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
-    paintNavButton(out, navX + 32, navY, todayBtnW, (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
-    paintNavButton(out, navX + 36 + todayBtnW, navY, 28, (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
+    paintNavButton(out, navX, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
+    paintNavButton(out, navX + 32, navY, todayBtnW, onColorFor(T.accent), (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
+    paintNavButton(out, navX + 36 + todayBtnW, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
     // The strip scrolls inside the capped section on phone; the
     // replica shows the unscrolled top, clipped at the section foot.
     const stripY = y + headerH + G.contentMargin + G.stripMarginTop;
@@ -1120,7 +1130,7 @@ function paintStripSection(out, x, y, w, sc) {
   }
   const sectionH = stripSectionHeight(sc);
   paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-  const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp);
+  const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp, T.accent);
   const contentRight = x + w - (G.sectionPadX + 1);
   const todayBtnW = textWidth(S.today, 12.48, 500) + 20;
   const navW = 28 + 4 + todayBtnW + 4 + 28;
@@ -1128,9 +1138,9 @@ function paintStripSection(out, x, y, w, sc) {
   const monthText = REFERENCE_DATE.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   out.push(textEl((titleEnd + navX) / 2, baseline(y, headerH, 15.2), monthText, { size: 15.2, fill: '#ffffff', anchor: 'middle' }));
   const navY = y + (headerH - 24) / 2;
-  paintNavButton(out, navX, navY, 28, (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
-  paintNavButton(out, navX + 32, navY, todayBtnW, (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
-  paintNavButton(out, navX + 36 + todayBtnW, navY, 28, (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
+  paintNavButton(out, navX, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
+  paintNavButton(out, navX + 32, navY, todayBtnW, onColorFor(T.accent), (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
+  paintNavButton(out, navX + 36 + todayBtnW, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
   const stripY = y + headerH + G.contentMargin + G.stripMarginTop;
   sc.cells.forEach((cell, i) => {
     const cx = x + 21 + i * (sc.cellW + G.stripGap);
@@ -1213,7 +1223,7 @@ function paintFlashSection(out, x, y, w, blocks, stretchH) {
   const headerH = G.sectionHeaderH;
   const sectionH = Math.max(headerH + G.contentMargin + blocksHeight(blocks) + G.bottomPad, stretchH || 0);
   paintSectionFrame(out, x, y, w, sectionH, '#06b6d4', headerH);
-  paintSectionTitle(out, x, y, headerH, 'brain', S.flashcards);
+  paintSectionTitle(out, x, y, headerH, 'brain', S.flashcards, '#06b6d4');
   let cy = y + headerH + G.contentMargin;
   const contentW = w - 2 * (G.sectionPadX + 1);
   for (const b of blocks) { cy += b.mt; b.paint(out, x + G.sectionPadX + 1, cy, contentW); cy += b.h + b.mb; }
@@ -1256,8 +1266,8 @@ function paintBirthdaysSection(out, x, y, w, layouts, stretchH) {
   const sectionH = Math.max(birthdaysSectionHeight(layouts), stretchH || 0);
   const color = '#f97316';
   paintSectionFrame(out, x, y, w, sectionH, color, headerH);
-  paintSectionTitle(out, x, y, headerH, 'cake', S.upcomingBirthdays);
-  paintNavButton(out, x + w - (G.sectionPadX + 1) - 32, y + (headerH - 24) / 2, 32, (bx, by) => out.push(iconSvg('plus', 14, '#ffffff', bx + 9, by + 5)));
+  paintSectionTitle(out, x, y, headerH, 'cake', S.upcomingBirthdays, color);
+  paintNavButton(out, x + w - (G.sectionPadX + 1) - 32, y + (headerH - 24) / 2, 32, onColorFor(color), (bx, by) => out.push(iconSvg('plus', 14, onColorFor(color), bx + 9, by + 5)));
   const itemsY = y + headerH + G.contentMargin;
   const contentW = w - 2 * (G.sectionPadX + 1);
   if (!layouts.length) { paintEmptyText(out, x + G.sectionPadX + 1, itemsY, contentW, S.noBirthdays); return sectionH; }
@@ -1331,7 +1341,7 @@ function paintStatsSection(out, x, y, w, ctx) {
     const rowHs = rows.map(r => Math.max(...r.map(c => c.h)));
     const sectionH = headerH + G.contentMargin + rowHs.reduce((a, b) => a + b, 0) + G.statGap * (rows.length - 1) + G.bottomPad;
     paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-    paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats);
+    paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats, T.accent);
     let cy = y + headerH + G.contentMargin;
     rows.forEach((r, ri) => {
       r.forEach((c, ci) => c.paint(x + G.sectionPadX + 1 + ci * (cardW + G.statGap), cy, rowHs[ri]));
@@ -1345,7 +1355,7 @@ function paintStatsSection(out, x, y, w, ctx) {
   const row1H = simpleH, row2H = Math.max(memH, simpleH);
   const sectionH = headerH + G.contentMargin + row1H + G.statGap + row2H + G.bottomPad;
   paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-  paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats);
+  paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats, T.accent);
   const gridY = y + headerH + G.contentMargin;
   const gx = x + G.sectionPadX + 1;
   const s = ctx.stats;
@@ -1420,7 +1430,7 @@ function renderTodaySvg(rawData, opts = {}) {
   PHONE = phone;
   Object.assign(G, phone ? G_PHONE : G_DESKTOP);
   CANVAS_W = width;
-  G.containerW = phone ? width - 8 : Math.min(1200, width);
+  G.containerW = phone ? width : Math.min(1200, width);
   G.containerX = (width - G.containerW) / 2;
   G.contentW = G.containerW - 2 * G.containerPadX;
   G.colW = phone ? G.contentW : (G.contentW - G.gridGap) / 2;

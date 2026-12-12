@@ -264,6 +264,7 @@ function openAddBirthdayModal(presetDate) {
   const modal = document.getElementById('addBirthdayModal');
   modal.innerHTML = addBirthdayModalHTML();
   modal.style.setProperty('--cat-color', 'var(--pink)');
+  modal.style.setProperty('--cat-on-color', '#fff');
   document.getElementById('newBirthdayName').value = '';
   document.getElementById('newBirthdayDate').value = presetDate || '';
   document.getElementById('newBirthdayNote').value = '';
@@ -305,6 +306,7 @@ function openEditBirthdayModal(id) {
   const modal = document.getElementById('editBirthdayModal');
   modal.innerHTML = editBirthdayModalHTML();
   modal.style.setProperty('--cat-color', 'var(--pink)');
+  modal.style.setProperty('--cat-on-color', '#fff');
   document.getElementById('editBirthdayId').value = id;
   document.getElementById('editBirthdayName').value = b.name;
   document.getElementById('editBirthdayDate').value = b.birthday;

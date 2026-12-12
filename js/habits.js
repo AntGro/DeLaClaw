@@ -2,7 +2,7 @@ import { lucideIcon } from './icons.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST } from './state.js';
 import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, orderKeyOf, compareOrderKeys } from './sections-pure.js';
-import { initItemHoverDelay, initItemDragDrop, scrollToAndHighlight, inlineEditText, initNavBtnReorder, bulkSortOrder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval } from './item-utils.js';
+import { initItemHoverDelay, initItemDragDrop, scrollToAndHighlight, inlineEditText, initNavBtnReorder, bulkSortOrder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { pendingSharedNextDue as _pendingSharedNextDue } from './pending-next-due.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
@@ -1214,10 +1214,12 @@ function renderHabitSection(node, ancestorMatched = false) {
         <span class="section-stats">${total} habit${total !== 1 ? 's' : ''}</span>
       </div>
       <div class="section-header-actions">
-        <button class="todo-cat-shortname-btn" data-action="open-add-habit-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('habits.add_category'))}">${lucideIcon('folder-plus', 14)}</button>
-        <button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="habitcat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
-        <button class="todo-cat-shortname-btn" data-action="open-edit-habit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>
-        <button class="todo-cat-delete-btn" data-action="delete-habit-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>
+        ${overflowActionsHtml([
+          `<button class="todo-cat-shortname-btn" data-action="open-add-habit-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('habits.add_category'))}">${lucideIcon('folder-plus', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="open-edit-habit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="habitcat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          `<button class="todo-cat-delete-btn" data-action="delete-habit-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
+        ])}
       </div>
     </div>
     <div class="category-nav-buttons section-chips${node.children.length > 1 ? '' : ' section-chips-collapsed'}" id="habitSectionChips-${esc(cat.id)}">${chips}</div>
@@ -1411,10 +1413,7 @@ function renderHabitCategoryCard(catId) {
         </div>
       </div>
       <div class="todo-cat-header-actions">
-        ${shareAllBtn}
-        ${copyLinkBtn}
-        ${editBtn}
-        ${deleteBtn}
+        ${overflowActionsHtml([shareAllBtn, editBtn, copyLinkBtn, deleteBtn])}
       </div>
     </div>
     ${addRow}
@@ -1624,7 +1623,9 @@ function openAddHabitModal(opts = {}) {
   } else {
     groupRow.style.display = 'none';
   }
-  modal.style.setProperty('--cat-color', getHabitCatColor(catId));
+  const catColor = getHabitCatColor(catId);
+  modal.style.setProperty('--cat-color', catColor);
+  modal.style.setProperty('--cat-on-color', onColorFor(catColor));
   modal.classList.add('visible');
   // Focus frequency picker when name is pre-filled, name field otherwise
   if (name) {
@@ -2002,6 +2003,7 @@ function openEditHabitModal(habitId) {
   if (autoInput) autoInput.checked = !!habit.is_auto;
   const catColor = getHabitCatColor(catIdForHabit(habit));
   modal.style.setProperty('--cat-color', catColor);
+  modal.style.setProperty('--cat-on-color', onColorFor(catColor));
   modal.classList.add('visible');
   setTimeout(() => document.getElementById('editHabitName').focus(), 100);
 }
@@ -2390,7 +2392,9 @@ function openHabitHistory(habitId) {
   const histModal = document.getElementById('habitHistoryModal');
   histModal.innerHTML = habitHistoryModalHTML();
   renderHabitHistoryList(habitId, habit);
-  histModal.style.setProperty('--cat-color', getHabitCatColor(catIdForHabit(habit)));
+  const catColor = getHabitCatColor(catIdForHabit(habit));
+  histModal.style.setProperty('--cat-color', catColor);
+  histModal.style.setProperty('--cat-on-color', onColorFor(catColor));
   histModal.classList.add('visible');
 }
 

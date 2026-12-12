@@ -245,6 +245,20 @@ function iconSvg(name, size, color, x, y, opacity) {
   return `<svg x="${r1(x)}" y="${r1(y)}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${escAttr(color)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${op}>${paths}</svg>`;
 }
 
+// Visible section/bucket header actions, right-aligned at `right`.
+// Buttons are their icon plus 6px padding each side; management
+// icons sit at 65% of the header on-colour. Returns the cluster width.
+function paintHeaderActions(out, acts, right, centerY, color, gap = 4) {
+  const widths = acts.map(([, size]) => size + 12);
+  const total = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, acts.length - 1);
+  let x = right - total;
+  acts.forEach(([name, size], i) => {
+    out.push(iconSvg(name, size, color, x + 6, centerY - size / 2, 0.65));
+    x += widths[i] + gap;
+  });
+  return total;
+}
+
 // ── Storm logo (js/logo.js generateStorm, default parameters) ────────
 
 // Verbatim output of generateStorm({}, 400) — the header logo. The
@@ -1063,7 +1077,7 @@ module.exports = {
   hexToRgb, rgbToHex, mixSrgb, compositeOver, onColorFor,
   LIST_COLORS, listColorFor, oklchToHex,
   textWidth, wrapText,
-  loadLucide, loadLucideColors, iconSvg, stormLogoSvg, STORM_LOGO_INNER,
+  loadLucide, loadLucideColors, iconSvg, paintHeaderActions, stormLogoSvg, STORM_LOGO_INNER,
   r1, formatFileSize,
   THEME, TAB_DEFS, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
   textEl, baseline, roundRectPath, rect, pathEl,

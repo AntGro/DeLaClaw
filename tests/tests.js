@@ -1213,6 +1213,57 @@ test('Touch row actions: compaction runs in the touch branch and the kebab menu 
     'i18n.js: common.more_actions must exist in EN/FR/ES');
 });
 
+test('Header actions: two actions plus one shared kebab, hover on desktop and visible on touch', () => {
+  const itemUtils = jsFiles['item-utils.js'];
+  assert(itemUtils.includes('export function overflowActionsHtml') && itemUtils.includes('present.slice(0, 2)') && itemUtils.includes('present.slice(2)'),
+    'the first two present header actions must stay visible, with only extras behind the kebab');
+  assert(itemUtils.includes('class="actions-overflow" hidden') && itemUtils.includes('data-action="open-actions-menu"'),
+    'overflow header buttons must keep their original actions behind the kebab');
+  assert(itemUtils.includes("':scope > button.row-action-overflow, :scope > .actions-overflow > button'"),
+    'rows and headers must share the one actions menu');
+  assert(itemUtils.includes('clone._actionsAnchor = kebab') && jsFiles['sharing-ui.js'].includes('anchorEl?._actionsAnchor || anchorEl'),
+    'a share popover chosen from the menu must anchor to the visible kebab');
+  const delegation = jsFiles['delegation.js'];
+  assert(delegation.includes("case 'open-actions-menu': callWindow('openActionsMenu', [el]);")
+      && delegation.includes("'open-actions-menu': 1"),
+    'the header kebab must route through delegation and stay available read-only');
+  for (const [name, count] of [['todos.js', 2], ['habits.js', 2], ['lists.js', 2], ['flashcards.js', 3]]) {
+    assert((jsFiles[name].match(/overflowActionsHtml\(\[/g) || []).length === count,
+      `${name}: section and bucket headers must use the shared overflow helper`);
+  }
+  assert(styleCss.includes('.project-card.list-bucket > .project-card-header{align-items:center;padding-top:9.5px;padding-bottom:9.5px;}')
+      && styleCss.includes('.section-header-actions button,.project-header-actions button,.todo-cat-header-actions button{display:inline-flex;'),
+    'one-line list headers and header icons must centre in the band');
+  assert(styleCss.includes('.welcome-container{padding-left:4px;padding-right:4px;}')
+      && styleCss.includes('.welcome-grid{gap:10px;margin-bottom:10px;}')
+      && styleCss.includes('.section-block{padding-left:4px;padding-right:4px;}')
+      && styleCss.includes('.section-header{margin-left:-4px;margin-right:-4px;}')
+      && styleCss.includes('.section-level{gap:10px;}'),
+    'phone buckets must use 4px viewport and section sides and 10px gaps on every page and nesting level');
+  assert(styleCss.includes('html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}'),
+    'touch-first devices must show header management actions');
+  assert(styleCss.includes('.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}')
+      && styleCss.includes('.project-card:hover .todo-cat-header-actions,.project-card:focus-within .todo-cat-header-actions{opacity:1;}'),
+    'desktop header management actions must reveal on hover or focus');
+});
+
+test('Memory practice scopes: root, section and deck share one pool language', () => {
+  const flash = jsFiles['flashcards.js'];
+  assert(flash.includes('bucketIdsInScope(getDeckTree(), scope)') && flash.includes('function sectionPracticeButtons(sectionId)'),
+    'section practice must resolve through the shared scope helper');
+  assert(flash.includes("if (practiceDeckIds(sectionId, 'flashcard').length)")
+      && flash.includes("if (practiceDeckIds(sectionId, 'text').length)"),
+    'a section pill must depend on the deck type existing, not on a positive count');
+  assert(flash.includes('data-scope="${esc(sectionId)}"') && flash.includes('cardsInPracticeScope(deckFilter')
+      && flash.includes('textPracticePool(deckFilter'),
+    'section pills and sessions must carry the same scope');
+  assert(flash.includes('data-scope="${esc(sessionScope') && flash.includes('data-scope="${esc(trSessionScope'),
+    'Continue buttons must stay inside the chosen scope');
+  assert(flash.includes('function revisableChunkProgress(tx)') && flash.includes('getRevisableTextProgress')
+      && jsFiles['welcome.js'].includes('wTextProgress = getRevisableTextProgress();'),
+    'no-role scene chunks must stay out of Memory and Welcome revision counts');
+});
+
 // ===================================================================
 // 22d. Swipe navigation: left/right swipes switch tabs (touch only)
 // ===================================================================
@@ -3109,17 +3160,35 @@ test('sharing i18n keys used in code exist in every locale', () => {
   }
 });
 
-test('sharing async buttons use the standard busy shimmer', () => {
-  // Invite / join / reconnect buttons must use the shared saving/is-pending
-  // shimmer (same as guard() in main.js), not ad-hoc opacity/text swaps, so
-  // it's always clear something is happening.
+test('sharing async buttons use the standard busy spinner', () => {
+  // Invite / join buttons must show an unambiguous spinner as well as the
+  // shared saving/is-pending shimmer: the pale shimmer alone can be nearly
+  // invisible on the light invite button.
   const sui = fs.readFileSync(path.join(JS_DIR, 'sharing-ui.js'), 'utf-8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
   assert(!sui.includes("btn.style.opacity = '0.5'"),
-    'sharing buttons must not use manual opacity instead of the busy shimmer');
-  assert(sui.includes('function setBtnBusy(btn, busy)'),
-    'sharing-ui.js must define the setBtnBusy helper');
+    'sharing buttons must not use manual opacity instead of the busy state');
+  assert(sui.includes('function setBtnBusy(btn, busy)')
+    && sui.includes("btn.classList.toggle('loading', busy)")
+    && sui.includes("btn.classList.toggle('saving', busy)")
+    && sui.includes("btn.classList.toggle('is-pending', busy)"),
+    'setBtnBusy must toggle the spinner and shimmer classes together');
+  assert(css.includes('.modal-save.loading:not(.confirm-action-btn)::before')
+    && css.includes('.sharing-invite-btn.loading::before')
+    && css.includes('.sharing-invite-btn.loading svg{display:none;}'),
+    'modal and invite buttons must both render a loading spinner');
   const uses = (sui.match(/setBtnBusy\(btn, true\)/g) || []).length;
   assert(uses >= 4, `expected at least 4 setBtnBusy(btn, true) uses, found ${uses}`);
+  const invite = sui.slice(sui.indexOf('async function sharingInvite'),
+    sui.indexOf('async function sharingRemoveMember'));
+  assert(invite.includes('} finally {')
+    && invite.includes('if (btn && document.body.contains(btn)) setBtnBusy(btn, false);')
+    && !invite.includes('await window.renderGroups'),
+    'Invite must clear its busy state when the operation settles, without awaiting the re-render');
+  const joinCode = sui.slice(sui.indexOf('async function sharingJoinCodeSubmit'),
+    sui.indexOf('function showJoinConfirmModal'));
+  assert(joinCode.includes('setBtnBusy(btn, false)') && !joinCode.includes('btn.disabled = false'),
+    'a failed invite-code submit must clear every busy class, not only disabled');
 });
 
 test('Group tab shows with loading state while init is pending', () => {
@@ -5166,12 +5235,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(plainPhone === committedPlainPhone,
       'screenshots/revision-text-plain-iphone.svg is stale — regenerate it at 402x820 and commit the result');
     // Golden phone canvases: the viewport replicas fill the screen;
-    // the lists page height follows the single-column layout
-    // (the demo-mode live page measures 3379 tall with its 61px
-    // wrapped banner; gdrive drops the banner) plus the frame's
-    // 54-unit status bar.
+    // the lists page height follows the single-column layout,
+    // with two header actions plus the kebab, plus
+    // the frame's 54-unit status bar.
     const listsSvg = cases[0][2](cases[0][1]);
-    assert(listsSvg.includes('viewBox="0 0 402 3371.1"'), 'lists iPhone golden height is 3371.1 (3317.1 of page + the status bar)');
+    assert(listsSvg.includes('viewBox="0 0 402 3355.1"'), 'lists iPhone golden height is 3355.1 (3301.1 of page + the status bar)');
     const calSvg = cases[4][2](cases[4][1]);
     assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
     const setSvg = cases[6][2](cases[6][1]);
@@ -6701,8 +6769,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'mouseleave must not hide actions frozen by an open chunk panel');
       assert(!css.includes('.tr-text-item.chunk-panel-open .todo-actions'),
         'an open panel must not force-hide already-visible row actions');
-      assert(flashJs.includes('_chunkPanelSegChain') && flashJs.includes("matches(':hover')"),
-        'moving within the bar must switch panels at once, and closing the panel must only hide actions once the pointer left the item');
+      assert(!flashJs.includes('_chunkPanelSegChain'),
+        'an open chunk panel must not bypass the hover delay for another segment');
+      assert(flashJs.includes("matches(':hover')"),
+        'closing the panel must only hide actions once the pointer left the item');
       assert(/\.tr-seg \{[^}]*min-width:\s*16px/.test(css) && /\.tr-seg \{[^}]*height:\s*16px/.test(css),
         'segments must be at least 16px in both dimensions to be tappable');
       assert(css.includes('.tr-bar-expanded'), 'expanded bars must wrap instead of overflowing');
@@ -6716,8 +6786,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes('chunkRecallCurveSvg') && flashJs.includes('tr-chunk-ring')
         && flashJs.includes('tr-chunk-curve') && flashJs.includes('tr-chunk-bar') && flashJs.includes('tr-chunk-dots'),
         'the stats view must visualise recall (ring + decay curve) and stability/difficulty (bars)');
-      assert(flashJs.includes('CHUNK_PANEL_HOVER_DELAY_MS = 2000') && flashJs.includes('_chunkPanelHoverTimer'),
-        'hover must wait 2s before opening the panel; clicks still open it at once');
+      const chunkMouseoverStart = flashJs.indexOf("document.addEventListener('mouseover'");
+      const chunkMouseoutStart = flashJs.indexOf("document.addEventListener('mouseout'", chunkMouseoverStart);
+      const chunkMouseover = flashJs.slice(chunkMouseoverStart, chunkMouseoutStart);
+      assert(flashJs.includes('CHUNK_PANEL_HOVER_DELAY_MS = 2000')
+        && (chunkMouseover.match(/window\.openChunkPanel/g) || []).length === 1
+        && chunkMouseover.indexOf('_chunkPanelHoverTimer = setTimeout') < chunkMouseover.indexOf('window.openChunkPanel')
+        && chunkMouseover.includes('}, CHUNK_PANEL_HOVER_DELAY_MS);'),
+        'hover must wait the full 2s before opening or retargeting the panel, even when one is already open; clicks still open it at once');
       // Frozen side (2.32.36): near the bottom the short options view
       // fits below the segment while the tall stats view does not, so
       // re-deciding the flip on Show stats jumped the panel above the
@@ -10353,6 +10429,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(JSON.stringify(m.orderKeyOf(byId.get('b1'), byId)) === '[1,0]', 'order key follows the path');
       assert(m.compareOrderKeys([1, 0], [2]) < 0 && m.compareOrderKeys([1], [1, 0]) < 0, 'order keys compare lexicographically, prefix first');
       assert(m.descendantBucketIds(byId.get('s1')).join(',') === 'b1,b2', 'descendant buckets of a section');
+      const tree = { roots, byId };
+      assert(m.bucketIdsInScope(tree, '__all').join(',') === 'g,b1,b2,b3,orphan,underbucket', 'root scope covers every bucket');
+      assert(m.bucketIdsInScope(tree, 's1').join(',') === 'b1,b2', 'section scope covers its subtree');
+      assert(m.bucketIdsInScope(tree, 'b1').join(',') === 'b1', 'bucket scope covers itself');
+      assert(m.bucketIdsInScope(tree, 'missing').length === 0, 'unknown scope covers nothing');
       assert(m.resolveSectionPath(roots, ['Reading', 'Fiction'])?.id === 'b1', 'path resolution descends sections');
       assert(m.resolveSectionPath(roots, ['Cooking', 'Fiction']) === null, 'cannot descend into a bucket');
       assert(m.siblingNameTaken(rows, 's1', 'fiction', null) === true, 'sibling names are unique per parent (case-insensitive)');
@@ -10911,12 +10992,43 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!sectionFn.includes('archive-project-btn'), 'renderListSection must not use archive-project-btn at all');
       // Bucket cards and section blocks both have solid colored
       // headers, so both set the adaptive on-color next to --cat-color.
+      // A bucket must never rely on inheritance: inside a pale section,
+      // the section's near-black on-color would otherwise sit on the
+      // bucket's dark header.
       for (const [name, src] of [['todos.js', fs.readFileSync(path.join(JS_DIR, 'todos.js'), 'utf-8')],
                                  ['habits.js', fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8')],
-                                 ['lists.js', listsSrc]]) {
+                                 ['lists.js', listsSrc],
+                                 ['flashcards.js', fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8')]]) {
         assert((src.match(/--cat-on-color:\$\{onColorFor\(/g) || []).length >= 2,
           `${name} must set --cat-on-color on both its bucket cards and its section blocks`);
-        assert(src.includes('onColorFor,'), `${name} must import onColorFor from utils`);
+        assert(/import \{[^}]*\bonColorFor\b[^}]*\} from '\.\/utils\.js'/.test(src),
+          `${name} must import onColorFor from utils`);
+        const cards = src.match(/class="project-card[^"]*"[^>]*style="--cat-color:[^"]*"/g) || [];
+        assert(cards.length > 0 && cards.every(card => card.includes('--cat-on-color:${onColorFor(')),
+          `${name} bucket cards must each set their own --cat-on-color`);
+      }
+      // The other solid coloured headers follow the same rule: Welcome,
+      // the Calendar day panel and category-coloured modals must not
+      // hardcode white text on pale green/cyan/orange bands.
+      assert(css.includes('.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:var(--cat-on-color,#fff)')
+        && css.includes('.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff)')
+        && css.includes('.welcome-cal-nav button{background:transparent;border:1px solid color-mix(in srgb, var(--cat-on-color,#fff) 45%, transparent);color:var(--cat-on-color,#fff)')
+        && css.includes('.fc-practice-btn { border:none; color:var(--cat-on-color,#fff);'),
+        'Welcome, modal, header-nav and practice-button text must use the adaptive on-colour');
+      const welcomeSrc = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
+      const welcomeSections = welcomeSrc.match(/class="welcome-section"[^>]*style="--cat-color:[^"]*"/g) || [];
+      assert(welcomeSections.length === 6 && welcomeSections.every(s => s.includes('--cat-on-color:')),
+        'every Welcome section must set its own --cat-on-color');
+      const calendarSrc = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
+      assert(calendarSrc.includes("color: 'var(--green)', onColor: '#111'")
+        && calendarSrc.includes('style="--cat-color:${g.color};--cat-on-color:${g.onColor}"'),
+        'Calendar day-panel sections must carry their group on-colour');
+      for (const name of ['habits.js', 'events.js', 'birthdays.js']) {
+        const src = fs.readFileSync(path.join(JS_DIR, name), 'utf-8');
+        const colors = (src.match(/setProperty\('--cat-color'/g) || []).length;
+        const onColors = (src.match(/setProperty\('--cat-on-color'/g) || []).length;
+        assert(colors > 0 && onColors === colors,
+          `${name} coloured modals must set --cat-on-color beside every --cat-color`);
       }
     });
 
@@ -13548,9 +13660,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // header: a plain descendant selector made hovering an outer
       // section reveal the buttons of every nested section too.
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.section-block:hover > .section-header > .section-header-actions'),
+      assert(css.includes('.section-block:hover > .section-header .section-header-actions'),
         'hover reveal must be scoped to the section’s own header');
-      assert(css.includes('.section-block:focus-within > .section-header > .section-header-actions'),
+      assert(css.includes('.section-block:focus-within > .section-header .section-header-actions'),
         'focus-within reveal must be scoped to the section’s own header');
       assert(!css.includes('.section-block:hover .section-header-actions'),
         'the unscoped descendant hover rule must not come back');

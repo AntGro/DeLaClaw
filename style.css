@@ -618,6 +618,10 @@ input,select,button{font-family:inherit;}
 .project-card[style*="--cat-color"] > .project-card-header .fc-practice-btn:hover{background:color-mix(in srgb, var(--cat-on-color,#fff) 30%, transparent);opacity:1;}
 .project-card[style*="--cat-color"] > .project-card-header .fc-all-done{color:color-mix(in srgb, var(--cat-on-color,#fff) 85%, transparent);}
 .project-card-header{padding:14px 16px 0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
+/* A list header has one title line, unlike Memory's title + stats:
+   equal block padding centres that line and its actions in the band. */
+.project-card.list-bucket > .project-card-header{align-items:center;padding-top:9.5px;padding-bottom:9.5px;}
+.section-header-actions button,.project-header-actions button,.todo-cat-header-actions button{display:inline-flex;align-items:center;justify-content:center;}
 .project-info strong{font-size:0.95rem;font-weight:600;margin-bottom:2px;letter-spacing:-0.2px;display:block;}
 .project-info .tech{font-size:0.75rem;color:var(--muted);}
 
@@ -681,7 +685,7 @@ input,select,button{font-family:inherit;}
 .archived-tasks{display:none;padding:0 16px 8px;}
 .archived-tasks.visible{display:block;max-height:300px;overflow-y:auto;}
 .project-card-header .project-header-actions{display:flex;align-items:center;gap:6px;opacity:0;transition:opacity 0.2s;}
-.project-card-header:hover .project-header-actions{opacity:1;}
+.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}
 .project-card.expanded .project-header-actions{opacity:1;}
 .project-card-header .archive-project-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
 .project-card-header .archive-project-btn:hover{color:var(--red);background:var(--surface2);}
@@ -745,8 +749,8 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
 .modal{background:var(--dropdown-bg);border:1px solid var(--border);border-radius:16px;padding:28px;max-width:440px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4),0 0 60px rgba(100,108,255,0.05);max-height:85vh;overflow-y:auto;animation:modalSlideIn 0.25s ease-out;}
 /* Category-colored modal: solid header, tinted body */
 .modal-overlay[style*="--cat-color"] .modal{background:color-mix(in srgb, var(--cat-color) 6%, var(--dropdown-bg));border-color:color-mix(in srgb, var(--cat-color) 20%, var(--border));}
-.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:#fff;margin:-28px -28px 16px -28px;padding:20px 28px;border-radius:16px 16px 0 0;}
-.modal-overlay[style*="--cat-color"] .modal h2 svg.lucide-icon{stroke:#fff;}
+.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff);margin:-28px -28px 16px -28px;padding:20px 28px;border-radius:16px 16px 0 0;}
+.modal-overlay[style*="--cat-color"] .modal h2 svg.lucide-icon{stroke:currentColor;}
 
 /* ===== WIDE MODAL VARIANT (for text-heavy content) ===== */
 .modal-wide{max-width:90vw;width:680px;min-width:440px;overflow-y:auto;position:relative;}
@@ -997,10 +1001,8 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   /* Project cards */
   .project-grid{gap:10px;}
   .project-card-header{padding:10px 12px 0;}
+  .project-card.list-bucket > .project-card-header{padding-top:7.5px;padding-bottom:7.5px;}
   .project-info strong{font-size:0.88rem;}
-
-  /* Always show project header actions on touch (no hover) */
-  .project-card-header .project-header-actions{opacity:1;}
 
   /* Task list */
   .task-list{padding:10px 12px 4px;}
@@ -1023,7 +1025,6 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .list-quick-add{padding:10px 12px 8px;}
   .list-quick-input{padding:10px 12px;}
   .list-quick-add button{width:32px;height:32px;}
-  .todo-cat-header-actions{opacity:1;}
 
   /* Bucket items: bigger tap targets on mobile */
   .bucket-item{padding:10px 10px;}
@@ -1151,8 +1152,13 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
    stroke colour (folder amber, pencil amber, trash red, folder-plus
    violet) that would otherwise clash with the header band. */
 .section-header svg.lucide-icon{stroke:var(--cat-on-color,#fff);}
+.section-header-right{display:flex;align-items:center;gap:6px;flex:none;}
+.section-practice-actions{display:flex;align-items:center;gap:6px;}
+.section-practice-actions:empty{display:none;}
+.section-header .fc-practice-btn{background:color-mix(in srgb, var(--cat-on-color,#fff) 20%, transparent);backdrop-filter:blur(4px);}
+.section-header .fc-practice-btn:hover{background:color-mix(in srgb, var(--cat-on-color,#fff) 30%, transparent);opacity:1;}
 .section-header-actions{display:flex;align-items:center;gap:4px;opacity:0;transition:opacity 0.2s;}
-.section-block:hover > .section-header > .section-header-actions,.section-block:focus-within > .section-header > .section-header-actions{opacity:1;}
+.section-block:hover > .section-header .section-header-actions,.section-block:focus-within > .section-header .section-header-actions{opacity:1;}
 .section-chips{padding:0 4px;}
 /* Rows of sections with at most one child are normally collapsed
    (no navigation or reordering is possible), but they are revealed
@@ -1181,7 +1187,10 @@ body.item-drag-active,body.item-drag-active *{cursor:grabbing;}
 .todo-cat-name{font-size:0.95rem;font-weight:600;color:var(--text);margin:0;}
 .todo-cat-stats{font-size:0.75rem;color:var(--muted);}
 .todo-cat-header-actions{display:flex;align-items:center;gap:4px;opacity:0;transition:opacity 0.2s;}
-.project-card:hover .todo-cat-header-actions{opacity:1;}
+.project-card:hover .todo-cat-header-actions,.project-card:focus-within .todo-cat-header-actions{opacity:1;}
+/* Header management actions reveal on hover/focus with a mouse and
+   stay visible on touch-first devices, where hover is not an entry point. */
+html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}
 .todo-cat-delete-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
 .todo-cat-delete-btn:hover{color:var(--red);background:var(--surface2);}
 .todo-cat-shortname-btn{background:none;border:none;cursor:pointer;font-size:0.75rem;color:var(--muted);padding:2px 6px;border-radius:4px;transition:all 0.2s;}
@@ -1432,7 +1441,7 @@ h2 .lucide-icon{vertical-align:middle;margin-right:6px;position:relative;top:-1p
 .fc-chip-new { background:rgba(99,102,241,0.15); color:#818cf8; }
 .fc-chip-due { background:color-mix(in srgb, var(--fc-due) 15%, transparent); color:var(--fc-due); }
 
-.fc-practice-btn { border:none; color:#fff; padding:5px 14px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer; transition:opacity 0.15s; display:inline-flex; align-items:center; gap:4px; background:var(--cat-color); }
+.fc-practice-btn { border:none; color:var(--cat-on-color,#fff); padding:5px 14px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer; transition:opacity 0.15s; display:inline-flex; align-items:center; gap:4px; background:var(--cat-color); }
 .fc-practice-btn:hover { opacity:0.85; }
 .fc-all-done { font-size:0.78rem; color:var(--fc-mastered); font-weight:500; display:inline-flex; align-items:center; gap:4px; }
 
@@ -1779,7 +1788,7 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .welcome-section[style*="--cat-color"]:hover{box-shadow:0 4px 20px color-mix(in srgb, var(--cat-color) 12%, transparent),0 0 0 1px color-mix(in srgb, var(--cat-color) 30%, var(--border));}
 .welcome-grid .welcome-section{margin-bottom:0;}
 .welcome-section-header{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.95rem;margin-bottom:12px;flex-shrink:0;}
-.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:#fff;border-radius:11px 11px 0 0;margin:-18px -20px 12px;padding:14px 20px 12px;}
+.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:var(--cat-on-color,#fff);border-radius:11px 11px 0 0;margin:-18px -20px 12px;padding:14px 20px 12px;}
 .welcome-section[style*="--cat-color"] > .welcome-section-header svg.lucide-icon{stroke:currentColor;}
 #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
 .welcome-section-header svg{flex-shrink:0;}
@@ -1857,6 +1866,18 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
   .welcome-section .habit-row,.welcome-section .todo-row{min-width:0;}
   .welcome-section .habit-info,.welcome-section .todo-text{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+}
+
+/* Phone bucket spacing is one standard on every page: 4px at the
+   viewport sides and inside each section border, 10px between buckets. */
+@media(max-width:480px){
+  .welcome-container{padding-left:4px;padding-right:4px;}
+  .welcome-grid{gap:10px;margin-bottom:10px;}
+  .welcome-section{margin-bottom:10px;}
+  .welcome-grid .welcome-section{margin-bottom:0;}
+  .section-block{padding-left:4px;padding-right:4px;}
+  .section-header{margin-left:-4px;margin-right:-4px;}
+  .section-level{gap:10px;}
 }
 
 /* Below ~854px a two-column card is too narrow for the quick-add to
@@ -2103,10 +2124,10 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
    grid wraps. */
 .welcome-calendar-strip .cal-day-dow{display:block;}
 .welcome-cal-month-ctx{font-size:0.95rem;color:var(--muted);font-weight:500;margin-left:auto;}
-.welcome-section[style*="--cat-color"] > .welcome-section-header .welcome-cal-month-ctx{color:#fff;font-weight:500;text-shadow:0 0 2px rgba(0,0,0,0.15);}
+.welcome-section[style*="--cat-color"] > .welcome-section-header .welcome-cal-month-ctx{color:var(--cat-on-color,#fff);font-weight:500;text-shadow:0 0 2px rgba(0,0,0,0.15);}
 .welcome-cal-nav{margin-left:auto;display:inline-flex;gap:4px;align-items:center;flex-shrink:0;}
-.welcome-cal-nav button{background:transparent;border:1px solid rgba(255,255,255,0.45);color:#fff;border-radius:8px;padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;font:inherit;font-size:0.78rem;line-height:1;}
-.welcome-cal-nav button:hover{border-color:#fff;background:rgba(255,255,255,0.12);}
+.welcome-cal-nav button{background:transparent;border:1px solid color-mix(in srgb, var(--cat-on-color,#fff) 45%, transparent);color:var(--cat-on-color,#fff);border-radius:8px;padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;font:inherit;font-size:0.78rem;line-height:1;}
+.welcome-cal-nav button:hover{border-color:var(--cat-on-color,#fff);background:color-mix(in srgb, var(--cat-on-color,#fff) 12%, transparent);}
 @media(max-width:640px){
   .welcome-calendar-strip{grid-template-columns:1fr;gap:4px;}
   .welcome-cal-month-ctx{display:none;}
@@ -2181,6 +2202,8 @@ a.sharing-drive-link{text-decoration:none;}
 .sharing-invite-input{flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--settings-bg);color:var(--text);font-size:0.9rem;}
 .sharing-invite-btn{display:inline-flex;align-items:center;gap:4px;padding:7px 11px;border-radius:8px;border:1px solid var(--accent);background:color-mix(in srgb, var(--accent) 12%, var(--settings-bg));color:var(--accent);cursor:pointer;font-size:0.86rem;font-weight:600;transition:all 0.15s;white-space:nowrap;flex-shrink:0;}
 .sharing-invite-btn:hover{background:color-mix(in srgb, var(--accent) 20%, transparent);}
+.sharing-invite-btn.loading svg{display:none;}
+.sharing-invite-btn.loading::before{content:'';width:14px;height:14px;flex:0 0 14px;border:2px solid color-mix(in srgb, var(--accent) 30%, transparent);border-top-color:var(--accent);border-radius:50%;animation:btnSpin 0.6s linear infinite;}
 .sharing-delete-btn{display:inline-flex;align-items:center;gap:4px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:0.84rem;padding:5px 0;transition:color 0.15s;}
 .sharing-delete-btn:hover{color:#ef4444;}
 .sharing-bottom-actions{display:flex;gap:8px;margin-top:12px;}

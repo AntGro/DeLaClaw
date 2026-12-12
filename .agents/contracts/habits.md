@@ -25,6 +25,7 @@ User jobs:
 
 ## UI / UX
 - **Reused components:** `.page-empty-state`, `.modal`, `.project-card`, `.view-tab`, `.category-nav-btn`, bucket layout, toast
+- **Header contrast:** category-coloured habit modals set `--cat-on-color` from the category colour beside `--cat-color`
 - **Empty state:** shared `.page-empty-state` with Lucide icon + CTA
 - **View modes:** list vs calendar/heatmap via `setHabitViewMode`; calendar has month navigation and scale toggle
 - **Frequency picker:** rich structured-rule builder (`buildFrequencyPicker` / `readFrequencyPicker` / `prefillFrequencyPicker`) with type selectors, day pickers, interval inputs — used in add, edit, and inline edit
@@ -33,6 +34,7 @@ User jobs:
 - **Cross-category drag:** `initItemDragDrop` with `crossOnly: true` — habits can be dragged between categories but not reordered within a category
 - **Search:** text filter by name, category name and attachment names across all categories
 - **Touch row actions (v2.32.146):** on touch-first devices (`html.touch`, set at boot from `isTouchDevice()`), a row shows Done + Edit plus a kebab menu holding attach/snooze/history/share/copy-link/delete (see todos.md for the shared mechanism in `item-utils.js`). Welcome focus rows use the `welcome-*` variants (`welcome-mark-habit-done` + `edit-habit-inline`). Desktop unchanged.
+- **Header actions:** sections keep add-category + edit and buckets share-all + edit, with extras behind the shared kebab in todos.md; hover/focus on desktop and visible controls on touch.
 
 ## Interaction Guards
 - **Pending set:** `window._pendingHabitDones = Set<habitId>`

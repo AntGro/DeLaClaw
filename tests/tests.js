@@ -1231,6 +1231,9 @@ test('Header actions: two actions plus one shared kebab, hover on desktop and vi
     assert((jsFiles[name].match(/overflowActionsHtml\(\[/g) || []).length === count,
       `${name}: section and bucket headers must use the shared overflow helper`);
   }
+  assert(styleCss.includes('.project-card.list-bucket > .project-card-header{align-items:center;padding-top:9.5px;padding-bottom:9.5px;}')
+      && styleCss.includes('.section-header-actions button,.project-header-actions button,.todo-cat-header-actions button{display:inline-flex;'),
+    'one-line list headers and header icons must centre in the band');
   assert(styleCss.includes('html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}'),
     'touch-first devices must show header management actions');
   assert(styleCss.includes('.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}')

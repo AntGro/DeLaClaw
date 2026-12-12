@@ -511,13 +511,13 @@ function paintBucket(out, node, x, y, w, stretchH) {
   out.push(pathEl(roundRectPath(x + 1, y, w - 2, headerH, 10, 10, 0, 0), color));
   const nameX = x + 16 + 18 + 8;
   if (PHONE) {
-    out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + 10 + (20.8 - 18) / 2));
+    out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + (headerH - 18) / 2));
     const lines = wrapText(name, bucketTitleW(node, w), 16, 700);
     lines.forEach((line, li) => {
-      out.push(textEl(nameX, baseline(y + 10 + li * 20.8, 20.8, 16), line, { size: 16, weight: 700, fill: on }));
+      out.push(textEl(nameX, baseline(y + 7.6 + li * 20.8, 20.8, 16), line, { size: 16, weight: 700, fill: on }));
     });
     const lastW = textWidth(lines[lines.length - 1], 16, 700);
-    const countY = y + 10 + (lines.length - 1) * 20.8;
+    const countY = y + 7.6 + (lines.length - 1) * 20.8;
     const countOnOwnLine = lastW + 6 + textWidth(`(${node.items.length})`, 12.48, 400) > bucketTitleW(node, w);
     if (countOnOwnLine) {
       out.push(textEl(nameX, baseline(countY + 20.8, 20.8, 12.48), `(${node.items.length})`, { size: 12.48, fill: on, opacity: 0.75 }));
@@ -526,7 +526,7 @@ function paintBucket(out, node, x, y, w, stretchH) {
     }
     // Touch shows share + edit + kebab (hover-only on desktop, which
     // the desktop render omits); the shared list has no actions.
-    if (!isShared) paintHeaderActions(out, [['share', 14], ['pencil', 14], ['more-vertical', 16]], x + w - 13, y + 20.5, on, 6);
+    if (!isShared) paintHeaderActions(out, [['share', 14], ['pencil', 14], ['more-vertical', 16]], x + w - 13, y + headerH / 2, on, 6);
   } else {
     out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + (G.cardHeaderH - 18) / 2));
     out.push(textEl(nameX, baseline(y, G.cardHeaderH, 16), name, { size: 16, weight: 700, fill: on }));

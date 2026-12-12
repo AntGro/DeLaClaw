@@ -618,6 +618,10 @@ input,select,button{font-family:inherit;}
 .project-card[style*="--cat-color"] > .project-card-header .fc-practice-btn:hover{background:color-mix(in srgb, var(--cat-on-color,#fff) 30%, transparent);opacity:1;}
 .project-card[style*="--cat-color"] > .project-card-header .fc-all-done{color:color-mix(in srgb, var(--cat-on-color,#fff) 85%, transparent);}
 .project-card-header{padding:14px 16px 0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
+/* A list header has one title line, unlike Memory's title + stats:
+   equal block padding centres that line and its actions in the band. */
+.project-card.list-bucket > .project-card-header{align-items:center;padding-top:9.5px;padding-bottom:9.5px;}
+.section-header-actions button,.project-header-actions button,.todo-cat-header-actions button{display:inline-flex;align-items:center;justify-content:center;}
 .project-info strong{font-size:0.95rem;font-weight:600;margin-bottom:2px;letter-spacing:-0.2px;display:block;}
 .project-info .tech{font-size:0.75rem;color:var(--muted);}
 
@@ -997,6 +1001,7 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   /* Project cards */
   .project-grid{gap:10px;}
   .project-card-header{padding:10px 12px 0;}
+  .project-card.list-bucket > .project-card-header{padding-top:7.5px;padding-bottom:7.5px;}
   .project-info strong{font-size:0.88rem;}
 
   /* Task list */

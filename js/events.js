@@ -360,6 +360,7 @@ function openAddEventModal(presetDate) {
   const modal = document.getElementById('addEventModal');
   modal.innerHTML = addEventModalHTML();
   modal.style.setProperty('--cat-color', 'var(--event-color)');
+  modal.style.setProperty('--cat-on-color', '#fff');
   // Share-at-creation: only when sharing is up and the user belongs to
   // at least one group — otherwise the row stays hidden entirely.
   const shareRow = document.getElementById('newEventShareRow');
@@ -388,6 +389,7 @@ function openEditEventModal(id) {
   const modal = document.getElementById('editEventModal');
   modal.innerHTML = editEventModalHTML();
   modal.style.setProperty('--cat-color', 'var(--event-color)');
+  modal.style.setProperty('--cat-on-color', '#fff');
   document.getElementById('editEventId').value = id;
   fillEventForm('edit', ev, null);
   document.getElementById('editEventDeleteBtn').dataset.id = id;

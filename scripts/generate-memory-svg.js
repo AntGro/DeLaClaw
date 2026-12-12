@@ -934,8 +934,8 @@ function paintBucketHeader(out, model, meas, x, y, w) {
     const bw = 28 + 14 + 4 + textWidth(label, G.chipFont, 600);
     const bx = x + w - 17 - bw;
     out.push(pathEl(roundRectPath(bx, y + 14, bw, 26, 8, 8, 8, 8), mixSrgb(on, color, 20)));
-    out.push(iconSvg(type === 'text' ? 'book-open' : 'play', 14, '#ffffff', bx + 14, y + 14 + 6));
-    out.push(textEl(bx + 14 + 14 + 4, baseline(y + 14, 26, G.chipFont), label, { size: G.chipFont, weight: 600, fill: '#ffffff' }));
+    out.push(iconSvg(type === 'text' ? 'book-open' : 'play', 14, on, bx + 14, y + 14 + 6));
+    out.push(textEl(bx + 14 + 14 + 4, baseline(y + 14, 26, G.chipFont), label, { size: G.chipFont, weight: 600, fill: on }));
   } else if (!isDrafts && meas.counts.total > 0) {
     out.push(iconSvg('circle-check', 14, mixSrgb(on, color, 85), x + w - 17 - 14, y + 14 + 6));
   }

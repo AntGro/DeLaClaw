@@ -1624,7 +1624,9 @@ function openAddHabitModal(opts = {}) {
   } else {
     groupRow.style.display = 'none';
   }
-  modal.style.setProperty('--cat-color', getHabitCatColor(catId));
+  const catColor = getHabitCatColor(catId);
+  modal.style.setProperty('--cat-color', catColor);
+  modal.style.setProperty('--cat-on-color', onColorFor(catColor));
   modal.classList.add('visible');
   // Focus frequency picker when name is pre-filled, name field otherwise
   if (name) {
@@ -2002,6 +2004,7 @@ function openEditHabitModal(habitId) {
   if (autoInput) autoInput.checked = !!habit.is_auto;
   const catColor = getHabitCatColor(catIdForHabit(habit));
   modal.style.setProperty('--cat-color', catColor);
+  modal.style.setProperty('--cat-on-color', onColorFor(catColor));
   modal.classList.add('visible');
   setTimeout(() => document.getElementById('editHabitName').focus(), 100);
 }
@@ -2390,7 +2393,9 @@ function openHabitHistory(habitId) {
   const histModal = document.getElementById('habitHistoryModal');
   histModal.innerHTML = habitHistoryModalHTML();
   renderHabitHistoryList(habitId, habit);
-  histModal.style.setProperty('--cat-color', getHabitCatColor(catIdForHabit(habit)));
+  const catColor = getHabitCatColor(catIdForHabit(habit));
+  histModal.style.setProperty('--cat-color', catColor);
+  histModal.style.setProperty('--cat-on-color', onColorFor(catColor));
   histModal.classList.add('visible');
 }
 

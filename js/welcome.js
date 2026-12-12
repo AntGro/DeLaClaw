@@ -4,7 +4,7 @@
 import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import state, { SHARED_CATEGORY, TODO_MAX_LEN } from './state.js';
-import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore } from './utils.js';
+import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, onColorFor } from './utils.js';
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
 import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit } from './habits.js';
 import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories } from './todos.js';
@@ -412,7 +412,7 @@ function renderWelcomeCalendar() {
   const monthLabel = firstMonth === lastMonth ? firstMonth : `${firstMonth} – ${lastMonth}`;
   const yearLabel = parseLocalDate(dates[0]).getFullYear();
 
-  let html = `<div class="welcome-section" id="welcome-bucket-calendar" style="--cat-color:var(--accent)">`;
+  let html = `<div class="welcome-section" id="welcome-bucket-calendar" style="--cat-color:var(--accent);--cat-on-color:#fff">`;
   html += `<div class="welcome-section-header">${lucideIcon('calendar-days', 18)} <span>${esc(t('welcome.coming_up'))}</span><span class="welcome-cal-month-ctx">${esc(monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1))} ${yearLabel}</span>`;
   html += `<span class="welcome-cal-nav"><button data-action="welcome-cal-nav" data-delta="-1" title="${esc(t('calendar.prev_week'))}">${lucideIcon('chevron-left', 16)}</button><button data-action="welcome-cal-today">${esc(t('calendar.today'))}</button><button data-action="welcome-cal-nav" data-delta="1" title="${esc(t('calendar.next_week'))}">${lucideIcon('chevron-right', 16)}</button></span></div>`;
   html += `<div class="welcome-calendar-strip">`;
@@ -544,7 +544,7 @@ function renderWelcome() {
   html += `<div class="welcome-grid">`;
 
   // Focus TODOs section
-  html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:#22c55e">`;
+  html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:#22c55e;--cat-on-color:${onColorFor('#22c55e')}">`;
   html += `<div class="welcome-section-header">${lucideIcon('list-checks', 18)} <span>${esc(t('welcome.focus_todos'))}</span></div>`;
   // Quick-add TODO with category selector — buckets only (never
   // sections), in tree order, labelled by full path
@@ -591,7 +591,7 @@ function renderWelcome() {
   html += `</div>`;
 
   // Habits due
-  html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:#ec4899">`;
+  html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:#ec4899;--cat-on-color:${onColorFor('#ec4899')}">`;
   html += `<div class="welcome-section-header">${lucideIcon('repeat', 18)} <span>${esc(t('welcome.habits_due'))}</span></div>`;
   // Quick-add Habit (opens modal pre-filled with name + category)
   const habitCatIds = Array.from(getHabitCategories().values())
@@ -640,7 +640,7 @@ function renderWelcome() {
   html += `<div class="welcome-grid">`;
 
   // Flashcard reminder
-  html += `<div class="welcome-section" id="welcome-bucket-flashcards" style="--cat-color:#06b6d4">`;
+  html += `<div class="welcome-section" id="welcome-bucket-flashcards" style="--cat-color:#06b6d4;--cat-on-color:${onColorFor('#06b6d4')}">`;
   html += `<div class="welcome-section-header">${lucideIcon('brain', 18)} <span>${esc(t('welcome.flashcards'))}</span></div>`;
   if (practicedToday) {
     // Already practiced today — show positive state
@@ -708,7 +708,7 @@ function renderWelcome() {
   html += `</div>`;
 
   // Upcoming birthdays
-  html += `<div class="welcome-section" id="welcome-bucket-birthdays" style="--cat-color:#f97316">`;
+  html += `<div class="welcome-section" id="welcome-bucket-birthdays" style="--cat-color:#f97316;--cat-on-color:${onColorFor('#f97316')}">`;
   html += `<div class="welcome-section-header">${lucideIcon('cake', 18)} <span>${esc(t('welcome.upcoming_birthdays'))}</span><span class="welcome-cal-nav"><button data-action="open-add-birthday" title="${esc(t('birthdays.add_birthday'))}" aria-label="${esc(t('birthdays.add_birthday'))}">${lucideIcon('plus', 16)}</button></span></div>`;
   if (upcomingBDs.length > 0) {
     html += `<div class="welcome-items">`;
@@ -741,7 +741,7 @@ function renderWelcome() {
   html += `</div>`; // close second welcome-grid
 
   // Stats overview
-  html += `<div class="welcome-section" id="welcome-bucket-stats" style="--cat-color:var(--accent)">`;
+  html += `<div class="welcome-section" id="welcome-bucket-stats" style="--cat-color:var(--accent);--cat-on-color:#fff">`;
   html += `<div class="welcome-section-header">${lucideIcon('bar-chart-3', 18)} <span>${esc(t('welcome.stats'))}</span></div>`;
   html += `<div class="welcome-stats-grid">`;
   // Events in the next 7 days (today + 6, the strip's window at offset 0) —

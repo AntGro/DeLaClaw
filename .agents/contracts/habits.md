@@ -25,6 +25,7 @@ User jobs:
 
 ## UI / UX
 - **Reused components:** `.page-empty-state`, `.modal`, `.project-card`, `.view-tab`, `.category-nav-btn`, bucket layout, toast
+- **Header contrast:** category-coloured habit modals set `--cat-on-color` from the category colour beside `--cat-color`
 - **Empty state:** shared `.page-empty-state` with Lucide icon + CTA
 - **View modes:** list vs calendar/heatmap via `setHabitViewMode`; calendar has month navigation and scale toggle
 - **Frequency picker:** rich structured-rule builder (`buildFrequencyPicker` / `readFrequencyPicker` / `prefillFrequencyPicker`) with type selectors, day pickers, interval inputs — used in add, edit, and inline edit

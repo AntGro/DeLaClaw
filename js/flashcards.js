@@ -883,7 +883,7 @@ function renderDraftsBucket(q) {
   if (pendingCount > 0) chips.push(`<span class="fc-chip fc-chip-due">${pendingCount} ${t('flashcards.generating')}</span>`);
   if (readyCount > 0) chips.push(`<span class="fc-chip fc-chip-new">${readyCount} ready</span>`);
 
-  return `<div class="project-card" id="flashDraftsDeck" data-node-kind="bucket" data-node-id="__drafts" style="--cat-color:${DRAFT_COLOR}">
+  return `<div class="project-card" id="flashDraftsDeck" data-node-kind="bucket" data-node-id="__drafts" style="--cat-color:${DRAFT_COLOR};--cat-on-color:${onColorFor(DRAFT_COLOR)}">
     <div class="project-card-header">
       <div style="display:flex;align-items:flex-start;gap:6px;">
         <div class="project-info">
@@ -1007,12 +1007,12 @@ function renderFlashcardDeck(deckId, q) {
   const practiceCount = dueCount + newCount;
   let practiceButton = '';
   if (practiceCount > 0) {
-    practiceButton = `<button class="fc-practice-btn" data-action="start-practice" data-deck="${esc(deckId)}" title="${t('flashcards.practice')}">${lucideIcon('play', 14, '#fff')} ${practiceCount}</button>`;
+    practiceButton = `<button class="fc-practice-btn" data-action="start-practice" data-deck="${esc(deckId)}" title="${t('flashcards.practice')}">${lucideIcon('play', 14, 'currentColor')} ${practiceCount}</button>`;
   } else if (allDeckCards.length > 0) {
     practiceButton = `<span class="fc-all-done">${lucideIcon('circle-check', 14, '#22c55e')}</span>`;
   }
 
-  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color}">
+  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color};--cat-on-color:${onColorFor(color)}">
     <div class="project-card-header">
       <div style="display:flex;align-items:flex-start;gap:6px;">
         <div class="project-info">
@@ -1078,12 +1078,12 @@ function renderTextDeck(deckId, q) {
   const trPracticeCount = textDueCount + textNewCount;
   let practiceButton = '';
   if (trPracticeCount > 0) {
-    practiceButton = `<button class="fc-practice-btn tr-practice-btn" data-action="start-text-practice" data-deck="${esc(deckId)}" title="${t('text_revision.practice')}">${lucideIcon('book-open', 14, '#fff')} ${trPracticeCount}</button>`;
+    practiceButton = `<button class="fc-practice-btn tr-practice-btn" data-action="start-text-practice" data-deck="${esc(deckId)}" title="${t('text_revision.practice')}">${lucideIcon('book-open', 14, 'currentColor')} ${trPracticeCount}</button>`;
   } else if (allDeckTexts.length > 0) {
     practiceButton = `<span class="fc-all-done">${lucideIcon('circle-check', 14, '#22c55e')}</span>`;
   }
 
-  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color}">
+  return `<div class="project-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color};--cat-on-color:${onColorFor(color)}">
     <div class="project-card-header">
       <div style="display:flex;align-items:flex-start;gap:6px;">
         <div class="project-info">

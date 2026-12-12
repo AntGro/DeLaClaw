@@ -745,8 +745,8 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
 .modal{background:var(--dropdown-bg);border:1px solid var(--border);border-radius:16px;padding:28px;max-width:440px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4),0 0 60px rgba(100,108,255,0.05);max-height:85vh;overflow-y:auto;animation:modalSlideIn 0.25s ease-out;}
 /* Category-colored modal: solid header, tinted body */
 .modal-overlay[style*="--cat-color"] .modal{background:color-mix(in srgb, var(--cat-color) 6%, var(--dropdown-bg));border-color:color-mix(in srgb, var(--cat-color) 20%, var(--border));}
-.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:#fff;margin:-28px -28px 16px -28px;padding:20px 28px;border-radius:16px 16px 0 0;}
-.modal-overlay[style*="--cat-color"] .modal h2 svg.lucide-icon{stroke:#fff;}
+.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff);margin:-28px -28px 16px -28px;padding:20px 28px;border-radius:16px 16px 0 0;}
+.modal-overlay[style*="--cat-color"] .modal h2 svg.lucide-icon{stroke:currentColor;}
 
 /* ===== WIDE MODAL VARIANT (for text-heavy content) ===== */
 .modal-wide{max-width:90vw;width:680px;min-width:440px;overflow-y:auto;position:relative;}
@@ -1432,7 +1432,7 @@ h2 .lucide-icon{vertical-align:middle;margin-right:6px;position:relative;top:-1p
 .fc-chip-new { background:rgba(99,102,241,0.15); color:#818cf8; }
 .fc-chip-due { background:color-mix(in srgb, var(--fc-due) 15%, transparent); color:var(--fc-due); }
 
-.fc-practice-btn { border:none; color:#fff; padding:5px 14px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer; transition:opacity 0.15s; display:inline-flex; align-items:center; gap:4px; background:var(--cat-color); }
+.fc-practice-btn { border:none; color:var(--cat-on-color,#fff); padding:5px 14px; border-radius:8px; font-size:0.78rem; font-weight:600; cursor:pointer; transition:opacity 0.15s; display:inline-flex; align-items:center; gap:4px; background:var(--cat-color); }
 .fc-practice-btn:hover { opacity:0.85; }
 .fc-all-done { font-size:0.78rem; color:var(--fc-mastered); font-weight:500; display:inline-flex; align-items:center; gap:4px; }
 
@@ -1779,7 +1779,7 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .welcome-section[style*="--cat-color"]:hover{box-shadow:0 4px 20px color-mix(in srgb, var(--cat-color) 12%, transparent),0 0 0 1px color-mix(in srgb, var(--cat-color) 30%, var(--border));}
 .welcome-grid .welcome-section{margin-bottom:0;}
 .welcome-section-header{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.95rem;margin-bottom:12px;flex-shrink:0;}
-.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:#fff;border-radius:11px 11px 0 0;margin:-18px -20px 12px;padding:14px 20px 12px;}
+.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:var(--cat-on-color,#fff);border-radius:11px 11px 0 0;margin:-18px -20px 12px;padding:14px 20px 12px;}
 .welcome-section[style*="--cat-color"] > .welcome-section-header svg.lucide-icon{stroke:currentColor;}
 #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
 .welcome-section-header svg{flex-shrink:0;}
@@ -2103,10 +2103,10 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
    grid wraps. */
 .welcome-calendar-strip .cal-day-dow{display:block;}
 .welcome-cal-month-ctx{font-size:0.95rem;color:var(--muted);font-weight:500;margin-left:auto;}
-.welcome-section[style*="--cat-color"] > .welcome-section-header .welcome-cal-month-ctx{color:#fff;font-weight:500;text-shadow:0 0 2px rgba(0,0,0,0.15);}
+.welcome-section[style*="--cat-color"] > .welcome-section-header .welcome-cal-month-ctx{color:var(--cat-on-color,#fff);font-weight:500;text-shadow:0 0 2px rgba(0,0,0,0.15);}
 .welcome-cal-nav{margin-left:auto;display:inline-flex;gap:4px;align-items:center;flex-shrink:0;}
-.welcome-cal-nav button{background:transparent;border:1px solid rgba(255,255,255,0.45);color:#fff;border-radius:8px;padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;font:inherit;font-size:0.78rem;line-height:1;}
-.welcome-cal-nav button:hover{border-color:#fff;background:rgba(255,255,255,0.12);}
+.welcome-cal-nav button{background:transparent;border:1px solid color-mix(in srgb, var(--cat-on-color,#fff) 45%, transparent);color:var(--cat-on-color,#fff);border-radius:8px;padding:3px 7px;cursor:pointer;display:inline-flex;align-items:center;font:inherit;font-size:0.78rem;line-height:1;}
+.welcome-cal-nav button:hover{border-color:var(--cat-on-color,#fff);background:color-mix(in srgb, var(--cat-on-color,#fff) 12%, transparent);}
 @media(max-width:640px){
   .welcome-calendar-strip{grid-template-columns:1fr;gap:4px;}
   .welcome-cal-month-ctx{display:none;}

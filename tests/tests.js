@@ -10937,12 +10937,43 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!sectionFn.includes('archive-project-btn'), 'renderListSection must not use archive-project-btn at all');
       // Bucket cards and section blocks both have solid colored
       // headers, so both set the adaptive on-color next to --cat-color.
+      // A bucket must never rely on inheritance: inside a pale section,
+      // the section's near-black on-color would otherwise sit on the
+      // bucket's dark header.
       for (const [name, src] of [['todos.js', fs.readFileSync(path.join(JS_DIR, 'todos.js'), 'utf-8')],
                                  ['habits.js', fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8')],
-                                 ['lists.js', listsSrc]]) {
+                                 ['lists.js', listsSrc],
+                                 ['flashcards.js', fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8')]]) {
         assert((src.match(/--cat-on-color:\$\{onColorFor\(/g) || []).length >= 2,
           `${name} must set --cat-on-color on both its bucket cards and its section blocks`);
-        assert(src.includes('onColorFor,'), `${name} must import onColorFor from utils`);
+        assert(/import \{[^}]*\bonColorFor\b[^}]*\} from '\.\/utils\.js'/.test(src),
+          `${name} must import onColorFor from utils`);
+        const cards = src.match(/class="project-card[^"]*"[^>]*style="--cat-color:[^"]*"/g) || [];
+        assert(cards.length > 0 && cards.every(card => card.includes('--cat-on-color:${onColorFor(')),
+          `${name} bucket cards must each set their own --cat-on-color`);
+      }
+      // The other solid coloured headers follow the same rule: Welcome,
+      // the Calendar day panel and category-coloured modals must not
+      // hardcode white text on pale green/cyan/orange bands.
+      assert(css.includes('.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:var(--cat-on-color,#fff)')
+        && css.includes('.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff)')
+        && css.includes('.welcome-cal-nav button{background:transparent;border:1px solid color-mix(in srgb, var(--cat-on-color,#fff) 45%, transparent);color:var(--cat-on-color,#fff)')
+        && css.includes('.fc-practice-btn { border:none; color:var(--cat-on-color,#fff);'),
+        'Welcome, modal, header-nav and practice-button text must use the adaptive on-colour');
+      const welcomeSrc = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
+      const welcomeSections = welcomeSrc.match(/class="welcome-section"[^>]*style="--cat-color:[^"]*"/g) || [];
+      assert(welcomeSections.length === 6 && welcomeSections.every(s => s.includes('--cat-on-color:')),
+        'every Welcome section must set its own --cat-on-color');
+      const calendarSrc = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
+      assert(calendarSrc.includes("color: 'var(--green)', onColor: '#111'")
+        && calendarSrc.includes('style="--cat-color:${g.color};--cat-on-color:${g.onColor}"'),
+        'Calendar day-panel sections must carry their group on-colour');
+      for (const name of ['habits.js', 'events.js', 'birthdays.js']) {
+        const src = fs.readFileSync(path.join(JS_DIR, name), 'utf-8');
+        const colors = (src.match(/setProperty\('--cat-color'/g) || []).length;
+        const onColors = (src.match(/setProperty\('--cat-on-color'/g) || []).length;
+        assert(colors > 0 && onColors === colors,
+          `${name} coloured modals must set --cat-on-color beside every --cat-color`);
       }
     });
 

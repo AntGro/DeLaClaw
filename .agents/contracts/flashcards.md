@@ -23,6 +23,7 @@ User jobs:
 ## UI / UX
 - **Reused components:** `.page-empty-state`, `.modal`, `.project-card`, `.card-header`, `.category-nav-btn`, empty-state, toast
 - **Status colors:** CSS vars `--fc-mastered`, `--fc-ok`, `--fc-due`, `--fc-new`, `--fc-draft`
+- **Header contrast:** every section and deck card sets `--cat-on-color` from its own `--cat-color`; a deck never inherits its section's text colour
 - **Text:** `pre-line` whitespace for flashcard text
 - **Deck nav:** reorderable via long-press drag (`initNavBtnReorder`), `sort_order` persisted
 - **Draft reorder:** drafts reorderable via `initItemDragDrop`, `sort_order` persisted

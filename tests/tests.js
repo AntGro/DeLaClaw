@@ -3128,6 +3128,12 @@ test('sharing async buttons use the standard busy spinner', () => {
     'modal and invite buttons must both render a loading spinner');
   const uses = (sui.match(/setBtnBusy\(btn, true\)/g) || []).length;
   assert(uses >= 4, `expected at least 4 setBtnBusy(btn, true) uses, found ${uses}`);
+  const invite = sui.slice(sui.indexOf('async function sharingInvite'),
+    sui.indexOf('async function sharingRemoveMember'));
+  assert(invite.includes('} finally {')
+    && invite.includes('if (btn && document.body.contains(btn)) setBtnBusy(btn, false);')
+    && !invite.includes('await window.renderGroups'),
+    'Invite must clear its busy state when the operation settles, without awaiting the re-render');
   const joinCode = sui.slice(sui.indexOf('async function sharingJoinCodeSubmit'),
     sui.indexOf('function showJoinConfirmModal'));
   assert(joinCode.includes('setBtnBusy(btn, false)') && !joinCode.includes('btn.disabled = false'),

@@ -297,6 +297,8 @@ async function sharingInvite(groupId, btnEl, inputEl) {
       || (result?.token && state.sharing.getMemberInviteLink ? state.sharing.getMemberInviteLink(groupId, result.token, result.expiresAt) : null)
       || state.sharing.getInviteLink?.(groupId)
       || null;
+    // The render is not awaited: the invite has succeeded, so a slow or
+    // failed re-render must neither delay feedback nor turn it into an error.
     window.renderGroups?.();
     if (inviteCode) {
       showInviteCodeModal(name, inviteCode);
@@ -305,7 +307,8 @@ async function sharingInvite(groupId, btnEl, inputEl) {
     }
   } catch (e) {
     showToast(e.message, 'error');
-    setBtnBusy(btn, false);
+  } finally {
+    if (btn && document.body.contains(btn)) setBtnBusy(btn, false);
   }
 }
 

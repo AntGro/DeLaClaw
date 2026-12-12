@@ -6701,8 +6701,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'mouseleave must not hide actions frozen by an open chunk panel');
       assert(!css.includes('.tr-text-item.chunk-panel-open .todo-actions'),
         'an open panel must not force-hide already-visible row actions');
-      assert(flashJs.includes('_chunkPanelSegChain') && flashJs.includes("matches(':hover')"),
-        'moving within the bar must switch panels at once, and closing the panel must only hide actions once the pointer left the item');
+      assert(!flashJs.includes('_chunkPanelSegChain'),
+        'an open chunk panel must not bypass the hover delay for another segment');
+      assert(flashJs.includes("matches(':hover')"),
+        'closing the panel must only hide actions once the pointer left the item');
       assert(/\.tr-seg \{[^}]*min-width:\s*16px/.test(css) && /\.tr-seg \{[^}]*height:\s*16px/.test(css),
         'segments must be at least 16px in both dimensions to be tappable');
       assert(css.includes('.tr-bar-expanded'), 'expanded bars must wrap instead of overflowing');
@@ -6716,8 +6718,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes('chunkRecallCurveSvg') && flashJs.includes('tr-chunk-ring')
         && flashJs.includes('tr-chunk-curve') && flashJs.includes('tr-chunk-bar') && flashJs.includes('tr-chunk-dots'),
         'the stats view must visualise recall (ring + decay curve) and stability/difficulty (bars)');
-      assert(flashJs.includes('CHUNK_PANEL_HOVER_DELAY_MS = 2000') && flashJs.includes('_chunkPanelHoverTimer'),
-        'hover must wait 2s before opening the panel; clicks still open it at once');
+      const chunkMouseoverStart = flashJs.indexOf("document.addEventListener('mouseover'");
+      const chunkMouseoutStart = flashJs.indexOf("document.addEventListener('mouseout'", chunkMouseoverStart);
+      const chunkMouseover = flashJs.slice(chunkMouseoverStart, chunkMouseoutStart);
+      assert(flashJs.includes('CHUNK_PANEL_HOVER_DELAY_MS = 2000')
+        && (chunkMouseover.match(/window\.openChunkPanel/g) || []).length === 1
+        && chunkMouseover.indexOf('_chunkPanelHoverTimer = setTimeout') < chunkMouseover.indexOf('window.openChunkPanel')
+        && chunkMouseover.includes('}, CHUNK_PANEL_HOVER_DELAY_MS);'),
+        'hover must wait the full 2s before opening or retargeting the panel, even when one is already open; clicks still open it at once');
       // Frozen side (2.32.36): near the bottom the short options view
       // fits below the segment while the tall stats view does not, so
       // re-deciding the flip on Show stats jumped the panel above the

@@ -2141,9 +2141,9 @@ function chunkFmtDate(s) {
 // carries .chunk-panel-open, which freezes its row actions in whatever
 // state they had (see item-utils: the hover timer skips panel-open
 // items and mouseleave never hides them, and segment hover never shows
-// them) so the bar never shifts under the panel. Moving to another
-// segment while the pointer stays inside the bar opens that segment's
-// panel at once; leaving the bar breaks that chain.
+// them) so the bar never shifts under the panel. An open panel never
+// shortens the hover delay for another segment: crossing chunks on the
+// way to the panel must not change which chunk it belongs to.
 let _chunkPanelEl = null, _chunkPanelSeg = null, _chunkPanelItem = null;
 let _chunkPanelTextId = null, _chunkPanelIndex = null, _chunkPanelView = 'options';
 // Side the panel opened on ('above' | 'below'), frozen for its
@@ -2151,11 +2151,6 @@ let _chunkPanelTextId = null, _chunkPanelIndex = null, _chunkPanelView = 'option
 let _chunkPanelSide = null;
 let _chunkPanelHideTimer = null, _chunkPanelHoverBound = false;
 let _chunkPanelHoverTimer = null, _chunkPanelHoverSeg = null;
-// True while the pointer stays inside the segments area (the bar, gaps
-// included) with a panel open: moving to another segment then opens its
-// panel at once, without paying the 2s hover delay again. Leaving the
-// bar resets it, so the next segment hover costs 2s again.
-let _chunkPanelSegChain = false;
 // Same 2s delay as the item row actions: hovering a segment must not
 // pop the panel open on a mere pass-over; a click opens it at once.
 const CHUNK_PANEL_HOVER_DELAY_MS = 2000;
@@ -2381,7 +2376,6 @@ window.openChunkPanel = function(textId, chunkIndex, segEl) {
   _chunkPanelEl = panel; _chunkPanelSeg = seg;
   _chunkPanelItem = seg.closest('.tr-text-item');
   _chunkPanelTextId = textId; _chunkPanelIndex = chunkIndex; _chunkPanelView = 'options';
-  _chunkPanelSegChain = true;
   if (_chunkPanelItem) {
     // Marker only: it tells the row-action hover timer to stay out
     // (see item-utils.js). It must NOT hide already-visible actions —
@@ -2425,18 +2419,17 @@ window.backToChunkPanel = function(textId, chunkIndex) {
 // Hover / focus handling for segments (delegation covers clicks only).
 // Click opens the panel at once; mouse hover waits 2s (same delay as
 // the item row actions) so passing over a segment does not pop it open.
-// Moving to another segment restarts the timer for that segment, and
-// leaving segment and panel cancels it. Focus opens at once for
+// The full delay applies to a different segment even while a panel is
+// already open, so crossing chunks to reach that panel cannot retarget
+// it; entering the panel cancels the pending switch. Moving to another
+// segment restarts the timer for that segment, and leaving segment and
+// panel cancels it. Focus opens at once for
 // keyboard users (tabbing through segments must not wait 2s per stop).
 // The 150ms grace lets the pointer travel from a segment to the panel
 // without it flickering shut.
 if (!_chunkPanelHoverBound) {
   _chunkPanelHoverBound = true;
   const _chunkPanelInPanelOrSeg = (el) => !!el && !!el.closest && !!(el.closest('#chunkPanel') || el.closest('.tr-seg'));
-  // The segments area is the whole bar (segments plus the 2px gaps
-  // between them), so sliding from one segment to the next never
-  // counts as leaving it.
-  const _chunkPanelInSegArea = (el) => !!el && !!el.closest && !!(el.closest('.tr-progress-bar') || el.closest('.tr-seg'));
   const _chunkPanelScheduleClose = () => {
     if (_chunkPanelHideTimer) clearTimeout(_chunkPanelHideTimer);
     _chunkPanelHideTimer = setTimeout(() => { if (_chunkPanelEl) window.closeChunkPanel(); }, 150);
@@ -2448,13 +2441,6 @@ if (!_chunkPanelHoverBound) {
       if (_chunkPanelEl && _chunkPanelTextId === seg.dataset.textId
         && _chunkPanelIndex === parseInt(seg.dataset.chunkIndex || '0', 10)) {
         _chunkPanelCancelHoverTimer();
-        return;
-      }
-      // Chain: the panel is already open and the pointer never left
-      // the bar since it opened, so the newly hovered segment's panel
-      // opens at once instead of costing another 2s.
-      if (_chunkPanelEl && _chunkPanelSegChain) {
-        window.openChunkPanel(seg.dataset.textId, parseInt(seg.dataset.chunkIndex || '0', 10), seg);
         return;
       }
       if (_chunkPanelHoverSeg !== seg) {
@@ -2479,9 +2465,6 @@ if (!_chunkPanelHoverBound) {
     // the panel ~150ms after every tap. Touch closes via outside tap,
     // Escape, or scrolling the segment off-screen instead.
     if (isTouchDevice()) return;
-    // Leaving the bar (to the item body, the panel, or elsewhere)
-    // breaks the chain: the next segment hover costs 2s again.
-    if (_chunkPanelInSegArea(e.target) && !_chunkPanelInSegArea(e.relatedTarget)) _chunkPanelSegChain = false;
     if (_chunkPanelInPanelOrSeg(e.target) && !_chunkPanelInPanelOrSeg(e.relatedTarget)) {
       _chunkPanelCancelHoverTimer();
       if (_chunkPanelEl) _chunkPanelScheduleClose();

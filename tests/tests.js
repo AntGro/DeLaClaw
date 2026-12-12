@@ -5180,6 +5180,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the summary scores the performance: 5 of 7 lines known, 71%, rated Hard');
     assert(svg.includes('>Recent scores<') && svg.includes('>Another chunk<') && svg.includes('>Close<'),
       'the summary carries the scores curve and the buttons the frozen state offers');
+    const rehearsal = data.texts.find(tx => tx.id === 'demo-text-003');
+    const noRoleOnly = gen.renderTextRevisionSvg({
+      texts: [rehearsal, { id: 'no-role', title: 'Cues', focus_role: 'ELENA', content: '<DIRECTOR: Places, please.>' }],
+      text_line_progress: [
+        ...data.text_line_progress.filter(p => p.text_id === rehearsal.id),
+        { text_id: 'no-role', chunk_index: 0, last_review: null, next_review: null },
+      ],
+    }, { animate: true });
+    assert(!noRoleOnly.includes('>Another chunk<') && !noRoleOnly.includes('>Same text<'),
+      'a scene chunk with none of the focus role’s lines cannot keep a Continue button alive');
     const phone = gen.renderTextRevisionSvg(data, { width: 402, height: 820, animate: true });
     const committedPhone = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim-iphone.svg'), 'utf-8');
     assert(phone === committedPhone,

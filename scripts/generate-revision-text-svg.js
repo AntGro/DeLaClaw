@@ -370,8 +370,17 @@ function renderTextRevisionSvg(input, opts = {}) {
   const pctScore = Math.round(ratio * 100);
   const ratingLabel = S(ratio >= 1 ? 'flashcards.good' : ratio >= 0.5 ? 'flashcards.hard' : 'flashcards.again');
   const dueRow = p => !p.last_review || !p.next_review || new Date(p.next_review).getTime() <= REFERENCE_DATE.getTime();
-  const sameTextMore = animActive && input.text_line_progress.some(p => p.text_id === model.textId && p.chunk_index !== model.chunkIndex && dueRow(p));
-  const anotherMore = animActive && input.text_line_progress.some(p => p.text_id !== model.textId && dueRow(p));
+  // Continue follows the app's revisable pool: a scene chunk with
+  // none of the focus role's lines cannot keep either button alive.
+  // The completed chunk is out; the root button covers every text.
+  const remainingDue = animActive ? input.texts.flatMap(tx => {
+    const allChunks = SCENE.getTextChunks(tx);
+    return input.text_line_progress.filter(p => p.text_id === tx.id && dueRow(p)
+      && chunkHasRoleLines(tx, p.chunk_index, allChunks)
+      && !(p.text_id === model.textId && p.chunk_index === model.chunkIndex));
+  }) : [];
+  const sameTextMore = remainingDue.some(p => p.text_id === model.textId);
+  const anotherMore = remainingDue.length > 0;
   const HOLD0 = 1.4, TAP_STEP = 1.8, FAIL_DELAY = 0.7;
   const lastTapS = HOLD0 + Math.max(0, batches.length - 1) * TAP_STEP;
   const SUMMARY_S = lastTapS + 1.6;

@@ -30,7 +30,7 @@ User jobs:
 - **Draft workflow:** `proposal_status=pending|ready`, feedback loop via `===FEEDBACK===` marker parsed by background worker
 - **`__shared__` deck:** hidden when empty, shown only when it has items
 - **Touch row actions (v2.32.146):** on touch-first devices (`html.touch`, set at boot from `isTouchDevice()`), a row shows two primary actions plus a kebab menu holding the rest (see todos.md for the shared mechanism in `item-utils.js`). Cards: Edit + Delete (copy link in the menu). Texts: Revise + Revise all (copy link/expand/edit/delete in the menu; Expand was the second primary until v2.32.162). Drafts: Propose + Edit, or Edit + Delete once a proposal exists. The proposal bar (Accept/Edit/Feedback/Reject) is not a row action and is untouched. Desktop unchanged.
-- **Header actions:** section practice pills stay visible, sections also keep add-deck, and decks keep practice/all-done plus add item; copy-link/edit/delete use the shared kebab in todos.md. A single remaining action stays direct (Drafts and the default deck's copy link). Management clusters reveal on hover/focus with a mouse and stay visible on touch.
+- **Header actions:** section practice pills stay visible; sections also keep add-deck + edit, and decks keep practice/all-done plus add item + edit, with copy-link/delete behind the shared kebab in todos.md. Drafts and the default deck show only the actions they have. Management clusters reveal on hover/focus with a mouse and stay visible on touch.
 
 ## Interaction Guards
 - **Pending sets:** CODEMAP reports `pendingSet` — used for draft and card actions to block same-ID double-clicks while allowing concurrent different IDs

@@ -170,15 +170,16 @@ function compactRowActionsForTouch(item, actions) {
   actions.appendChild(kebab);
 }
 
-// Header overflow: primary actions stay in the header, the rest sit
-// behind one kebab. A single remaining action stays direct — a
-// one-item menu would only add a tap. The hidden buttons keep their
-// original data-action and ids; the shared menu clones them.
+// Header actions, in priority order: the first two present stay in
+// the header and any extras sit behind one kebab. Hidden buttons keep
+// their original data-action and ids; the shared menu clones them.
 export function overflowActionsHtml(buttons) {
   const present = (buttons || []).filter(Boolean);
-  if (present.length <= 1) return present[0] || '';
+  const visible = present.slice(0, 2).join('');
+  const overflow = present.slice(2);
+  if (!overflow.length) return visible;
   const label = esc(t('common.more_actions'));
-  return `<span class="actions-overflow" hidden>${present.join('')}</span><button type="button" class="todo-cat-shortname-btn actions-kebab" data-action="open-actions-menu" title="${label}" aria-label="${label}" aria-haspopup="menu" aria-expanded="false" aria-controls="rowActionsMenu">${lucideIcon('more-vertical', 16)}</button>`;
+  return `${visible}<span class="actions-overflow" hidden>${overflow.join('')}</span><button type="button" class="todo-cat-shortname-btn actions-kebab" data-action="open-actions-menu" title="${label}" aria-label="${label}" aria-haspopup="menu" aria-expanded="false" aria-controls="rowActionsMenu">${lucideIcon('more-vertical', 16)}</button>`;
 }
 
 // Single shared kebab menu (same popover pattern as the chunk panel in

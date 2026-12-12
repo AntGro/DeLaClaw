@@ -466,9 +466,9 @@ function chipLabel(node) {
 // ── Measure + paint: buckets and sections ────────────────────────────
 
 // Title width on phone: the icon zone plus, except on the shared
-// list, the always-visible header kebab.
+// list, two management actions plus the kebab.
 function bucketTitleW(node, w) {
-  return w - (node.row.name === SHARED_LIST_NAME ? 58 : 86);
+  return w - (node.row.name === SHARED_LIST_NAME ? 58 : 150);
 }
 
 // Bucket header height: a constant on desktop; on phone the title
@@ -524,9 +524,9 @@ function paintBucket(out, node, x, y, w, stretchH) {
     } else {
       out.push(textEl(nameX + lastW + 6, baseline(countY, 20.8, 12.48), `(${node.items.length})`, { size: 12.48, fill: on, opacity: 0.75 }));
     }
-    // Touch shows the header kebab (hover-only on desktop, which
+    // Touch shows share + edit + kebab (hover-only on desktop, which
     // the desktop render omits); the shared list has no actions.
-    if (!isShared) paintHeaderActions(out, [['more-vertical', 16]], x + w - 13, y + 20.5, on);
+    if (!isShared) paintHeaderActions(out, [['share', 14], ['pencil', 14], ['more-vertical', 16]], x + w - 13, y + 20.5, on, 6);
   } else {
     out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + (G.cardHeaderH - 18) / 2));
     out.push(textEl(nameX, baseline(y, G.cardHeaderH, 16), name, { size: 16, weight: 700, fill: on }));
@@ -595,7 +595,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   const nameX = hx + 14 + 16 + 6;
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.row.name, { size: 16, weight: 700, fill: on }));
   out.push(textEl(nameX + textWidth(node.row.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), `(${node.total})`, { size: 12, fill: on, opacity: 0.75 }));
-  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
   const innerX = x + G.sectionBorder + G.sectionPad;
   const innerW = w - (G.sectionBorder + G.sectionPad) * 2;

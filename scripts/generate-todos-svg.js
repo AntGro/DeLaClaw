@@ -592,10 +592,11 @@ function paintBucket(out, node, x, y, w, stretchH) {
   out.push(textEl(x + 17, baseline(y + 14, 20, 15.2), name, { size: 15.2, weight: 600, fill: on }));
   out.push(textEl(x + 17, baseline(y + 36, 16, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) {
-    // Touch shows the header kebab; a bucket whose only management
-    // action is copy link keeps that button direct.
-    const direct = node.name === SHARED_CATEGORY || (node.name === '' && node.pending === 0);
-    paintHeaderActions(out, [[direct ? 'link' : 'more-vertical', direct ? 14 : 16]], x + w - 17, y + 24.5, on);
+    // Touch shows two management actions plus the kebab for extras.
+    const acts = node.name === SHARED_CATEGORY || (node.name === '' && node.pending === 0) ? [['link', 14]]
+      : node.name === '' ? [['share', 14], ['link', 14]]
+        : [['share', 14], ['pencil', 14], ['more-vertical', 16]];
+    paintHeaderActions(out, acts, x + w - 17, y + 24.5, on);
   }
   // Quick-add row: input + priority / deadline / add / share buttons.
   const inputX = x + 1 + G.quickPadX, inputW = w - 2 - G.quickPadX * 2 - G.quickBtn * 4 - 6 * 4;
@@ -660,7 +661,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.name, { size: 16, weight: 700, fill: on }));
   const stats = `${node.pending} ${S.pending.toLowerCase()} · ${node.total}`;
   out.push(textEl(nameX + textWidth(node.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
-  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
   const innerX = x + G.sectionBorder + G.sectionPad;
   const innerW = w - (G.sectionBorder + G.sectionPad) * 2;

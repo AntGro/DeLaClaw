@@ -1213,10 +1213,10 @@ test('Touch row actions: compaction runs in the touch branch and the kebab menu 
     'i18n.js: common.more_actions must exist in EN/FR/ES');
 });
 
-test('Header actions: primary actions plus one shared kebab, hover on desktop and visible on touch', () => {
+test('Header actions: two actions plus one shared kebab, hover on desktop and visible on touch', () => {
   const itemUtils = jsFiles['item-utils.js'];
-  assert(itemUtils.includes('export function overflowActionsHtml') && itemUtils.includes('if (present.length <= 1) return present[0]'),
-    'a single remaining header action must stay direct instead of a one-item menu');
+  assert(itemUtils.includes('export function overflowActionsHtml') && itemUtils.includes('present.slice(0, 2)') && itemUtils.includes('present.slice(2)'),
+    'the first two present header actions must stay visible, with only extras behind the kebab');
   assert(itemUtils.includes('class="actions-overflow" hidden') && itemUtils.includes('data-action="open-actions-menu"'),
     'overflow header buttons must keep their original actions behind the kebab');
   assert(itemUtils.includes("':scope > button.row-action-overflow, :scope > .actions-overflow > button'"),
@@ -5227,10 +5227,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'screenshots/revision-text-plain-iphone.svg is stale — regenerate it at 402x820 and commit the result');
     // Golden phone canvases: the viewport replicas fill the screen;
     // the lists page height follows the single-column layout,
-    // with the header kebab giving long list names one line, plus
+    // with two header actions plus the kebab, plus
     // the frame's 54-unit status bar.
     const listsSvg = cases[0][2](cases[0][1]);
-    assert(listsSvg.includes('viewBox="0 0 402 3350.3"'), 'lists iPhone golden height is 3350.3 (3296.3 of page + the status bar)');
+    assert(listsSvg.includes('viewBox="0 0 402 3371.1"'), 'lists iPhone golden height is 3371.1 (3317.1 of page + the status bar)');
     const calSvg = cases[4][2](cases[4][1]);
     assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
     const setSvg = cases[6][2](cases[6][1]);

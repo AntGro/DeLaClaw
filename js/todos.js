@@ -484,10 +484,10 @@ function renderTodoSection(node, ancestorMatched = false) {
         <span class="section-stats">${pending} ${t('todos.pending').toLowerCase()} · ${total}</span>
       </div>
       <div class="section-header-actions">
-        <button class="todo-cat-shortname-btn" data-action="open-add-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('todos.add_category'))}">${lucideIcon('folder-plus', 14)}</button>
         ${overflowActionsHtml([
-          `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="todocat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="open-add-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('todos.add_category'))}">${lucideIcon('folder-plus', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="open-edit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="todocat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
           `<button class="todo-cat-delete-btn" data-action="delete-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
         ])}
       </div>
@@ -645,7 +645,7 @@ function renderCategoryCard(catId) {
         </div>
       </div>
       <div class="todo-cat-header-actions">
-        ${overflowActionsHtml([shareAllBtn, copyLinkBtn, shortnameBtn, deleteBtn])}
+        ${overflowActionsHtml([shareAllBtn, shortnameBtn, copyLinkBtn, deleteBtn])}
       </div>
     </div>
     ${addRow}

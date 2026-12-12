@@ -774,10 +774,10 @@ function renderFlashSection(node, childrenHtml) {
       <div class="section-header-right">
         <div class="section-practice-actions">${sectionPracticeButtons(section.id)}</div>
         <div class="section-header-actions">
-          <button class="todo-cat-shortname-btn" data-action="open-add-flash-deck-in-section" data-deck="${esc(section.id)}" title="${esc(t('flashcards.new_deck'))}">${lucideIcon('folder-plus', 14)}</button>
           ${overflowActionsHtml([
-            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashsection" data-id="${esc(section.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="open-add-flash-deck-in-section" data-deck="${esc(section.id)}" title="${esc(t('flashcards.new_deck'))}">${lucideIcon('folder-plus', 14)}</button>`,
             `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(section.id)}" title="${esc(t('flashcards.edit_deck'))}">${lucideIcon('pencil', 14)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashsection" data-id="${esc(section.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
             `<button class="todo-cat-delete-btn" data-action="delete-flash-section" data-deck="${esc(section.id)}" title="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14)}</button>`,
           ])}
         </div>
@@ -1089,10 +1089,10 @@ function renderFlashcardDeck(deckId, q) {
       <div style="display:flex;align-items:center;gap:6px;">
         ${practiceButton}
         <div class="project-header-actions">
-          <button class="archive-project-btn" data-action="open-add-flashcard" data-deck="${esc(deckId)}" title="${t('flashcards.add_card')}">${lucideIcon('plus', 16)}</button>
           ${overflowActionsHtml([
-            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            `<button class="archive-project-btn" data-action="open-add-flashcard" data-deck="${esc(deckId)}" title="${t('flashcards.add_card')}">${lucideIcon('plus', 16)}</button>`,
             deckId !== _defaultDeckId ? `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${t('flashcards.edit_deck')}">${lucideIcon("pencil",14)}</button>` : '',
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
             deckId !== _defaultDeckId ? `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>` : '',
           ])}
         </div>
@@ -1161,10 +1161,10 @@ function renderTextDeck(deckId, q) {
       <div style="display:flex;align-items:center;gap:6px;">
         ${practiceButton}
         <div class="project-header-actions">
-          <button class="archive-project-btn" data-action="open-add-text" data-deck="${esc(deckId)}" title="${t('text_revision.add_text')}">${lucideIcon('plus', 16)}</button>
           ${overflowActionsHtml([
-            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            `<button class="archive-project-btn" data-action="open-add-text" data-deck="${esc(deckId)}" title="${t('text_revision.add_text')}">${lucideIcon('plus', 16)}</button>`,
             deckId !== _defaultDeckId ? `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${t('flashcards.edit_deck')}">${lucideIcon("pencil",14)}</button>` : '',
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
             deckId !== _defaultDeckId ? `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>` : '',
           ])}
         </div>

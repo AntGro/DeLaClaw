@@ -957,13 +957,13 @@ function paintBucketHeader(out, model, meas, x, y, w) {
     if (meas.counts.dueCount > 0) chip(`${meas.counts.dueCount} due`, 'due');
   }
   // Practice button (or the all-done check), then the management
-  // cluster: add item plus kebab, or copy link direct when it is the
-  // only remaining action. Desktop reserves the cluster's width
+  // cluster: add item + edit + kebab, or the fewer actions a default
+  // deck or Drafts has. Desktop reserves the cluster's width
   // while hover-hidden; touch paints it.
   const practice = meas.counts.newCount + meas.counts.dueCount;
   const acts = isDrafts ? [['link', 14]]
     : node.id === model.defaultDeckId ? [['plus', 16], ['link', 14]]
-      : [['plus', 16], ['more-vertical', 16]];
+      : [['plus', 16], ['pencil', 14], ['more-vertical', 16]];
   const actsW = acts.reduce((sum, [, size]) => sum + size + 12, 0) + 6 * (acts.length - 1);
   const right = x + w - (PHONE ? 13 : 17);
   if (PHONE) paintHeaderActions(out, acts, right, y + (!isDrafts && practice > 0 ? 27 : 24.5), on, 6);
@@ -1056,12 +1056,12 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   const name = row.name || '';
   out.push(textEl(x + 5 + 14 + 16 + 8, baseline(y + 5, G.sectionHeaderH, 16), name, { size: 16, weight: 700, fill: on }));
   out.push(textEl(x + 5 + 14 + 16 + 8 + textWidth(name, 16, 700) + 6, baseline(y + 5, G.sectionHeaderH, G.chipFont), `(${model.sectionCount(node)})`, { size: G.chipFont, fill: on, opacity: 0.75 }));
-  // Practice pills stay visible; add deck + kebab are hover-hidden
+  // Practice pills stay visible; add deck + edit + kebab are hover-hidden
   // on desktop (their width reserved) and painted on touch.
-  const acts = [['folder-plus', 14], ['more-vertical', 16]];
+  const acts = [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]];
   const right = x + w - 5 - 14;
   if (PHONE) paintHeaderActions(out, acts, right, y + 5 + (meas.practice.length ? 23 : 20.5), on);
-  let practiceRight = right - 58 - 6;
+  let practiceRight = right - 88 - 6;
   for (const pill of [...meas.practice].reverse()) {
     practiceRight -= paintPracticePill(out, pill.type, pill.count, practiceRight, y + 15, on, color) + 6;
   }

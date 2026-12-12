@@ -34,7 +34,7 @@ User jobs:
 - **Cross-category drag:** `initItemDragDrop` with `crossOnly: true` — habits can be dragged between categories but not reordered within a category
 - **Search:** text filter by name, category name and attachment names across all categories
 - **Touch row actions (v2.32.146):** on touch-first devices (`html.touch`, set at boot from `isTouchDevice()`), a row shows Done + Edit plus a kebab menu holding attach/snooze/history/share/copy-link/delete (see todos.md for the shared mechanism in `item-utils.js`). Welcome focus rows use the `welcome-*` variants (`welcome-mark-habit-done` + `edit-habit-inline`). Desktop unchanged.
-- **Header actions:** sections keep add-category visible and buckets keep no management primary (quick-add is below); the rest uses the shared kebab in todos.md, with a single remaining action direct, hover/focus on desktop and visible controls on touch.
+- **Header actions:** sections keep add-category + edit and buckets share-all + edit, with extras behind the shared kebab in todos.md; hover/focus on desktop and visible controls on touch.
 
 ## Interaction Guards
 - **Pending set:** `window._pendingHabitDones = Set<habitId>`

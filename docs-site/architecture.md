@@ -256,6 +256,7 @@ Language is stored in `localStorage` and can be changed in Settings. The `t()` f
 `js/item-utils.js` provides reusable drag-and-drop reordering via long-press (150ms threshold). Both category nav buttons and bucket items (TODOs, Lists, Flashcard drafts) share the same UX:
 
 - **Activation**: long-press on touch/pointer (`LONG_PRESS_MS = 150`), not native HTML drag events
+- **Native context menu**: suppressed only while that item is dragging, so a browser long-press menu cannot interrupt the drag and an ordinary right-click remains available
 - **Visual**: the real item follows the cursor/finger; a placeholder gap shows the drop position; siblings slide with FLIP animation. No visible drag handles — shadow-only to indicate float
 - **Cross-container**: TODOs, Habits, and Lists support dragging items between categories/lists — drop updates the FK and re-numbers `sort_order` in both source and target containers
 - **Persistence**: `sort_order` updates are batched into a single DB write

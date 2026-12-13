@@ -3788,6 +3788,53 @@ test('Drag clones are globally tagged and cleaned before drag-enabled re-renders
   }
 });
 
+test('Native long-press context menu is suppressed only while an item drags', () => {
+  const itemUtils = jsFiles['item-utils.js'];
+  const start = itemUtils.indexOf('export function suppressContextMenuWhileDragging');
+  const end = itemUtils.indexOf('\nexport function cleanupDragArtifacts', start);
+  assert(start !== -1 && end !== -1, 'item-utils.js must expose the shared drag context-menu guard');
+  const suppressContextMenuWhileDragging = new Function(
+    `${itemUtils.slice(start, end).replace('export function', 'function')}; return suppressContextMenuWhileDragging;`,
+  )();
+
+  let listener = null;
+  let listenerOptions = null;
+  let active = false;
+  const options = { signal: 'drag-listeners' };
+  suppressContextMenuWhileDragging({
+    addEventListener(name, fn, opts) {
+      assert(name === 'contextmenu', 'the guard must listen for contextmenu');
+      listener = fn;
+      listenerOptions = opts;
+    },
+  }, () => active, options);
+  assert(listenerOptions === options, 'the guard must preserve listener options such as the drag AbortSignal');
+
+  const event = () => ({
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+  });
+  const ordinaryRightClick = event();
+  listener(ordinaryRightClick);
+  assert(!ordinaryRightClick.prevented && !ordinaryRightClick.stopped,
+    'with no drag active, an ordinary right-click must stay untouched');
+
+  active = true;
+  const longPress = event();
+  listener(longPress);
+  assert(longPress.prevented && longPress.stopped,
+    'during a drag, the native menu must be cancelled before it reaches document drag cleanup');
+
+  assert(itemUtils.includes("suppressContextMenuWhileDragging(item, () => dragState?.el === item, sig)"),
+    'shared draggable items must use the context-menu guard with their abort signal');
+  assert(itemUtils.includes("suppressContextMenuWhileDragging(btn, () => dragState?.el === btn)"),
+    'draggable navigation chips must use the same context-menu guard');
+  assert(jsFiles['main.js'].includes("suppressContextMenuWhileDragging(item, () => dragState?.el === item)"),
+    'draggable Settings tab rows must use the same context-menu guard');
+});
+
 // ===================================================================
 // 31. CHECK constraint parity across backends (Demo ↔ SQLite)
 // ===================================================================

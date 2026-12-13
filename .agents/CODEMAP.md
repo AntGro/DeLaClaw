@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated 2026-12-12T12:23:50.097Z from 51 modules (v2.32.291). Total LOC 41460. Do not hand-edit.
+> Generated 2026-12-13T22:50:39.828Z from 51 modules (v2.32.292). Total LOC 41472. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -25,11 +25,11 @@
 
 | Module | LOC | Tables | Depends | Dependents | Risks |
 |--------|-----|--------|---------|------------|-------|
-| main | 4150 | daily_visits,settings,todos | ./migrations/version-compare,agents-ui,backend-logos,birthdays | - | esc:12,guard+pendingSet,window:8 |
+| main | 4151 | daily_visits,settings,todos | ./migrations/version-compare,agents-ui,backend-logos,birthdays | - | esc:12,guard+pendingSet,window:8 |
 | sharing-drive | 2774 | groups | drive-folders,i18n,sharing-envelope,sharing-file-reconcile | main.js,sharing.js | - |
 | i18n | 2606 | - |  | agents-ui.js,attachments.js,birthdays.js,calendar-sync.js | pendingSet |
 | drive | 2063 | - | ../migrations/drive-migrations.js,../migrations/version-compare.js,./../migrations/drive-migrations,./../migrations/version-compare | - | pendingSet |
-| item-utils | 1775 | - | db,i18n,icons,state | agents-ui.js,attachments.js,batch-import.js,birthdays.js | esc:1,window:1 |
+| item-utils | 1786 | - | db,i18n,icons,state | agents-ui.js,attachments.js,batch-import.js,birthdays.js | esc:1,window:1 |
 | sharing-ui | 1292 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,backend-logos,i18n,icons | calendar.js,events.js,groups.js,habits.js | esc:38,pendingSet,window:8 |
 | calendar-sync | 1269 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n | main.js | - |
 | calendar | 1064 | - | attachments,calendar-pure,habits,i18n | main.js,welcome.js | esc:26,window:8 |

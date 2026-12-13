@@ -12,7 +12,7 @@ import { DRIVE_SCOPE_FILE, clearStoredDriveEmail, getStoredDriveEmail } from './
 import { initCalSync, enableCalSync, disableCalSync, getCalSyncPrefs, reconcileAll as reconcileCalendar, reconcileLedger as reconcileCalendarLedger, syncTable as syncCalendarTable, markDirty as markCalDirty, markCategoryRenamed, deleteTypeEvents, pushType as pushCalType, resetCalendar as resetCalendarForImport, CAT_TABLE_TO_ITEM_TABLE } from './calendar-sync.js';
 
 import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, updateTaskListMaxHeight, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection } from './utils.js';
-import { initScrollEdgeShadows } from './item-utils.js';
+import { initScrollEdgeShadows, suppressContextMenuWhileDragging } from './item-utils.js';
 
 const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'account'];
 // Every tab the app can show. Boot, switchView and refreshCurrentView all
@@ -2491,6 +2491,7 @@ function initTabConfigToggle(list) {
 function initTabConfigDrag(list) {
   let dragState = null;
   list.querySelectorAll('.tab-config-item').forEach(item => {
+    suppressContextMenuWhileDragging(item, () => dragState?.el === item);
     item.addEventListener('pointerdown', e => {
       // Only initiate drag from the drag handle
       if (!e.target.closest('.tab-config-drag')) return;

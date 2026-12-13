@@ -79,6 +79,17 @@ export function registerDragCleanup(cleanup) {
   return () => dragCleanupCallbacks.delete(cleanup);
 }
 
+// A browser's native long-press contextmenu can arrive after a drag has
+// armed. Cancel that menu and keep the event from the document cleanup
+// above; with no drag active, an ordinary right-click stays untouched.
+export function suppressContextMenuWhileDragging(el, isDragActive, options) {
+  el.addEventListener('contextmenu', e => {
+    if (!isDragActive()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, options);
+}
+
 export function cleanupDragArtifacts() {
   runDragCleanups({ complete: false });
 }
@@ -553,6 +564,7 @@ export function initItemDragDrop(container, {
 
     // Prevent native drag ghost
     item.addEventListener('dragstart', e => e.preventDefault(), sig);
+    suppressContextMenuWhileDragging(item, () => dragState?.el === item, sig);
 
     item.addEventListener('pointerdown', e => {
       if (state.readOnlyMode) return; // read-only: no drag / move
@@ -1385,8 +1397,7 @@ export function initNavBtnReorder(containerId, { idAttr, onReorder, skipIds, cro
 
     // Prevent native HTML drag ghost on touch/mouse
     btn.addEventListener('dragstart', e => e.preventDefault());
-    // Prevent long-press context menu on mobile
-    btn.addEventListener('contextmenu', e => { if (activated) e.preventDefault(); });
+    suppressContextMenuWhileDragging(btn, () => dragState?.el === btn);
 
     btn.addEventListener('pointerdown', e => {
       if (state.readOnlyMode) return; // read-only: no nav reorder

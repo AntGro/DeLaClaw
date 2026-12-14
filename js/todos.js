@@ -6,6 +6,7 @@ import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTre
 import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
+import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
 // ===================================================================
@@ -2034,6 +2035,16 @@ async function syncSharedTodos() {
   }
 }
 
+async function repairSharedTodoPointers(rows) {
+  if (!state.db?.connected) return { rows: rows || [], changed: false };
+  if (!rows) {
+    const all = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at')).catch(() => []);
+    rows = (all || []).filter(t => t.shared_id);
+  }
+  return repairDuplicateSharedPointers(state.db, 'todos', rows, row =>
+    _sharedCatId ? catIdForTodo(row) === _sharedCatId : row.category === SHARED_CATEGORY);
+}
+
 async function _doSyncSharedTodos() {
   if (!state.sharing || !state.db?.connected) return;
 
@@ -2042,18 +2053,23 @@ async function _doSyncSharedTodos() {
   // Startup sync runs before refreshTodos(), so the cache may still be empty.
   let localShared = [];
   try {
-    const rows = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id'));
+    const rows = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at'));
     localShared = (rows || []).filter(t => t.shared_id);
   } catch (e) {
     console.warn('syncSharedTodos: failed to load local pointers', e);
     localShared = (allTodos || []).filter(t => t.shared_id);
   }
+  const repaired = await repairSharedTodoPointers(localShared);
+  localShared = repaired.rows;
   const localBySharedId = new Map(localShared.map(t => [t.shared_id, t]));
 
   // Track which shared_ids still exist on Drive (for deletion detection)
   const driveSharedIds = new Set(allShared.map(i => i.id));
 
-  let needsRefresh = false;
+  let needsRefresh = repaired.changed;
+  const deferred = await deferredOwnShareKeys(
+    allShared.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'todos',
+    async () => { if (await syncSharedTodos()) await refreshTodos(); });
 
   // Create pointers for new shared TODOs
   for (const sh of allShared) {
@@ -2062,6 +2078,7 @@ async function _doSyncSharedTodos() {
       // the share flow inserts the real pointer right after staging. Without
       // this the sync would plant a __shared__-category duplicate.
       if (state.sharing.hasPendingCreate(sh.group_id, sh.id)) continue;
+      if (deferred.has(sharedPointerKey(sh.group_id, sh.id))) continue;
       // Double-check DB to avoid race with shareTodoFromAdd
       const { data: existing } = await state.db.from('todos').select('id').eq('shared_id', sh.id).limit(1);
       if (existing?.length) continue;
@@ -2559,7 +2576,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline };
+export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline };
 
 window.setTodoFilter = setTodoFilter;
 window.addTodoToCategory = addTodoToCategory;

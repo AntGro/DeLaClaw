@@ -4,6 +4,7 @@ import { esc, showToast, showConfirmAction, fetchAll } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { wallTimeToInstant, instantToDateStr, instantToTimeStr, localTimeZone, toDateStr, parseLocalDate, gmtOffsetLabel } from './calendar-pure.js';
 import { openSharePopover } from './sharing-ui.js';
+import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
 // ===================================================================
@@ -767,26 +768,41 @@ async function syncSharedEvents() {
   }
 }
 
+async function repairSharedEventPointers(rows) {
+  if (!state.db?.connected) return { rows: rows || [], changed: false };
+  if (!rows) {
+    const all = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id,updated_at')).catch(() => []);
+    rows = (all || []).filter(ev => ev.shared_id);
+  }
+  return repairDuplicateSharedPointers(state.db, 'events', rows);
+}
+
 async function _doSyncSharedEvents() {
   if (!state.sharing || !state.db?.connected) return false;
 
   const allShared = state.sharing.getAllSharedItems().filter(i => i.item_type === 'event');
   let localShared = [];
   try {
-    const rows = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id'));
+    const rows = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id,updated_at'));
     localShared = (rows || []).filter(ev => ev.shared_id);
   } catch (e) {
     console.warn('syncSharedEvents: failed to load local pointers', e);
     localShared = (state.allEvents || []).filter(ev => ev.shared_id);
   }
+  const repaired = await repairSharedEventPointers(localShared);
+  localShared = repaired.rows;
   const localBySharedId = new Map(localShared.map(ev => [ev.shared_id, ev]));
   const driveSharedIds = new Set(allShared.map(i => i.id));
-  let needsRefresh = false;
+  let needsRefresh = repaired.changed;
+  const deferred = await deferredOwnShareKeys(
+    allShared.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'events',
+    async () => { if (await syncSharedEvents()) await refreshEvents(); });
 
   // Create pointers for new shared events
   for (const sh of allShared) {
     if (!localBySharedId.has(sh.id)) {
       if (state.sharing.hasPendingCreate(sh.group_id, sh.id)) continue;
+      if (deferred.has(sharedPointerKey(sh.group_id, sh.id))) continue;
       const { data: existing } = await state.db.from('events').select('id').eq('shared_id', sh.id).limit(1);
       if (existing?.length) continue;
       const { error } = await state.db.from('events').insert({
@@ -828,7 +844,7 @@ async function _doSyncSharedEvents() {
   return needsRefresh;
 }
 
-export { refreshEvents, initEventModals, isMySharedEvent, syncSharedEvents };
+export { refreshEvents, initEventModals, isMySharedEvent, syncSharedEvents, repairSharedEventPointers };
 
 window.syncSharedEvents = syncSharedEvents;
 window.openAddEventModal = openAddEventModal;

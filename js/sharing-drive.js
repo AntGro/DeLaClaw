@@ -1928,6 +1928,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         done_at: null,
         created_by: member_id,
         created_at: new Date().toISOString(),
+        shared_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
 
@@ -2049,6 +2050,8 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     async addSharedHabit(groupId, habitData, { onStaged } = {}) {
       const e = _groups.get(groupId);
       if (!e) throw new Error(`Group ${groupId} not loaded`);
+      // The habit may be old; shared_at is when it entered the group.
+      habitData.shared_at = new Date().toISOString();
       if (!e.typeData.habits) e.typeData.habits = [];
       e.typeData.habits.push(habitData);
       const intents = intentStateFor(e, 'habits');

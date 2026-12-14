@@ -103,6 +103,7 @@ Shared items do **not** force the same buckets on every member. Each member's pe
 - Items **you** share stay in your current category with a shared badge.
 - Items **received** from others always land in the protected `__shared__` category — and like any other row, the pointer can then be moved into one of your own categories.
 - Ordering (`sort_order`) is per-member and never synced.
+- A group item and its personal pointer travel in different files, so another tab or device can see one before the other. New group items carry `shared_at`: for one minute, a client that created the item but has not seen its pointer yet waits and retries instead of planting a second pointer in `__shared__`. Repair is the invariant behind the grace period — at startup, after sharing changes, and after personal-table polls or flush merges, duplicate pointers for one group + `shared_id` collapse to one, preferring a personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted; the group item is untouched.
 - When a shared item disappears remotely, the next sync deletes the local pointer; when a whole group becomes unreachable (member removed, or the group deleted), the pointers are purged and a toast says access was lost — no dialog, no unlink choice.
 
 ```mermaid

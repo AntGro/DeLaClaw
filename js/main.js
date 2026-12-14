@@ -19,13 +19,13 @@ const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'accou
 // consult this list so a stale saved view (e.g. a removed tab) falls back
 // to Welcome instead of showing a blank page.
 const VALID_VIEWS = ['welcome', 'todos', 'habits', 'calendar', 'flashcards', 'lists', 'groups'];
-import { refreshTodos, renderTodos, getTodoCounts, initTodoModals, syncSharedTodos } from './todos.js';
-import { refreshHabits, renderHabits, initHabitModals, syncSharedHabits } from './habits.js';
+import { refreshTodos, renderTodos, getTodoCounts, initTodoModals, syncSharedTodos, repairSharedTodoPointers } from './todos.js';
+import { refreshHabits, renderHabits, initHabitModals, syncSharedHabits, repairSharedHabitPointers } from './habits.js';
 import { refreshBirthdays, initBirthdayModals } from './birthdays.js';
-import { refreshEvents, initEventModals, syncSharedEvents } from './events.js';
+import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPointers } from './events.js';
 import { renderCalendar } from './calendar.js';
 import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts } from './flashcards.js';
-import { refreshLists, renderLists, initListModals, syncSharedListItems } from './lists.js';
+import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
 import { renderGroups } from './groups.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
 import { isHabitSnoozed } from './calendar-pure.js';
@@ -1247,10 +1247,23 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
       state.markCalDirty = markCalDirty; // shared-sync fingerprint diff marks pointers dirty directly
       state.syncCalendarTable = syncCalendarTable; // shared-sync drives the calendar directly: renames/remote edits touch no local row, so no flush would consume the dirty marks
       adapter._onTableFlushed = (table) => {
-        // Category table flush → sync the corresponding item table
-        const itemTable = CAT_TABLE_TO_ITEM_TABLE[table];
-        const syncTarget = itemTable || table;
-        syncCalendarTable(syncTarget).catch(e => console.warn('Calendar table sync:', e));
+        (async () => {
+          // A 412 merge can bring in a second pointer planted by another
+          // device. Repair before the calendar mirror reads the table.
+          const repair = {
+            todos: [repairSharedTodoPointers, refreshTodos],
+            habits: [repairSharedHabitPointers, refreshHabits],
+            list_items: [repairSharedListItemPointers, refreshLists],
+            events: [repairSharedEventPointers, refreshEvents],
+          }[table];
+          if (repair && state.sharing) {
+            const { changed } = await repair[0]();
+            if (changed && !isEditing()) await repair[1]();
+          }
+          // Category table flush → sync the corresponding item table
+          const itemTable = CAT_TABLE_TO_ITEM_TABLE[table];
+          await syncCalendarTable(itemTable || table);
+        })().catch(e => console.warn('Table flush follow-up:', e));
       };
     }
     // No full sync on page load — trust calendar is already synced.
@@ -1380,16 +1393,18 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
 
   // Drive: wire poll-based change detection to the same refresh functions
   if (mode === 'googledrive' && state.driveAdapter) {
+    // Personal polls are where a pointer planted by another device first
+    // becomes visible beside this device's — repair before rendering.
     const driveRefreshMap = {
-      todos: () => refreshTodos(),
-      habits: () => refreshHabits(),
+      todos: async () => { if (state.sharing) await repairSharedTodoPointers(); await refreshTodos(); },
+      habits: async () => { if (state.sharing) await repairSharedHabitPointers(); await refreshHabits(); },
       habit_completions: () => refreshHabits(),
       birthdays: () => refreshBirthdays(),
-      events: () => refreshEvents(),
+      events: async () => { if (state.sharing) await repairSharedEventPointers(); await refreshEvents(); },
       flashcards: () => refreshFlashcards(),
       flashcard_notes: () => refreshFlashcards(),
-      lists: () => refreshLists(),
-      list_items: () => refreshLists(),
+      lists: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(); },
+      list_items: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(); },
       settings: () => loadSettings(),
     };
     state.driveAdapter._onExternalChange = (table) => {

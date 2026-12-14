@@ -26,6 +26,7 @@
 //                 item_type: 'todo'|'habit'|'list_item'|'event',
 //                 payload?: object, assignees?: string[], done: boolean,
 //                 done_by?: string[], created_by: string, created_at: string,
+//                 shared_at?: string, /* when it entered the group; absent on pre-field items */
 //                 updated_at: string }
 //
 // Identity invariant:

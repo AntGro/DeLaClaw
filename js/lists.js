@@ -5,6 +5,7 @@ import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTre
 import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t } from './i18n.js';
 import { sharedBadge, assigneeDots, openSharePopover } from './sharing-ui.js';
+import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
 // ===================================================================
@@ -1490,6 +1491,21 @@ async function syncSharedListItems() {
     _syncingListItems = false;
   }
 }
+async function repairSharedListItemPointers(rows, lists) {
+  if (!state.db?.connected) return { rows: rows || [], changed: false };
+  if (!rows) {
+    rows = await fetchAll(() => state.db.from('list_items')
+      .select('id,shared_id,shared_group_id,list_id,updated_at')
+      .not('shared_id', 'is', null)).catch(() => []) || [];
+  }
+  if (!lists?.some(l => l.name === SHARED_LIST_NAME)) {
+    lists = await fetchAll(() => state.db.from('lists').select('id,name')).catch(() => null) || lists || [];
+  }
+  const sharedListId = lists.find(l => l.name === SHARED_LIST_NAME)?.id || null;
+  return repairDuplicateSharedPointers(state.db, 'list_items', rows,
+    row => !!sharedListId && row.list_id === sharedListId);
+}
+
 async function _doSyncSharedListItems() {
   if (!state.sharing || !state.db.connected) return;
 
@@ -1501,12 +1517,10 @@ async function _doSyncSharedListItems() {
   try {
     const res = await fetchAll(() => state.db
       .from('list_items')
-      .select('id,shared_id,shared_group_id,list_id')
+      .select('id,shared_id,shared_group_id,list_id,updated_at')
       .not('shared_id', 'is', null));
     localPointers = res || [];
   } catch { localPointers = []; }
-
-  const existingSharedIds = new Set(localPointers.map(p => p.shared_id));
 
   let localLists = state.allLists || [];
   if (localLists.length === 0) {
@@ -1528,7 +1542,13 @@ async function _doSyncSharedListItems() {
     } catch { localItemsForOrder = []; }
   }
 
-  let needsRefresh = false;
+  const repaired = await repairSharedListItemPointers(localPointers, localLists);
+  localPointers = repaired.rows;
+  const existingSharedIds = new Set(localPointers.map(p => p.shared_id));
+  let needsRefresh = repaired.changed;
+  const deferred = await deferredOwnShareKeys(
+    sharedItems.filter(sh => !existingSharedIds.has(sh.id)), state.sharing, 'list_items',
+    async () => { if (await syncSharedListItems()) await refreshLists(); });
 
   // Remote content edits bump updated_at on every mutation — a change here
   // means the rendered item changed even though no pointer row moved.
@@ -1546,6 +1566,7 @@ async function _doSyncSharedListItems() {
     // the share flow inserts the real pointer right after staging. Without
     // this the sync would plant a duplicate in the Shared list.
     if (state.sharing.hasPendingCreate(sh.group_id, sh.id)) continue;
+    if (deferred.has(sharedPointerKey(sh.group_id, sh.id))) continue;
 
     let targetList = await getOrCreateSharedList(localLists);
     if (!targetList) continue;
@@ -2013,7 +2034,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshLists, renderLists, initListModals, syncSharedListItems, getListPath };
+export { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers, getListPath };
 
 // Window bindings
 window.openAddListModal = openAddListModal;

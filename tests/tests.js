@@ -211,8 +211,8 @@ test('Sharing startup sync waits for loadAll before first feature refresh', () =
     'main.js must track the initial sharing load promise');
   assert(main.indexOf('await initialSharingLoad') !== -1,
     'main.js must await initialSharingLoad before initial feature refreshes');
-  assert(main.indexOf('await initialSharingLoad') < main.indexOf('await refreshTodos()'),
-    'main.js must await sharing load before the first refreshTodos()');
+  assert(main.indexOf('await initialSharingLoad') < main.indexOf('if (state.sharing) await syncSharedTodos();\n  await refreshTodos();'),
+    'main.js must await sharing load before the startup TODO sync and refresh');
   assert(main.includes('if (state.sharing) await syncSharedTodos();\n  await refreshTodos();'),
     'TODO startup must sync shared pointers before refreshTodos()');
   assert(main.includes('if (state.sharing) await syncSharedHabits();\n  await refreshHabits();'),
@@ -416,7 +416,7 @@ test('Footer identity links are rendered once from a shared definition', () => {
 
 test('Shared TODO sync reads local pointers from DB, not startup cache', () => {
   const todos = jsFiles['todos.js'];
-  assert(todos.includes("state.db.from('todos').select('id,shared_id,shared_group_id')"),
+  assert(todos.includes("state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at')"),
     'syncSharedTodos must load local shared pointers from the DB');
   assert(!todos.includes('const localShared = allTodos.filter(t => t.shared_id)'),
     'syncSharedTodos must not depend on allTodos cache at startup');
@@ -14397,6 +14397,68 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       (rows) => rows.some((r) => r.id === 'mine'), fake.fetchImpl),
       'a file that moves twice must abort');
     assert(fake.uploads.length === 0, 'an aborted write must upload nothing');
+  });
+
+  test('shared pointers: grace is own + fresh shared_at only', async () => {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    const now = Date.parse('2026-12-14T00:00:00.000Z');
+    const item = (over = {}) => ({ id: 's1', group_id: 'g1', created_by: 'me', shared_at: '2026-12-13T23:59:30.000Z', ...over });
+    assert(mod.ownShareGraceDelay(item(), 'me', now) === 30000, 'half the minute must remain');
+    assert(mod.ownShareGraceDelay(item(), 'roman', now) === 0, 'a recipient gets no grace');
+    assert(mod.ownShareGraceDelay(item({ shared_at: undefined }), 'me', now) === 0, 'pre-field items get no grace');
+    assert(mod.ownShareGraceDelay(item({ shared_at: '2026-12-13T23:58:59.000Z' }), 'me', now) === 0, 'an expired grace must recover');
+    assert(mod.ownShareGraceDelay(item({ shared_at: '2026-12-14T00:01:01.000Z' }), 'me', now) === 0, 'large future skew gets no grace');
+    const deferred = await mod.deferredOwnShareKeys(
+      [item(), item({ id: 's2', created_by: 'roman' })],
+      { getCurrentMemberId: async () => 'me' }, 'test', null, now);
+    assert(deferred.has(mod.sharedPointerKey('g1', 's1')) && deferred.size === 1,
+      'only the own fresh share may be deferred');
+  });
+
+  test('shared pointers: repair keeps one deterministic personal row', async () => {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    const rows = [
+      { id: 'shared-newer', shared_id: 's1', shared_group_id: 'g1', category: '__shared__', updated_at: '2026-12-14T00:02:00Z' },
+      { id: 'original', shared_id: 's1', shared_group_id: 'g1', category: 'Work', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'b', shared_id: 's2', shared_group_id: 'g1', category: '__shared__', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'a', shared_id: 's2', shared_group_id: 'g1', category: '__shared__', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'other-group', shared_id: 's1', shared_group_id: 'g2', category: '__shared__', updated_at: '2026-12-14T00:03:00Z' },
+    ];
+    const deleted = [];
+    const db = { from: (table) => ({ delete: () => ({ eq: async (col, id) => {
+      deleted.push([table, col, id]);
+      return { error: null };
+    } }) }) };
+    const out = await mod.repairDuplicateSharedPointers(db, 'todos', rows, r => r.category === '__shared__');
+    assert(out.changed && out.rows.map(r => r.id).sort().join(',') === 'a,original,other-group',
+      'personal placement, then row id, must win; another group is separate');
+    assert(deleted.map(d => d[2]).sort().join(',') === 'b,shared-newer', 'only extra personal rows may be deleted');
+    const latest = mod.duplicateSharedPointers([
+      { id: 'old', shared_id: 's', shared_group_id: 'g', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'new', shared_id: 's', shared_group_id: 'g', updated_at: '2026-12-14T00:02:00Z' },
+    ]);
+    assert(latest.length === 1 && latest[0].id === 'old', 'equivalent placements keep latest updated_at');
+    const failedDb = { from: () => ({ delete: () => ({ eq: async () => ({ error: new Error('read only') }) }) }) };
+    const failed = await mod.repairDuplicateSharedPointers(failedDb, 'events', rows.slice(2, 4));
+    assert(!failed.changed && failed.rows.length === 2, 'a failed delete must keep the row for a later repair');
+  });
+
+  test('shared pointers: all four types stamp, defer and repair', () => {
+    const drive = jsFiles['sharing-drive.js'];
+    assert((drive.match(/shared_at:/g) || []).length >= 1 && drive.includes('habitData.shared_at ='),
+      'addItem and addSharedHabit must stamp shared_at');
+    for (const [file, repair] of [
+      ['todos.js', 'repairSharedTodoPointers'], ['habits.js', 'repairSharedHabitPointers'],
+      ['lists.js', 'repairSharedListItemPointers'], ['events.js', 'repairSharedEventPointers'],
+    ]) {
+      const src = jsFiles[file];
+      assert(src.includes("from './shared-pointers.js'") && src.includes('deferredOwnShareKeys(')
+        && src.includes('deferred.has(sharedPointerKey(') && src.includes(`async function ${repair}`),
+        `${file} must defer own fresh shares and repair duplicates`);
+      assert(jsFiles['main.js'].includes(repair), `main.js must run ${repair} after personal changes`);
+    }
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/shared-pointers.js'"), 'sw.js PRECACHE_URLS must list shared-pointers.js');
   });
 
   // ===================================================================

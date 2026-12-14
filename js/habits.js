@@ -6,6 +6,7 @@ import { initItemHoverDelay, initItemDragDrop, scrollToAndHighlight, inlineEditT
 import { t, getLang } from './i18n.js';
 import { pendingSharedNextDue as _pendingSharedNextDue } from './pending-next-due.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
+import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
 // ===================================================================
@@ -2921,6 +2922,16 @@ async function syncSharedHabits() {
     _syncingHabits = false;
   }
 }
+async function repairSharedHabitPointers(rows) {
+  if (!state.db?.connected) return { rows: rows || [], changed: false };
+  if (!rows) {
+    const all = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id,category,category_id,updated_at')).catch(() => []);
+    rows = (all || []).filter(h => h.shared_id);
+  }
+  return repairDuplicateSharedPointers(state.db, 'habits', rows, row =>
+    _sharedHabitCatId ? catIdForHabit(row) === _sharedHabitCatId : row.category === SHARED_CATEGORY);
+}
+
 async function _doSyncSharedHabits() {
   if (!state.sharing || !state.db?.connected) return;
 
@@ -2929,16 +2940,21 @@ async function _doSyncSharedHabits() {
   // has populated state.allHabits.
   let localShared = [];
   try {
-    const rows = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id'));
+    const rows = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id,category,category_id,updated_at'));
     localShared = (rows || []).filter(h => h.shared_id);
   } catch (e) {
     console.warn('syncSharedHabits: failed to load local pointers', e);
     localShared = (state.allHabits || []).filter(h => h.shared_id);
   }
+  const repaired = await repairSharedHabitPointers(localShared);
+  localShared = repaired.rows;
   const localBySharedId = new Map(localShared.map(h => [h.shared_id, h]));
   const driveSharedIds = new Set(sharedHabits.map(h => h.id));
 
-  let needsRefresh = false;
+  let needsRefresh = repaired.changed;
+  const deferred = await deferredOwnShareKeys(
+    sharedHabits.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'habits',
+    async () => { if (await syncSharedHabits()) await refreshHabits(); });
 
   // Create or repair pointers for shared habits
   for (const sh of sharedHabits) {
@@ -2970,6 +2986,7 @@ async function _doSyncSharedHabits() {
     // the share flow inserts the real pointer right after staging. Without
     // this the sync would plant a __shared__-category duplicate.
     if (state.sharing.hasPendingCreate(sh.group_id, sh.id)) continue;
+    if (deferred.has(sharedPointerKey(sh.group_id, sh.id))) continue;
     // Double-check DB to avoid races with local pointer creation.
     const { data: existing } = await state.db.from('habits').select('id').eq('shared_id', sh.id).limit(1);
     if (existing?.length) continue;
@@ -3042,7 +3059,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshHabits, renderHabits, initHabitModals, editHabitInline, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit };
+export { refreshHabits, renderHabits, initHabitModals, editHabitInline, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit };
 
 window.setHabitFilter = setHabitFilter;
 window.openAddHabitModal = openAddHabitModal;

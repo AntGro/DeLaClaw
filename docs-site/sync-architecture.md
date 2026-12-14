@@ -24,12 +24,12 @@ flowchart TD
     MEM -->|"2. Re-render"| RENDER
     MEM -->|"3. scheduleSave(table)<br/>marks table dirty"| DEBOUNCE
     DEBOUNCE["Debounce timer<br/>(2s per table)"] -->|"4. flushTable()"| DJSON
-    DJSON -->|"5. _onTableFlushed"| CALSYNC
+    DJSON -->|"5. _onTableFlushed<br/>repair shared pointers first"| CALSYNC
     CALSYNC["syncCalendarTable()"] -->|"6. Push dirty items"| GCAL
 
     DJSON -->|"7. Poll every 30s<br/>(or on tab focus)"| POLL
     POLL["pollForChanges()"] -->|"8. If modifiedTime changed<br/>& table not dirty"| MEM
-    MEM -->|"9. _onExternalChange<br/>→ refresh*()"| RENDER
+    MEM -->|"9. _onExternalChange<br/>repair shared pointers → refresh*()"| RENDER
 ```
 
 ## Startup / Connect Flow (target design — all phases)
@@ -346,7 +346,7 @@ sequenceDiagram
     App->>JOIN: "Poll every 15s (per-group files)"
     App->>App: "Poll: a changed group.json name updates<br/>the local groups row too (creator rename)"
     App->>Page: "On sharing-changed → re-render sharing UI"
-    App->>App: "sharing-changed → syncSharedTodos/Habits<br/>create pointers for new shared items"
+    App->>App: "sharing-changed → syncShared*<br/>repair duplicates, defer own items inside<br/>the shared_at grace period, create missing pointers"
     App->>CAL: "Pointer inserts dirty the tables → on flush<br/>syncTable resolves dates through the payload →<br/>dated shared items get events titled<br/>[TODO][category][group] / [Habit][category][group]"
     App->>CAL: "On later sharing-changed: diff payload fields + group name vs fingerprint → markCalDirty on real change<br/>drive syncTable directly (no local row is written, so no flush would consume the dirty marks)<br/>events created, patched or deleted (a creator rename re-titles via the group-name field)"
 
@@ -382,7 +382,7 @@ sequenceDiagram
     TIMER->>DRIVE: flushTable(table)<br/>Upload JSON with ETag
     DRIVE-->>TIMER: Success
     TIMER->>DT: dirtyTables.delete(table)
-    TIMER->>CAL: _onTableFlushed(table)
+    TIMER->>CAL: _onTableFlushed(table)<br/>repair duplicate shared pointers first<br/>(TODOs, habits, list items, events)
 
     CAL->>CAL: syncTable(table)<br/>Consume _dirtyItems set
     CAL->>CAL: For each dirty ID:<br/>compare DB row ↔ existing event
@@ -426,7 +426,7 @@ sequenceDiagram
         alt Data actually changed
             POLL->>MEM: Replace in-memory store
             POLL->>MEM: Update fileMeta (ETag, modifiedTime)
-            MEM->>UI: _onExternalChange(table)<br/>→ refresh*() → re-render
+            MEM->>UI: _onExternalChange(table)<br/>repair duplicate shared pointers<br/>→ refresh*() → re-render
         else Same data (own write echoed)
             POLL->>MEM: Update fileMeta only
         end
@@ -543,6 +543,7 @@ The sync bar reflects the current state of Drive persistence:
 - **Flush failure** → table stays in `dirtyTables`, `scheduleSave` retries automatically
 - **ETag conflict (412)** → Drive adapter re-reads and reconciles with in-memory sync intents (`createdIds`/`deletedIds`): a row absent remotely is a remote deletion unless this tab created it and hasn't uploaded it yet; present on both sides → newer `updated_at` wins. Key-value tables (`settings`, `prompts`) keep the key-based merge. Then retries
 - **Poll reconciles, doesn't overwrite** → a downloaded table is reconciled against the in-memory store with the same intent engine, so a deletion on another device propagates instead of being resurrected by a stale local copy
+- **One shared pointer per group item** → a group item and its personal pointer travel in different files. New items carry `shared_at`; the creator's other tabs/devices wait one minute and retry before planting a recovery pointer. Pointer sync, personal polls and flush merges repair duplicates for TODOs, habits, list items and events, preferring personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted
 - **Poll skips dirty tables** → prevents overwriting local edits that haven't flushed yet
 - **`isEditing()` guard** → external changes don't refresh UI while user is inline-editing
 - **Calendar sync disabled** → `syncTable` returns early if `prefs.enabled` is false; `_onTableFlushed` still fires but sync is a no-op

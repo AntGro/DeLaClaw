@@ -117,6 +117,7 @@ js/
   sharing-envelope.js   Invite-code envelope encoding
   sharing-file-reconcile.js  Sharing file reconciliation engine
   sharing-mutation-queue.js  Queued sharing mutations
+  shared-pointers.js       Shared-pointer grace period and duplicate repair
   agents-ui.js          Settings > Agents pane
   daily-visits.js       Daily-visit aggregate tracking (pure)
   drive-folders.js      Environment-aware Drive folder names

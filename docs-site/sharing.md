@@ -307,7 +307,7 @@ sequenceDiagram
         end
     end
     end
-    MA->>SF: addItem → markCreated(id) intent<br/>+ stage item in memory<br/>(onStaged hook fires) → debounced flush<br/>(2s per group+type, ETag-guarded write)
+    MA->>SF: addItem / addSharedHabit → stamp shared_at<br/>+ markCreated(id) intent + stage item in memory<br/>(onStaged hook fires) → debounced flush<br/>(2s per group+type, ETag-guarded write)
     Note over MA,SF: intent cleared only after<br/>a successful upload —<br/>an id created mid-upload stays pending
     rect rgb(253, 237, 236)
     opt staging throws or upload fails
@@ -327,8 +327,9 @@ sequenceDiagram
     end
     end
     SF-->>OA: changed → re-download + merge
-    OA->>OD: syncShared*: new shared_id →<br/>create pointer in __shared__
+    OA->>OD: syncShared*: repair duplicate pointers first<br/>new shared_id → create pointer in __shared__
     OA->>OA: refresh → item appears with shared badge
+    Note over MA,MD: Another tab or device of the creator may see<br/>the group item before the personal pointer. Within<br/>one minute of shared_at it waits and retries instead<br/>of planting __shared__. Later repair still collapses<br/>any duplicate pointers to one personal row.
     Note over OA: dated item → calendar event<br/>titled [TODO][category][group]
 ```
 
@@ -795,6 +796,9 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 | `sharing-envelope.js` | Invite code encode/decode (`DLC1.<base64url>`) |
 | `sharing-drive.js` | Drive adapter (implements the target design) |
 | `sharing-ui.js` | Settings pane, share popovers, badges, join flow |
+| `sharing-file-reconcile.js` | Intent-aware item-file reconciliation |
+| `sharing-mutation-queue.js` | Per-item queued update mutations |
+| `shared-pointers.js` | Creator grace period and duplicate personal-pointer repair |
 | `sharing.js` | Factory that picks adapter by backend mode |
 
 ## Related

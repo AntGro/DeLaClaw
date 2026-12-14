@@ -193,6 +193,7 @@ js/
   sharing-envelope.js      DLC1 invite-code encode/decode
   sharing-file-reconcile.js  Sharing file reconciliation engine
   sharing-mutation-queue.js  Queued sharing mutations
+  shared-pointers.js       Shared-pointer grace period and duplicate repair
   sharing-ui.js            Sharing UI: Group tab, share popovers, completion modal
   groups.js                Sharing-group management tab (behind the coming-soon gate)
   agents-ui.js             Settings > Agents pane

@@ -3680,6 +3680,20 @@ test('All reorderable pages call initItemDragDrop with correct item selectors', 
   }
 });
 
+test('item drag resolves the row current container, never a stale bound one', () => {
+  const src = jsFiles['item-utils.js'];
+  assert(src.includes("Array.from(c.children).filter(el => el.matches(itemSelector))"),
+    'draggable rows must be direct children, so insertBefore targets belong to the container');
+  assert(src.includes('sourceContainer = currentContainer();'),
+    'a row moved by a cross-container drop must drag from its new parent before the async refresh replaces it');
+  assert(src.includes('sourceContainer.insertBefore(placeholder, item)'),
+    'the placeholder must go into the current parent, not the container captured at bind time');
+  assert(!src.includes('container.insertBefore(placeholder, item)'),
+    'the stale-container insertBefore that threw NotFoundError must not return');
+  assert(src.includes('if (!btn.isConnected || btn.parentElement !== container)'),
+    'chip drag must also refuse a row replaced during the long press');
+});
+
 test('Item drags show a grabbing cursor while armed', () => {
   const fs = require('fs');
   const path = require('path');

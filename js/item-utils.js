@@ -455,9 +455,11 @@ export function initItemDragDrop(container, {
   container._itemDragAC = ac;
   const sig = { signal: ac.signal };
 
-  const itemsIn = (c) => Array.from(c.querySelectorAll(itemSelector));
+  // Draggable rows are direct children. Descendant matches would make
+  // insertBefore targets the container does not actually own.
+  const itemsIn = (c) => Array.from(c.children).filter(el => el.matches(itemSelector));
 
-  container.querySelectorAll(itemSelector).forEach(item => {
+  itemsIn(container).forEach(item => {
     if (skipInsideSelector && item.closest(skipInsideSelector)) return;
     item.style.touchAction = 'pan-y';
     item.setAttribute('draggable', 'false');
@@ -466,6 +468,15 @@ export function initItemDragDrop(container, {
     let activated = false;
     let preventScroll = null;
     let unregisterCleanup = null;
+    // A cross-container drop moves this same DOM row before the async
+    // save/refresh replaces it, so the bound container can go stale.
+    // Resolve the row's current valid parent for every press instead.
+    let sourceContainer = container;
+    const currentContainer = () => {
+      const parent = item.parentElement;
+      if (!item.isConnected || !parent) return null;
+      return parent === container || (crossContainerSelector && parent.matches(crossContainerSelector)) ? parent : null;
+    };
 
     const unregisterGlobalCleanup = () => {
       if (unregisterCleanup) {
@@ -489,13 +500,14 @@ export function initItemDragDrop(container, {
       if (!active) { cleanup(false); return; }
 
       const ph = active.placeholder;
+      if (!item.isConnected || !ph?.parentNode) complete = false;
 
       // Stop auto-scroll loop
       if (active.scrollRAF) { cancelAnimationFrame(active.scrollRAF); active.scrollRAF = null; }
 
       // The placeholder may have moved to a different container
       const dropContainer = (ph?.parentNode?.matches?.(crossContainerSelector || '____'))
-        ? ph.parentNode : container;
+        ? ph.parentNode : active.sourceContainer;
 
       // Build final order from the drop container
       let finalOrder = null;
@@ -524,7 +536,7 @@ export function initItemDragDrop(container, {
           itemsIn(c).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
         });
       } else {
-        itemsIn(container).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
+        itemsIn(active.sourceContainer).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
       }
 
       try {
@@ -532,7 +544,7 @@ export function initItemDragDrop(container, {
       } catch (_) {}
 
       // Detect change: either order changed within same container, or container changed
-      const sourceId = getContainerId ? getContainerId(container) : null;
+      const sourceId = getContainerId ? getContainerId(active.sourceContainer) : null;
       const targetId = getContainerId ? getContainerId(dropContainer) : null;
       const crossMove = sourceId != null && targetId != null && sourceId !== targetId;
       const orderChanged = complete && finalOrder && finalOrder.join('\x00') !== active.initialOrder.join('\x00');
@@ -549,7 +561,7 @@ export function initItemDragDrop(container, {
             draggedId: active.id,
             sourceContainerId: sourceId,
             targetContainerId: targetId,
-            sourceContainer: container,
+            sourceContainer: active.sourceContainer,
             targetContainer: dropContainer,
           });
         } catch (e) { console.error('Item reorder failed:', e); }
@@ -571,6 +583,8 @@ export function initItemDragDrop(container, {
       if (e.target.closest(excludeSelector)) return;
       if (dragState) return;
       if (e.button !== 0) return;
+      sourceContainer = currentContainer();
+      if (!sourceContainer) return;
       startX = e.clientX;
       startY = e.clientY;
       activated = false;
@@ -584,6 +598,9 @@ export function initItemDragDrop(container, {
       item.addEventListener('touchmove', preventScroll, { passive: false });
 
       pressTimer = setTimeout(() => {
+        // A refresh may have replaced the row during the long press.
+        sourceContainer = currentContainer();
+        if (!sourceContainer) { pressTimer = null; cleanup(false); return; }
         activated = true;
         e.preventDefault();
         setDragging(true);
@@ -592,14 +609,14 @@ export function initItemDragDrop(container, {
         document.body.style.webkitUserSelect = 'none';
 
         const rect = item.getBoundingClientRect();
-        const initialOrder = itemsIn(container).map(el => el.dataset[idAttr]).filter(Boolean);
+        const initialOrder = itemsIn(sourceContainer).map(el => el.dataset[idAttr]).filter(Boolean);
         const originalCssText = item.style.cssText;
 
         // Placeholder holds the gap
         const placeholder = document.createElement('div');
         placeholder.className = 'item-drag-placeholder';
         placeholder.style.cssText = `height:${rect.height}px;`;
-        container.insertBefore(placeholder, item);
+        sourceContainer.insertBefore(placeholder, item);
 
         // Real item goes position:fixed
         item.style.position = 'fixed';
@@ -623,7 +640,8 @@ export function initItemDragDrop(container, {
           originalCssText,
           lastClientX: e.clientX,
           lastClientY: e.clientY,
-          activeContainer: container,
+          sourceContainer,
+          activeContainer: sourceContainer,
           scrollRAF: null,
         };
 
@@ -632,7 +650,7 @@ export function initItemDragDrop(container, {
           if (!dragState || dragState.el !== item) return;
           const y = dragState.lastClientY;
           const edgeSize = 40;
-          const ac = dragState.activeContainer || container;
+          const ac = dragState.activeContainer || dragState.sourceContainer;
           const scrollable = ac.scrollHeight > ac.clientHeight;
           if (scrollable) {
             const cRect = ac.getBoundingClientRect();
@@ -663,6 +681,7 @@ export function initItemDragDrop(container, {
         return;
       }
       if (!dragState || dragState.el !== item) return;
+      if (!item.isConnected || !dragState.placeholder.parentNode) { cancelDrag(); return; }
       e.preventDefault();
 
       // Move the fixed item with cursor
@@ -709,8 +728,8 @@ export function initItemDragDrop(container, {
 
         // Move placeholder to new container
         // crossOnly returning home: restore placeholder next to the fixed item
-        if (crossOnly && activeContainer === container) {
-          container.insertBefore(ph, item);
+        if (crossOnly && activeContainer === dragState.sourceContainer) {
+          dragState.sourceContainer.insertBefore(ph, item);
         } else {
           activeContainer.appendChild(ph);
         }
@@ -732,7 +751,7 @@ export function initItemDragDrop(container, {
       }
 
       // crossOnly: skip within-container reorder when still in the original container
-      if (crossOnly && activeContainer === container) return;
+      if (crossOnly && activeContainer === dragState.sourceContainer) return;
 
       // Find insertion point within active container — vertical only
       // Clamp to the container's visible scroll area so the placeholder
@@ -1416,6 +1435,7 @@ export function initNavBtnReorder(containerId, { idAttr, onReorder, skipIds, cro
       btn.addEventListener('touchmove', preventScroll, { passive: false });
 
       pressTimer = setTimeout(() => {
+        if (!btn.isConnected || btn.parentElement !== container) { pressTimer = null; cleanup(false); return; }
         activated = true;
         e.preventDefault();
         setDragging(true);

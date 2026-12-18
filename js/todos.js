@@ -1852,7 +1852,7 @@ function initTodoDragDropForCard(catId) {
     actionsSelector: '.todo-actions',
     crossContainerSelector: '.todo-cat-list:not(.habit-list)',
     getContainerId: (el) => el.dataset.category,
-    onReorder: async (orderedIds, { draggedId, sourceContainerId, targetContainerId } = {}) => {
+    onReorder: async (orderedIds, { draggedId, sourceContainerId, targetContainerId, sourceContainer } = {}) => {
       const crossMove = sourceContainerId && targetContainerId && sourceContainerId !== targetContainerId;
       if (crossMove) {
         const movedItem = allTodos.find(x => x.id === draggedId);
@@ -1891,7 +1891,7 @@ function initTodoDragDropForCard(catId) {
           orderedIds,
           allItems: allTodos,
           tableName: 'todos',
-          reinitFn: () => initTodoDragDropForCard(catId),
+          reinitFn: () => initTodoDragDropForCard(sourceContainer?.closest('.project-card')?.id || catId),
         });
       }
     },

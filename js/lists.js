@@ -659,7 +659,7 @@ function initListItemDragDrop(listId, listEl) {
     actionsSelector: '.list-item-actions',
     crossContainerSelector: '.list-item-list',
     getContainerId: (el) => el.dataset.listId,
-    onReorder: async (orderedIds, { draggedId, sourceContainerId, targetContainerId } = {}) => {
+    onReorder: async (orderedIds, { draggedId, sourceContainerId, targetContainerId, sourceContainer } = {}) => {
       const allItems = state.allListItems || [];
       const crossMove = sourceContainerId && targetContainerId && sourceContainerId !== targetContainerId;
 
@@ -712,7 +712,7 @@ function initListItemDragDrop(listId, listEl) {
           orderedIds,
           allItems,
           tableName: 'list_items',
-          reinitFn: () => initListItemDragDrop(listId, listEl),
+          reinitFn: () => initListItemDragDrop(sourceContainerId || listId, sourceContainer || listEl),
         });
       }
     },

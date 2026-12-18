@@ -8715,10 +8715,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'pointer cleanup must require two consecutive misses, never deleting on a single transient empty read');
     });
 
-    test('formatHabitRelative: future dates clamp to today, never "-1d ago"', () => {
+    test('formatHabitRelative: local calendar days, not elapsed 24 hours', () => {
       const habits = jsFiles['habits.js'];
-      assert(/const diffDays = Math\.max\(0, Math\.floor\(diffMs/.test(habits),
-        'formatHabitRelative must clamp future dates: a same-day date picked before noon is stamped at noon local, and Math.floor of the negative fraction is -1');
+      const fnStart = habits.indexOf('function formatHabitRelative');
+      const fnEnd = habits.indexOf('\n}\n', fnStart) + 3;
+      const labels = {
+        'habits.today': 'today', 'habits.yesterday': 'yesterday',
+        'habits.days_ago': n => `${n}d ago`, 'habits.weeks_ago': n => `${n}w ago`,
+        'habits.months_ago': n => `${n}mo ago`,
+      };
+      const format = new Function('t', `${habits.slice(fnStart, fnEnd)}\nreturn formatHabitRelative;`)(
+        (key, n) => typeof labels[key] === 'function' ? labels[key](n) : labels[key]);
+      const afterMidnight = new Date(2026, 11, 18, 1, 11);
+      assert(format(new Date(2026, 11, 17, 23, 30), afterMidnight) === 'yesterday',
+        'a completion on Dec 17 must read yesterday at 01:11 on Dec 18, not today');
+      assert(format(new Date(2026, 11, 18, 0, 1), afterMidnight) === 'today');
+      assert(format(new Date(2026, 11, 18, 12, 0), afterMidnight) === 'today',
+        'a future same-day noon stamp must clamp to today');
+      assert(format(new Date(2026, 11, 16, 23, 30), afterMidnight) === '2d ago');
+      assert(format(new Date(2026, 11, 19, 12, 0), afterMidnight) === 'today',
+        'future dates must never produce a negative age');
     });
 
     test('computeNextDue: no today-clamp — stale habits stay overdue', () => {

@@ -102,6 +102,7 @@ User jobs:
 
 ### Last-Done Editing
 - **`planLastDoneEdit` pure helper:** shared decision logic for editing last-done date. Both `setLocalHabitLastDone` (DB operations) and `setSharedHabitLastDone` (shared storage array) delegate to it. Returns `{ kept, toDelete, updateId, needsInsert }`
+- **Last-done relative labels use local calendar days:** yesterday evening reads "yesterday" shortly after midnight; elapsed 24-hour periods never define today. Future stamps clamp to today.
 - **Last-done edit deletes future completions:** setting last-done to date X removes all completions after X and ensures one exists on X. The "last done" display always reflects the latest remaining completion
 
 ### Categories

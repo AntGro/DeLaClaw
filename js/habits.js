@@ -1485,13 +1485,15 @@ function renderHabitItem(habit) {
   </div>`;
 }
 
-function formatHabitRelative(d) {
-  const now = new Date();
-  const diffMs = now - d;
-  // A date picked for "today" is stamped at noon local time, so before noon
-  // it reads as a few hours in the future — clamp to today, never "-1d ago"
-  // (Math.floor of a negative fraction is -1).
-  const diffDays = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+function formatHabitRelative(d, now = new Date()) {
+  // Calendar days in the device timezone, never elapsed 24-hour periods:
+  // a completion yesterday evening is "yesterday" shortly after midnight.
+  // Rounding local midnights keeps 23h/25h daylight-saving days exact.
+  // Future stamps (a date picked for today is stamped at local noon) clamp
+  // to today, never a negative age.
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const diffDays = Math.max(0, Math.round((today - day) / (1000 * 60 * 60 * 24)));
   if (diffDays === 0) return t('habits.today');
   if (diffDays === 1) return t('habits.yesterday');
   if (diffDays < 7) return t('habits.days_ago', diffDays);

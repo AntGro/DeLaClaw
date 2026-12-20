@@ -88,7 +88,7 @@ const G = {
   gridGap: 14,            // applySectionGrid gap / .project-grid gap
   gridMin: 400,           // applySectionGrid min block width
   gridMax: 700,           // applySectionGrid max block width
-  cardRadius: 11,         // .project-card[style*="--cat-color"] radius
+  cardRadius: 11, cardCap: 750, // .project-card radius; max-height at replica viewports
   cardHeaderH: 40,        // .project-card-header (measured with DM Sans)
   quickAddH: 56.8,        // .list-quick-add (measured)
   quickInputH: 36.8,      // .list-quick-input (measured)
@@ -504,7 +504,7 @@ function measureBucket(node, w) {
 function paintBucket(out, node, x, y, w, stretchH) {
   const color = listColorFor(node.row, 0);
   const on = onColorFor(color);
-  const h = stretchH || measureBucket(node, w);
+  const h = Math.min(stretchH || measureBucket(node, w), G.cardCap); // stretch stops at the card cap
   const isShared = node.row.name === SHARED_LIST_NAME;
   const name = isShared ? S.shared : node.row.name;
   out.push(pathEl(roundRectPath(x, y, w, h, G.cardRadius, G.cardRadius, G.cardRadius, G.cardRadius), mixSrgb(color, T.surface, 6), `stroke="${T.border}"`));
@@ -609,7 +609,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   } else {
     layoutLevelPx(node.children, innerW, node.spanCols || 1, engine, (child, cx, cyy, cw, stretch) => {
       paintNode(out, child, cx, cyy, cw, stretch, engine);
-    }, innerX, cy);
+    }, innerX, cy, true);
   }
   return h;
 }
@@ -625,7 +625,7 @@ function paintNode(out, node, x, y, w, stretchH, engine) {
 // Lay out one level with the app's algorithm: spans from layoutLevel,
 // column width from applySectionGrid. When `paint` is given, nodes are
 // painted row by row (stretch = row height when `stretchRows` is set,
-// i.e. the root grid; section levels are align-items:start).
+// at every level — root and sections share one policy).
 function layoutLevelPx(nodes, W, cap, engine, paint, ox = 0, oy = 0, stretchRows = false, isRoot = false) {
   const abstract = nodes.map(n => ({ id: n.id, kind: n.kind, children: n.children }));
   const lay = engine.layoutLevel(abstract, Math.max(1, cap));

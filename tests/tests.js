@@ -5004,7 +5004,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'memory.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/memory.svg is stale — run node scripts/generate-memory-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1290.5"'), 'the golden canvas is 1440×1290.5');
+    assert(first.includes('viewBox="0 0 1440 1344.6"'), 'the golden canvas is 1440×1344.6');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
   });
@@ -10562,6 +10562,34 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const deep = { id: 'd0', kind: 'section', children: [{ id: 'd1', kind: 'section', children: [bucket('leaf')] }] };
       const dl = m.layoutLevel([deep], 3);
       assert(dl.placements[0].cols >= 1 && dl.placements[0].cols <= 3, 'nested sections lay out within the cap');
+    });
+
+    test('section grid: rows matched at every level, top level included', async () => {
+      const styleCss = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      assert(/\.project-grid\{[^}]*align-items:stretch/.test(styleCss),
+        'the top grid stretches like section levels, so an empty bucket matches its tallest neighbour');
+      assert(/\.section-level\{[^}]*align-items:stretch/.test(styleCss),
+        'everything in a section row shares the row height, nested sub-sections included');
+      assert(!styleCss.includes('--task-list-max-height'),
+        'the list must not carry its own height cap; the card governs');
+      for (const sel of ['task-list', 'todo-cat-list', 'list-item-list']) {
+        assert(new RegExp(`\\.${sel}\\{[^}]*flex:1;min-height:0`).test(styleCss),
+          `.${sel} must fill a stretched card, so the scroll shadow sits at the card's bottom edge`);
+      }
+      // No packing anywhere: the regular grid in order is the design.
+      const utils = jsFiles['utils.js'];
+      assert(!utils.includes('packLevel') && !jsFiles['sections-pure.js'].includes('packLevel'),
+        'masonry packing must not return');
+      for (const g of ['lists', 'todos', 'habits']) {
+        const gen = fs.readFileSync(path.join(__dirname, '..', 'scripts', `generate-${g}-svg.js`), 'utf-8');
+        assert(!gen.includes('packLevel') && gen.includes('}, innerX, cy, true);')
+          && gen.includes('}, gridX, gridY, true, true).height;') && gen.includes('Math.min(stretchH || measureBucket(node, w), G.cardCap)'),
+          `${g} replica stretches rows at every level, stopping buckets at the card cap`);
+      }
+      const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+      assert(!mem.includes('packLevel') && mem.includes('cell.w, Math.min(meas.rowHs[r], G.cardCap))')
+        && mem.includes('cell.w, Math.min(rowHs[ri], G.cardCap))') && mem.includes('cell.w, rowHs[ri])'),
+        'memory replica stretches rows at every level, stopping buckets at the card cap');
     });
 
     test('sections: schema + migrations carry kind/parent_id on all four tables', () => {

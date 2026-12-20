@@ -273,7 +273,7 @@
 <text x="270" y="934.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">…</text>
 <path d="M 279.8 928.2 H 287.8 L 283.8 934.6 Z" fill="#3969d9"/>
 </g>
-<path d="M 501 639.4 H 924 Q 935 639.4 935 650.4 V 882.2 Q 935 893.2 924 893.2 H 501 Q 490 893.2 490 882.2 V 650.4 Q 490 639.4 501 639.4 Z" fill="#f5f1fc" stroke="#dcdcde"/>
+<path d="M 501 639.4 H 924 Q 935 639.4 935 650.4 V 956.2 Q 935 967.2 924 967.2 H 501 Q 490 967.2 490 956.2 V 650.4 Q 490 639.4 501 639.4 Z" fill="#f5f1fc" stroke="#dcdcde"/>
 <path d="M 501 639.4 H 924 Q 934 639.4 934 649.4 V 679.4  H 491  V 649.4 Q 491 639.4 501 639.4 Z" fill="#7c3aed" />
 <svg x="506" y="650.4" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>
 <text x="532" y="664.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="start">Pants</text>
@@ -374,7 +374,7 @@
 <svg x="63" y="1360.5" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3969d9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>
 <text x="89" y="1372.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="500" fill="#18181b" text-anchor="start" text-decoration="line-through">Passport</text>
 </g>
-<path d="M 501 1086.7 H 924 Q 935 1086.7 935 1097.7 V 1329.5 Q 935 1340.5 924 1340.5 H 501 Q 490 1340.5 490 1329.5 V 1097.7 Q 490 1086.7 501 1086.7 Z" fill="#fdf7ee" stroke="#dcdcde"/>
+<path d="M 501 1086.7 H 924 Q 935 1086.7 935 1097.7 V 1403.5 Q 935 1414.5 924 1414.5 H 501 Q 490 1414.5 490 1403.5 V 1097.7 Q 490 1086.7 501 1086.7 Z" fill="#fdf7ee" stroke="#dcdcde"/>
 <path d="M 501 1086.7 H 924 Q 934 1086.7 934 1096.7 V 1126.7  H 491  V 1096.7 Q 491 1086.7 501 1086.7 Z" fill="#f59e0b" />
 <svg x="506" y="1097.7" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>
 <text x="532" y="1111.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#111" text-anchor="start">Souvenirs</text>
@@ -442,7 +442,7 @@
 <text x="147.8" y="1731" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="500" fill="#18181b" text-anchor="start"> </text>
 <text x="151.4" y="1731" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="500" fill="#18181b" text-anchor="start">d'Orsay</text>
 </g>
-<path d="M 501 1519 H 909 Q 920 1519 920 1530 V 1687.8 Q 920 1698.8 909 1698.8 H 501 Q 490 1698.8 490 1687.8 V 1530 Q 490 1519 501 1519 Z" fill="#fcf3ef" stroke="#dcdcde"/>
+<path d="M 501 1519 H 909 Q 920 1519 920 1530 V 1761.8 Q 920 1772.8 909 1772.8 H 501 Q 490 1772.8 490 1761.8 V 1530 Q 490 1519 501 1519 Z" fill="#fcf3ef" stroke="#dcdcde"/>
 <path d="M 501 1519 H 909 Q 919 1519 919 1529 V 1559  H 491  V 1529 Q 491 1519 501 1519 Z" fill="#ea580c" />
 <svg x="506" y="1530" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
 <text x="532" y="1543.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#fff" text-anchor="start">Rome</text>
@@ -474,8 +474,8 @@
 <svg x="309.5" y="1828.8" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
 <text x="330.8" y="1839.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">0 groups</text>
 <svg x="396.8" y="1828.8" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
-<text x="418.1" y="1839.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">v2.32.290 · DB v2.32.199</text>
-<text x="890.3" y="1839.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Updated just now</text>
+<text x="418.1" y="1839.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">v2.32.300 · DB v2.32.199</text>
+<text x="890.7" y="1839.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Updated just now</text>
 <g transform="translate(1328.1 1828.8) scale(0.0729)"><mask id="dlcDrv-a" width="168" height="154" x="12" y="18" maskUnits="userSpaceOnUse" style="mask-type:alpha"><path fill="#b43333" d="M63.09 37c14.626-25.333 51.193-25.334 65.819 0l45.033 78c14.626 25.334-3.657 57.001-32.91 57.001H50.967c-29.253 0-47.536-31.667-32.91-57.001z"/></mask><g mask="url(#dlcDrv-a)"><path fill="url(#dlcDrv-b)" d="M206.905 172.02h-91.888l-19.015-32.934 45.944-79.578z"/><path fill="url(#dlcDrv-c)" d="M-14.919 172.006 50.04 59.494v.002L31.032 92.422h38.02L115 172.004l-129.918.001z"/><path fill="url(#dlcDrv-d)" d="M96.007-20.085 141.954 59.5l-19.011 32.928H31.048z"/></g><defs><linearGradient id="dlcDrv-b" x1="193.6" x2="103.09" y1="165.6" y2="111.21" gradientUnits="userSpaceOnUse"><stop offset=".09" stop-color="#ffe921"/><stop offset="1" stop-color="#fec700"/></linearGradient><linearGradient id="dlcDrv-c" x1="114.4" x2="15.53" y1="181.61" y2="121.8" gradientUnits="userSpaceOnUse"><stop offset=".15" stop-color="#a9a8ff"/><stop offset=".33" stop-color="#6d97ff"/><stop offset=".48" stop-color="#3186ff"/></linearGradient><linearGradient id="dlcDrv-d" x1="128.88" x2="28.7" y1="37.88" y2="84.64" gradientUnits="userSpaceOnUse"><stop offset=".55" stop-color="#0ebc5f"/><stop offset=".85" stop-color="#78c9ff"/></linearGradient></defs></g>
 <text x="1347.1" y="1839.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" letter-spacing="0.2">Google Drive</text>
 <path d="M 1419 1838.3 L 1425 1832.3 M 1420.8 1832.3 H 1425 V 1836.5" stroke="#71717a" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>

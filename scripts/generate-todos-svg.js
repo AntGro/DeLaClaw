@@ -83,7 +83,7 @@ const G = {
   gridGap: 14,            // .project-grid gap
   gridMin: 400,           // applySectionGrid min block width
   gridMax: 700,           // applySectionGrid max block width
-  cardRadius: 11,         // .project-card[style*="--cat-color"] radius
+  cardRadius: 11, cardCap: 750, // .project-card radius; max-height at replica viewports
   cardHeaderH: 57,        // .todo-cat-header: padding 14 16 5, name line 20 + stats 16 (DM Sans)
   quickAddH: 56.8,        // .todo-cat-add (measured)
   quickInputH: 36.8,      // .todo-cat-input (measured)
@@ -585,7 +585,7 @@ function measureBucket(node, w) {
 function paintBucket(out, node, x, y, w, stretchH) {
   const color = nodeColor(node);
   const on = onColorFor(color);
-  const h = stretchH || measureBucket(node, w);
+  const h = Math.min(stretchH || measureBucket(node, w), G.cardCap); // stretch stops at the card cap
   const name = nodeDisplayName(node);
   out.push(pathEl(roundRectPath(x, y, w, h, G.cardRadius, G.cardRadius, G.cardRadius, G.cardRadius), mixSrgb(color, T.surface, 6), `stroke="${T.border}"`));
   out.push(pathEl(roundRectPath(x + 1, y + 1, w - 2, G.cardHeaderH, 10, 10, 0, 0), color));
@@ -675,7 +675,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   } else {
     layoutLevelPx(node.children, innerW, node.spanCols || 1, engine, (child, cx, cyy, cw, stretch) => {
       paintNode(out, child, cx, cyy, cw, stretch, engine);
-    }, innerX, cy);
+    }, innerX, cy, true);
   }
   return h;
 }

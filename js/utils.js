@@ -522,30 +522,6 @@ function updateFooterStats(viewCountsGetter) {
 }
 
 
-// ===================================================================
-// DYNAMIC TASK LIST HEIGHT
-// ===================================================================
-// ===================================================================
-function updateTaskListMaxHeight() {
-  const app = document.getElementById('app');
-  if (!app || !app.classList.contains('active')) return;
-  const header = document.querySelector('.app-header');
-  const footer = document.querySelector('.site-footer');
-  
-  // Calculate occupied height (header + footer + padding)
-  const occupiedHeight = (header?.offsetHeight || 0) + 
-(footer?.offsetHeight || 0) + 80; // 80px for padding/margins
-  
-  const availableHeight = window.innerHeight - occupiedHeight;
-  // Each card has ~80px overhead (header, add-task, archive toggle, padding)
-  const cardOverhead = 100;
-  const maxHeight = Math.max(300, availableHeight - cardOverhead);
-  
-  document.documentElement.style.setProperty('--task-list-max-height', maxHeight + 'px');
-}
-
-// Run on load and resize
-window.addEventListener('resize', updateTaskListMaxHeight);
 
 
 
@@ -1044,7 +1020,7 @@ function setConfirmActionProgress(text) {
 export {
   esc, escQ, deepEqual, renderMd, showToast, formatRelativeDate, formatRelativeDay, formatSnoozeUntil,
   showConfirmAction, closeConfirmAction, executeConfirmAction, setConfirmActionProgress,
-  updateFooterStats, renderFooterIdentity, updateTaskListMaxHeight, truncateWithShowMore,
+  updateFooterStats, renderFooterIdentity, truncateWithShowMore,
   isEditing, balanceGrid, applySectionGrid, fetchAll,
   isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, isDesktopLike, swipeDirection,
   backfillCategoryColors, nextPaletteColor, onColorFor,

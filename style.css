@@ -573,7 +573,12 @@ input,select,button{font-family:inherit;}
 .bucket-item:hover .bucket-item-actions{opacity:1;}
 
 /* ===== PROJECT GRID ===== */
-.project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:14px;justify-content:center;}
+/* One policy at every level: everything in a row shares the row's
+   height, here and inside sections alike, so an empty bucket expands
+   to match its tallest neighbour. The card max-height still wins
+   over stretch, so a bucket beside a section taller than the cap
+   stops at the cap. */
+.project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:14px;justify-content:center;align-items:stretch;}
 /* Lists grid: no scroll anchoring — renderLists() replaces the whole grid
    and restores window.scrollY itself; Chrome's anchoring would re-adjust
    the scroll after the restore, because the anchor row was destroyed by the
@@ -626,7 +631,10 @@ input,select,button{font-family:inherit;}
 .project-info .tech{font-size:0.75rem;color:var(--muted);}
 
 /* ===== TASK LIST ===== */
-.task-list{padding:10px 16px 4px;flex:1;min-height:50px;max-height:var(--task-list-max-height, 400px);overflow-y:auto;transition:max-height 0.3s ease,box-shadow 0.2s ease;display:flex;flex-direction:column;gap:4px;--edge-pad-top:10px;--edge-pad-bottom:4px;}
+/* No height cap of its own: the card's max-height governs, and the list
+   scrolls only once the card reaches it. A separate list cap clipped
+   items inside a card that still had room to grow. */
+.task-list{padding:10px 16px 4px;flex:1;min-height:0;overflow-y:auto;transition:box-shadow 0.2s ease;display:flex;flex-direction:column;gap:4px;--edge-pad-top:10px;--edge-pad-bottom:4px;}
 
 /* Scroll-edge shadows (v2.32.185, overlay form v2.32.208): a gradient
    strip at the edge of a scrollable list signals more content in that
@@ -1177,7 +1185,14 @@ body.chip-drag-active,body.chip-drag-active *{cursor:grabbing;}
    section): grabbing everywhere while the drag runs, so the cursor
    never flicks back over drop targets or other items. */
 body.item-drag-active,body.item-drag-active *{cursor:grabbing;}
-.section-level{display:grid;gap:14px;justify-content:center;align-items:start;}
+/* Inside a section, everything in a row shares the row's height, so
+   the section reads as neat rows of equal cards with no dead space
+   beneath a short bucket. A nested sub-section stretches with its row
+   too — its block fills the row and its own rows stay matched at the
+   top, which keeps one rule for every level. The card max-height still
+   wins over stretch, so a bucket beside a sub-section taller than the
+   cap stops at the cap. */
+.section-level{display:grid;gap:14px;justify-content:center;align-items:stretch;}
 .section-level>.empty-msg{grid-column:1/-1;text-align:center;}
 
 
@@ -1208,7 +1223,7 @@ html.touch .section-header-actions,html.touch .project-card-header .project-head
 .welcome-quick-add .todo-add-priority-btn:hover,.welcome-quick-add .todo-add-deadline-btn:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));}
 
 /* Todo list inside category card */
-.todo-cat-list{padding:0 8px 10px;display:flex;flex-direction:column;gap:3px;flex:1;overflow-y:auto;--edge-pad-top:0px;--edge-pad-bottom:10px;}
+.todo-cat-list{padding:0 8px 10px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:0;overflow-y:auto;--edge-pad-top:0px;--edge-pad-bottom:10px;}
 .todo-cat-header + .todo-cat-list{padding-top:10px;}
 .todo-cat-list .empty-msg{font-size:0.82rem;color:var(--muted);padding:8px;text-align:center;font-style:italic;}
 
@@ -1978,7 +1993,7 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
 .install-how-video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;}
 
 /* ── Lists Page ── */
-.list-item-list{padding:0 16px 4px;flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;}
+.list-item-list{padding:0 16px 4px;flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;}
 .project-card-header + .list-item-list{padding-top:10px;}
 .list-item{display:flex;flex-direction:column;align-items:stretch;border-left:3px solid var(--muted);padding-left:10px;margin-bottom:4px;}
 .list-item-checked{opacity:0.5;}

@@ -29,9 +29,9 @@
 // page at x16, three 406.7px columns. Deck cards share the
 // .project-card frame: a 62px header in the deck colour (name,
 // 'N cards/texts' line with the new/due chips, the practice button),
-// then the item list — padding 14/8, gap 4, capped at 400px, growing
-// to fill the row when a taller sibling stretches the card (any
-// slack beyond the cap stays empty at the card's bottom). Items are
+// then the item list — padding 14/8, gap 4, with no cap of its own:
+// the card's max-height governs. Cards stretch to their row's
+// height at every level, root included, stopping at the cap. Items are
 // .bucket-item rows whose height is driven by the taller of the text
 // and the (invisible, max-width:0) actions grid: one row of buttons
 // is 23.7px, two rows 49.4px — which is why a plain draft (4 buttons
@@ -141,7 +141,7 @@ const G = {
   cardRadius: 12, headerH: 62, headerPadX: 16,
   strongSize: 15.2, techSize: 12,
   addTaskH: 58.8,
-  listPadTop: 14, listPadBottom: 8, listPadX: 16, listCap: 400, itemGap: 4,
+  listPadTop: 14, listPadBottom: 8, listPadX: 16, cardCap: 750, itemGap: 4,
   itemPadX: 12, itemPadTop: 8, textSize: 13.76, textLine: 18.58,
   actRowH: 23.7, act2RowH: 49.4,
   chipFont: 12.48, chipH: 23, navRowH: 31,
@@ -583,7 +583,7 @@ function measureBucket(model, node, w) {
   const listContentH = items.length === 0
     ? G.listPadTop + emptyStateH(listW, 'This deck is empty. Add your first item to get started.') + G.listPadBottom
     : G.listPadTop + items.reduce((s, i) => s + i.h, 0) + G.itemGap * (items.length - 1) + G.listPadBottom;
-  const listH = Math.min(listContentH, G.listCap);
+  const listH = Math.min(listContentH, G.cardCap - G.headerH - addH - 1); // the card caps, the list doesn't
   const natural = G.headerH + (node.kind === 'drafts' && PHONE ? 0.5 : 0) + addH + listH + 1;
   return { node, w, items, counts, unit, listContentH, listH, natural, addH };
 }
@@ -1089,8 +1089,8 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   for (let r = 0; r < meas.rows.length; r++) {
     for (const cell of meas.rows[r]) {
       const cx = x + 5 + G.sectionPadX + cell.x;
-      if (cell.meas.isSection) paintSection(out, model, cell.meas, cx, cy, cell.w, cell.meas.natural);
-      else paintBucket(out, model, cell.meas, cx, cy, cell.w, cell.meas.natural);
+      if (cell.meas.isSection) paintSection(out, model, cell.meas, cx, cy, cell.w, meas.rowHs[r]);
+      else paintBucket(out, model, cell.meas, cx, cy, cell.w, Math.min(meas.rowHs[r], G.cardCap));
     }
     cy += meas.rowHs[r] + G.colGap;
   }
@@ -1196,7 +1196,7 @@ function renderMemorySvg(input, opts = {}) {
   rows.forEach((row, ri) => {
     for (const cell of row) {
       if (cell.meas.isSection) paintSection(out, model, cell.meas, cell.x, y, cell.w, rowHs[ri]);
-      else paintBucket(out, model, cell.meas, cell.x, y, cell.w, rowHs[ri]);
+      else paintBucket(out, model, cell.meas, cell.x, y, cell.w, Math.min(rowHs[ri], G.cardCap));
     }
     y += rowHs[ri] + G.rootGap;
   });

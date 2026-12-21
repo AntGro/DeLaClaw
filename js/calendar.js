@@ -6,17 +6,18 @@
 // ===================================================================
 
 import state, { CALENDAR_PREFS_KEY } from './state.js';
-import { esc, renderMd } from './utils.js';
+import { esc, renderMd, highlightItem } from './utils.js';
 import { initItemHoverDelay } from './item-utils.js';
 import { lucideIcon } from './icons.js';
 import { sharedBadge } from './sharing-ui.js';
 import { t, getLang } from './i18n.js';
-import { getTodos, catIdForTodo, getCategoryColor, getTodoCatPath, getTodoCatOrderKey, editTodoInline } from './todos.js';
+import { getTodos, catIdForTodo, getCategoryColor, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoPrivacyChain, todoNodePrivacyChain } from './todos.js';
+import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, revealPrivacy, privacyActionBtn, bucketLabelHtml } from './privacy.js';
 import { normalizeAttachments, attachmentsHtml } from './attachments.js';
-import { computeNextDue, isStructuredRule, normalizeFrequencyRule, catIdForHabit, getHabitCategoryColor, getHabitCatPath, getHabitCatOrderKey, isAutoHabit, editHabitInline } from './habits.js';
+import { computeNextDue, isStructuredRule, normalizeFrequencyRule, catIdForHabit, getHabitCategoryColor, getHabitCatPath, getHabitCatOrderKey, isAutoHabit, editHabitInline, habitPrivacyChain, habitNodePrivacyChain } from './habits.js';
 import { compareOrderKeys } from './sections-pure.js';
 import { captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
-import { toDateStr, getMonthGrid, expandHabitOccurrences, birthdaysInRange, toggleShow, buildFilterDiscBackground, addDays, getWeekDates, isHabitSnoozed, parseLocalDate, overdueDays, eventDatesInRange, eventSpan, instantToTimeStr, localTimeZone } from './calendar-pure.js';
+import { toDateStr, getMonthGrid, expandHabitOccurrences, birthdaysInRange, toggleShow, buildFilterDiscBackground, addDays, getWeekDates, isHabitSnoozed, parseLocalDate, overdueDays, eventDatesInRange, eventSpan, eventChipParts, instantToDateStr, instantToTimeStr, localTimeZone } from './calendar-pure.js';
 
 let calYear;
 let calMonth; // 0-based
@@ -128,6 +129,14 @@ function collectMonthEvents() {
  * matched (they are not collected here) and neither are category
  * names. The Welcome strip never passes a query, so a search on the
  * Calendar tab never leaks into Welcome.
+ *
+ * Privacy masking happens HERE, at collection, not in each renderer:
+ * a masked item's title, attachments and avatar are stripped before
+ * the object exists, so chips, the day panel, the Welcome strip and
+ * search all see only the placeholder flag — search can't match text
+ * that was never collected, while a session reveal collects the real
+ * fields again. Bucket paths arrive segment-masked from
+ * todos.js/habits.js; the node flag rides along for the label eye.
  */
 function collectRangeEvents(start, end, show = calShow, search = '') {
   const map = new Map(); // dateStr → [{ type, id, title, sub, avatar }]
@@ -146,11 +155,15 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
     const d = (td.due_date || '').slice(0, 10);
     if (!d) continue;
     const catId = catIdForTodo(td);
+    const masked = isMasked(todoPrivacyChain(td));
+    const catMasked = isMasked(todoNodePrivacyChain(catId));
     const evBase = {
-      type: 'todo', id: td.id, title: td.text || '', sub: '', dueDate: d,
-      catId, catColor: getCategoryColor(catId), catName: getTodoCatPath(catId), catOrder: getTodoCatOrderKey(catId),
+      type: 'todo', id: td.id, title: masked ? '' : (td.text || ''), sub: '', dueDate: d,
+      masked, privacyKey: privacyKey('todos', td.id), privacy: td.privacy ?? null,
+      catId, catColor: getCategoryColor(catId), catName: getTodoCatPath(catId) /* segment-masked by todos.js */, catOrder: getTodoCatOrderKey(catId),
+      catMasked, catPrivacyKey: privacyKey('todo_categories', catId),
       shared_id: td.shared_id || null, shared_group_id: td.shared_group_id || null,
-      attachments: td.attachments || [],
+      attachments: masked ? [] : (td.attachments || []),
     };
     const overdue = d < today;
     if (d >= start && d <= end) push(d, { ...evBase, ...(overdue ? { overdue: true } : {}) });
@@ -165,12 +178,16 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
     if (h.is_finished) continue;
     const rule = normalizeFrequencyRule(h.frequency_rule || '');
     const hCatId = catIdForHabit(h);
+    const hMasked = isMasked(habitPrivacyChain(h));
+    const hCatMasked = isMasked(habitNodePrivacyChain(hCatId));
     const hBase = {
-      type: 'habit', id: h.id, title: h.name || '', sub: '',
-      catId: hCatId, catColor: getHabitCategoryColor(hCatId), catName: getHabitCatPath(hCatId), catOrder: getHabitCatOrderKey(hCatId),
+      type: 'habit', id: h.id, title: hMasked ? '' : (h.name || ''), sub: '',
+      masked: hMasked, privacyKey: privacyKey('habits', h.id), privacy: h.privacy ?? null,
+      catId: hCatId, catColor: getHabitCategoryColor(hCatId), catName: getHabitCatPath(hCatId) /* segment-masked by habits.js */, catOrder: getHabitCatOrderKey(hCatId),
+      catMasked: hCatMasked, catPrivacyKey: privacyKey('habit_categories', hCatId),
       next_due: (h.next_due || '').slice(0, 10) || null,
       shared_id: h.shared_id || null, shared_group_id: h.shared_group_id || null,
-      attachments: h.attachments || [],
+      attachments: hMasked ? [] : (h.attachments || []),
       is_auto: isAutoHabit(h),
     };
     // While a snooze is active, occurrences inside the window are hidden;
@@ -210,10 +227,15 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
   // Birthdays: yearly occurrence in every month the range spans
   for (const b of state.allBirthdays || []) {
     if (!show.birthday) break;
+    // No bucket above a birthday, so its chain is its own row and
+    // inherit reads as visible. Masked, the avatar and the age go
+    // too — a face or a turning age identifies as surely as a name.
+    const bMasked = isMasked(privacyChainForItem({ table: 'birthdays', row: b }));
     for (const occ of birthdaysInRange(b.birthday, start, end)) {
       push(occ.date, {
-        type: 'birthday', id: b.id, title: b.name || '',
-        sub: t('calendar.turns', occ.turningAge), avatar: b.avatar_url || null,
+        type: 'birthday', id: b.id, title: bMasked ? '' : (b.name || ''),
+        masked: bMasked, privacyKey: privacyKey('birthdays', b.id),
+        sub: bMasked ? '' : t('calendar.turns', occ.turningAge), avatar: bMasked ? null : (b.avatar_url || null),
       });
     }
   }
@@ -227,15 +249,18 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
     for (const ev of state.allEvents || []) {
       const placements = eventDatesInRange(ev, start, end, viewerTz);
       if (!placements.length) continue;
+      const evMasked = isMasked(privacyChainForItem({ table: 'events', row: ev }));
       const evBase = {
-        type: 'event', id: ev.id, title: ev.title || '', sub: '',
+        type: 'event', id: ev.id, title: evMasked ? '' : (ev.title || ''), sub: '',
+        masked: evMasked, privacyKey: privacyKey('events', ev.id),
         catColor: 'var(--event-color)',
         allDay: !!ev.all_day,
         start_ts: ev.start_ts || null, end_ts: ev.end_ts || null,
         start_date: ev.start_date || null, end_date: ev.end_date || null,
         timezone: ev.timezone || null,
-        attachments: normalizeAttachments(ev.attachments),
+        attachments: evMasked ? [] : normalizeAttachments(ev.attachments),
         startTimeLabel: ev.all_day ? '' : instantToTimeStr(ev.start_ts, viewerTz),
+        endTimeLabel: ev.all_day ? '' : instantToTimeStr(ev.end_ts, viewerTz),
         shared_id: ev.shared_id || null, shared_group_id: ev.shared_group_id || null,
       };
       // The full span (not just the in-range part) drives the day
@@ -275,14 +300,37 @@ function chipHTML(ev, hidden) {
   const icon = ev.type === 'birthday' && ev.avatar
     ? `<img src="${esc(ev.avatar)}" alt="" class="cal-chip-avatar">`
     : `<i></i>`;
-  // TODOs/habits render markdown like their own pages do; birthdays stay plain text
-  // Timed events prefix their start time (viewer timezone) on their first day.
-  const title = ev.type === 'birthday' ? esc(ev.title)
-    : renderMd(ev.type === 'event' && !ev.allDay && ev.startsHere && ev.startTimeLabel ? `${ev.startTimeLabel} ${ev.title}` : ev.title);
+  // TODOs/habits render markdown like their own pages do; birthdays stay plain text.
+  // A multi-day event carries symmetric continuation arrows
+  // (eventChipParts): the first day keeps its start time and gains a
+  // trailing arrow, a middle day has one on each side, and the last
+  // day leads with an arrow and the end time, both times in the
+  // viewer's timezone. The leading marks sit inside the title's
+  // first line, where nothing can truncate them, and the trailing
+  // arrow is its own flex item that never shrinks — so a long title
+  // on a narrow cell gives up its own room instead of losing the
+  // very mark that says the event runs on. A masked chip keeps them too — the mask
+  // covers the title, not the schedule — but no eye: the whole cell
+  // is one button that opens the day panel, and the eye lives there.
+  const parts = ev.type === 'event' ? eventChipParts(ev) : { leadingArrow: false, time: '', trailingArrow: false };
+  const title = ev.masked
+    ? privacyMaskHtml()
+    : ev.type === 'birthday' ? esc(ev.title)
+    : renderMd(ev.title);
+  // The arrows themselves are decoration for a screen reader, which
+  // would otherwise read "rightwards arrow" where a sighted reader
+  // sees continuation; the hidden phrases say the same thing in words.
+  const arrow = '<span class="cal-chip-arrow" aria-hidden="true">→</span>';
+  const sr = (key) => `<span class="cal-sr-only">, ${esc(t(key))}</span>`;
+  const lead = parts.leadingArrow || parts.time
+    ? `<span class="cal-chip-meta">${parts.leadingArrow ? arrow : ''}${parts.time ? `<span>${esc(parts.time)}</span>` : ''}</span>` : '';
+  const body = `<span class="cal-chip-title">${lead}${lead ? ' ' : ''}${title}</span>`
+    + (parts.leadingArrow ? sr('calendar.continued_from_previous_day') : '')
+    + (parts.trailingArrow ? arrow + sr('calendar.continues_next_day') : '');
   // Background encodes the item's category color (birthdays have no
   // category → type color fallback); all chips share a 2px corner.
   const catColor = ev.catColor || (ev.type === 'birthday' ? 'var(--pink)' : 'var(--accent)');
-  return `<span class="cal-chip cal-${ev.type}${ev.overdue ? ' cal-chip-overdue' : ''}" style="--cat-color:${catColor}"${hidden ? ' data-hidden=""' : ''}>${icon}<span>${title}</span></span>`;
+  return `<span class="cal-chip cal-${ev.type}${ev.overdue ? ' cal-chip-overdue' : ''}" style="--cat-color:${catColor}"${hidden ? ' data-hidden=""' : ''}>${icon}<span class="cal-chip-body">${body}</span></span>`;
 }
 
 // Show as many chips per day cell as fit in the available space, hiding the
@@ -641,6 +689,30 @@ function openCalendarDate(dateStr) {
   openCalendarDay(dateStr);
 }
 
+/**
+ * Land on one event: open its day panel and highlight its row. A click
+ * that names an event outranks the funnel and search filters that
+ * would hide it, so both give way here. Privacy doesn't give way:
+ * landing on a masked event highlights the masked row and never
+ * auto-reveals it — the eye in the panel is the user's call.
+ * Returns false when the row still isn't there (the local copy
+ * hasn't synced into state yet).
+ */
+function navigateToCalendarEvent(eventId, dateStr) {
+  if (!eventId || !dateStr) return false;
+  if (!calShow.event) { calShow = { ...calShow, event: true }; saveCalPrefs(); }
+  if (calSearch) {
+    calSearch = '';
+    const input = document.querySelector('[data-action="filter-calendar-search"]');
+    if (input) input.value = '';
+  }
+  openCalendarDate(dateStr);
+  const row = document.querySelector(`#calendarDayModal [data-action="calendar-event-edit"][data-id="${CSS.escape(eventId)}"]`);
+  if (!row) return false;
+  highlightItem(row.closest('.cal-row-wrap') || row);
+  return true;
+}
+
 function calendarToday() {
   const now = new Date();
   setAnchor(toDateStr(now.getFullYear(), now.getMonth(), now.getDate()));
@@ -698,7 +770,9 @@ function toggleCalendarAddMenu(btnEl) {
 function calSharedBadge(ev) {
   if (!ev.shared_id || !ev.shared_group_id || !state.sharing) return '';
   const group = state.sharing.getAllGroups().find(g => g.id === ev.shared_group_id);
-  return sharedBadge(group?.name || '', ev.shared_group_id);
+  // Masked, the badge keeps the fact it's shared but loses the group
+  // name — and the group id, whose tooltip would list the members.
+  return sharedBadge(ev.masked ? '' : (group?.name || ''), ev.masked ? null : ev.shared_group_id);
 }
 
 // Overdue rows carry the same information as the item's home bucket —
@@ -722,8 +796,12 @@ function calEventSub(ev) {
   }
   const startT = instantToTimeStr(ev.start_ts, viewerTz);
   const endT = instantToTimeStr(ev.end_ts, viewerTz);
-  let label = (ev.spanStart && ev.spanEnd && ev.spanStart !== ev.spanEnd)
-    ? `${calShortDate(ev.spanStart)} ${startT} → ${calShortDate(ev.spanEnd)} ${endT}`
+  // The label's end date is the end instant's own day, not the last
+  // occupied day: spanEnd backs off a midnight end for placement,
+  // and borrowing it here would misdate that end by a day.
+  const labelEnd = instantToDateStr(ev.end_ts, viewerTz) || ev.spanEnd;
+  let label = (ev.spanStart && labelEnd && ev.spanStart !== labelEnd)
+    ? `${calShortDate(ev.spanStart)} ${startT} → ${calShortDate(labelEnd)} ${endT}`
     : `${startT} – ${endT}`;
   if (ev.timezone && ev.timezone !== viewerTz) label += ` · ${ev.timezone.replace(/_/g, ' ')}`;
   return label;
@@ -742,33 +820,51 @@ function calOverdueSub(ev) {
   return `<span class="cal-row-sub cal-row-sub-overdue">${lucideIcon('alert-triangle', 12)} ${label}</span>`;
 }
 
+// The row title, masked or not. Collection already stripped a masked
+// item's text, so this only chooses the placeholder; birthdays stay
+// plain text while the other types render markdown, as before.
+function calRowTitle(ev) {
+  if (ev.masked) return privacyMaskHtml();
+  return ev.type === 'birthday' ? esc(ev.title) : renderMd(ev.title);
+}
+
 function dayPanelRow(ev, dateStr) {
+  // The eye sits outside the row's own button for events/birthdays
+  // (a button inside a button is invalid and the edit click would
+  // fire too); .privacy-row-line keeps them on one line.
+  const eye = ev.masked ? privacyEyeBtn(ev.privacyKey) : '';
   if (ev.type === 'event') {
     // Read-only chips under the row, not inside the button (a link inside
     // a button is invalid HTML and the button's click would fire too).
     // The wrapper is the card (see .cal-row-wrap in style.css): it carries
     // the surface background so the chips sit inside the same white card
     // as the row, like the chips on the other tabs.
-    return `<div class="cal-row-wrap"><button class="cal-row" data-action="calendar-event-edit" data-id="${esc(ev.id)}">
+    const row = `<button class="cal-row" data-action="calendar-event-edit" data-id="${esc(ev.id)}">
       <span class="cal-row-avatar cal-row-icon">${lucideIcon(ev.allDay ? 'calendar-days' : 'clock', 15)}</span>
-      <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong><span class="cal-row-sub">${esc(calEventSub(ev))}</span></span>
-      ${lucideIcon('pencil', 15)}
-    </button>${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'events' })}</div>`;
-  }
-  if (ev.type === 'birthday') {
-    const thumb = ev.avatar
-      ? `<img src="${esc(ev.avatar)}" alt="" class="cal-row-avatar">`
-      : `<span class="cal-row-avatar cal-row-initial">${esc((ev.title || '?').charAt(0).toUpperCase())}</span>`;
-    return `<button class="cal-row" data-action="calendar-birthday-edit" data-id="${esc(ev.id)}">
-      ${thumb}
-      <span class="cal-row-main"><strong>${esc(ev.title)}</strong><span class="cal-row-sub">${esc(ev.sub)}</span></span>
+      <span class="cal-row-main">${calSharedBadge(ev)}<strong>${calRowTitle(ev)}</strong><span class="cal-row-sub">${esc(calEventSub(ev))}</span></span>
       ${lucideIcon('pencil', 15)}
     </button>`;
+    return `<div class="cal-row-wrap">${eye ? `<div class="privacy-row-line">${row}${eye}</div>` : row}${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'events' })}</div>`;
+  }
+  if (ev.type === 'birthday') {
+    // Masked, even the initial goes — a first letter is a hint.
+    const thumb = ev.masked
+      ? `<span class="cal-row-avatar cal-row-icon">${lucideIcon('user', 15)}</span>`
+      : ev.avatar
+      ? `<img src="${esc(ev.avatar)}" alt="" class="cal-row-avatar">`
+      : `<span class="cal-row-avatar cal-row-initial">${esc((ev.title || '?').charAt(0).toUpperCase())}</span>`;
+    const row = `<button class="cal-row" data-action="calendar-birthday-edit" data-id="${esc(ev.id)}">
+      ${thumb}
+      <span class="cal-row-main"><strong>${calRowTitle(ev)}</strong>${ev.sub ? `<span class="cal-row-sub">${esc(ev.sub)}</span>` : ''}</span>
+      ${lucideIcon('pencil', 15)}
+    </button>`;
+    return eye ? `<div class="cal-row-wrap"><div class="privacy-row-line">${row}${eye}</div></div>` : row;
   }
   if (ev.type === 'todo') {
     return `<div class="cal-row${ev.overdue ? ' cal-row-overdue' : ''}" data-cal-type="todo" data-cal-id="${esc(ev.id)}">
-      <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong>${calOverdueSub(ev)}</span>
-      ${calRowActions('todo', ev.id)}
+      <span class="cal-row-main">${calSharedBadge(ev)}<strong>${calRowTitle(ev)}</strong>${calOverdueSub(ev)}</span>
+      ${eye}
+      ${calRowActions('todo', ev)}
       <button class="todo-done-btn" data-todo-id="${esc(ev.id)}" data-action="calendar-toggle-todo"
         data-done="true" data-date="${dateStr}" title="${t('common.done')}">
         ${lucideIcon('circle-check', 18)}
@@ -783,8 +879,9 @@ function dayPanelRow(ev, dateStr) {
   // Automatic habits validate themselves — no Done button, just the badge.
   if (ev.is_auto) {
     return `<div class="cal-row${ev.overdue ? ' cal-row-overdue' : ''}" data-cal-type="habit" data-cal-id="${esc(ev.id)}">
-      <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong>${calOverdueSub(ev)}</span>
-      ${calRowActions('habit', ev.id)}
+      <span class="cal-row-main">${calSharedBadge(ev)}<strong>${calRowTitle(ev)}</strong>${calOverdueSub(ev)}</span>
+      ${eye}
+      ${calRowActions('habit', ev)}
       <span class="habit-auto-badge">${lucideIcon('zap', 12)} ${t('habits.auto_badge')}</span>
       ${attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })}
     </div>`;
@@ -798,8 +895,9 @@ function dayPanelRow(ev, dateStr) {
     ? `title="${t('common.done')}"`
     : `disabled title="${esc(t('calendar.only_next_due'))}"`;
   return `<div class="cal-row${ev.overdue ? ' cal-row-overdue' : ''}" data-cal-type="habit" data-cal-id="${esc(ev.id)}">
-    <span class="cal-row-main">${calSharedBadge(ev)}<strong>${renderMd(ev.title)}</strong>${calOverdueSub(ev)}</span>
-    ${calRowActions('habit', ev.id)}
+    <span class="cal-row-main">${calSharedBadge(ev)}<strong>${calRowTitle(ev)}</strong>${calOverdueSub(ev)}</span>
+    ${eye}
+    ${calRowActions('habit', ev)}
     <button class="habit-done-btn" data-habit-id="${esc(ev.id)}" data-action="calendar-habit-done"
       data-date="${dateStr}" ${doneAttrs}>
       ${lucideIcon('circle-check', 18)}
@@ -811,10 +909,14 @@ function dayPanelRow(ev, dateStr) {
 // Actions menu for TODO/habit day rows (same reveal pattern as the other
 // containers). Events/birthdays keep their single-click edit + permanent
 // pencil icon, so they get no menu — their dblclick is already an edit.
-function calRowActions(type, id) {
+function calRowActions(type, ev) {
+  // The collected object carries only the explicit privacy setting
+  // beside the id, never content, so the popover entry is safe on a
+  // masked row too — that's how a hidden item gets unhidden here.
   return `<div class="cal-row-actions">
-    <button data-action="calendar-edit-row" data-cal-type="${type}" data-cal-id="${esc(id)}" title="${t('common.edit')}">${lucideIcon('pencil', 15)}</button>
-    <button data-action="copy-item-link" data-link-type="${type}" data-id="${esc(id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 15)}</button>
+    <button data-action="calendar-edit-row" data-cal-type="${type}" data-cal-id="${esc(ev.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 15)}</button>
+    ${privacyActionBtn(type === 'todo' ? 'todos' : 'habits', { id: ev.id, privacy: ev.privacy })}
+    <button data-action="copy-item-link" data-link-type="${type}" data-id="${esc(ev.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 15)}</button>
   </div>`;
 }
 
@@ -845,6 +947,11 @@ function editCalendarHabitInline(row, id) {
 }
 
 function editCalendarRowInline(row, type, id) {
+  // Editing is an explicit ask to see the text, so a masked row
+  // reveals first — without a re-render, which would destroy the
+  // row the inline editor is about to anchor on.
+  const key = row?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
+  if (key) revealPrivacy(key, { rerender: false });
   if (type === 'todo') editCalendarTodoInline(row, id);
   else if (type === 'habit') editCalendarHabitInline(row, id);
 }
@@ -961,13 +1068,15 @@ function dayGroupsHTML(dateStr) {
       const byCat = new Map();
       for (const e of evs) {
         const key = e.catId || '__none';
-        if (!byCat.has(key)) byCat.set(key, { name: e.catName, color: e.catColor, order: e.catOrder || [0], items: [] });
+        if (!byCat.has(key)) byCat.set(key, { name: e.catName, color: e.catColor, order: e.catOrder || [0], catMasked: !!e.catMasked, catPrivacyKey: e.catPrivacyKey, items: [] });
         byCat.get(key).items.push(e);
       }
       const orderedGroups = [...byCat.values()].sort((a, b) => compareOrderKeys(a.order, b.order));
-      for (const { name, color, items: catItems } of orderedGroups) {
+      for (const { name, color, catMasked, catPrivacyKey, items: catItems } of orderedGroups) {
         if (byCat.size > 1 || name) {
-          items += `<div class="welcome-todo-cat-label" style="--cat-color:${color}"><span class="welcome-todo-cat-dot"></span>${esc(name || '')}</div>`;
+          // A masked bucket label carries its own eye: revealing the
+          // bucket reveals everything it was hiding here at once.
+          items += bucketLabelHtml(color, name || '', catMasked, catPrivacyKey);
         }
         items += catItems.map(e => dayPanelRow(e, dateStr)).join('');
       }
@@ -1019,7 +1128,14 @@ function renderCalendarDayPanel(dateStr) {
   initCalDayRowBehaviors(modal);
 }
 
-export { renderCalendar, collectRangeEvents, dayCellHTML };
+/** Repaint the open day panel, if any — privacy reveals and re-hides
+ *  must reach a panel sitting over Welcome, whose render doesn't
+ *  touch the modal (renderCalendar already covers the Calendar tab). */
+function rerenderOpenCalendarDayPanel() {
+  if (calPanelDate) renderCalendarDayPanel(calPanelDate);
+}
+
+export { renderCalendar, collectRangeEvents, dayCellHTML, rerenderOpenCalendarDayPanel };
 
 // Keep the grid fresh when todo/habit data changes elsewhere
 // (same pattern as the Welcome view); birthdays refresh via refreshBirthdays().
@@ -1046,6 +1162,7 @@ window.calendarToday = calendarToday;
 window.toggleCalendarFilter = toggleCalendarFilter;
 window.filterCalendarSearch = filterCalendarSearch;
 window.openCalendarDate = openCalendarDate;
+window.navigateToCalendarEvent = navigateToCalendarEvent;
 window.setCalendarView = setCalendarView;
 window.openCalendarPicker = openCalendarPicker;
 window.pickCalendarMonth = pickCalendarMonth;

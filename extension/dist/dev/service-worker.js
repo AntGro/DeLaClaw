@@ -41,9 +41,9 @@ import {
   computeMinSortOrder,
   buildCompletionRow,
   recomputeNextDueForDone,
-  filterDueHabits,
+  popupCategoryOptions,
+  popupDueHabits,
   resolveDefaultCategory,
-  userCategories,
   checkSchemaVersion,
   todayLocalStr,
   normalizeDateOnly,
@@ -142,20 +142,26 @@ async function handleGetPopupData() {
     const files = await filesInFolder(token);
     const categoriesFile = findFile(files, 'todo_categories.json');
     const habitsFile = findFile(files, 'habits.json');
+    const habitCategoriesFile = findFile(files, 'habit_categories.json');
     const completionsFile = findFile(files, 'habit_completions.json');
-    if (!categoriesFile || !habitsFile || !completionsFile) {
+    // habit_categories.json is required, not optional: without it the
+    // worker can't tell whether a due habit sits in a hidden bucket,
+    // and guessing "visible" would put the name on screen. Failing the
+    // load is the honest answer to a folder that's missing a file.
+    if (!categoriesFile || !habitsFile || !habitCategoriesFile || !completionsFile) {
       throw new Error('A DeLaClaw data file is missing. Open the app and sign in there first.');
     }
-    const [categories, habits, completions] = await Promise.all([
+    const [categories, habits, habitCategories, completions] = await Promise.all([
       downloadFile(token, categoriesFile.id),
       downloadFile(token, habitsFile.id),
+      downloadFile(token, habitCategoriesFile.id),
       downloadFile(token, completionsFile.id),
     ]);
     const today = todayLocalStr();
     return {
-      categories: userCategories(categories),
+      categories: popupCategoryOptions(categories),
       defaultCategoryId: resolveDefaultCategory(categories)?.id || null,
-      dueHabits: filterDueHabits(habits, completions, today),
+      dueHabits: popupDueHabits(habits, completions, today, habitCategories),
       today,
     };
   });

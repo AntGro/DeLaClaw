@@ -6,8 +6,9 @@ import { t, getLang } from './i18n.js';
 import state, { SHARED_CATEGORY, TODO_MAX_LEN } from './state.js';
 import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, onColorFor } from './utils.js';
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
-import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit } from './habits.js';
-import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories } from './todos.js';
+import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml } from './habits.js';
+import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories, todoPrivacyChain, todoNodePrivacyChain } from './todos.js';
+import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml } from './privacy.js';
 import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
 import { getFlashcards, getTexts, getRevisableTextProgress } from './flashcards.js';
@@ -91,6 +92,17 @@ async function refreshWelcome() {
   if (!state.db.connected) return;
   // Welcome is a today page: any data refresh re-anchors the strip.
   wCalWeekOffset = 0;
+  syncWelcomeCaches();
+}
+
+// The caches are plain references into state, and a refresh elsewhere
+// replaces those arrays wholesale — so a render that follows one
+// (a privacy change repaints every view, for instance) would paint
+// the stale rows it captured earlier, privacy flags included.
+// Rendering re-syncs first; only refreshWelcome re-anchors the strip,
+// because an eye click shouldn't jump the week the user is looking at.
+function syncWelcomeCaches() {
+  if (!state.db.connected) return;
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 86400000);
 
@@ -213,6 +225,14 @@ window.welcomeSetPriority = welcomeSetPriority;
 window.welcomeClosePriorityPicker = welcomeClosePriorityPicker;
 window.welcomeSnooze = welcomeSnooze;
 
+// Double-clicking a masked row to edit it is an explicit ask to see
+// the text. No re-render — that would destroy the row the inline
+// editor is about to anchor on.
+function revealRowForEdit(item) {
+  const key = item?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
+  if (key) revealPrivacy(key, { rerender: false });
+}
+
 // ── Render a focus TODO item (same structure as todos.js) ──
 function renderFocusTodoItem(td) {
   const now = new Date();
@@ -252,28 +272,35 @@ function renderFocusTodoItem(td) {
     isFlagged ? `todo-priority-${td.priority}` : ''
   ].filter(Boolean).join(' ');
 
-  // Shared TODO badge (match TODO page rendering)
+  // Masked, the text and the attachment chips never reach the DOM;
+  // due date and priority stay, because they're scheduling, not
+  // content. The eye is the one always-visible extra.
+  const masked = isMasked(todoPrivacyChain(td));
+
+  // Shared TODO badge (match TODO page rendering, group name and id
+  // included: masked, both go — the badge tooltip would list the members)
   const isShared = td.shared_id && td.shared_group_id;
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === td.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', td.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : td.shared_group_id);
   }
-
   return `<div class="${classes}" data-todo-id="${td.id}">
     ${sharedHtml}
     <div class="todo-row">
       ${flagBtn}
-      <span class="todo-text">${td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text)}</span>
+      <span class="todo-text">${masked ? privacyMaskHtml() : (td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text))}</span>
+      ${masked ? privacyEyeBtn(privacyKey('todos', td.id)) : ''}
       <div class="todo-actions">
         <button data-action="welcome-toggle-todo" data-todo-id="${esc(td.id)}" data-done="true" title="${t('common.done')}">${lucideIcon("circle-check", 16)}</button>
         <button data-action="welcome-snooze" data-todo-id="${esc(td.id)}" title="${t('todos.snooze')}">${lucideIcon("moon", 16)}</button>
         <button data-action="edit-todo-inline" data-todo-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil", 16)}</button>
+        ${privacyActionBtn('todos', td)}
         <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link", 16)}</button>
         <button data-action="welcome-delete-todo" data-todo-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
-    ${attachmentsHtml(td, { removable: false, i18nPrefix: 'todos' })}
+    ${masked ? '' : attachmentsHtml(td, { removable: false, i18nPrefix: 'todos' })}
     ${dueDateStr || snoozeInfo ? `<div class="todo-meta">${dueDateStr}${snoozeInfo}</div>` : ''}
   </div>`;
 }
@@ -289,6 +316,7 @@ function initWelcomeFocusHover() {
     textSelector: '.todo-text',
     editingSelector: '.task-edit-input, .todo-edit-wrapper',
     onDblClick: (item) => {
+      revealRowForEdit(item);
       const id = item.dataset.todoId;
       if (id && typeof window.editTodoInline === 'function') {
         window.editTodoInline(id, item);
@@ -334,20 +362,24 @@ function renderFocusHabitItem(habit) {
     ? `${t('habits.last_done')}: ${lastDone.toLocaleDateString(getLang(), { month: 'short', day: 'numeric' })} (${formatHabitRelative(lastDone)})`
     : t('habits.never_done');
 
+  // Same frequency rule as the Habits tab (habitFrequencyHtml): a
+  // structured cadence is schedule and stays, free text masks.
+  const masked = isMasked(habitPrivacyChain(habit));
+
   const isShared = habit.shared_id && habit.shared_group_id;
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === habit.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', habit.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : habit.shared_group_id); // no group id either: the badge tooltip would list the members
   }
-
   return `<div class="bucket-item habit-item habit-status-${status}" data-habit-id="${habit.id}">
     ${sharedHtml}
     <div class="habit-row">
       <div class="habit-info">
-        <span class="habit-name">${renderMd(habit.name)}</span>
-        <span class="habit-frequency">${esc(formatFrequency(habit.frequency_rule))}</span>
+        <span class="habit-name">${masked ? privacyMaskHtml() : renderMd(habit.name)}</span>
+        <span class="habit-frequency">${habitFrequencyHtml(habit, masked)}</span>
       </div>
+      ${masked ? privacyEyeBtn(privacyKey('habits', habit.id)) : ''}
       <div class="habit-actions">
         <button data-habit-id="${esc(habit.id)}" data-action="welcome-mark-habit-done" title="${t('habits.mark_done')}" class="habit-done-btn">${lucideIcon("circle-check", 16)}</button>
         <button data-action="open-habit-snooze-modal" data-id="${esc(habit.id)}" title="${t('habits.snooze')}">${lucideIcon("moon", 16)}</button>
@@ -356,11 +388,12 @@ function renderFocusHabitItem(habit) {
         ${isShared && isMyCreatedSharedHabit(habit.shared_id) ? `<button data-action="unshare-habit" data-id="${esc(habit.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
         ${isShared && !isMyCreatedSharedHabit(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
         <button data-action="edit-habit-inline" data-habit-id="${esc(habit.id)}" title="${t('common.edit')}">${lucideIcon("pencil", 16)}</button>
+        ${privacyActionBtn('habits', habit)}
         <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link", 16)}</button>
         <button data-action="welcome-delete-habit" data-habit-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
-    ${attachmentsHtml(habit, { removable: false, i18nPrefix: 'habits' })}
+    ${masked ? '' : attachmentsHtml(habit, { removable: false, i18nPrefix: 'habits' })}
     <div class="habit-meta">
       ${dueHtml}
       ${!habit.is_draft ? `<span class="habit-last-done habit-last-done-editable" data-action="edit-habit-last-done" data-id="${esc(habit.id)}" title="${t('habits.click_to_edit_last_done')}">${lastDoneStr}</span>` : ''}
@@ -378,6 +411,7 @@ function initWelcomeFocusHabitHover() {
     rowSelector: '.habit-row',
     textSelector: '.habit-name',
     onDblClick: (item) => {
+      revealRowForEdit(item);
       const id = item.dataset.habitId;
       if (id && typeof window.editHabitInline === 'function') {
         window.editHabitInline(id, item);
@@ -440,6 +474,7 @@ function welcomeCalToday() {
 function renderWelcome() {
   const container = document.getElementById('welcomeView');
   if (!container) return;
+  syncWelcomeCaches();
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -555,7 +590,9 @@ function renderWelcome() {
   html += `<div class="welcome-quick-add">`;
   html += `<select class="welcome-quick-cat-select" data-action="update-next-sibling-category">`;
   for (const catId of todoCatIds) {
-    const label = getTodoCatPath(catId);
+    // A closed dropdown still holds its options in the DOM, so a
+    // masked bucket is masked here too — it stays selectable.
+    const label = getTodoCatPath(catId); // segment-masked
     html += `<option value="${esc(catId)}">${esc(label)}</option>`;
   }
   html += `</select>`;
@@ -578,9 +615,10 @@ function renderWelcome() {
     const catKeys = Object.keys(todosByCategory);
     for (const catId of catKeys) {
       const catColor = getCategoryColor(catId);
+      const catMasked = isMasked(todoNodePrivacyChain(catId));
       const catName = getTodoCatPath(catId);
       if (catKeys.length > 1 || catName) {
-        html += `<div class="welcome-todo-cat-label" style="--cat-color:${catColor}"><span class="welcome-todo-cat-dot"></span>${esc(catName)}</div>`;
+        html += bucketLabelHtml(catColor, catName, catMasked, privacyKey('todo_categories', catId));
       }
       for (const td of todosByCategory[catId]) {
         html += renderFocusTodoItem(td);
@@ -601,7 +639,7 @@ function renderWelcome() {
   html += `<div class="welcome-quick-add">`;
   html += `<select class="welcome-quick-cat-select" data-action="update-next-sibling-category">`;
   for (const catId of habitCatIds) {
-    const label = getHabitCatPath(catId);
+    const label = getHabitCatPath(catId); // segment-masked
     html += `<option value="${esc(catId)}">${esc(label)}</option>`;
   }
   html += `</select>`;
@@ -622,8 +660,9 @@ function renderWelcome() {
     const habitCatKeys = Object.keys(habitsByCategory);
     for (const catId of habitCatKeys) {
       const catColor = getHabitCategoryColor(catId);
+      const catMasked = isMasked(habitNodePrivacyChain(catId));
       const catLabel = getHabitCatPath(catId);
-      html += `<div class="welcome-todo-cat-label" style="--cat-color:${catColor}"><span class="welcome-todo-cat-dot"></span>${esc(catLabel)}</div>`;
+      html += bucketLabelHtml(catColor, catLabel, catMasked, privacyKey('habit_categories', catId));
       for (const ch of habitsByCategory[catId]) {
         html += renderFocusHabitItem(ch);
       }
@@ -716,8 +755,11 @@ function renderWelcome() {
       const dayLabel = b.daysUntil === 0 ? t('welcome.today_birthday')
         : b.daysUntil === 1 ? t('welcome.tomorrow_birthday')
         : t('welcome.in_days', b.daysUntil);
-      const avatarHtml = b.avatar_url
-        ? `<img src="${b.avatar_url}" alt="${esc(b.name)}" class="welcome-birthday-avatar-img">`
+      // Masked, the face and the turning age go with the name; the
+      // day label stays, since that's the whole point of the card.
+      const bMasked = isMasked(privacyChainForItem({ table: 'birthdays', row: b }));
+      const avatarHtml = !bMasked && b.avatar_url
+        ? `<img src="${esc(b.avatar_url)}" alt="" class="welcome-birthday-avatar-img">`
         : lucideIcon('user', 16);
       const occDate = new Date(todayStart);
       occDate.setDate(occDate.getDate() + b.daysUntil);
@@ -725,10 +767,11 @@ function renderWelcome() {
       html += `<div class="welcome-item" data-action="open-welcome-birthday" data-date="${occStr}">`;
       html += `<div class="welcome-item-main">`;
       html += `<span class="welcome-birthday-avatar${b.daysUntil === 0 ? ' birthday-today-avatar' : ''}">${avatarHtml}</span>`;
-      html += `<span class="welcome-item-text">${esc(b.name)}</span>`;
+      html += `<span class="welcome-item-text">${bMasked ? privacyMaskHtml() : esc(b.name)}</span>`;
+      if (bMasked) html += privacyEyeBtn(privacyKey('birthdays', b.id));
       html += `<span class="welcome-badge birthday-badge">${esc(dayLabel)}</span>`;
       html += `</div>`;
-      if (b.age > 0) {
+      if (!bMasked && b.age > 0) {
         html += `<div class="welcome-item-meta">${esc(t('welcome.turning', b.age + (b.daysUntil === 0 ? 0 : 1)))}</div>`;
       }
       html += `</div>`;

@@ -21,19 +21,20 @@ automatically when `schema_version` is behind.
 
 | Backend | Schema source | Migration strategy | User action required |
 |---|---|---|---|
-| **Local** | `server/schema.sql` (SQLite DDL) | `CREATE TABLE IF NOT EXISTS` on server startup. New columns need manual migration or DB reset | No for new tables. New columns on existing tables: yes |
+| **Local** | `server/schema.sql` (SQLite DDL) | `CREATE TABLE IF NOT EXISTS`, then the pending entries in `migrations/local-migrations.js`, both on server startup | No — automatic on startup |
 | **Google Drive** | Per-table JSON files in Drive | JS migration functions run on connect when `schema_version` is behind. New fields handled gracefully (undefined + defaults) | No — automatic on connect |
 | **Demo** | Schemaless (in-memory) | Same as Drive — new fields are simply absent on old objects | No — automatic |
 
 ### Local (Bun + SQLite)
 
-`server/schema.sql` is the SQLite schema. The Bun server applies it on startup with `CREATE TABLE IF NOT EXISTS`, so new tables are created automatically.
+`server/schema.sql` is the SQLite schema. The Bun server applies it on startup with `CREATE TABLE IF NOT EXISTS`, then runs every entry in `migrations/local-migrations.js` whose key is newer than `settings.schema_version`, in version order. `CREATE TABLE IF NOT EXISTS` alone can't add a column to a table that already exists, which is exactly what those migrations are for — a new column needs an `ALTER TABLE` entry there as well as a line in `schema.sql`.
 
-**Limitation:** `CREATE TABLE IF NOT EXISTS` doesn't add new columns to existing tables. If a migration adds a column, local users need to either:
-- Run the SQLite equivalent manually (`ALTER TABLE ... ADD COLUMN ...`)
-- Delete the SQLite DB file and let the server recreate it (loses data)
+Migration runner behaviour:
+1. **Backup first** — before the batch runs, the `.db` file is copied to `<name>-backup-v{currentVersion}.db` alongside the original.
+2. **One transaction each** — a migration is usually a SQL string; it can also be a function `(db) => {}` for a transform SQL can't express. The runner bumps `schema_version` in the same transaction, so the stamp never moves without the change.
+3. **Stop on failure** — a migration that throws rolls back and ends the batch, leaving the database at the last version that applied cleanly. The server still starts, and the next startup retries from there.
 
-Auto-migration on server start is possible but not yet implemented.
+A database with no tables at all is fresh, so `schema.sql` creates it at the current shape and the server stamps it with the latest migration key rather than replaying history over it. Replaying wouldn't work anyway: the earliest migration adds a column the schema just created.
 
 ### Google Drive & Demo
 

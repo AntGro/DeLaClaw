@@ -165,6 +165,7 @@ function en() {
     { id: 'demo-list-wardrobe', name: 'Wardrobe', shortname: null, color: '#8b5cf6', icon: 'folder', kind: 'section', parent_id: null, sort_order: 3, archived: 0, created_at: d(-12), updated_at: d(-4) },
     { id: 'demo-list-004', name: 'Top', shortname: 'Top', color: '#8b5cf6', icon: 'shirt', kind: 'bucket', parent_id: 'demo-list-wardrobe', sort_order: 0, archived: 0, created_at: d(-12), updated_at: d(-4) },
     { id: 'demo-list-005', name: 'Pants', shortname: 'Pants', color: '#7c3aed', icon: 'tag', kind: 'bucket', parent_id: 'demo-list-wardrobe', sort_order: 1, archived: 0, created_at: d(-12), updated_at: d(-4) },
+    { id: 'demo-list-gifts', name: 'Gifts', shortname: 'Gifts', color: '#ec4899', icon: 'gift', sort_order: 4, archived: 0, privacy: 'hidden', created_at: d(-7), updated_at: d(-1) },
     { id: 'demo-list-006', name: 'Trips', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: null, sort_order: 5, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-007', name: 'Packing', shortname: 'Packing', color: '#0ea5e9', icon: 'shirt', kind: 'bucket', parent_id: 'demo-list-006', sort_order: 0, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-008', name: 'Souvenirs', shortname: 'Souvenirs', color: '#f59e0b', icon: 'tag', kind: 'bucket', parent_id: 'demo-list-006', sort_order: 1, archived: 0, created_at: d(-6), updated_at: d(-1) },
@@ -179,7 +180,7 @@ function en() {
     { id: 'demo-li-003', list_id: 'demo-list-001', text: 'Patagonia', checked: 0, note: null, sort_order: 2, created_at: d(-25), updated_at: d(-25) },
     { id: 'demo-li-004', list_id: 'demo-list-001', text: 'Reykjavik', checked: 0, note: null, sort_order: 3, created_at: d(-20), updated_at: d(-20) },
     { id: 'demo-li-005', list_id: 'demo-list-002', text: 'Uber to office €12', checked: 0, note: null, sort_order: 0, created_at: d(-10), updated_at: d(-10) },
-    { id: 'demo-li-006', list_id: 'demo-list-002', text: 'Client lunch €45', checked: 0, note: null, sort_order: 1, created_at: d(-8), updated_at: d(-8) },
+    { id: 'demo-li-006', list_id: 'demo-list-002', text: 'Client lunch €45', checked: 0, note: null, sort_order: 1, privacy: 'hidden', created_at: d(-8), updated_at: d(-8) },
     { id: 'demo-li-007', list_id: 'demo-list-002', text: 'Train ticket €28', checked: 0, note: null, sort_order: 2, attachments: [{ drive_file_id: 'demo-attachment-001', name: 'train-ticket.pdf', size: 184320, url: 'https://drive.google.com/file/d/demo-train-ticket/view', uploaded_by: 'demo' }, { drive_file_id: 'demo-attachment-002', name: 'receipt.jpg', size: 48210, url: 'https://drive.google.com/file/d/demo-receipt/view', uploaded_by: 'demo' }], created_at: d(-5), updated_at: d(-5) },
     { id: 'demo-li-008', list_id: 'demo-list-003', text: 'Mulholland Drive', checked: 0, note: null, sort_order: 0, created_at: d(-20), updated_at: d(-20) },
     { id: 'demo-li-009', list_id: 'demo-list-003', text: 'Stalker', checked: 0, note: null, sort_order: 1, created_at: d(-18), updated_at: d(-18) },
@@ -197,6 +198,12 @@ function en() {
     { id: 'demo-li-021', list_id: 'demo-list-010', text: 'Eiffel Tower tickets', checked: 0, note: null, sort_order: 0, created_at: d(-6), updated_at: d(-6) },
     { id: 'demo-li-022', list_id: 'demo-list-010', text: 'Musée d\'Orsay', checked: 0, note: null, sort_order: 1, created_at: d(-6), updated_at: d(-6) },
     { id: 'demo-li-023', list_id: 'demo-list-011', text: 'Colosseum tickets', checked: 0, note: null, sort_order: 0, created_at: d(-6), updated_at: d(-6) },
+    // Privacy masking demo: the Gifts list is hidden, so these two
+    // inherit the mask (one already bought), while the middle item
+    // is explicitly visible and still shows inside the hidden list.
+    { id: 'demo-li-024', list_id: 'demo-list-gifts', text: 'Record player for Mum', checked: 0, note: 'Hide it in the hall closet', sort_order: 0, created_at: d(-7), updated_at: d(-7) },
+    { id: 'demo-li-025', list_id: 'demo-list-gifts', text: 'Wrap everything by Friday', checked: 0, note: null, sort_order: 1, privacy: 'visible', created_at: d(-7), updated_at: d(-1) },
+    { id: 'demo-li-026', list_id: 'demo-list-gifts', text: 'Green wool scarf', checked: 1, note: null, sort_order: 2, created_at: d(-6), updated_at: d(-2) },
   ];
 
   return { todos, habits, habit_completions, flashcards, flashcard_notes, birthdays, events, lists, list_items };
@@ -280,7 +287,8 @@ function fr() {
     { id: 'demo-list-003', name: 'Films à voir', shortname: 'Films', color: '#a855f7', icon: 'film', sort_order: 2, archived: 0, created_at: d(-20), updated_at: d(-3) },
     { id: 'demo-list-004', name: 'Garde-robe - Hauts', shortname: 'Hauts', color: '#8b5cf6', icon: 'shirt', sort_order: 3, archived: 0, created_at: d(-12), updated_at: d(-4) },
     { id: 'demo-list-005', name: 'Garde-robe - Pantalons', shortname: 'Pantalons', color: '#7c3aed', icon: 'tag', sort_order: 4, archived: 0, created_at: d(-12), updated_at: d(-4) },
-    { id: 'demo-list-006', name: 'Voyages', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: null, sort_order: 5, archived: 0, created_at: d(-6), updated_at: d(-1) },
+    { id: 'demo-list-gifts', name: 'Cadeaux', shortname: 'Cadeaux', color: '#ec4899', icon: 'gift', sort_order: 5, archived: 0, privacy: 'hidden', created_at: d(-7), updated_at: d(-1) },
+    { id: 'demo-list-006', name: 'Voyages', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: null, sort_order: 6, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-007', name: 'Bagages', shortname: 'Bagages', color: '#0ea5e9', icon: 'shirt', kind: 'bucket', parent_id: 'demo-list-006', sort_order: 0, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-008', name: 'Souvenirs', shortname: 'Souvenirs', color: '#f59e0b', icon: 'tag', kind: 'bucket', parent_id: 'demo-list-006', sort_order: 1, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-009', name: 'Europe', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: 'demo-list-006', sort_order: 2, archived: 0, created_at: d(-6), updated_at: d(-1) },
@@ -294,7 +302,7 @@ function fr() {
     { id: 'demo-li-003', list_id: 'demo-list-001', text: 'Patagonie', checked: 0, note: null, sort_order: 2, created_at: d(-25), updated_at: d(-25) },
     { id: 'demo-li-004', list_id: 'demo-list-001', text: 'Reykjavik', checked: 0, note: null, sort_order: 3, created_at: d(-20), updated_at: d(-20) },
     { id: 'demo-li-005', list_id: 'demo-list-002', text: 'Uber vers le bureau 12 €', checked: 0, note: null, sort_order: 0, created_at: d(-10), updated_at: d(-10) },
-    { id: 'demo-li-006', list_id: 'demo-list-002', text: 'Déjeuner client 45 €', checked: 0, note: null, sort_order: 1, created_at: d(-8), updated_at: d(-8) },
+    { id: 'demo-li-006', list_id: 'demo-list-002', text: 'Déjeuner client 45 €', checked: 0, note: null, sort_order: 1, privacy: 'hidden', created_at: d(-8), updated_at: d(-8) },
     { id: 'demo-li-007', list_id: 'demo-list-002', text: 'Billet de train 28 €', checked: 0, note: null, sort_order: 2, attachments: [{ drive_file_id: 'demo-attachment-001', name: 'billet-train.pdf', size: 184320, url: 'https://drive.google.com/file/d/demo-train-ticket/view', uploaded_by: 'demo' }, { drive_file_id: 'demo-attachment-002', name: 'recu.jpg', size: 48210, url: 'https://drive.google.com/file/d/demo-receipt/view', uploaded_by: 'demo' }], created_at: d(-5), updated_at: d(-5) },
     { id: 'demo-li-008', list_id: 'demo-list-003', text: 'Mulholland Drive', checked: 0, note: null, sort_order: 0, created_at: d(-20), updated_at: d(-20) },
     { id: 'demo-li-009', list_id: 'demo-list-003', text: 'Stalker', checked: 0, note: null, sort_order: 1, created_at: d(-18), updated_at: d(-18) },
@@ -312,6 +320,12 @@ function fr() {
     { id: 'demo-li-021', list_id: 'demo-list-010', text: 'Billets Tour Eiffel', checked: 0, note: null, sort_order: 0, created_at: d(-6), updated_at: d(-6) },
     { id: 'demo-li-022', list_id: 'demo-list-010', text: 'Musée d\'Orsay', checked: 0, note: null, sort_order: 1, created_at: d(-6), updated_at: d(-6) },
     { id: 'demo-li-023', list_id: 'demo-list-011', text: 'Billets Colisée', checked: 0, note: null, sort_order: 0, created_at: d(-6), updated_at: d(-6) },
+    // Privacy masking demo: the Cadeaux list is hidden, so these two
+    // inherit the mask (one already bought), while the middle item
+    // is explicitly visible and still shows inside the hidden list.
+    { id: 'demo-li-024', list_id: 'demo-list-gifts', text: 'Platine vinyle pour Maman', checked: 0, note: 'La cacher dans le placard de l\'entrée', sort_order: 0, created_at: d(-7), updated_at: d(-7) },
+    { id: 'demo-li-025', list_id: 'demo-list-gifts', text: 'Tout emballer avant vendredi', checked: 0, note: null, sort_order: 1, privacy: 'visible', created_at: d(-7), updated_at: d(-1) },
+    { id: 'demo-li-026', list_id: 'demo-list-gifts', text: 'Écharpe en laine verte', checked: 1, note: null, sort_order: 2, created_at: d(-6), updated_at: d(-2) },
   ];
 
   // Re-use same habit_completions (ids are the same, habit_ids match)
@@ -396,7 +410,8 @@ function es() {
     { id: 'demo-list-003', name: 'Películas por ver', shortname: 'Pelis', color: '#a855f7', icon: 'film', sort_order: 2, archived: 0, created_at: d(-20), updated_at: d(-3) },
     { id: 'demo-list-004', name: 'Guardarropa - Camisetas', shortname: 'Camisetas', color: '#8b5cf6', icon: 'shirt', sort_order: 3, archived: 0, created_at: d(-12), updated_at: d(-4) },
     { id: 'demo-list-005', name: 'Guardarropa - Pantalones', shortname: 'Pantalones', color: '#7c3aed', icon: 'tag', sort_order: 4, archived: 0, created_at: d(-12), updated_at: d(-4) },
-    { id: 'demo-list-006', name: 'Viajes', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: null, sort_order: 5, archived: 0, created_at: d(-6), updated_at: d(-1) },
+    { id: 'demo-list-gifts', name: 'Regalos', shortname: 'Regalos', color: '#ec4899', icon: 'gift', sort_order: 5, archived: 0, privacy: 'hidden', created_at: d(-7), updated_at: d(-1) },
+    { id: 'demo-list-006', name: 'Viajes', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: null, sort_order: 6, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-007', name: 'Equipaje', shortname: 'Equipaje', color: '#0ea5e9', icon: 'shirt', kind: 'bucket', parent_id: 'demo-list-006', sort_order: 0, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-008', name: 'Recuerdos', shortname: 'Recuerdos', color: '#f59e0b', icon: 'tag', kind: 'bucket', parent_id: 'demo-list-006', sort_order: 1, archived: 0, created_at: d(-6), updated_at: d(-1) },
     { id: 'demo-list-009', name: 'Europa', shortname: null, color: '#3b82f6', icon: 'folder', kind: 'section', parent_id: 'demo-list-006', sort_order: 2, archived: 0, created_at: d(-6), updated_at: d(-1) },
@@ -410,7 +425,7 @@ function es() {
     { id: 'demo-li-003', list_id: 'demo-list-001', text: 'Patagonia', checked: 0, note: null, sort_order: 2, created_at: d(-25), updated_at: d(-25) },
     { id: 'demo-li-004', list_id: 'demo-list-001', text: 'Reikiavik', checked: 0, note: null, sort_order: 3, created_at: d(-20), updated_at: d(-20) },
     { id: 'demo-li-005', list_id: 'demo-list-002', text: 'Uber a la oficina 12 €', checked: 0, note: null, sort_order: 0, created_at: d(-10), updated_at: d(-10) },
-    { id: 'demo-li-006', list_id: 'demo-list-002', text: 'Comida con cliente 45 €', checked: 0, note: null, sort_order: 1, created_at: d(-8), updated_at: d(-8) },
+    { id: 'demo-li-006', list_id: 'demo-list-002', text: 'Comida con cliente 45 €', checked: 0, note: null, sort_order: 1, privacy: 'hidden', created_at: d(-8), updated_at: d(-8) },
     { id: 'demo-li-007', list_id: 'demo-list-002', text: 'Billete de tren 28 €', checked: 0, note: null, sort_order: 2, attachments: [{ drive_file_id: 'demo-attachment-001', name: 'billete-tren.pdf', size: 184320, url: 'https://drive.google.com/file/d/demo-train-ticket/view', uploaded_by: 'demo' }, { drive_file_id: 'demo-attachment-002', name: 'recibo.jpg', size: 48210, url: 'https://drive.google.com/file/d/demo-receipt/view', uploaded_by: 'demo' }], created_at: d(-5), updated_at: d(-5) },
     { id: 'demo-li-008', list_id: 'demo-list-003', text: 'Mulholland Drive', checked: 0, note: null, sort_order: 0, created_at: d(-20), updated_at: d(-20) },
     { id: 'demo-li-009', list_id: 'demo-list-003', text: 'Stalker', checked: 0, note: null, sort_order: 1, created_at: d(-18), updated_at: d(-18) },
@@ -428,6 +443,12 @@ function es() {
     { id: 'demo-li-021', list_id: 'demo-list-010', text: 'Entradas Torre Eiffel', checked: 0, note: null, sort_order: 0, created_at: d(-6), updated_at: d(-6) },
     { id: 'demo-li-022', list_id: 'demo-list-010', text: 'Museo de Orsay', checked: 0, note: null, sort_order: 1, created_at: d(-6), updated_at: d(-6) },
     { id: 'demo-li-023', list_id: 'demo-list-011', text: 'Entradas Coliseo', checked: 0, note: null, sort_order: 0, created_at: d(-6), updated_at: d(-6) },
+    // Privacy masking demo: the Regalos list is hidden, so these two
+    // inherit the mask (one already bought), while the middle item
+    // is explicitly visible and still shows inside the hidden list.
+    { id: 'demo-li-024', list_id: 'demo-list-gifts', text: 'Tocadiscos para Mamá', checked: 0, note: 'Esconderlo en el armario del recibidor', sort_order: 0, created_at: d(-7), updated_at: d(-7) },
+    { id: 'demo-li-025', list_id: 'demo-list-gifts', text: 'Envolver todo antes del viernes', checked: 0, note: null, sort_order: 1, privacy: 'visible', created_at: d(-7), updated_at: d(-1) },
+    { id: 'demo-li-026', list_id: 'demo-list-gifts', text: 'Bufanda de lana verde', checked: 1, note: null, sort_order: 2, created_at: d(-6), updated_at: d(-2) },
   ];
 
   return { todos, habits, habit_completions: sharedHabitCompletions(), flashcards, flashcard_notes, birthdays, events, lists, list_items };

@@ -37,6 +37,63 @@
 // ===================================================================
 
 /**
+ * The shared item types, and the ONLY place they are enumerated.
+ *
+ * Each type names its group file (`todos.json`), the personal table
+ * holding this member's pointer rows, and the typed getter the
+ * interface below requires. The Drive adapter's file set, the offline
+ * snapshot builder, the cached adapter's untyped reads, the demo stub
+ * and every pointer-table sweep derive from this map, because a
+ * hand-written list in each of those places is exactly how events
+ * went missing from the offline cache: the type arrived, three lists
+ * didn't notice, and a shared event simply vanished offline with no
+ * error at all. Adding a type here without its getter (or a getter
+ * without a type) fails the suite.
+ */
+export const SHARING_ITEM_TYPES = {
+  todo:      { file: 'todos',  table: 'todos',      getter: 'getAllSharedTodos' },
+  habit:     { file: 'habits', table: 'habits',     getter: 'getAllSharedHabits' },
+  list_item: { file: 'lists',  table: 'list_items', getter: 'getAllSharedListItems' },
+  event:     { file: 'events', table: 'events',     getter: 'getAllSharedEvents' },
+};
+
+/** Group file keys, in declaration order — `todos`, `habits`, … */
+export const SHARING_FILE_KEYS = Object.values(SHARING_ITEM_TYPES).map(t => t.file);
+
+/** Personal tables holding shared-item pointer rows. */
+export const SHARING_POINTER_TABLES = Object.values(SHARING_ITEM_TYPES).map(t => t.table);
+
+/**
+ * Mirror a live sharing adapter into the blob the offline cache stores.
+ *
+ * It lives beside the type map rather than in main.js so the suite and
+ * the browser harness can run the real builder against a stubbed
+ * adapter: a test that hand-writes a blob only proves the reader can
+ * read what the test imagined, not what the app writes.
+ *
+ * `v` stays 1. Adding a file key is additive, and the cached reader
+ * treats a missing key as empty, so a blob written before events
+ * existed still boots — it just has no shared events until the next
+ * online snapshot replaces it.
+ */
+export async function buildSharingCacheBlob(s) {
+  if (!s?.getAllGroups) return null;
+  const groups = s.getAllGroups();
+  const itemsByGroup = {};
+  const currentMemberIds = {};
+  for (const g of groups) {
+    itemsByGroup[g.id] = Object.fromEntries(
+      Object.entries(SHARING_ITEM_TYPES).map(([type, spec]) => [spec.file, s.getItems(g.id, type)]),
+    );
+    try { currentMemberIds[g.id] = await s.getCurrentMemberId(g.id); }
+    catch { currentMemberIds[g.id] = null; }
+  }
+  let currentUser = null;
+  try { currentUser = await s.getCurrentUser(); } catch { /* identity is optional in the blob */ }
+  return { v: 1, groups, itemsByGroup, currentUser, currentMemberIds };
+}
+
+/**
  * Every key that a sharing adapter MUST expose.
  * Value = 'fn' (function/async function) or 'any' (any type, incl. null).
  */

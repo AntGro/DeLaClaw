@@ -61,9 +61,9 @@
     'open-calendar-day': 1, 'calendar-day-nav': 1, 'toggle-calendar-add': 1, 'navigate-to-list': 1,
     'sharing-copy-code': 1, 'sharing-copy-link': 1, 'sharing-copy-member-code': 1,
     'sharing-copy-member-link': 1, 'sharing-copy-code-value': 1, 'sharing-copy-link-value': 1,
-    'groups-select': 1, 'groups-back': 1, 'welcome-open-habit-history': 1,
+    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'welcome-open-habit-history': 1,
     'scroll-to-welcome-bucket': 1, 'go-to-practice': 1, 'go-to-revise': 1,
-    'expand-meta': 1, 'collapse-meta': 1, 'dismiss-schema-banner': 1,
+    'expand-meta': 1, 'privacy-reveal': 1, 'collapse-meta': 1, 'dismiss-schema-banner': 1,
     'end-practice': 1, 'end-text-practice': 1, 'overlay-close-settings': 1,
     // Study sessions run in read-only mode: the session itself is
     // view-only interaction, and rateCard / submitTextReview skip their
@@ -404,6 +404,7 @@
       case 'groups-back': callWindow('selectGroup', [null]); break;
       case 'groups-add-menu': callWindow('groupsAddMenu', []); break;
       case 'groups-add-choice': callWindow('groupsAddChoice', [el.dataset.choice]); break;
+      case 'groups-open-shared-item': callWindow('groupsOpenSharedItem', [el.dataset.groupId, el.dataset.itemType, el.dataset.sharedId, el]); break;
       case 'welcome-set-priority': e.stopPropagation(); callWindow('welcomeSetPriority', [el.dataset.todoId||getId(el), el.dataset.priority]); break;
       case 'welcome-open-priority-picker': callWindow('welcomeOpenPriorityPicker', [el.dataset.todoId||getId(el), e, el]); break;
       case 'welcome-toggle-todo': { var wDone = el.dataset.done === 'true'; callWindow('welcomeToggleTodo', [el.dataset.todoId||getId(el), wDone, el]); } break;
@@ -451,7 +452,7 @@
       case 'update-next-sibling-category': { var nxt = el.nextElementSibling; if (nxt && nxt.dataset) nxt.dataset.category = el.value; } break;
       case 'pick-calendar-day': callWindow('pickCalendarDay', [el.value]); break;
       case 'jump-to-calendar-day': callWindow('jumpToCalendarDay', [el.value]); break;
-      case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix]); break;
+      case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix, el]); break;
       case 'birthday-field': callWindow('updateBirthdaySummary', [el.dataset.prefix]); break;
       case 'update-proposed-deck': callWindow('updateProposedDeck', [el.dataset.id||el.dataset.todoId, el.value]); break;
       default: break;
@@ -499,7 +500,7 @@
     if (isReadOnly()) return; // non-filter inputs are edit flows (silent: fires per keystroke)
     switch (action) {
       case 'update-scene-preview': callWindow('updateScenePreview', [el]); break;
-      case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix]); break;
+      case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix, el]); break;
       case 'birthday-field': callWindow('updateBirthdaySummary', [el.dataset.prefix]); break;
       case 'add-todo-to-category': if (window.updateTodoCharCounter) window.updateTodoCharCounter(el); break;
       default: break;

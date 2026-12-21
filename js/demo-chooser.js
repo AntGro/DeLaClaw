@@ -5,7 +5,7 @@ import { t, getLang } from './i18n.js';
 import { lucideIcon } from './icons.js';
 import { llmServiceButtons } from './llm-services.js';
 import { computeNextDue, isStructuredRule, normalizeFrequencyRule } from './habits.js';
-import { localTimeZone, wallTimeToInstant } from './calendar-pure.js';
+import { addDays, localTimeZone, wallTimeToInstant } from './calendar-pure.js';
 
 // ── Prompt generators (EN / FR / ES) ──────────────────────────────
 
@@ -26,7 +26,7 @@ function buildPrompt(lang) {
   ],
   "events": [
     { "title": "Event title", "note": "optional", "all_day": true, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD" },
-    { "title": "Timed event", "note": "optional", "all_day": false, "date": "YYYY-MM-DD", "start_time": "HH:MM", "end_time": "HH:MM", "timezone": "IANA timezone, e.g. Europe/London" }
+    { "title": "Timed event", "note": "optional", "all_day": false, "date": "YYYY-MM-DD", "start_time": "HH:MM", "end_date": "YYYY-MM-DD (optional, defaults to date)", "end_time": "HH:MM", "timezone": "IANA timezone, e.g. Europe/London" }
   ],
   "lists": [
     { "name": "List Name", "color": "#hex", "kind": "bucket", "parent": null }
@@ -51,7 +51,7 @@ Generate 3–5 items per category. Use today (${today}) as reference for dates. 
 **Habits & chores.** Habits aren't just personal development — include household chores, especially infrequent ones where a reminder is essential (e.g. descaling the washing machine every 3 months, changing pillowcases every 2 weeks, cleaning windows every 4 months, vacuuming behind furniture monthly).
 ${freqRules}
 
-**Events.** Include a few calendar events around today — a mix of timed events (date, start/end times, timezone) and full-day events (start/end dates, e.g. a weekend trip). Give each a short note.
+**Events.** Include a few calendar events around today — a mix of timed events (date, start/end times, timezone; add end_date when one runs past midnight, e.g. a party 22:00 to 02:00 next day) and full-day events (start/end dates, e.g. a weekend trip). Give each a short note.
 
 **Flashcards.** Generate smart, educational flashcards tailored to my interests or knowledge areas. Each card: one precise question → one concise factual answer (1–2 sentences). Avoid trivially obvious questions. Vary the decks (e.g. general knowledge, vocabulary, history, science, professional topics). For non-English terms or cultural topics, keep question and answer in the relevant language.
 
@@ -70,7 +70,7 @@ Génère 3 à 5 éléments par catégorie. Utilise la date du jour (${today}) co
 **Habitudes & tâches ménagères.** Les habitudes ne sont pas que du développement personnel — inclus des corvées ménagères, surtout les peu fréquentes où un rappel est indispensable (ex. détartrer le lave-linge tous les 3 mois, changer les taies d'oreiller toutes les 2 semaines, nettoyer les vitres tous les 4 mois, aspirer derrière les meubles tous les mois).
 ${freqRules}
 
-**Événements.** Inclus quelques événements du calendrier autour d'aujourd'hui — un mélange d'événements avec heure (date, heures de début/fin, fuseau horaire) et d'événements à la journée (dates de début/fin, ex. un week-end). Donne à chacun une courte note.
+**Événements.** Inclus quelques événements du calendrier autour d'aujourd'hui — un mélange d'événements avec heure (date, heures de début/fin, fuseau horaire ; ajoute end_date quand l'un d'eux passe minuit, ex. une soirée 22:00 à 02:00 le lendemain) et d'événements à la journée (dates de début/fin, ex. un week-end). Donne à chacun une courte note.
 
 **Flashcards.** Génère des flashcards éducatives et adaptées à mes centres d'intérêt. Chaque carte : une question précise → une réponse factuelle concise (1–2 phrases). Évite les questions triviales. Varie les decks (culture générale, vocabulaire, histoire, sciences, sujets professionnels). Pour les termes ou sujets culturels français, garde question et réponse en français.
 
@@ -89,7 +89,7 @@ Genera 3–5 elementos por categoría. Usa la fecha de hoy (${today}) como refer
 **Hábitos y tareas del hogar.** Los hábitos no son solo desarrollo personal — incluye tareas domésticas, especialmente las poco frecuentes donde un recordatorio es esencial (ej. descalcificar la lavadora cada 3 meses, cambiar fundas de almohada cada 2 semanas, limpiar ventanas cada 4 meses, aspirar detrás de los muebles mensualmente).
 ${freqRules}
 
-**Eventos.** Incluye algunos eventos del calendario alrededor de hoy — una mezcla de eventos con hora (fecha, horas de inicio/fin, zona horaria) y eventos de día completo (fechas de inicio/fin, ej. un fin de semana). Dale a cada uno una nota corta.
+**Eventos.** Incluye algunos eventos del calendario alrededor de hoy — una mezcla de eventos con hora (fecha, horas de inicio/fin, zona horaria; añade end_date cuando uno pase de medianoche, ej. una fiesta de 22:00 a 02:00 del día siguiente) y eventos de día completo (fechas de inicio/fin, ej. un fin de semana). Dale a cada uno una nota corta.
 
 **Flashcards.** Genera flashcards educativas adaptadas a mis intereses o áreas de conocimiento. Cada tarjeta: una pregunta precisa → una respuesta factual concisa (1–2 frases). Evita preguntas triviales. Varía los mazos (cultura general, vocabulario, historia, ciencia, temas profesionales). Para términos o temas culturales en español, mantén pregunta y respuesta en español.
 
@@ -192,7 +192,12 @@ function normalizeCustomData(data) {
       } else {
         if (!r.timezone) r.timezone = localTimeZone();
         if (r.date && r.start_time) r.start_ts = wallTimeToInstant(r.date, r.start_time, r.timezone);
-        if (r.date && r.end_time) r.end_ts = wallTimeToInstant(r.date, r.end_time, r.timezone);
+        if (r.date && r.end_time) r.end_ts = wallTimeToInstant(r.end_date || r.date, r.end_time, r.timezone);
+        // No end_date but the end time sits behind the start: an
+        // overnight event, not a broken one — roll it to next day.
+        if (r.start_ts && r.end_ts && r.end_ts <= r.start_ts && !r.end_date) {
+          r.end_ts = wallTimeToInstant(addDays(r.date, 1), r.end_time, r.timezone);
+        }
         // A timed event with no usable times degrades to a full-day
         // event on its date instead of vanishing from the calendar.
         if (!r.start_ts || !r.end_ts || r.end_ts <= r.start_ts) {

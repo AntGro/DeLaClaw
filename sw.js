@@ -1,6 +1,6 @@
 // Service Worker for DeLaClaw (PWA)
 // CACHE_VERSION is updated by the pre-commit hook from VERSION file
-const CACHE_VERSION = 'dlc-2.32.301';
+const CACHE_VERSION = 'dlc-2.32.312';
 
 
 const PRECACHE_URLS = [
@@ -40,6 +40,8 @@ const PRECACHE_URLS = [
   'js/habits.js',
   'js/import-pure.js',
   'js/pending-next-due.js',
+  'js/privacy.js',
+  'js/privacy-pure.js',
   'js/hero.js',
   'js/i18n.js',
   'js/icons.js',

@@ -1,12 +1,13 @@
 import { lucideIcon } from './icons.js';
 import state, { LIST_NOTE_MAX_LEN, MAX_META_DISPLAY } from './state.js';
 import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, truncateWithShowMore, fetchAll, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
-import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration } from './sections-pure.js';
+import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration } from './sections-pure.js';
 import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t } from './i18n.js';
 import { sharedBadge, assigneeDots, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
+import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy } from './privacy.js';
 
 // ===================================================================
 // LISTS — GENERIC USER-CREATED LISTS (bucket-card layout)
@@ -30,7 +31,9 @@ function sharedListItemPayload(item, listObj) {
 // Pure: does a list item match a search query? Text, note, and
 // attachment file names all count (v2.32.140) — searching "receipt"
 // finds an item whose only match is a receipt.pdf chip. Case-insensitive;
-// an empty query matches everything.
+// an empty query matches everything. Privacy isn't judged here: the
+// caller never asks this about a masked item, which keeps the helper
+// pure and the rule in one place.
 function listItemMatchesSearch(item, q) {
   if (!q) return true;
   const query = String(q).toLowerCase();
@@ -86,8 +89,30 @@ function listRowById(id) {
 function getListPath(listId) {
   const node = _listTree.byId.get(listId);
   const row = listRowById(listId);
-  if (!node || !node.parentId || !row) return row?.name || '';
-  return pathLabelOf(node, _listTree.byId);
+  if (!node || !row) return row?.name || '';
+  // Each masked segment is replaced, so every display surface that
+  // asks for a path gets the masked form without asking again.
+  if (!node.parentId) return isMasked(listNodePrivacyChain(listId)) ? PRIVACY_MASK : (row.name || '');
+  return privacyPathLabel('lists', node, _listTree.byId);
+}
+
+// ── Privacy masking ──
+// The flag lives on the personal row — for a shared item that's the
+// pointer, and refreshLists enriches pointers field by field (text,
+// note, checked, attachments), so row.privacy survives enrichment
+// untouched. Lists hold buckets and sections in one table, so a
+// node's chain and an item's bucket chain walk the same tree.
+function listNodePrivacyChain(id) {
+  return privacyChainForNode('lists', id, _listTree.byId);
+}
+function listItemPrivacyChain(item) {
+  return privacyChainForItem({ table: 'list_items', row: item, bucketTable: 'lists', bucketId: item.list_id, byId: _listTree.byId });
+}
+/** A masked node never answers a search by name (shortnames aren't
+ *  searched at all here, masked or not). */
+function listNodeNameMatches(node, q) {
+  if (!q || isMasked(listNodePrivacyChain(node.id))) return false;
+  return (node.row.name || '').toLowerCase().includes(q);
 }
 
 function listChildRow(parentId, name) {
@@ -163,12 +188,14 @@ async function ensureListSectionChain(segments, startParentId = null, guardId = 
 // ===================================================================
 
 let _lastRefreshLists = 0;
-async function refreshLists() {
+async function refreshLists(force = false) {
   if (!state.db.connected) return;
   // Cooldown: skip if a refresh completed within 500ms (avoids double-fetch
   // when explicit refresh + realtime-triggered refresh fire back-to-back).
+  // A privacy write passes force: the flag must land now, not whenever
+  // the next incidental refresh happens to fall outside the cooldown.
   const now = Date.now();
-  if (now - _lastRefreshLists < 500) return;
+  if (!force && now - _lastRefreshLists < 500) return;
   let lists;
   try {
     lists = await fetchAll(() => state.db
@@ -275,7 +302,10 @@ function renderLists() {
   const sortBy = document.getElementById('listsSortBy')?.value || 'manual';
   const sortedLists = [...lists];
   if (sortBy === 'name') {
-    sortedLists.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    // A masked list sorts by the placeholder, not by its name —
+    // alphabetical position would otherwise leak where the name sits.
+    const sortKey = (l) => isMasked(listNodePrivacyChain(l.id)) ? PRIVACY_MASK : (l.name || '');
+    sortedLists.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   } else {
     sortedLists.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
   }
@@ -285,8 +315,11 @@ function renderLists() {
   sortedLists.forEach(l => { grouped[l.id] = []; });
   allItems.forEach(item => {
     if (grouped[item.list_id]) {
-      // Apply search filter (text, note and attachment file names)
-      if (listSearchQuery && !listItemMatchesSearch(item, listSearchQuery)) return;
+      // Apply search filter (text, note and attachment file names).
+      // A masked item answers nothing about itself, checked items
+      // included; a visible override inside a hidden list still
+      // matches by its own text and brings the masked card along.
+      if (listSearchQuery && (isMasked(listItemPrivacyChain(item)) || !listItemMatchesSearch(item, listSearchQuery))) return;
       grouped[item.list_id].push(item);
     }
   });
@@ -316,8 +349,8 @@ function renderLists() {
     if (listSearchQuery) {
       const q = listSearchQuery.toLowerCase();
       html = flat.filter(l => isSectionRow(l)
-        ? l.name.toLowerCase().includes(q)
-        : (grouped[l.id] || []).length > 0 || l.name.toLowerCase().includes(q))
+        ? listNodeNameMatches(_listTree.byId.get(l.id) || { id: l.id, row: l }, q)
+        : (grouped[l.id] || []).length > 0 || listNodeNameMatches(_listTree.byId.get(l.id) || { id: l.id, row: l }, q))
         .map((l, idx) => isSectionRow(l) ? '' : renderListCard(l, grouped[l.id] || [], idx)).join('');
     } else {
       html = flat.filter(l => !isSectionRow(l)).map((l, idx) => renderListCard(l, grouped[l.id] || [], idx)).join('');
@@ -370,8 +403,7 @@ function renderLists() {
 function listNodeSearchVisible(node, grouped, ancestorMatched) {
   if (!listSearchQuery) return true;
   const q = listSearchQuery.toLowerCase();
-  const name = (node.row.name || '').toLowerCase();
-  if (ancestorMatched || name.includes(q)) return true;
+  if (ancestorMatched || listNodeNameMatches(node, q)) return true;
   if (node.kind === 'bucket') return (grouped[node.id] || []).length > 0;
   return node.children.some(c => listNodeSearchVisible(c, grouped, false));
 }
@@ -380,7 +412,7 @@ function renderListLevel(nodes, grouped, ancestorMatched) {
   let html = '';
   for (const node of nodes) {
     if (!listNodeSearchVisible(node, grouped, ancestorMatched)) continue;
-    const matched = ancestorMatched || (listSearchQuery && (node.row.name || '').toLowerCase().includes(listSearchQuery.toLowerCase()));
+    const matched = ancestorMatched || listNodeNameMatches(node, listSearchQuery.toLowerCase());
     html += node.kind === 'section'
       ? renderListSection(node, grouped, matched)
       : renderListCard(node.row, grouped[node.id] || [], 0);
@@ -400,16 +432,18 @@ function renderListSection(node, grouped, ancestorMatched = false) {
     const isSharedList = !isSec && child.row.name === SHARED_LIST_NAME;
     const label = isSec ? (child.row.shortname || child.row.name || '') : (isSharedList ? t('sharing.shared') : (child.row.shortname || child.row.name || ''));
     const title = isSec ? (child.row.name || '') : (isSharedList ? t('sharing.shared') : (child.row.name || ''));
+    const childMasked = isMasked(listNodePrivacyChain(child.id));
     const color = getListColor(child.row, 0);
     const action = isSec ? 'navigate-to-list-section' : 'navigate-to-list';
-    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-id="${esc(child.id)}" title="${esc(title)}">${esc(label)} (${count})</button>`;
+    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-id="${esc(child.id)}" title="${esc(childMasked ? t('privacy.hidden_content') : title)}">${childMasked ? privacyMaskHtml() : esc(label)} (${count})</button>`;
   }).join('');
   const childrenHtml = renderListLevel(node.children, grouped, ancestorMatched)
     || `<p class="empty-msg">${t('common.section_empty')}</p>`;
+  const sectionMasked = isMasked(listNodePrivacyChain(list.id));
   return `<div class="section-block" id="list-section-${esc(list.id)}" data-list-id="${esc(list.id)}" data-node-kind="section" data-node-id="${esc(list.id)}" style="--cat-color:${list.color || SECTION_DEFAULT_COLOR};--cat-on-color:${onColorFor(list.color || SECTION_DEFAULT_COLOR)}">
     <div class="section-header" data-action="toggle-section-chips">
       <div class="section-header-left">
-        <h3 class="section-name">${lucideIcon('folder', 16)} ${esc(list.name || '')}</h3>
+        <h3 class="section-name">${lucideIcon('folder', 16)} ${sectionMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('lists', list.id)) : esc(list.name || '')}</h3>
         <span class="section-stats">(${total})</span>
       </div>
       <div class="section-header-actions">
@@ -417,6 +451,7 @@ function renderListSection(node, grouped, ancestorMatched = false) {
           `<button class="todo-cat-shortname-btn" data-action="open-add-list-in-section" data-id="${esc(list.id)}" title="${esc(t('lists.add_list'))}">${lucideIcon('folder-plus', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="open-edit-list" data-id="${esc(list.id)}" title="${t('lists.edit_list')}">${lucideIcon('pencil', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="list" data-id="${esc(list.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          privacyActionBtn('lists', list, 'todo-cat-shortname-btn'),
           `<button class="todo-cat-delete-btn" data-action="delete-list-section" data-id="${esc(list.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
         ])}
       </div>
@@ -438,7 +473,12 @@ function renderListCard(list, items, idx) {
   const count = items.length;
   const isSharedList = list.name === SHARED_LIST_NAME;
   const displayName = isSharedList ? t('sharing.shared') : list.name;
-  const listIcon = isSharedList ? 'users' : (list.icon || 'list');
+  const listMasked = isMasked(listNodePrivacyChain(list.id));
+  // A chosen icon can say as much as a name, so a masked list wears
+  // the generic one; its colour and place still identify it to its
+  // owner. The flat name-sorted view renders through this same card,
+  // so it needs no masking of its own.
+  const listIcon = isSharedList ? 'users' : (listMasked ? 'list' : (list.icon || 'list'));
 
   let itemsHtml = '';
   if (count === 0 && !listSearchQuery) {
@@ -462,10 +502,15 @@ function renderListCard(list, items, idx) {
         </button>`
     : '';
 
+  // The __shared__ list is an ordinary row, not a protected one, but
+  // it keeps having no header actions at all — privacy included, for
+  // consistency with the protected Shared buckets on the other tabs.
+  // Its items still carry their own setting.
   const headerActions = isSharedList ? '' : `<div class="project-header-actions">${overflowActionsHtml([
         shareListBtn,
         `<button class="archive-project-btn" data-action="open-edit-list" data-id="${esc(list.id)}" title="${t('lists.edit_list')}">${lucideIcon('pencil', 14)}</button>`,
         `<button class="archive-project-btn" data-action="copy-item-link" data-link-type="list" data-id="${esc(list.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+        privacyActionBtn('lists', list, 'archive-project-btn'),
         `<button class="todo-cat-delete-btn" data-action="delete-list" data-id="${esc(list.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>`,
       ])}</div>`;
 
@@ -473,7 +518,7 @@ function renderListCard(list, items, idx) {
     <div class="project-card-header">
       <div style="display:flex;align-items:center;gap:8px;">
         <span>${lucideIcon(listIcon, 18)}</span>
-        <strong style="font-size:1rem;">${esc(displayName)}</strong>
+        <strong style="font-size:1rem;">${listMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('lists', list.id)) : esc(displayName)}</strong>
         <span style="font-size:0.78rem;opacity:0.75;">(${count})</span>
       </div>
       ${headerActions}
@@ -486,18 +531,23 @@ function renderListCard(list, items, idx) {
 }
 
 function renderListItem(item) {
+  // Masked means absent: no text, no note (not even its presence —
+  // the note block simply doesn't render), no attachment chips, no
+  // group name. The checkbox, checked state, drag and every action
+  // stay, and the eye reveals for now.
+  const masked = isMasked(listItemPrivacyChain(item));
   const checkedCls = item.checked ? ' list-item-checked' : '';
   const checkIcon = item.checked
     ? lucideIcon('check-square', 16, 'var(--accent)')
     : lucideIcon('square', 16, 'var(--muted)');
-  const noteHtml = item.note
+  const noteHtml = item.note && !masked
     ? `<div class="list-item-note">${truncateWithShowMore(item.note, MAX_META_DISPLAY, item.id, 'listnote')}</div>`
     : '';
   // Attachments render as link chips under the text — only the link is
   // stored on the item, the file itself is never fetched on page load.
   // Pending uploads render as chips too (ring instead of a link), so the
   // user sees them the moment files are picked.
-  const attachmentsChipsHtml = attachmentsHtml(item, {
+  const attachmentsChipsHtml = masked ? '' : attachmentsHtml(item, {
     pending: listItemAttachments.pendingFor(item.id),
     actions: { remove: 'remove-list-item-attachment', cancel: 'cancel-list-item-attachment', retry: 'retry-list-item-attachment' },
     i18nPrefix: 'lists',
@@ -510,7 +560,7 @@ function renderListItem(item) {
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === item.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', item.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : item.shared_group_id); // no group id either: the badge tooltip would list the members
   }
 
   return `<div class="bucket-item list-item${checkedCls}" data-item-id="${item.id}">
@@ -518,7 +568,7 @@ function renderListItem(item) {
     <div class="list-item-row">
       <button class="list-check-btn" data-action="toggle-list-item-check" data-id="${esc(item.id)}" title="Toggle">${checkIcon}</button>
       <div class="list-item-content">
-        <span class="list-item-text">${truncateWithShowMore(item.text, 120, item.id, 'listtext')}</span>
+        <span class="list-item-text">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('list_items', item.id)) : truncateWithShowMore(item.text, 120, item.id, 'listtext')}</span>
         ${noteHtml}
         ${attachmentsChipsHtml}
       </div>
@@ -528,6 +578,7 @@ function renderListItem(item) {
         ${isShared && !_myCreatedSharedListItemIds.has(item.shared_id) ? `<button data-action="copy-list-item-to-personal" data-id="${esc(item.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon('copy', 14)}</button>` : ''}
         ${canAttach ? `<button data-action="attach-to-list-item" data-id="${esc(item.id)}" title="${t('lists.attach_file')}" aria-label="${t('lists.attach_file')}">${lucideIcon('paperclip', 14)}</button>` : ''}
         <button data-action="copy-item-link" data-link-type="listitem" data-id="${esc(item.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
+        ${privacyActionBtn('list_items', item)}
         <button data-action="edit-list-item-inline" data-id="${esc(item.id)}" title="Edit">${lucideIcon('pencil', 14)}</button>
         <button data-action="delete-list-item" data-id="${esc(item.id)}" title="Delete">${lucideIcon('trash-2', 14)}</button>
       </div>
@@ -556,7 +607,8 @@ function renderListNavButtons(lists, grouped) {
     const isSharedList = list.name === SHARED_LIST_NAME;
     const displayName = isSharedList ? t('sharing.shared') : (shortname || list.name);
     const action = isSection ? 'navigate-to-list-section' : 'navigate-to-list';
-    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-id="${esc(list.id)}" title="${esc(isSharedList ? t('sharing.shared') : list.name)} (${count})">${esc(displayName)} (${count})</button>`;
+    const masked = isMasked(listNodePrivacyChain(list.id));
+    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-id="${esc(list.id)}" title="${esc(masked ? t('privacy.hidden_content') : (isSharedList ? t('sharing.shared') : list.name))} (${count})">${masked ? privacyMaskHtml() : esc(displayName)} (${count})</button>`;
   }).join('');
 }
 
@@ -726,6 +778,10 @@ function editListItemInline(id) {
 function editListItemInlineFull(id) {
   const item = (state.allListItems || []).find(x => x.id === id);
   if (!item) return;
+  // Editing — pencil or double-click, same path — is explicit
+  // intent, so the item reveals first. No re-render: the editor is
+  // about to replace this row's text in place.
+  revealPrivacy(privacyKey('list_items', id), { rerender: false });
   const el = document.querySelector(`.list-item[data-item-id="${id}"] .list-item-text`);
   if (!el) return;
 
@@ -780,7 +836,7 @@ function editListItemInlineFull(id) {
       .forEach(l => {
         const opt = document.createElement('option');
         opt.value = l.id;
-        opt.textContent = l.name === SHARED_LIST_NAME ? t('sharing.shared') : l.name;
+        opt.textContent = l.name === SHARED_LIST_NAME ? t('sharing.shared') : (isMasked(listNodePrivacyChain(l.id)) ? PRIVACY_MASK : l.name);
         if (l.id === item.list_id) opt.selected = true;
         listSelect.appendChild(opt);
       });
@@ -987,7 +1043,7 @@ async function deleteListItem(id) {
   if (!item) return;
   showConfirmAction(
     t('common.delete'),
-    `Remove "${renderMd(item.text)}"?`,
+    isMasked(listItemPrivacyChain(item)) ? `Remove ${esc(t('privacy.hidden_item'))}?` : `Remove "${renderMd(item.text)}"?`,
     async () => {
       const pointerRow = item.shared_id ? { ...item } : null;
       const { error } = await state.db.from('list_items').delete().eq('id', id);
@@ -1162,7 +1218,7 @@ function openAddListInSection(sectionId) {
 }
 
 function closeAddListModal() {
-  document.getElementById('addListModal').classList.remove('visible');
+  { const m = document.getElementById('addListModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveNewList() {
@@ -1210,13 +1266,17 @@ function populateListParentSelect(currentRow) {
   const sections = [..._listTree.byId.values()]
     .filter(n => n.kind === 'section' && !excluded.has(n.id) && n.row.name !== SHARED_LIST_NAME);
   sel.innerHTML = `<option value="">${esc(t('common.section_root'))}</option>` + sections
-    .map(n => `<option value="${esc(n.id)}">${esc(pathLabelOf(n, _listTree.byId))}</option>`).join('');
+    .map(n => `<option value="${esc(n.id)}">${esc(privacyPathLabel('lists', n, _listTree.byId))}</option>`).join('');
   sel.value = currentRow?.parent_id || '';
 }
 
 function openEditListModal(listId) {
   const list = (state.allLists || []).find(l => l.id === listId);
   if (!list) return;
+  // Editing is explicit intent: the modal shows the real name, and
+  // the reveal keeps the card behind it honest. No re-render — the
+  // modal is about to cover the view.
+  revealPrivacy(privacyKey('lists', listId), { rerender: false });
   const modal = document.getElementById('editListModal');
   modal.innerHTML = editListModalHTML();
   document.getElementById('editListId').value = listId;
@@ -1229,7 +1289,7 @@ function openEditListModal(listId) {
 }
 
 function closeEditListModal() {
-  document.getElementById('editListModal').classList.remove('visible');
+  { const m = document.getElementById('editListModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveEditList() {
@@ -1281,9 +1341,10 @@ async function deleteList(listId) {
   if (isSectionRow(list)) { deleteListSection(listId); return; }
   const items = (state.allListItems || []).filter(i => i.list_id === listId);
   const itemCount = items.length;
+  const shownName = isMasked(listNodePrivacyChain(listId)) ? t('privacy.hidden_bucket') : list.name;
   const msg = itemCount > 0
-    ? `Delete "${list.name}" and its ${itemCount} item(s)?`
-    : `Delete "${list.name}"?`;
+    ? `Delete "${shownName}" and its ${itemCount} item(s)?`
+    : `Delete "${shownName}"?`;
   showConfirmAction(
     t('common.delete'),
     msg,
@@ -1339,7 +1400,7 @@ function deleteListSection(sectionId) {
   const list = listRowById(sectionId);
   if (!node || !list || !isSectionRow(list)) return;
   if (!node.children.length) {
-    showConfirmAction(t('common.delete'), t('common.section_delete_empty', list.name), async () => {
+    showConfirmAction(t('common.delete'), t('common.section_delete_empty', isMasked(listNodePrivacyChain(sectionId)) ? t('privacy.hidden_bucket') : list.name), async () => {
       await state.db.from('lists').delete().eq('id', sectionId);
       showToast(t('toast.deleted'), 'info');
       await refreshLists();
@@ -1350,7 +1411,7 @@ function deleteListSection(sectionId) {
   const modal = document.getElementById('deleteListSectionModal');
   if (!modal) return;
   modal.innerHTML = deleteListSectionModalHTML();
-  document.getElementById('deleteListSectionName').textContent = list.name;
+  document.getElementById('deleteListSectionName').textContent = isMasked(listNodePrivacyChain(sectionId)) ? t('privacy.hidden_bucket') : list.name;
   modal.classList.add('visible');
 }
 
@@ -1368,14 +1429,14 @@ function deleteListSectionModalHTML() {
 
 function closeDeleteListSectionModal() {
   _pendingListSectionDelete = null;
-  document.getElementById('deleteListSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteListSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
 }
 
 async function deleteListSectionMoveUp() {
   const sectionId = _pendingListSectionDelete;
   if (!sectionId) return;
   _pendingListSectionDelete = null;
-  document.getElementById('deleteListSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteListSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
   const node = _listTree.byId.get(sectionId);
   if (!node) return;
   const parentId = node.parentId || null;
@@ -1404,7 +1465,7 @@ async function deleteListSectionSubtree() {
   const sectionId = _pendingListSectionDelete;
   if (!sectionId) return;
   _pendingListSectionDelete = null;
-  document.getElementById('deleteListSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteListSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
   const node = _listTree.byId.get(sectionId);
   if (!node) return;
   const subtree = [node, ...descendantsOf(node)];
@@ -1780,6 +1841,10 @@ async function shareExistingListItem(id, el) {
         sort_order: item.sort_order || 0,
         shared_id: sharedId,
         shared_group_id: groupId,
+        // The explicit setting moves to the pointer;
+        // sharedListItemPayload never carries it, so the group can't
+        // tell it exists.
+        privacy: normalizePrivacy(item.privacy),
       });
       if (ptrErr) {
         // Back out the staged shared item — it hasn't uploaded yet — and
@@ -1863,6 +1928,7 @@ async function bulkShareList(listId, el) {
               sort_order: item.sort_order ?? 0,
               shared_id: sharedId,
               shared_group_id: groupId,
+              privacy: normalizePrivacy(item.privacy),
             });
             if (ptrErr) {
               // Back out the staged shared item — it hasn't uploaded yet —
@@ -1939,6 +2005,7 @@ async function unshareListItem(id, el) {
           checked: item.checked ? 1 : 0,
           sort_order: item.sort_order || 0,
           attachments: serializeAttachments(item.attachments),
+          privacy: normalizePrivacy(item.privacy),
         }).select().single();
         if (insErr) { showToast(insErr.message, 'error'); return; }
         // 2. Delete the local pointer
@@ -2016,6 +2083,7 @@ async function copyListItemToPersonal(id, el) {
       // Keep the original attachments, still pointing at the shared files
       // (v2.32.136) — same rule as the leave-flow keep-copies.
       attachments: serializeAttachments(item.attachments),
+      privacy: normalizePrivacy(item.privacy),
     });
     if (insErr) { showToast(insErr.message, 'error'); return; }
     showToast(t('sharing.copied_to_personal'), 'success');
@@ -2034,7 +2102,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers, getListPath };
+export { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers, getListPath, listItemPrivacyChain, listNodePrivacyChain };
 
 // Window bindings
 window.openAddListModal = openAddListModal;
@@ -2057,7 +2125,9 @@ window.toggleListItemCheck = toggleListItemCheck;
 window.editListItemInline = editListItemInline;
 window.editListItemInlineFull = editListItemInlineFull;
 window.deleteListItem = deleteListItem;
-window.attachToListItem = (id, el) => listItemAttachments.attach(id, el);
+// Attaching is explicit intent too, and the pending chips would
+// otherwise be masked out of existence while the upload runs.
+window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };
 window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el);
 window.cancelListItemAttachment = (id, pid, el) => listItemAttachments.cancel(id, pid, el);
 window.retryListItemAttachment = (id, pid, el) => listItemAttachments.retry(id, pid, el);

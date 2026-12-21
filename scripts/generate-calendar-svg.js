@@ -39,6 +39,13 @@
 // static SVG cannot embed it, so the chip paints a pink disc with
 // the initial instead (the demo birthdays have no avatars).
 //
+// Privacy masking follows collectRangeEvents: a hidden row's title
+// is emptied at collection, so no paint site can leak it, and a
+// masked birthday loses its avatar with its name. A masked chip
+// keeps its colour and a timed event's start time, but carries no
+// eye — in the app the whole cell opens the day panel, and the eye
+// lives there.
+//
 // Layout constants were measured on the live demo page with the real
 // DM Sans (see the other generators for the injection recipe).
 //
@@ -57,7 +64,8 @@ const {
   textWidth,
   loadLucideColors, iconSvg,
   THEME: T, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
-  textEl, baseline, roundRectPath, pathEl,
+  textEl, baseline, roundRectPath, pathEl, makePrivacy, paintPrivacyMask,
+  CAL_CHIP_GAP, calChipLeadReservedWidth, calChipTrailingReservedWidth, paintCalChipArrow, paintCalChipLead, calChipTitleBoxWidth,
   paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts,
   chromeHeights, footerHeight, scrollClipDef, scrollAnimEl,
   evalModule, makeFrozenDate, parseCli, phoneFrame,
@@ -184,7 +192,7 @@ function mdSegments(text) {
   push(text.slice(last));
   return segs.length ? segs : [{ text: '', bold: false, italic: false, link: false, code: false }];
 }
-function wrapSegments(segs, maxW, size) {
+function wrapSegments(segs, maxW, size, firstW = maxW) {
   const lines = [];
   let line = [];
   let lineW = 0;
@@ -200,7 +208,7 @@ function wrapSegments(segs, maxW, size) {
       if (word === '' && wi !== 0 && wi !== words.length - 1) return;
       const w = textWidth(word, size, weight);
       const add = (line.length ? spaceW : 0) + w;
-      if (lineW + add > maxW && line.length) flush();
+      if (lineW + add > (lines.length ? maxW : firstW) && line.length) flush();
       if (line.length) { line.push({ text: ' ', w: spaceW, seg }); lineW += spaceW; }
       line.push({ text: word, w, seg });
       lineW += w;
@@ -209,9 +217,9 @@ function wrapSegments(segs, maxW, size) {
   if (line.length || !lines.length) flush();
   return lines;
 }
-function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill) {
+function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, firstX = x) {
   lines.forEach((words, li) => {
-    let cx = x;
+    let cx = li === 0 ? firstX : x;
     for (const word of words) {
       if (word.text !== ' ') {
         out.push(textEl(cx, firstBaseline + li * lineH, word.text, {
@@ -280,13 +288,15 @@ function collectMonth(data, anchor) {
     map.get(date).push(ev);
   };
   const today = anchor;
+  const privacy = makePrivacy(null, []);
 
   for (const td of todos) {
     if (td.done) continue;
     const d = (td.due_date || '').slice(0, 10);
     if (!d) continue;
     const node = catNode(todoCats, td);
-    const base = { type: 'todo', id: td.id, title: td.text || '', catColor: node.color };
+    const tdMasked = privacy.rowMasked('todos', td);
+    const base = { type: 'todo', id: td.id, title: tdMasked ? '' : (td.text || ''), masked: tdMasked, catColor: node.color };
     const overdue = d < today;
     if (d >= start && d <= end) push(d, { ...base, ...(overdue ? { overdue: true } : {}) });
     if (overdue && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
@@ -296,7 +306,8 @@ function collectMonth(data, anchor) {
     if (h.is_draft || h.is_finished) continue;
     const rule = FREQ.normalizeFrequencyRule(h.frequency_rule || '');
     const node = catNode(habitCats, h);
-    const base = { type: 'habit', id: h.id, title: h.name || '', catColor: node.color };
+    const hMasked = privacy.rowMasked('habits', h);
+    const base = { type: 'habit', id: h.id, title: hMasked ? '' : (h.name || ''), masked: hMasked, catColor: node.color };
     const snoozed = CAL.isHabitSnoozed(h, today);
     const ndStr = (h.next_due || '').slice(0, 10);
     const habitOverdue = !!ndStr && ndStr < today;
@@ -327,18 +338,21 @@ function collectMonth(data, anchor) {
   }
 
   for (const b of data.birthdays) {
+    const bMasked = privacy.rowMasked('birthdays', b);
     for (const occ of CAL.birthdaysInRange(b.birthday, start, end)) {
-      push(occ.date, { type: 'birthday', id: b.id, title: b.name || '', avatar: b.avatar_url || null, catColor: PINK });
+      push(occ.date, { type: 'birthday', id: b.id, title: bMasked ? '' : (b.name || ''), masked: bMasked, avatar: bMasked ? null : (b.avatar_url || null), catColor: PINK });
     }
   }
 
   for (const ev of data.events) {
     const placements = CAL.eventDatesInRange(ev, start, end, VIEWER_TZ);
     if (!placements.length) continue;
+    const evMasked = privacy.rowMasked('events', ev);
     const base = {
-      type: 'event', id: ev.id, title: ev.title || '', catColor: EVENT_COLOR,
+      type: 'event', id: ev.id, title: evMasked ? '' : (ev.title || ''), masked: evMasked, catColor: EVENT_COLOR,
       allDay: !!ev.all_day,
       startTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.start_ts, VIEWER_TZ),
+      endTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.end_ts, VIEWER_TZ),
     };
     for (const p of placements) push(p.date, { ...base, startsHere: p.startsHere, endsHere: p.endsHere });
   }
@@ -380,10 +394,14 @@ setCanvasWidth(G.canvasW);
 function r1(n) { return Math.round(n * 10) / 10; }
 
 function chipTitleSegs(e) {
-  let title = e.title;
-  if (e.type === 'event' && !e.allDay && e.startsHere && e.startTimeLabel) title = `${e.startTimeLabel} ${title}`;
-  if (e.type === 'birthday' || e.type === 'event') return [{ text: title, bold: false, italic: false, link: false, code: false }];
-  return mdSegments(title);
+  // The title alone: an event's time and continuation arrows are
+  // their own flex items in the app (chipHTML), so the painter
+  // places them beside the wrapped title rather than inside it.
+  if (e.type === 'birthday' || e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
+  return mdSegments(e.title);
+}
+function chipParts(e) {
+  return e.type === 'event' ? CAL.eventChipParts(e) : { leadingArrow: false, time: '', trailingArrow: false };
 }
 
 // Layout: the month grid with every entry wrapped and every row
@@ -403,8 +421,11 @@ function buildMonth(data, width) {
       const entries = map.get(cell.date) || [];
       const chips = entries.map(e => {
         const textW = e.type === 'birthday' && e.avatar ? CHIP_TEXT_W_AVATAR : CHIP_TEXT_W;
-        const lines = wrapSegments(chipTitleSegs(e), textW, 13.6).slice(0, 2);
-        return { e, lines, h: 2 + lines.length * G.chipLine };
+        const parts = chipParts(e);
+        const titleW = Math.max(8, textW - calChipTrailingReservedWidth(parts));
+        const leadW = calChipLeadReservedWidth(parts, 13.6);
+        const lines = e.masked ? [[]] : wrapSegments(chipTitleSegs(e), titleW, 13.6, Math.max(8, titleW - leadW)).slice(0, 2);
+        return { e, lines, parts, titleW, h: 2 + lines.length * G.chipLine };
       });
       const chipsH = chips.length
         ? chips.reduce((a, c) => a + c.h, 0) + G.chipGap * (chips.length - 1)
@@ -572,7 +593,21 @@ function paintCell(out, cell, cx, cy) {
     } else {
       inner.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
     }
-    paintWrappedLines(inner, chip.lines, chipX + (isAvatar ? 27 : 17), baseline(chipY + 1, G.chipLine, 13.6), G.chipLine, 13.6, T.text);
+    {
+      const base = baseline(chipY + 1, G.chipLine, 13.6);
+      let mx = chipX + (isAvatar ? 27 : 17);
+      const leadPainted = paintCalChipLead(inner, chip.parts, mx, base, { size: 13.6, fill: T.text });
+      const firstX = mx + (leadPainted ? leadPainted + CAL_CHIP_GAP : 0);
+      let titleBoxW;
+      if (chip.e.masked) {
+        paintPrivacyMask(inner, firstX, base, { size: 13.6, weight: 500, fill: T.text });
+        titleBoxW = chip.titleW;
+      } else {
+        paintWrappedLines(inner, chip.lines, mx, base, G.chipLine, 13.6, T.text, firstX);
+        titleBoxW = calChipTitleBoxWidth(chip.lines, chip.titleW);
+      }
+      if (chip.parts.trailingArrow) paintCalChipArrow(inner, mx + titleBoxW + CAL_CHIP_GAP, base, { size: 13.6, fill: T.text });
+    }
     chipY += chip.h + G.chipGap;
   }
   if (cell.inMonth) out.push(...inner);

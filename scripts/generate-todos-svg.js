@@ -30,7 +30,13 @@
  * the collapsed "Done (N)" toggle; snoozed todos are hidden by the
  * filter but still counted as pending in the stats, as in the app.
  * Hover-only controls (item actions, header actions, the done row's
- * delete-all button) are absent, as the app looks untouched.
+ * delete-all button) are absent, as the app looks untouched. A TODO
+ * the data marks hidden paints the app's privacy placeholder and its
+ * eye instead of its text, attachment chips and group name, while
+ * the flag, dates and counts stay. Categories here are derived from
+ * the rows' category strings, as the demo seed derives them, so they
+ * carry no stored privacy flag to mask — Lists, whose rows are
+ * stored, is where a masked bucket and section paint.
  *
  * Run: node scripts/generate-todos-svg.js [--dataset showcase] [--out <path>]
  *   [--mode demo|gdrive|local] [--width N] [--height N]
@@ -43,7 +49,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, makePrivacy, paintMaskedLabel, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 const LC = loadLucideColors();
 const T = THEME;
@@ -186,8 +192,13 @@ function normalizeData(data) {
       sort_order: Number(row.sort_order) || 0,
       attachments: normalizeAttachments(row.attachments),
       shared_group: row.shared_group ? String(row.shared_group) : null,
+      privacy: row.privacy ?? null,
     });
   }
+  // Privacy through the app's own chains (svg-kit). The derived
+  // categories hold no flag, so a TODO's chain is its own row here.
+  const privacy = makePrivacy('todo_categories', []);
+  for (const td of todos) td.masked = privacy.rowMasked('todos', td);
   return todos;
 }
 
@@ -440,6 +451,8 @@ function itemTextAvail(itemW) {
 }
 
 function itemBlock(todo, itemW) {
+  // Masked: one placeholder line, no attachment chips (filenames leak).
+  if (todo.masked) return { masked: true, lines: [], truncated: false, textH: G.textLine, chipRows: 0 };
   const avail = itemTextAvail(itemW);
   const { segs, truncated } = truncateSegments(todo.text, 150);
   const lines = wrapSegments(segs, avail, G.textSize, 400);
@@ -489,7 +502,7 @@ function paintItem(out, todo, x, y, w) {
   const contentX = x + 3 + G.itemPadX;
   let cy = y + 1 + G.itemPadY;
   if (todo.shared_group) {
-    const label = todo.shared_group;
+    const label = todo.masked ? '' : todo.shared_group; // badge stays, group name goes
     const bw = 8 + 12 + 4 + textWidth(label, 10.88, 400) + 8;
     out.push(pathEl(roundRectPath(contentX, cy, bw, G.badgeH, 4, 4, 4, 4), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
     out.push(iconSvg('users', 12, LC['users'], contentX + 8, cy + (G.badgeH - 12) / 2));
@@ -506,6 +519,7 @@ function paintItem(out, todo, x, y, w) {
   out.push(`<g${flagged ? '' : ' opacity="0.45"'}>${iconSvg(flagName, 14, flagColor, contentX + 4, cy + (rowH - 20) / 2 + 3)}</g>`);
   const textX = contentX + 22 + 10;
   const textTop = cy + (rowH - b.textH) / 2;
+  if (b.masked) paintMaskedLabel(out, textX, textTop, G.textLine, { size: G.textSize, fill: T.text });
   b.lines.forEach((line, li) => {
     const lineTop = textTop + li * G.textLine;
     const endX = paintSegmentsLine(out, textX, baseline(lineTop, G.textLine, G.textSize), line, { size: G.textSize });

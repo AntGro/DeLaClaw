@@ -161,3 +161,7 @@ All calendar settings live in the shared `settings` key-value table (persisted t
 - `gcal_sync_birthdays` — type toggle
 - `gcal_scope_missing` — transient marker set by the migration gate when the calendar scope is missing (consumed at startup with a toast, then deleted)
 - `gcal_event_id_migration` — `done` once the deterministic-ID migration completed
+
+## Privacy masking (v2.32.305)
+
+- Sync doesn't read the `privacy` flag at all. Masking is on-screen only, so hidden events, TODOs, habits and birthdays mirror under their real titles, and fingerprints don't include the flag, so toggling it changes nothing about what the mirror holds. If that ever changes, it's a product decision with its own migration of already-synced titles, not a renderer tweak.

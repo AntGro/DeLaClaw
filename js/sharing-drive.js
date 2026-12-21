@@ -19,6 +19,7 @@ import {
 } from './sharing-file-reconcile.js';
 import { t } from './i18n.js';
 import { createMutationQueue } from './sharing-mutation-queue.js';
+import { SHARING_FILE_KEYS, SHARING_ITEM_TYPES } from './sharing-interface.js';
 //
 // See sharing-interface.js for the abstract contract this implements.
 //
@@ -84,7 +85,7 @@ const { sharedRoot: SHARED_ROOT_NAME, groupPrefix: GROUP_PREFIX } =
   driveFolderNames(currentHostname());
 const POLL_MS          = 15_000;      // 15s — faster than personal (30s)
 const MAX_RETRIES      = 2;
-const ITEM_TYPES       = ['todos', 'habits', 'lists', 'events'];
+const ITEM_TYPES       = SHARING_FILE_KEYS; // one enumeration, in sharing-interface.js
 const EXTRA_COUNT      = 10;
 const EXTRA_FILES      = Array.from({ length: EXTRA_COUNT }, (_, i) => `extra_${i + 1}`);
 // Named placeholder files for future features (group messages, games).
@@ -955,8 +956,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
   /** Map item_type to the per-type file key. */
   function typeKey(itemType) {
-    if (itemType === 'list_item') return 'lists';
-    return itemType + 's';   // todo → todos, habit → habits
+    return SHARING_ITEM_TYPES[itemType]?.file || (itemType + 's');
   }
 
   /** Load a single group from its Drive subfolder. */

@@ -753,4 +753,27 @@ export const DRIVE_MIGRATIONS = {
       if (Array.isArray(row.attachments)) row.attachments = JSON.stringify(row.attachments);
     }
   },
+
+  '2.32.305': async (store) => {
+    // 2.32.305: on-screen privacy masking — the eight maskable tables
+    // gain `privacy` (null/missing = inherit, 'hidden', 'visible';
+    // js/privacy-pure.js owns the inheritance). Drive rows need no
+    // column added, so this only scrubs a store that somehow already
+    // carries a value the app cannot mean: anything present that isn't
+    // 'hidden' or 'visible' becomes null, which is exactly how
+    // normalizePrivacy would have read it. Missing stays missing, so
+    // an untouched account's rows don't change at all, and a sparse
+    // store (a table absent entirely, or not an array) is skipped
+    // rather than thrown on.
+    for (const table of ['todo_categories', 'habit_categories', 'todos', 'habits',
+      'birthdays', 'events', 'lists', 'list_items']) {
+      const rows = Array.isArray(store[table]) ? store[table] : [];
+      for (const row of rows) {
+        if (!row || !('privacy' in row)) continue;
+        if (row.privacy !== 'hidden' && row.privacy !== 'visible' && row.privacy !== null) {
+          row.privacy = null;
+        }
+      }
+    }
+  },
 };

@@ -141,11 +141,21 @@ function buildTable(tableLines) {
   return tableHtml;
 }
 
+let _toastTimer = null;
 function showToast(msg, type = 'info', duration = 2500) {
   const t = document.getElementById('toast');
+  // A new toast replaces the old timer, so an earlier expiry can't
+  // hide (or blank) the message that superseded it.
+  if (_toastTimer) clearTimeout(_toastTimer);
   t.textContent = msg;
   t.className = `toast show ${type}`;
-  setTimeout(() => t.className = 'toast', duration);
+  _toastTimer = setTimeout(() => {
+    _toastTimer = null;
+    t.className = 'toast';
+    // Privacy masking: a toast can name a revealed item, so its text
+    // leaves the DOM when it expires instead of sitting there hidden.
+    t.textContent = '';
+  }, duration);
 }
 
 
@@ -247,6 +257,16 @@ function showConfirmAction(title, message, onConfirm, detail, opts) {
 function closeConfirmAction() {
   if (_confirmActionLocked) return; // deletion in progress
   document.getElementById('confirmActionModal').classList.remove('visible');
+  // Privacy masking: the message and detail can carry a revealed
+  // name (markdown HTML included), so nothing the caller put in the
+  // modal stays in the hidden DOM after it closes. showConfirmAction
+  // rewrites every one of these on each open.
+  for (const id of ['confirmActionTitle', 'confirmActionMessage', 'confirmActionDetail', 'confirmActionToggleLabel']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '';
+  }
+  const detailEl = document.getElementById('confirmActionDetail');
+  if (detailEl) detailEl.style.display = 'none';
   const cancelCb = _confirmCancelCallback;
   _confirmActionCallback = null;
   _confirmCancelCallback = null;
@@ -349,9 +369,33 @@ document.addEventListener('click', e => {
   if (e.target.id === 'editBirthdayModal') closeEditBirthdayModal();
   if (e.target.id === 'addListModal') closeAddListModal();
   if (e.target.id === 'editListModal') closeEditListModal();
+  if (e.target.id === 'editCategoryModal') closeEditCategoryModal();
+  if (e.target.id === 'editHabitCategoryModal') closeEditHabitCategoryModal();
+  if (e.target.id === 'addEventModal') closeAddEventModal();
+  if (e.target.id === 'editEventModal') closeEditEventModal();
+  if (e.target.id === 'deleteSectionModal') closeDeleteSectionModal();
+  if (e.target.id === 'deleteHabitSectionModal') closeDeleteHabitSectionModal();
+  if (e.target.id === 'deleteListSectionModal') closeDeleteListSectionModal();
+  if (e.target.id === 'habitSnoozeModal') closeHabitSnoozeModal();
 });
+// Escape routes through each modal's own close function — never a
+// bare classList strip — because the close functions own the cleanup
+// (privacy masking: every maskable edit modal empties its innerHTML
+// there, so a revealed name can't survive in the hidden DOM). The
+// list covers every modal that can show maskable content, plus the
+// snooze and migration/compare modals that were already here;
+// flashcards keep their own Escape handling (practice, chunk panel).
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeSnoozeModal(); closeConfirmAction(); closeAddCategoryModal(); if (window.closeAddHabitModal) closeAddHabitModal(); if (window.closeEditHabitModal) closeEditHabitModal(); if (window.closeHabitHistoryModal) closeHabitHistoryModal(); if (window.closeAddHabitCategoryModal) closeAddHabitCategoryModal(); if (window.closeAddBirthdayModal) closeAddBirthdayModal(); if (window.closeEditBirthdayModal) closeEditBirthdayModal(); if (window.closeAddListModal) closeAddListModal(); if (window.closeEditListModal) closeEditListModal(); if (window.closeMigrationModal) closeMigrationModal(); if (window.closeCompareModal) closeCompareModal(); }
+  if (e.key !== 'Escape') return;
+  closeSnoozeModal(); closeConfirmAction(); closeAddCategoryModal();
+  for (const name of ['closeAddHabitModal', 'closeEditHabitModal', 'closeHabitHistoryModal',
+    'closeAddHabitCategoryModal', 'closeEditHabitCategoryModal', 'closeEditCategoryModal',
+    'closeAddBirthdayModal', 'closeEditBirthdayModal', 'closeAddEventModal', 'closeEditEventModal',
+    'closeAddListModal', 'closeEditListModal', 'closeDeleteSectionModal',
+    'closeDeleteHabitSectionModal', 'closeDeleteListSectionModal', 'closeHabitSnoozeModal',
+    'closeMigrationModal', 'closeCompareModal']) {
+    if (window[name]) window[name]();
+  }
 });
 
 

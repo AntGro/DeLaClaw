@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 -- ── Category tables ─────────────────────────────────────────────
+-- On-screen privacy masking: todo_categories, habit_categories, todos,
+-- habits, birthdays, events, lists and list_items each carry a nullable
+-- `privacy` TEXT column. NULL means inherit from whatever contains the
+-- row; the only explicit values are 'hidden' and 'visible'
+-- (js/privacy-pure.js). Deliberately no CHECK constraint: the Demo
+-- adapter's validateRow rejects NULL for any constrained column, and
+-- normalizePrivacy already treats every other value as inherit.
 CREATE TABLE IF NOT EXISTS todo_categories (
   id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
   name TEXT NOT NULL,
@@ -37,6 +44,7 @@ CREATE TABLE IF NOT EXISTS todo_categories (
   is_protected INTEGER DEFAULT 0,
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -51,6 +59,7 @@ CREATE TABLE IF NOT EXISTS habit_categories (
   is_protected INTEGER DEFAULT 0,
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -83,6 +92,7 @@ CREATE TABLE IF NOT EXISTS todos (
   sort_order INTEGER DEFAULT 0,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   attachments TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -103,6 +113,7 @@ CREATE TABLE IF NOT EXISTS habits (
   is_auto INTEGER DEFAULT 0,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   attachments TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -184,6 +195,7 @@ CREATE TABLE IF NOT EXISTS birthdays (
   note TEXT,
   avatar_url TEXT,
   category TEXT DEFAULT '',
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
@@ -205,6 +217,7 @@ CREATE TABLE IF NOT EXISTS events (
   timezone TEXT,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   attachments TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -235,6 +248,7 @@ CREATE TABLE IF NOT EXISTS lists (
   archived INTEGER DEFAULT 0,
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -250,6 +264,7 @@ CREATE TABLE IF NOT EXISTS list_items (
   sort_order INTEGER DEFAULT 0,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))

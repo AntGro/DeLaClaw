@@ -183,3 +183,11 @@ User jobs:
 - Section rename/move never calls `markCategoryRenamed('habit_categories')`; bucket labels are the only ones that appear in Google Calendar titles.
 - **Renames are checked writes (2.32.39):** the category update error is checked before reload, calendar resync, modal close or success toast — a failed rename reports failure with the modal left open (same rule as `saveEditList`, and as the deck rename in flashcards).
 - Section delete: move children up or delete subtree (explicit per-habit deletion so calendar dirty tracking fires, sharing cleanup per bucket, as category delete).
+
+## Privacy masking (v2.32.305)
+
+- Chains come only from `habitPrivacyChain` / `habitNodePrivacyChain` over `js/privacy-pure.js`; Welcome, Calendar and the extension ask the same rules rather than re-deriving them. The flag lives on the personal row, so a shared habit's pointer carries it and the group habit never does.
+- Masked content never reaches the DOM — name, attachment chips, group name, completion notes in history, tooltips, labels. A structured frequency is schedule and stays; a free-text one is the user's own words and masks with the name (`habitFrequencyHtml`). Due and last-done dates, draft state, status and counts stay.
+- Search and sort use the masked verdict, not the name: a masked habit answers nothing about itself, a masked bucket's name matches nothing, and name sort keys on `PRIVACY_MASK` so alphabetical position can't leak where the name sits. A visible bucket name still brings masked habits along as placeholders.
+- Protected rows get no privacy setting (Local triggers, backup restore); their habits still do. Path labels mask per segment, and batch import doesn't offer a bucket with a masked path segment.
+- Identity changes carry `normalizePrivacy(habit.privacy)` onto the new personal row. Edit and history follow the same rule as TODOs: editing reveals that one habit for the session, history of a masked habit shows dates without name or notes.

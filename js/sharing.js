@@ -18,7 +18,7 @@
 //
 // ===================================================================
 
-import { SHARING_INTERFACE, validateSharingAdapter } from './sharing-interface.js';
+import { SHARING_INTERFACE, SHARING_ITEM_TYPES, SHARING_FILE_KEYS, validateSharingAdapter } from './sharing-interface.js';
 import { encodeInviteEnvelope } from './sharing-envelope.js';
 import { makeReadOnlyError } from './adapters/offline-cache.js';
 
@@ -36,9 +36,12 @@ function createDemoSharingStub() {
       // Query methods that return arrays → return []
       // Query methods that return a single value → return null
       // Mutation / lifecycle methods → no-op
+      // Typed getters come from the type map: getAllSharedEvents was
+      // missing here, so the demo stub returned a promise where every
+      // caller expects an array.
       const isArrayQuery = [
-        'getAllGroups', 'getItems', 'getAllSharedItems',
-        'getAllSharedHabits', 'getAllSharedTodos', 'getAllSharedListItems',
+        'getAllGroups', 'getItems', 'getAllSharedItems', 'getRequiredGroupFiles',
+        ...Object.values(SHARING_ITEM_TYPES).map(t => t.getter),
       ].includes(key);
       const isSyncQuery = ['getGroup', 'getGroupByFolderId', 'getInviteLink',
         'isJoinedViaLink', 'getCurrentMember', 'getAgentSafeGroup'].includes(key);
@@ -67,12 +70,11 @@ function createDemoSharingStub() {
 // ── Cached (read-only) sharing ────────────────────────────────
 // Built from the snapshot blob main.js mirrors into the offline cache
 // whenever the live Drive sharing adapter loads or syncs. Blob shape:
-// { v, groups, itemsByGroup: { [groupId]: { todos, habits, lists } },
+// { v, groups, itemsByGroup: { [groupId]: { [fileKey]: items } },
 //   currentUser, currentMemberIds: { [groupId]: memberId } } — groups
 // are the Drive adapter's public groups and the item arrays are its
 // per-group file contents, so reads match the live adapter's shapes.
 // Every mutation rejects with the shared read-only error; no polling.
-const SHARING_TYPE_KEY = { todo: 'todos', habit: 'habits', list_item: 'lists', event: 'events' };
 
 function createCachedSharing(blob) {
   const groups = Array.isArray(blob?.groups) ? blob.groups : [];
@@ -80,11 +82,16 @@ function createCachedSharing(blob) {
   const memberIds = blob?.currentMemberIds || {};
   const stub = createDemoSharingStub();
 
-  const fileItems = (groupId, key) => itemsByGroup[groupId]?.[key] || [];
+  // A missing key is empty, never an error: blobs written before a
+  // type existed must still boot.
+  const fileItems = (groupId, key) => {
+    const items = key ? itemsByGroup[groupId]?.[key] : null;
+    return Array.isArray(items) ? items : [];
+  };
   const allItems = (key) => {
     const out = [];
     for (const g of groups) {
-      for (const k of (key ? [key] : ['todos', 'habits', 'lists'])) {
+      for (const k of (key ? [key] : SHARING_FILE_KEYS)) {
         for (const item of fileItems(g.id, k)) out.push({ ...item, group_id: g.id, group_name: g.name });
       }
     }
@@ -97,16 +104,15 @@ function createCachedSharing(blob) {
   stub.getAgentSafeGroup = stub.getGroup;
   stub.getGroupByFolderId = (folderId) => groups.find(g => g.folderId === folderId);
   stub.getItems = (groupId, itemType) => {
-    if (itemType) return [...fileItems(groupId, SHARING_TYPE_KEY[itemType])];
+    if (itemType) return [...fileItems(groupId, SHARING_ITEM_TYPES[itemType]?.file)];
     const out = [];
-    for (const k of ['todos', 'habits', 'lists']) out.push(...fileItems(groupId, k));
+    for (const k of SHARING_FILE_KEYS) out.push(...fileItems(groupId, k));
     return out;
   };
-  stub.getAllSharedItems = (itemType) => allItems(itemType ? SHARING_TYPE_KEY[itemType] : null);
-  stub.getAllSharedTodos = () => allItems('todos');
-  stub.getAllSharedListItems = () => allItems('lists');
-  stub.getAllSharedEvents = () => allItems('events');
-  stub.getAllSharedHabits = () => allItems('habits').filter(i => i.item_type === 'habit' && i.completions !== undefined);
+  stub.getAllSharedItems = (itemType) => allItems(itemType ? SHARING_ITEM_TYPES[itemType]?.file : null);
+  for (const spec of Object.values(SHARING_ITEM_TYPES)) stub[spec.getter] = () => allItems(spec.file);
+  // Habits alone need a filter: their file also holds completions.
+  stub.getAllSharedHabits = () => allItems(SHARING_ITEM_TYPES.habit.file).filter(i => i.item_type === 'habit' && i.completions !== undefined);
   stub.getCurrentUser = () => blob?.currentUser || { display_name: 'Member', backendUserId: 'googledrive' };
   stub.getCurrentMemberId = async (groupId) => memberIds[groupId] || null;
   // The member id is a pure hash of the email, so it is the same in

@@ -90,3 +90,10 @@ User jobs:
 - Changing avatar → verify Welcome birthday cards show new crop
 - **Calendar sync**: birthdays participate in calendar sync as yearly recurring events (`RRULE:FREQ=YEARLY`). Delete, rename, and date changes trigger calendar event updates
 - `#birthdays` deep links redirect to `#calendar`
+
+## Privacy masking (v2.32.305)
+
+- A birthday has no bucket, so its chain is its own row (`privacyChainForItem` with no bucket) and inherit reads as visible. The setting is still three-state, for one shared popover across the app.
+- Masked, the name never reaches the DOM and neither do the things that identify as surely as a name: the avatar photo, the initial disc's letter, and the turning age. The date, the day label and the occurrence itself stay — that's the point of the reminder. Collection empties the title and avatar, so grid chips, the Welcome strip and the day panel can't disagree.
+- The control lives in the edit modal's action row, since a birthday has no row actions of its own. Opening the modal reveals that birthday for the session; delete confirms say "a hidden item" instead of naming it.
+- Birthdays aren't shared and calendar sync is untouched, so a hidden birthday still mirrors to Google Calendar under its real name.

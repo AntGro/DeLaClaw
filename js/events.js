@@ -2,8 +2,9 @@ import { lucideIcon } from './icons.js';
 import state from './state.js';
 import { esc, showToast, showConfirmAction, fetchAll } from './utils.js';
 import { t, getLang } from './i18n.js';
-import { wallTimeToInstant, instantToDateStr, instantToTimeStr, localTimeZone, toDateStr, parseLocalDate, gmtOffsetLabel } from './calendar-pure.js';
-import { openSharePopover } from './sharing-ui.js';
+import { wallTimeToInstant, instantToDateStr, instantToTimeStr, localTimeZone, toDateStr, parseLocalDate, gmtOffsetLabel, timedEventEndAfterStartTimeChange, timedEventEndDateAfterStartDateChange, allDayEventEndAfterStartChange } from './calendar-pure.js';
+import { openSharePopover, renderShareGroupSelectRow } from './sharing-ui.js';
+import { privacyActionBtn, privacyChainForItem, isChainHidden, privacyKey, revealPrivacy } from './privacy.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
@@ -92,6 +93,9 @@ function applyPayload(ev, p) {
   ev.timezone = p.timezone || null;
 }
 
+// Privacy never enters the payload: the flag lives on the personal
+// row (the pointer, when shared), so other members can't tell it
+// exists. applyPayload likewise never reads it back.
 function eventPayload(ev) {
   return {
     title: ev.title || '',
@@ -157,18 +161,18 @@ function eventFieldsHTML(p) {
       <button type="button" data-action="event-set-mode" data-prefix="${p}" data-mode="allday">${lucideIcon('calendar-days', 14)}<span>${t('events.all_day')}</span></button>
     </div>
     <input type="checkbox" id="${p}EventAllDay" class="event-allday-state" tabindex="-1">
-    <label>${t('events.date_label')}</label>
-    <input type="date" id="${p}EventDate" class="date-input-narrow" data-action="event-field" data-prefix="${p}">
     <div class="event-schedule-stack">
       <div id="${p}EventTimeRow" class="event-schedule-layer">
         <div class="event-time-grid">
-          <div>
+          <div class="event-datetime">
             <label>${t('events.start_label')}</label>
+            <input type="date" id="${p}EventDate" data-action="event-field" data-prefix="${p}">
             <input type="time" id="${p}EventStartTime" value="09:00" data-action="event-field" data-prefix="${p}">
           </div>
           <span class="event-time-arrow">${lucideIcon('arrow-right', 15)}</span>
-          <div>
+          <div class="event-datetime">
             <label>${t('events.end_label')}</label>
+            <input type="date" id="${p}EventTimedEndDate" data-action="event-field" data-prefix="${p}">
             <input type="time" id="${p}EventEndTime" value="10:00" data-action="event-field" data-prefix="${p}">
           </div>
         </div>
@@ -176,8 +180,17 @@ function eventFieldsHTML(p) {
         <select id="${p}EventTimezone" data-action="event-field" data-prefix="${p}"></select>
       </div>
       <div id="${p}EventEndDateRow" class="event-schedule-layer layer-off" inert>
-        <label>${t('events.end_date_label')}</label>
-        <input type="date" id="${p}EventEndDate" class="date-input-narrow" data-action="event-field" data-prefix="${p}">
+        <div class="event-time-grid">
+          <div class="event-datetime">
+            <label>${t('events.start_label')}</label>
+            <input type="date" id="${p}EventAllDayDate" data-action="event-field" data-prefix="${p}">
+          </div>
+          <span class="event-time-arrow">${lucideIcon('arrow-right', 15)}</span>
+          <div class="event-datetime">
+            <label>${t('events.end_date_label')}</label>
+            <input type="date" id="${p}EventEndDate" data-action="event-field" data-prefix="${p}">
+          </div>
+        </div>
       </div>
     </div>
     <div class="modal-live-summary" id="${p}EventSummary" style="display:none"></div>
@@ -189,10 +202,7 @@ function addEventModalHTML() {
   return `<div class="modal">
     <h2>${lucideIcon('calendar-plus', 20)} ${t('events.add_event')}</h2>
     ${eventFieldsHTML('new')}
-    <div id="newEventShareRow" style="display:none">
-      <label>${t('sharing.share_to')}</label>
-      <select id="newEventGroup"></select>
-    </div>
+    <div id="newEventShareRow" style="display:none"></div>
     <div class="modal-actions">
       <button class="modal-cancel" data-action="close-add-event">${t('common.cancel')}</button>
       <button class="modal-save" data-action="save-new-event">${t('common.add')}</button>
@@ -209,6 +219,7 @@ function editEventModalHTML() {
     <div class="modal-actions">
       <button class="modal-delete" data-action="delete-event" id="editEventDeleteBtn" data-id="" title="${t('common.delete')}" aria-label="${t('common.delete')}">${lucideIcon('trash-2', 15)}</button>
       <span id="editEventShareSlot"></span>
+      <span id="editEventPrivacySlot"></span>
       <button class="modal-cancel" data-action="close-edit-event">${t('common.cancel')}</button>
       <button class="modal-save" data-action="save-edit-event">${t('common.save')}</button>
     </div>
@@ -246,17 +257,36 @@ function toggleEventAllDay(prefix, checked) {
   if (endRow) { endRow.classList.toggle('layer-off', !checked); endRow.inert = !checked; }
   document.querySelectorAll(`[data-action="event-set-mode"][data-prefix="${prefix}"]`)
     .forEach(b => b.classList.toggle('active', (b.dataset.mode === 'allday') === !!checked));
-  if (checked) {
-    const dateEl = document.getElementById(`${prefix}EventDate`);
-    const endEl = document.getElementById(`${prefix}EventEndDate`);
-    if (dateEl && endEl && !endEl.value) endEl.value = dateEl.value;
-  }
 }
 
 function setEventMode(prefix, mode) {
   const cb = document.getElementById(`${prefix}EventAllDay`);
   if (!cb) return;
-  cb.checked = mode === 'allday';
+  const allDay = mode === 'allday';
+  if (cb.checked !== allDay) {
+    // Each layer carries its own dates, so a mode switch hands the
+    // current range over instead of resurrecting whatever the other
+    // layer last held. An overnight timed event becomes a two-day
+    // all-day one; coming back, an end that isn't after the start
+    // (same day, end time behind) moves to start + 1 hour.
+    const g = (id) => document.getElementById(`${prefix}Event${id}`);
+    if (allDay) {
+      g('AllDayDate').value = g('Date').value;
+      g('EndDate').value = allDayEventEndAfterStartChange(g('Date').value, g('TimedEndDate').value || g('Date').value);
+    } else {
+      g('Date').value = g('AllDayDate').value;
+      g('Date').dataset.prev = g('Date').value;
+      g('TimedEndDate').value = g('EndDate').value || g('AllDayDate').value;
+      const next = timedEventEndAfterStartTimeChange({
+        startDate: g('Date').value, startTime: g('StartTime').value,
+        endDate: g('TimedEndDate').value, endTime: g('EndTime').value,
+        timeZone: g('Timezone')?.value || localTimeZone(),
+      });
+      g('TimedEndDate').value = next.endDate;
+      g('EndTime').value = next.endTime;
+    }
+  }
+  cb.checked = allDay;
   toggleEventAllDay(prefix, cb.checked);
   updateEventSummary(prefix);
 }
@@ -268,37 +298,79 @@ function setEventMode(prefix, mode) {
  * before saving. Also keeps the timezone options' GMT offsets in sync
  * with the chosen date (they shift with DST).
  */
-function updateEventSummary(prefix) {
+function updateEventSummary(prefix, changedEl) {
   const el = document.getElementById(`${prefix}EventSummary`);
   if (!el) return;
-  const date = document.getElementById(`${prefix}EventDate`)?.value;
-  const allDay = document.getElementById(`${prefix}EventAllDay`)?.checked;
-  const sel = document.getElementById(`${prefix}EventTimezone`);
-  if (sel && date) {
+  const g = (id) => document.getElementById(`${prefix}Event${id}`);
+  // The end follows a start change, before the summary is built, so
+  // the summary never prints an inverted range from a start edit.
+  // Only the start fields trigger this: someone editing the end
+  // itself isn't fought, and a still-valid duration keeps its end.
+  // A start-time move that invalidates the end sets it an instant
+  // hour later (midnight and DST handled in calendar-pure); a
+  // start-date move shifts the end date by the same days, so the
+  // duration survives. The previous start date rides in dataset.prev
+  // because input and change both fire for one edit — the second
+  // call sees a zero delta and does nothing.
+  if (changedEl?.id === `${prefix}EventStartTime`) {
+    const next = timedEventEndAfterStartTimeChange({
+      startDate: g('Date').value, startTime: g('StartTime').value,
+      endDate: g('TimedEndDate').value, endTime: g('EndTime').value,
+      timeZone: g('Timezone')?.value || localTimeZone(),
+    });
+    g('TimedEndDate').value = next.endDate;
+    g('EndTime').value = next.endTime;
+  } else if (changedEl?.id === `${prefix}EventDate`) {
+    const dateEl = g('Date');
+    if (dateEl.value) {
+      g('TimedEndDate').value = timedEventEndDateAfterStartDateChange(dateEl.dataset.prev, dateEl.value, g('TimedEndDate').value || dateEl.value);
+      dateEl.dataset.prev = dateEl.value;
+    }
+  } else if (changedEl?.id === `${prefix}EventAllDayDate`) {
+    if (g('AllDayDate').value && g('EndDate').value) g('EndDate').value = allDayEventEndAfterStartChange(g('AllDayDate').value, g('EndDate').value);
+  }
+  const allDay = g('AllDay')?.checked;
+  const date = (allDay ? g('AllDayDate') : g('Date'))?.value;
+  const sel = g('Timezone');
+  if (sel && g('Date')?.value) {
     const cur = sel.value || localTimeZone();
-    const fresh = timezoneOptionsHTML(cur, date);
+    const fresh = timezoneOptionsHTML(cur, g('Date').value);
     if (sel.innerHTML !== fresh) { sel.innerHTML = fresh; sel.value = cur; }
   }
   let html = '';
   if (date) {
     const fmtDay = (ds) => parseLocalDate(ds).toLocaleDateString(getLang(), { weekday: 'short', day: 'numeric', month: 'short' });
     if (allDay) {
-      const end = document.getElementById(`${prefix}EventEndDate`)?.value || date;
+      const end = g('EndDate')?.value || date;
       html = end > date
         ? `${esc(fmtDay(date))} → ${esc(fmtDay(end))} · ${t('events.all_day')} · ${t('events.days_n', Math.round((parseLocalDate(end) - parseLocalDate(date)) / 86400000) + 1)}`
         : `${esc(fmtDay(date))} · ${t('events.all_day')}`;
     } else {
       const tz = sel?.value || localTimeZone();
-      const st = document.getElementById(`${prefix}EventStartTime`)?.value;
-      const et = document.getElementById(`${prefix}EventEndTime`)?.value;
+      const st = g('StartTime')?.value;
+      const et = g('EndTime')?.value;
+      const endDate = g('TimedEndDate')?.value || date;
       if (st && et) {
         const city = (z) => z.split('/').pop().replace(/_/g, ' ');
-        html = `${esc(fmtDay(date))} · ${esc(st)} – ${esc(et)} ${esc(city(tz))}`;
+        // Both days named whenever the event crosses one — "22:00 –
+        // 02:00" under a single date would be a lie by omission.
+        const range = (d1, t1, d2, t2) => d1 === d2
+          ? `${fmtDay(d1)} · ${t1} – ${t2}`
+          : `${fmtDay(d1)} ${t1} → ${fmtDay(d2)} ${t2}`;
+        html = `${esc(range(date, st, endDate, et))} ${esc(city(tz))}`;
         const local = localTimeZone();
         if (tz !== local) {
           const sI = wallTimeToInstant(date, st, tz);
-          const eI = wallTimeToInstant(date, et, tz);
-          if (sI && eI) html += ` <span class="modal-summary-local">→ ${esc(instantToTimeStr(sI, local))} – ${esc(instantToTimeStr(eI, local))} ${esc(city(local))}</span>`;
+          const eI = wallTimeToInstant(endDate, et, tz);
+          if (sI && eI) {
+            const ld1 = instantToDateStr(sI, local), ld2 = instantToDateStr(eI, local);
+            const lt1 = instantToTimeStr(sI, local), lt2 = instantToTimeStr(eI, local);
+            // The local days appear when they differ from each other
+            // or from the event's own start day; a same-day local
+            // reading of a same-day event stays times only.
+            const localText = (ld1 === ld2 && ld1 === date) ? `${lt1} – ${lt2}` : range(ld1, lt1, ld2, lt2);
+            html += ` <span class="modal-summary-local">→ ${esc(localText)} ${esc(city(local))}</span>`;
+          }
         }
       }
     }
@@ -308,27 +380,39 @@ function updateEventSummary(prefix) {
 }
 
 function fillEventForm(prefix, ev, presetDate) {
-  const tzSel = document.getElementById(`${prefix}EventTimezone`);
+  const g = (id) => document.getElementById(`${prefix}Event${id}`);
+  const tzSel = g('Timezone');
   const tz = ev?.timezone || localTimeZone();
   const dateForTz = ev?.all_day ? (ev.start_date || presetDate) : (ev?.start_ts ? instantToDateStr(ev.start_ts, tz) : presetDate);
   if (tzSel) tzSel.innerHTML = timezoneOptionsHTML(tz, dateForTz);
-  document.getElementById(`${prefix}EventTitle`).value = ev?.title || '';
-  document.getElementById(`${prefix}EventNote`).value = ev?.note || '';
+  g('Title').value = ev?.title || '';
+  g('Note').value = ev?.note || '';
   const allDay = !!ev?.all_day;
-  document.getElementById(`${prefix}EventAllDay`).checked = allDay;
+  g('AllDay').checked = allDay;
+  // Both layers get a coherent range even though only one shows: a
+  // mode switch hands the visible range over anyway, and this keeps
+  // the hidden layer from ever holding a stale preset.
   if (allDay) {
-    document.getElementById(`${prefix}EventDate`).value = ev.start_date || presetDate || '';
-    document.getElementById(`${prefix}EventEndDate`).value = ev.end_date || ev.start_date || presetDate || '';
+    g('AllDayDate').value = ev.start_date || presetDate || '';
+    g('EndDate').value = ev.end_date || ev.start_date || presetDate || '';
+    g('Date').value = g('AllDayDate').value;
+    g('TimedEndDate').value = g('EndDate').value;
   } else if (ev?.start_ts) {
-    // Edit in the event's own timezone: the wall times the user set.
-    document.getElementById(`${prefix}EventDate`).value = instantToDateStr(ev.start_ts, tz);
-    document.getElementById(`${prefix}EventStartTime`).value = instantToTimeStr(ev.start_ts, tz) || '09:00';
-    document.getElementById(`${prefix}EventEndTime`).value = instantToTimeStr(ev.end_ts, tz) || '10:00';
-    document.getElementById(`${prefix}EventEndDate`).value = instantToDateStr(ev.start_ts, tz);
+    // Edit in the event's own timezone: the wall dates and times the
+    // user set, overnight end date included, not the viewer's days.
+    g('Date').value = instantToDateStr(ev.start_ts, tz);
+    g('StartTime').value = instantToTimeStr(ev.start_ts, tz) || '09:00';
+    g('TimedEndDate').value = instantToDateStr(ev.end_ts, tz) || g('Date').value;
+    g('EndTime').value = instantToTimeStr(ev.end_ts, tz) || '10:00';
+    g('AllDayDate').value = g('Date').value;
+    g('EndDate').value = g('TimedEndDate').value;
   } else {
-    document.getElementById(`${prefix}EventDate`).value = presetDate || '';
-    document.getElementById(`${prefix}EventEndDate`).value = presetDate || '';
+    g('Date').value = presetDate || '';
+    g('TimedEndDate').value = presetDate || '';
+    g('AllDayDate').value = presetDate || '';
+    g('EndDate').value = presetDate || '';
   }
+  g('Date').dataset.prev = g('Date').value;
   toggleEventAllDay(prefix, allDay);
   if (tzSel) tzSel.value = tz;
   updateEventSummary(prefix);
@@ -336,23 +420,25 @@ function fillEventForm(prefix, ev, presetDate) {
 
 /** Read a form into event fields, or null (a toast explains why). */
 function readEventForm(prefix) {
-  const title = document.getElementById(`${prefix}EventTitle`).value.trim();
-  const note = document.getElementById(`${prefix}EventNote`).value.trim();
-  const date = document.getElementById(`${prefix}EventDate`).value;
-  const allDay = document.getElementById(`${prefix}EventAllDay`).checked;
+  const g = (id) => document.getElementById(`${prefix}Event${id}`);
+  const title = g('Title').value.trim();
+  const note = g('Note').value.trim();
+  const allDay = g('AllDay').checked;
+  const date = (allDay ? g('AllDayDate') : g('Date')).value;
   if (!title) { showToast(t('events.enter_title'), 'error'); return null; }
   if (!date) { showToast(t('events.enter_date'), 'error'); return null; }
   if (allDay) {
-    const endDate = document.getElementById(`${prefix}EventEndDate`).value || date;
+    const endDate = g('EndDate').value || date;
     if (endDate < date) { showToast(t('events.end_before_start'), 'error'); return null; }
     return { title, note: note || null, all_day: 1, start_date: date, end_date: endDate, start_ts: null, end_ts: null, timezone: null };
   }
-  const startTime = document.getElementById(`${prefix}EventStartTime`).value;
-  const endTime = document.getElementById(`${prefix}EventEndTime`).value;
-  const tz = document.getElementById(`${prefix}EventTimezone`).value || localTimeZone();
+  const endDate = g('TimedEndDate').value || date;
+  const startTime = g('StartTime').value;
+  const endTime = g('EndTime').value;
+  const tz = g('Timezone').value || localTimeZone();
   if (!startTime || !endTime) { showToast(t('events.enter_times'), 'error'); return null; }
   const start_ts = wallTimeToInstant(date, startTime, tz);
-  const end_ts = wallTimeToInstant(date, endTime, tz);
+  const end_ts = wallTimeToInstant(endDate, endTime, tz);
   if (!start_ts || !end_ts || end_ts <= start_ts) { showToast(t('events.end_after_start'), 'error'); return null; }
   return { title, note: note || null, all_day: 0, start_ts, end_ts, start_date: null, end_date: null, timezone: tz };
 }
@@ -364,14 +450,14 @@ function openAddEventModal(presetDate) {
   modal.style.setProperty('--cat-on-color', '#fff');
   // Share-at-creation: only when sharing is up and the user belongs to
   // at least one group — otherwise the row stays hidden entirely.
+  // isReady exists only on the Drive adapter (the demo stub and the
+  // read-only cache don't implement it), hence the optional call, the
+  // same gate the TODO and habit flows use. This once read a
+  // `sharing.initialized` property nothing ever set, which kept the
+  // row hidden for everyone, always.
   const shareRow = document.getElementById('newEventShareRow');
-  const groupSel = document.getElementById('newEventGroup');
-  const groups = (state.sharing && state.sharing.initialized) ? state.sharing.getAllGroups() : [];
-  if (shareRow && groupSel && groups.length) {
-    groupSel.innerHTML = `<option value="">${t('sharing.personal_option')}</option>` +
-      groups.map(g => `<option value="${esc(g.id)}">${esc(g.name || '')}</option>`).join('');
-    shareRow.style.display = '';
-  }
+  const groups = (state.sharing?.isReady?.() === true) ? state.sharing.getAllGroups() : [];
+  renderShareGroupSelectRow(shareRow, groups, { id: 'newEventGroup' });
   const now = new Date();
   fillEventForm('new', null, presetDate || toDateStr(now.getFullYear(), now.getMonth(), now.getDate()));
   modal.classList.add('visible');
@@ -380,13 +466,18 @@ function openAddEventModal(presetDate) {
 }
 
 function closeAddEventModal() {
-  document.getElementById('addEventModal').classList.remove('visible');
+  { const m = document.getElementById('addEventModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // nothing typed left in hidden DOM; the opener rebuilds it
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(false);
 }
 
 function openEditEventModal(id) {
   const ev = (state.allEvents || []).find(x => x.id === id);
   if (!ev) return;
+  // Editing is an explicit ask to see the event, so it reveals for
+  // the session. No re-render: the surfaces behind the modal stay
+  // masked until something else repaints them, which is the safer
+  // of the two readings.
+  revealPrivacy(privacyKey('events', ev.id), { rerender: false });
   const modal = document.getElementById('editEventModal');
   modal.innerHTML = editEventModalHTML();
   modal.style.setProperty('--cat-color', 'var(--event-color)');
@@ -395,6 +486,7 @@ function openEditEventModal(id) {
   fillEventForm('edit', ev, null);
   document.getElementById('editEventDeleteBtn').dataset.id = id;
   renderEditEventShareSlot(ev);
+  renderEditEventPrivacySlot();
   renderEditEventAttachments();
   modal.classList.add('visible');
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(true);
@@ -414,8 +506,21 @@ function renderEditEventShareSlot(ev) {
   }
 }
 
+/** The privacy control lives in the edit modal's action row — an
+ *  event has no kebab, and ordinary calendar rows shouldn't gain an
+ *  always-visible button beyond the eye a masked row carries.
+ *  Exported through main.js's re-render-all so the icon follows a
+ *  change made from this very modal. */
+function renderEditEventPrivacySlot() {
+  const slot = document.getElementById('editEventPrivacySlot');
+  const id = document.getElementById('editEventId')?.value;
+  if (!slot || !id) return;
+  const ev = (state.allEvents || []).find(x => x.id === id);
+  slot.innerHTML = ev ? privacyActionBtn('events', ev, 'btn') : '';
+}
+
 function closeEditEventModal() {
-  document.getElementById('editEventModal').classList.remove('visible');
+  { const m = document.getElementById('editEventModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed title, note or attachment name left in hidden DOM; the opener rebuilds it
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(false);
 }
 
@@ -459,11 +564,11 @@ async function saveNewEvent() {
   showToast(t('events.event_added', fields.title), 'success');
   await refreshEvents();
   if (wantShare) {
-    convertEventToShared(row, groupId).then(async (ok) => {
+    convertEventToShared(row, groupId, { failurePrefix: t('events.share_failed_personal') }).then(async (ok) => {
       if (ok) showToast(t('sharing.shared') + '!', 'success');
       await refreshEvents();
       pokeCalendarSync();
-    }).catch(async (e) => { showToast(e.message, 'error'); await refreshEvents(); });
+    }).catch(async (e) => { showToast(`${t('events.share_failed_personal')} (${e.message})`, 'error'); await refreshEvents(); });
   } else {
     pokeCalendarSync();
   }
@@ -502,7 +607,10 @@ async function deleteEvent(id) {
   if (!ev) return;
   showConfirmAction(
     t('events.delete_title'),
-    t('events.delete_confirm', ev.title),
+    // Hidden stays unquoted even here: the edit modal revealed the
+    // event for the session, but a confirmation shouldn't repeat a
+    // title the user chose to keep off screen.
+    t('events.delete_confirm', isChainHidden(privacyChainForItem({ table: 'events', row: ev })) ? t('privacy.hidden_item') : ev.title),
     async () => {
       if (ev.shared_id && ev.shared_group_id) {
         try { await state.sharing.deleteItem(ev.shared_group_id, ev.shared_id); }
@@ -578,7 +686,11 @@ window.retryEventAttachment = (id, fileId, el) => eventAttachments.retry(id, fil
  * staging. Resolves true when the event ended up shared. Used by the
  * edit modal's Share action and by Add Event's share-at-creation.
  */
-async function convertEventToShared(ev, groupId) {
+async function convertEventToShared(ev, groupId, { failurePrefix = '' } = {}) {
+  // Share-at-creation passes a prefix, because a bare Drive error
+  // after the "added" toast leaves the user guessing whether the
+  // event exists and whether it shared. It exists, and it didn't.
+  const reportFailure = (msg) => showToast(failurePrefix ? `${failurePrefix} (${msg})` : msg, 'error');
   const sharedId = crypto.randomUUID();
   const payload = eventPayload(ev);
   // Grants first: the payload carries the attachment records, so the
@@ -588,7 +700,7 @@ async function convertEventToShared(ev, groupId) {
   let granted = [];
   if (evAttachmentsShare.length) {
     const grant = await shareAttachmentsWithGroup(groupId, evAttachmentsShare);
-    if (!grant.ok) { showToast(t('events.share_attachments_failed'), 'error'); return false; }
+    if (!grant.ok) { reportFailure(t('events.share_attachments_failed')); return false; }
     granted = grant.granted;
   }
   const rollBackGrantsOnce = (() => {
@@ -606,16 +718,18 @@ async function convertEventToShared(ev, groupId) {
   if (!wasStaged) {
     const err = await upload.then(() => null, (e) => e);
     await rollBackGrantsOnce();
-    if (err) showToast(err.message, 'error');
+    if (err) reportFailure(err.message);
     return false;
   }
   const { error: ptrErr } = await state.db.from('events').insert({
-    title: '', all_day: 0, shared_id: sharedId, shared_group_id: groupId,
+    // The privacy flag moves onto the pointer — it's personal
+    // placement, like a TODO's category, and the payload never sees it.
+    title: '', all_day: 0, shared_id: sharedId, shared_group_id: groupId, privacy: ev.privacy ?? null,
   });
   if (ptrErr) {
     state.sharing.deleteItem(groupId, sharedId).catch(() => {});
     await rollBackGrantsOnce();
-    showToast(ptrErr.message, 'error');
+    reportFailure(ptrErr.message);
     return false;
   }
   await state.db.from('events').delete().eq('id', ev.id);
@@ -624,7 +738,7 @@ async function convertEventToShared(ev, groupId) {
     await rollBackGrantsOnce();
     await state.db.from('events').delete().eq('shared_id', sharedId);
     await state.db.from('events').insert(personalRow);
-    showToast(driveErr.message, 'error');
+    reportFailure(driveErr.message);
     return false;
   });
   return uploaded;
@@ -673,6 +787,7 @@ async function unshareEvent(id, el) {
           start_ts: fields.start_ts, end_ts: fields.end_ts,
           start_date: fields.start_date, end_date: fields.end_date, timezone: fields.timezone,
           attachments: serializeAttachments(fields.attachments),
+          privacy: ev.privacy ?? null, // the pointer's flag follows the event home
         }).select().single();
         if (insErr) { showToast(insErr.message, 'error'); return; }
         const pointerRow = { ...ev };
@@ -727,6 +842,9 @@ async function copyEventToPersonal(id, el) {
       start_ts: fields.start_ts, end_ts: fields.end_ts,
       start_date: fields.start_date, end_date: fields.end_date, timezone: fields.timezone,
       attachments: serializeAttachments(fields.attachments),
+      // A copy of a hidden event stays hidden; otherwise copying
+      // would put the title straight back on the calendar.
+      privacy: ev.privacy ?? null,
     });
     if (insErr) { showToast(insErr.message, 'error'); return; }
     showToast(t('sharing.copied_to_personal'), 'success');
@@ -844,7 +962,7 @@ async function _doSyncSharedEvents() {
   return needsRefresh;
 }
 
-export { refreshEvents, initEventModals, isMySharedEvent, syncSharedEvents, repairSharedEventPointers };
+export { refreshEvents, initEventModals, isMySharedEvent, syncSharedEvents, repairSharedEventPointers, renderEditEventPrivacySlot };
 
 window.syncSharedEvents = syncSharedEvents;
 window.openAddEventModal = openAddEventModal;

@@ -8,7 +8,7 @@ This page describes the sharing implementation — built from the 14 design deci
 
 Sharing is **decentralized**: there is no central DeLaClaw server. One user (the **creator**) hosts the shared data in a folder on their own Google Drive, and other users (**members**) connect to it via invite codes. The creator's folder is the single source of truth for all group data.
 
-Groups are managed from the **Group** tab: the sidebar lists your groups with an Add / Join Group button, and selecting a group shows its members, invite field, shared-item count, and delete/leave controls. Group management is rolling out gradually: while the release gate is on, the Group tab shows a coming-soon placeholder with an early-access phrase box — entering the phrase unlocks the management UI on that device, and anyone who already belongs to a group gets in automatically. The sharing logic and any existing groups are unaffected.
+Groups are managed from the **Group** tab: the sidebar lists your groups with an Add / Join Group button, and selecting a group shows its members, invite field, shared-item count, and delete/leave controls. Below that card, a read-only index lists everything the group holds, grouped by type in tab order (TODOs, habits, calendar events, list items). Inside each type, items sit under the categories they live in on your side, in your own tree's order — flat colour-dot path headers, the same grouping Welcome uses for focus TODOs, General and Shared included — with settled items dimmed last in their category and each row showing its current status. The index doesn't name who shared an item. Events have no bucket and stay one flat list, and an item whose pointer hasn't synced yet waits in a trailing “Not synced yet” group rather than pretending to be in General. Rows don't edit anything: clicking one takes you to the item in its own tab and highlights it there, because those surfaces already own editing. The index updates on its own as items sync, without disturbing an invite you're typing. Group management is rolling out gradually: while the release gate is on, the Group tab shows a coming-soon placeholder with an early-access phrase box — entering the phrase unlocks the management UI on that device, and anyone who already belongs to a group gets in automatically. The sharing logic and any existing groups are unaffected.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'primaryColor': '#ffffff', 'primaryBorderColor': '#cbd5e1', 'primaryTextColor': '#0f172a', 'lineColor': '#334155'}}}%%
@@ -30,6 +30,8 @@ flowchart TB
         PB -->|"shared folder read/write"| SHARED
     end
 ```
+
+You can also choose a group while creating a calendar event. When sharing is ready and you belong to at least one group, Add Event shows a Group select — the same shared component the habit modal and batch import use, with "Personal (not shared)" selected by default, while quick-add popovers keep their radio list; picking a group creates the event and converts it to a shared pointer through the usual staged upload, so the group index and the calendar agree on one shared event. If that conversion fails, the event itself still exists and the toast says it stayed personal, rather than leaving you to guess.
 
 ## Concepts
 
@@ -103,6 +105,7 @@ Shared items do **not** force the same buckets on every member. Each member's pe
 - Items **you** share stay in your current category with a shared badge.
 - Items **received** from others always land in the protected `__shared__` category — and like any other row, the pointer can then be moved into one of your own categories.
 - Ordering (`sort_order`) is per-member and never synced.
+- [Privacy masking](privacy-masking.md) rides on the pointer the same way: the `privacy` flag is a personal-row column, so hiding a shared item masks it on your own devices only. The group file never changes, other members can't tell the flag exists, and the Group tab index reads your pointer before it paints a row.
 - A group item and its personal pointer travel in different files, so another tab or device can see one before the other. New group items carry `shared_at`: for one minute, a client that created the item but has not seen its pointer yet waits and retries instead of planting a second pointer in `__shared__`. Repair is the convergence rule behind the grace period — at startup, after sharing changes, and after personal-table polls or flush merges, duplicate pointers for one group + `shared_id` collapse to one, preferring a personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted; the group item is untouched.
 - When a shared item disappears remotely, the next sync deletes the local pointer; when a whole group becomes unreachable (member removed, or the group deleted), the pointers are purged and a toast says access was lost — no dialog, no unlink choice.
 
@@ -806,3 +809,4 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 - [ADR 0005 — Sharing behind adapter interface](adrs/0005-sharing-behind-adapter-interface.md)
 - [Setup Guide](setup.md)
 - [Privacy — Google Drive scopes and data exchange](privacy.md)
+- [Privacy Masking](privacy-masking.md) — the per-member `privacy` flag on the pointer row

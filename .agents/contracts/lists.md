@@ -105,3 +105,10 @@ User jobs:
 - Same shared mechanism as TODOs/Habits: tree logic only in `js/sections-pure.js`, names unique per parent, per-group `sort_order`, path typing in add/edit creates or converts (items move to a `*` list on conversion).
 - The `__shared__` list is identified by name, is always a root bucket, and never enters a section; copy-to-personal fallbacks must skip section rows.
 - Section delete: move children up (at the section's position) or delete the subtree (items deleted per bucket first, sharing cleanup per bucket, as list delete).
+
+## Privacy masking (v2.32.305)
+
+- Chains come only from `listItemPrivacyChain` / `listNodePrivacyChain` over `js/privacy-pure.js`. A list, a section and an item each carry inherit / hidden / visible, and the nearest explicit setting wins — a visible item shows inside a hidden list.
+- Masked content never reaches the DOM: item text, the note block (not even its presence), attachment chips, group name and group id (the badge tooltip would list the members), list and section names in headers, chips, pickers and tooltips. A masked list wears the generic icon, since a chosen one can say as much as a name; colour, counts, checkboxes, checked state and drag stay. The flat name-sorted view renders through the same card, so it needs no masking of its own, and its sort keys on the placeholder.
+- Search excludes masked items outright, checked ones included, and a masked node never answers by name. A visible override still matches by its own text and brings the masked card along.
+- The `__shared__` list keeps having no header actions at all, privacy included, for consistency with the protected Shared buckets; its items carry their own setting. For a shared item the flag sits on the pointer, and identity changes carry `normalizePrivacy(item.privacy)` — the payload never gains it.

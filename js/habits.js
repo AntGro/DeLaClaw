@@ -5,9 +5,10 @@ import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTre
 import { initItemHoverDelay, initItemDragDrop, scrollToAndHighlight, inlineEditText, initNavBtnReorder, bulkSortOrder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { pendingSharedNextDue as _pendingSharedNextDue } from './pending-next-due.js';
-import { sharedBadge, openSharePopover } from './sharing-ui.js';
+import { sharedBadge, openSharePopover, renderShareGroupSelectRow } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
+import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
 
 // ===================================================================
 // HABITS — DATA, CRUD & RENDERING
@@ -55,11 +56,16 @@ async function loadHabitCategories() {
   await backfillCategoryColors('habit_categories', _habitCatMap);
 }
 
-/** Full display path of a category; top-level rows keep their plain name. */
+/** Full display path of a category; top-level rows keep their plain
+ *  name. Each masked segment is replaced (privacyPathLabel), so
+ *  pickers here and Welcome/Calendar all get the masked form without
+ *  asking again. The raw path (pathLabelOf) stays reserved for
+ *  functional keys: the by-path map and import matching. */
 function getHabitCatPath(catId) {
   const node = _habitTree.byId.get(catId);
-  if (!node || !node.parentId) return getHabitCatDisplayName(catId);
-  return pathLabelOf(node, _habitTree.byId);
+  if (!node) return getHabitCatDisplayName(catId);
+  if (!node.parentId) return isMasked(habitNodePrivacyChain(catId)) ? PRIVACY_MASK : getHabitCatDisplayName(catId);
+  return privacyPathLabel('habit_categories', node, _habitTree.byId);
 }
 
 /** Tree ordering key for a category (see sections-pure.orderKeyOf). */
@@ -140,14 +146,47 @@ function getHabitCategories() { return _habitCatMap; }
 function getHabitCatColor(catId) { return _habitCatMap.get(catId)?.color || GENERAL_CATEGORY_COLOR; }
 function getHabitCatShortname(catId) { return _habitCatMap.get(catId)?.shortname || ''; }
 function getHabitCatName(catId) { return _habitCatMap.get(catId)?.name ?? ''; }
-function getHabitCatDisplayName(catId) {
-  const cat = _habitCatMap.get(catId);
-  if (!cat) return t('common.category_default');
-  if (cat.name === '') return t('common.category_default');
-  if (cat.name === SHARED_CATEGORY) return t('sharing.shared');
-  return cat.name;
-}
+function getHabitCatDisplayName(catId) { return bucketDisplayName(_habitCatMap.get(catId)); }
 function catIdForHabit(habit) { return habit.category_id || _habitCatByName.get(habit.category ?? '')?.id || _defaultHabitCatId; }
+
+// ── Privacy masking ──
+// The flag lives on the personal row — for a shared habit that's the
+// pointer, and refreshHabits mirrors shared fields onto it one by one
+// (name, frequency, end/snooze/auto, attachments, next_due), so
+// row.privacy survives enrichment untouched. These two chains are
+// the export other surfaces (Welcome, Calendar) ask with isMasked().
+function habitNodePrivacyChain(catId) {
+  return privacyChainForNode('habit_categories', catId, _habitTree.byId);
+}
+function habitPrivacyChain(habit) {
+  return privacyChainForItem({ table: 'habits', row: habit, bucketTable: 'habit_categories', bucketId: catIdForHabit(habit), byId: _habitTree.byId });
+}
+/** A masked node never answers a search by name (shortnames aren't
+ *  searched at all here, masked or not). */
+function habitNodeNameMatches(node, q) {
+  if (!q || isMasked(habitNodePrivacyChain(node.id))) return false;
+  return (node.row.name || '').toLowerCase().includes(q);
+}
+/** True when any segment of the node's path is masked — the batch
+ *  import identifies categories by raw path in the DOM and in the
+ *  copied prompt, so such a bucket isn't offered at all. */
+function habitPathHasMaskedSegment(node) {
+  let cur = node;
+  const seen = new Set();
+  while (cur && !seen.has(cur.id)) {
+    if (isMasked(habitNodePrivacyChain(cur.id))) return true;
+    seen.add(cur.id);
+    cur = cur.parentId ? _habitTree.byId.get(cur.parentId) : null;
+  }
+  return false;
+}
+/** The frequency a masked habit may still show: a structured rule is
+ *  schedule, not content, but a free-text rule is the user's own
+ *  words ("after therapy"), so it masks with the name. */
+function habitFrequencyHtml(habit, masked) {
+  if (masked && habit.frequency_rule && !isStructuredRule(habit.frequency_rule)) return privacyMaskHtml();
+  return esc(formatFrequency(habit.frequency_rule));
+}
 
 // Backward-compat: accepts name or ID. Used by welcome.js for habit category colors.
 function getHabitCategoryColor(nameOrId) {
@@ -159,6 +198,10 @@ function getHabitCategoryColor(nameOrId) {
 function openEditHabitCategoryModal(catId) {
   const cat = _habitCatMap.get(catId);
   if (!cat) return;
+  // Editing is explicit intent: the modal shows the real name, and
+  // the reveal keeps the card behind it honest. No re-render — the
+  // modal is about to cover the view.
+  revealPrivacy(privacyKey('habit_categories', catId), { rerender: false });
   const modal = document.getElementById('editHabitCategoryModal');
   modal.innerHTML = editHabitCategoryModalHTML();
   document.getElementById('editHabitCatOldName').value = catId; // store ID, not name
@@ -171,7 +214,7 @@ function openEditHabitCategoryModal(catId) {
 }
 
 function closeEditHabitCategoryModal() {
-  document.getElementById('editHabitCategoryModal').classList.remove('visible');
+  { const m = document.getElementById('editHabitCategoryModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveEditHabitCategory() {
@@ -616,12 +659,14 @@ function getFrequencyFromPicker(container) {
 // getHabitCategories / saveHabitCategories / syncHabitCategoriesFromData — removed (now DB table-based via loadHabitCategories)
 
 let _lastRefreshHabits = 0;
-async function refreshHabits() {
+async function refreshHabits(force = false) {
   if (!state.db.connected) return;
   // Cooldown: skip if a refresh completed within 500ms (avoids double-fetch
   // when explicit refresh + realtime-triggered refresh fire back-to-back).
+  // A privacy write passes force: the flag must land now, not whenever
+  // the next incidental refresh happens to fall outside the cooldown.
   const now = Date.now();
-  if (now - _lastRefreshHabits < 500) return;
+  if (!force && now - _lastRefreshHabits < 500) return;
   await loadHabitCategories();
   let habits;
   try {
@@ -1066,14 +1111,20 @@ function formatHabitDue(habit) {
 function getFilteredHabitsForCategory(catId) {
   let filtered = state.allHabits.filter(c => catIdForHabit(c) === catId);
 
-  // Apply search filter
+  // Apply search filter. A masked habit answers nothing about
+  // itself (name, attachment names; completion notes were never
+  // searched), and a masked bucket's name matches nothing either; a
+  // visible bucket name still brings its masked habits along as
+  // placeholders, and a visible override inside a hidden bucket
+  // stays findable by its own name.
   if (habitSearchQuery) {
     const q = habitSearchQuery.toLowerCase();
-    filtered = filtered.filter(c =>
+    const bucketNameMatches = !isMasked(habitNodePrivacyChain(catId))
+      && getHabitCatDisplayName(catId).toLowerCase().includes(q);
+    filtered = filtered.filter(c => bucketNameMatches || (!isMasked(habitPrivacyChain(c)) && (
       (c.name && c.name.toLowerCase().includes(q)) ||
-      (getHabitCatDisplayName(catIdForHabit(c)).toLowerCase().includes(q)) ||
       normalizeAttachments(c.attachments).some(a => (a.name || '').toLowerCase().includes(q))
-    );
+    )));
   }
 
   if (habitFilter === 'overdue') filtered = filtered.filter(c => habitDueStatus(c) === 'overdue');
@@ -1090,7 +1141,10 @@ function getFilteredHabitsForCategory(catId) {
       return String(a.next_due).slice(0, 10).localeCompare(String(b.next_due).slice(0, 10));
     });
   } else if (sortBy === 'name') {
-    filtered.sort((a, b) => a.name.localeCompare(b.name));
+    // A masked habit sorts by the placeholder, not by its name —
+    // alphabetical position would otherwise leak where the name sits.
+    const sortKey = (h) => isMasked(habitPrivacyChain(h)) ? PRIVACY_MASK : (h.name || '');
+    filtered.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   } else if (sortBy === 'last-done') {
     filtered.sort((a, b) => {
       const la = getHabitLastDone(a.id);
@@ -1175,8 +1229,7 @@ function renderHabits() {
 function habitNodeSearchVisible(node, ancestorMatched) {
   if (!habitSearchQuery) return true;
   const q = habitSearchQuery.toLowerCase();
-  const name = (node.row.name || '').toLowerCase();
-  if (ancestorMatched || name.includes(q)) return true;
+  if (ancestorMatched || habitNodeNameMatches(node, q)) return true;
   if (node.kind === 'bucket') return getFilteredHabitsForCategory(node.id).length > 0;
   return node.children.some(c => habitNodeSearchVisible(c, false));
 }
@@ -1185,7 +1238,7 @@ function renderHabitLevel(nodes, ancestorMatched) {
   let html = '';
   for (const node of nodes) {
     if (!habitNodeSearchVisible(node, ancestorMatched)) continue;
-    const matched = ancestorMatched || (habitSearchQuery && (node.row.name || '').toLowerCase().includes(habitSearchQuery.toLowerCase()));
+    const matched = ancestorMatched || habitNodeNameMatches(node, habitSearchQuery.toLowerCase());
     html += node.kind === 'section' ? renderHabitSection(node, matched) : renderHabitCategoryCard(node.id);
   }
   return html;
@@ -1202,16 +1255,18 @@ function renderHabitSection(node, ancestorMatched = false) {
       : state.allHabits.filter(h => catIdForHabit(h) === child.id).length;
     const label = isSec ? (child.row.shortname || child.row.name || '') : (child.row.shortname || getHabitCatDisplayName(child.id));
     const title = isSec ? (child.row.name || '') : getHabitCatDisplayName(child.id);
+    const childMasked = isMasked(habitNodePrivacyChain(child.id));
     const color = child.row.color || GENERAL_CATEGORY_COLOR;
     const action = isSec ? 'navigate-to-habit-section' : 'navigate-to-habit-category';
-    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(child.id)}" title="${esc(title)}">${esc(label)} (${count})</button>`;
+    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(child.id)}" title="${esc(childMasked ? t('privacy.hidden_content') : title)}">${childMasked ? privacyMaskHtml() : esc(label)} (${count})</button>`;
   }).join('');
   const childrenHtml = renderHabitLevel(node.children, ancestorMatched)
     || `<p class="empty-msg">${t('common.section_empty')}</p>`;
+  const sectionMasked = isMasked(habitNodePrivacyChain(cat.id));
   return `<div class="section-block" id="habit-section-${esc(cat.id)}" data-node-kind="section" data-node-id="${esc(cat.id)}" style="--cat-color:${cat.color || SECTION_DEFAULT_COLOR};--cat-on-color:${onColorFor(cat.color || SECTION_DEFAULT_COLOR)}">
     <div class="section-header" data-action="toggle-section-chips">
       <div class="section-header-left">
-        <h3 class="section-name">${lucideIcon('folder', 16)} ${esc(cat.name || '')}</h3>
+        <h3 class="section-name">${lucideIcon('folder', 16)} ${sectionMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('habit_categories', cat.id)) : esc(cat.name || '')}</h3>
         <span class="section-stats">${total} habit${total !== 1 ? 's' : ''}</span>
       </div>
       <div class="section-header-actions">
@@ -1219,6 +1274,7 @@ function renderHabitSection(node, ancestorMatched = false) {
           `<button class="todo-cat-shortname-btn" data-action="open-add-habit-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('habits.add_category'))}">${lucideIcon('folder-plus', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="open-edit-habit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="habitcat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          privacyActionBtn('habit_categories', cat, 'todo-cat-shortname-btn'),
           `<button class="todo-cat-delete-btn" data-action="delete-habit-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
         ])}
       </div>
@@ -1287,7 +1343,8 @@ function renderHabitNavButtons(categoryIdList) {
       ? state.allHabits.filter(c => descendantBucketIds(_habitTree.byId.get(catId) || { kind: 'section', children: [] }).includes(catIdForHabit(c))).length
       : state.allHabits.filter(c => catIdForHabit(c) === catId).length;
     const action = isSection ? 'navigate-to-habit-section' : 'navigate-to-habit-category';
-    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(catId)}" title="${esc(isShared ? t('sharing.shared') : (cat?.name || t('common.category_default')))}">${esc(displayName)} (${count})</button>`;
+    const masked = isMasked(habitNodePrivacyChain(catId));
+    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(catId)}" title="${esc(masked ? t('privacy.hidden_content') : (isShared ? t('sharing.shared') : (cat?.name || t('common.category_default'))))}">${masked ? privacyMaskHtml() : esc(displayName)} (${count})</button>`;
   }).join('');
 }
 
@@ -1399,6 +1456,12 @@ function renderHabitCategoryCard(catId) {
   // has the same button for sections); shown unconditionally.
   const copyLinkBtn = `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="habitcat" data-id="${esc(catId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`;
 
+  // Protected rows (General, __shared__) get no privacy setting: the
+  // Local triggers abort updates to them and backup restore skips
+  // them, so the flag could never stick.
+  const bucketMasked = isMasked(habitNodePrivacyChain(catId));
+  const privacyBtn = (!cat || cat.is_protected) ? '' : privacyActionBtn('habit_categories', cat, 'todo-cat-shortname-btn');
+
   const addRow = isSharedDeck ? '' : `<div class="todo-cat-add">
       <textarea placeholder="${t('habits.quick_add_placeholder')}" maxlength="1000" class="todo-cat-input habit-add-input" data-category="${esc(catId)}" data-action="add-habit-from-input" rows="1" style="resize:none;overflow:hidden;"></textarea>
       <button data-action="add-habit-from-input">${lucideIcon('plus', 16)}</button>
@@ -1409,12 +1472,12 @@ function renderHabitCategoryCard(catId) {
     <div class="todo-cat-header">
       <div class="todo-cat-header-left">
         <div class="todo-cat-info">
-          <h3 class="todo-cat-name">${headerIcon}${esc(catName)}</h3>
+          <h3 class="todo-cat-name">${headerIcon}${bucketMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('habit_categories', catId)) : esc(catName)}</h3>
           <span class="todo-cat-stats">${statsText}</span>
         </div>
       </div>
       <div class="todo-cat-header-actions">
-        ${overflowActionsHtml([shareAllBtn, editBtn, copyLinkBtn, deleteBtn])}
+        ${overflowActionsHtml([shareAllBtn, editBtn, copyLinkBtn, privacyBtn, deleteBtn])}
       </div>
     </div>
     ${addRow}
@@ -1426,7 +1489,13 @@ function renderHabitCategoryCard(catId) {
 
 function renderHabitItem(habit) {
   const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
-  const attachmentsChipsHtml = attachmentsHtml(habit, { pending: habitAttachments.pendingFor(habit.id), actions: { remove: 'remove-habit-attachment', cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' }, i18nPrefix: 'habits' });
+  // Masked means absent: no name, no attachment chips (filenames
+  // leak), no group name, no free-text frequency. The structure
+  // stays — structured frequency, due/last-done dates, draft,
+  // finished and snoozed badges, Done, drag, every action — and the
+  // eye reveals for now.
+  const masked = isMasked(habitPrivacyChain(habit));
+  const attachmentsChipsHtml = masked ? '' : attachmentsHtml(habit, { pending: habitAttachments.pendingFor(habit.id), actions: { remove: 'remove-habit-attachment', cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' }, i18nPrefix: 'habits' });
   const lastDone = getHabitLastDone(habit.id);
   const completionCount = getHabitCompletionCount(habit.id);
   const isDraft = habit.is_draft;
@@ -1450,15 +1519,15 @@ function renderHabitItem(habit) {
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === habit.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', habit.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : habit.shared_group_id); // no group id either: the badge tooltip would list the members
   }
 
   return `<div class="bucket-item habit-item habit-status-${status}" data-habit-id="${habit.id}">
     ${sharedHtml}
     <div class="habit-row">
       <div class="habit-info">
-        <span class="habit-name">${renderMd(habit.name)}</span>
-        <span class="habit-frequency">${esc(formatFrequency(habit.frequency_rule))}</span>
+        <span class="habit-name">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('habits', habit.id)) : renderMd(habit.name)}</span>
+        <span class="habit-frequency">${habitFrequencyHtml(habit, masked)}</span>
       </div>
       <div class="habit-actions">
         ${promoteBtn}
@@ -1471,6 +1540,7 @@ function renderHabitItem(habit) {
         ${isShared && !isDraft && !_myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
         ${canAttach ? `<button data-action="attach-to-habit" data-id="${esc(habit.id)}" title="${t('habits.attach_file')}" aria-label="${t('habits.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
         <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
+        ${privacyActionBtn('habits', habit)}
         <button data-action="open-edit-habit-modal" data-id="${esc(habit.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>
         <button data-action="delete-habit" data-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
       </div>
@@ -1505,7 +1575,7 @@ function formatHabitRelative(d, now = new Date()) {
 // HABIT CRUD
 // ===================================================================
 function addHabitModalHTML() {
-  return `<div class="modal"><h2>` + lucideIcon("repeat",20) + ` ${t('habits.add_habit')}</h2><label>${t('common.name')}</label><textarea id="newHabitName" placeholder="${t('habits.habit_placeholder')}" maxlength="1000" data-action="save-new-habit-on-enter" rows="1" style="resize:none;overflow:hidden;"></textarea><label>${t('habits.frequency_rule_label')}</label><div id="newHabitFreqPicker"></div><label>${t('common.category')}</label><select id="newHabitCategory"></select><div id="newHabitGroupRow" style="display:none"><label>${t('sharing.group')}</label><select id="newHabitGroup"><option value="">${t('sharing.no_group')}</option></select></div><label>${t('habits.last_done_optional')}</label><input type="date" id="newHabitLastDone"><label>${t('habits.end_date_optional')}</label><input type="date" id="newHabitEndDate"><label class="habit-draft-toggle"><input type="checkbox" id="newHabitDraft"><span>${t("habits.save_as_draft")} (${t("habits.draft_no_due")})</span></label><label class="habit-draft-toggle"><input type="checkbox" id="newHabitAuto"><span>${t("habits.auto_toggle")}</span></label><div class="modal-actions"><button class="modal-cancel" data-action="close-add-habit-modal">${t('common.cancel')}</button><button class="modal-save" data-action="save-new-habit">${t("common.create")}</button></div></div>`;
+  return `<div class="modal"><h2>` + lucideIcon("repeat",20) + ` ${t('habits.add_habit')}</h2><label>${t('common.name')}</label><textarea id="newHabitName" placeholder="${t('habits.habit_placeholder')}" maxlength="1000" data-action="save-new-habit-on-enter" rows="1" style="resize:none;overflow:hidden;"></textarea><label>${t('habits.frequency_rule_label')}</label><div id="newHabitFreqPicker"></div><label>${t('common.category')}</label><select id="newHabitCategory"></select><div id="newHabitGroupRow" style="display:none"></div><label>${t('habits.last_done_optional')}</label><input type="date" id="newHabitLastDone"><label>${t('habits.end_date_optional')}</label><input type="date" id="newHabitEndDate"><label class="habit-draft-toggle"><input type="checkbox" id="newHabitDraft"><span>${t("habits.save_as_draft")} (${t("habits.draft_no_due")})</span></label><label class="habit-draft-toggle"><input type="checkbox" id="newHabitAuto"><span>${t("habits.auto_toggle")}</span></label><div class="modal-actions"><button class="modal-cancel" data-action="close-add-habit-modal">${t('common.cancel')}</button><button class="modal-save" data-action="save-new-habit">${t("common.create")}</button></div></div>`;
 }
 
 function editHabitModalHTML() {
@@ -1542,7 +1612,7 @@ function populateHabitParentSelect(currentRow) {
   const sections = [..._habitTree.byId.values()]
     .filter(n => n.kind === 'section' && !excluded.has(n.id) && !n.row.is_protected);
   sel.innerHTML = `<option value="">${esc(t('common.section_root'))}</option>` + sections
-    .map(n => `<option value="${esc(n.id)}">${esc(pathLabelOf(n, _habitTree.byId))}</option>`).join('');
+    .map(n => `<option value="${esc(n.id)}">${esc(privacyPathLabel('habit_categories', n, _habitTree.byId))}</option>`).join('');
   sel.value = currentRow?.parent_id || '';
 }
 
@@ -1610,22 +1680,11 @@ function openAddHabitModal(opts = {}) {
   buildFrequencyPicker(document.getElementById('newHabitFreqPicker'), '');
   populateHabitCategorySelect('newHabitCategory');
   document.getElementById('newHabitCategory').value = catId;
-  // Show group selector if user belongs to any sharing groups
-  const groupRow = document.getElementById('newHabitGroupRow');
-  const groupSel = document.getElementById('newHabitGroup');
-  if (state.sharing) {
-    const groups = state.sharing.getAllGroups();
-    if (groups.length > 0) {
-      groupSel.innerHTML = `<option value="">${t('sharing.no_group')}</option>` +
-        groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
-      groupRow.style.display = '';
-      if (groupId) groupSel.value = groupId;
-    } else {
-      groupRow.style.display = 'none';
-    }
-  } else {
-    groupRow.style.display = 'none';
-  }
+  // Group select, the shared modal component (events use it too);
+  // hidden entirely until sharing is ready and a group exists.
+  renderShareGroupSelectRow(document.getElementById('newHabitGroupRow'),
+    (state.sharing?.isReady?.() === true) ? state.sharing.getAllGroups() : [],
+    { id: 'newHabitGroup', selectedId: groupId || '' });
   const catColor = getHabitCatColor(catId);
   modal.style.setProperty('--cat-color', catColor);
   modal.style.setProperty('--cat-on-color', onColorFor(catColor));
@@ -1639,7 +1698,7 @@ function openAddHabitModal(opts = {}) {
 }
 
 function closeAddHabitModal() {
-  document.getElementById('addHabitModal').classList.remove('visible');
+  { const m = document.getElementById('addHabitModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 function shareHabitFromAdd(btn) {
@@ -1692,6 +1751,9 @@ async function saveNewHabit() {
 
   if (!name) { showToast(t('habits.enter_habit_name'), 'error'); return; }
   if (!freq) { showToast(t('habits.enter_frequency'), 'error'); return; }
+  // The success toast quotes the name; a habit created into a hidden
+  // bucket inherits the masking, so the toast must not undo it.
+  const shownName = isMasked(habitNodePrivacyChain(catId)) ? t('privacy.hidden_item') : name;
 
   if (groupId && state.sharing) {
     // ─── Shared habit: canonical shared data + local pointer (optimistic) ───
@@ -1740,7 +1802,7 @@ async function saveNewHabit() {
     // staging below actually happened.
     const upload = state.sharing.addSharedHabit(groupId, sharedItem, { onStaged });
     upload.then(
-      () => showToast(t('habits.habit_added', name), 'success'),
+      () => showToast(t('habits.habit_added', shownName), 'success'),
       async (e) => {
         console.warn('Failed to write shared habit:', e);
         if (localStaged && pointerId) {
@@ -1786,13 +1848,17 @@ async function saveNewHabit() {
     }
 
   closeAddHabitModal();
-  showToast(t('habits.habit_added', name), 'success');
+  showToast(t('habits.habit_added', shownName), 'success');
   await refreshHabits();
 }
 
 function editHabitInline(habitId, itemEl, opts = {}) {
   const habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
+  // Editing — double-click here, the modal below — is explicit
+  // intent, so the habit reveals first. No re-render: the editor is
+  // about to replace this row's name in place.
+  revealPrivacy(privacyKey('habits', habitId), { rerender: false });
   const nameEl = opts.nameEl || (itemEl
     ? itemEl.querySelector('.habit-name')
     : document.querySelector(`.habit-item[data-habit-id="${habitId}"] .habit-name`));
@@ -1830,7 +1896,7 @@ function editHabitInline(habitId, itemEl, opts = {}) {
   catRows.forEach(c => {
     const opt = document.createElement('option');
     opt.value = c.id;
-    opt.textContent = c.is_protected ? t('common.category_default') : c.name;
+    opt.textContent = c.is_protected ? t('common.category_default') : (isMasked(habitNodePrivacyChain(c.id)) ? PRIVACY_MASK : c.name);
     if (c.id === catIdForHabit(habit)) opt.selected = true;
     catSelect.appendChild(opt);
   });
@@ -1983,6 +2049,7 @@ function editHabitInline(habitId, itemEl, opts = {}) {
 function openEditHabitModal(habitId) {
   const habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
+  revealPrivacy(privacyKey('habits', habitId), { rerender: false });
   const modal = document.getElementById('editHabitModal');
   modal.innerHTML = editHabitModalHTML();
 
@@ -2012,7 +2079,7 @@ function openEditHabitModal(habitId) {
 }
 
 function closeEditHabitModal() {
-  document.getElementById('editHabitModal').classList.remove('visible');
+  { const m = document.getElementById('editHabitModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveEditHabit() {
@@ -2106,7 +2173,9 @@ async function deleteHabit(habitId) {
   if (!habit) return;
   showConfirmAction(
     t('common.delete'),
-    `Delete "${renderMd(habit.name)}"? All completion history will be lost.`,
+    isMasked(habitPrivacyChain(habit))
+      ? `Delete ${esc(t('privacy.hidden_item'))}? All completion history will be lost.`
+      : `Delete "${renderMd(habit.name)}"? All completion history will be lost.`,
     async () => {
       const pointerRow = habit.shared_id ? { ...habit } : null;
       const { error } = await state.db.from('habits').delete().eq('id', habitId);
@@ -2405,7 +2474,14 @@ function renderHabitHistoryList(habitId, habit) {
   if (!habit) habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
   const completions = getHabitCompletions(habitId);
-  document.getElementById('habitHistoryName').innerHTML = `${lucideIcon("repeat",16)} ${esc(habit.name)} — ${esc(formatFrequency(habit.frequency_rule))}`;
+  // History doesn't reveal by itself: dates and counts are structure,
+  // but the title, a free-text frequency and the completion notes
+  // are content. Editing a completion is the explicit intent that
+  // reveals (the eye on the row is the other way in) — there's no eye
+  // in the modal, because a reveal repaints the view, not the modal,
+  // and a button that looks dead is worse than none.
+  const masked = isMasked(habitPrivacyChain(habit));
+  document.getElementById('habitHistoryName').innerHTML = `${lucideIcon("repeat",16)} ${masked ? privacyMaskHtml() : esc(habit.name)} — ${habitFrequencyHtml(habit, masked)}`;
 
   if (completions.length === 0) {
     document.getElementById('habitHistoryList').innerHTML = '<p class="empty-msg">No completions recorded yet</p>';
@@ -2413,7 +2489,7 @@ function renderHabitHistoryList(habitId, habit) {
     const items = completions.map(comp => {
       const d = new Date(comp.completed_at);
       const dateStr = d.toLocaleDateString(getLang(), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-      const noteStr = comp.note ? ` — <em>${esc(comp.note)}</em>` : '';
+      const noteStr = comp.note ? (masked ? ` — ${privacyMaskHtml()}` : ` — <em>${esc(comp.note)}</em>`) : '';
       // Automatic validations are read-only: editing or deleting one would
       // fight the roll, which re-validates from the schedule.
       const autoStr = comp.is_auto ? ` <span class="habit-auto-badge">${lucideIcon("zap",12)} ${t('habits.auto_badge')}</span>` : '';
@@ -2507,13 +2583,21 @@ async function deleteHabitCompletion(compId) {
         renderHabitHistoryList(state._historyHabitId);
       }
     },
-    dateStr + (comp.note ? ` — ${comp.note}` : '')
+    dateStr + (comp.note && !(habit && isMasked(habitPrivacyChain(habit))) ? ` — ${comp.note}` : '')
   );
 }
 
 async function editHabitCompletion(compId) {
   const comp = state.allHabitCompletions.find(c => c.id === compId);
   if (!comp) return;
+  // The edit form carries the real note, so the habit reveals first
+  // and the history list repaints under it — title and notes stop
+  // pretending to be hidden the moment one of them is on screen.
+  const habit = state.allHabits.find(h => h.id === comp.habit_id);
+  if (habit && isMasked(habitPrivacyChain(habit))) {
+    revealPrivacy(privacyKey('habits', habit.id), { rerender: false });
+    renderHabitHistoryList(habit.id, habit);
+  }
   const d = new Date(comp.completed_at);
   const dateVal = localDateStr(d);
   const noteVal = comp.note || '';
@@ -2616,7 +2700,7 @@ function cancelEditCompletion() {
 }
 
 function closeHabitHistoryModal() {
-  document.getElementById('habitHistoryModal').classList.remove('visible');
+  { const m = document.getElementById('habitHistoryModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 // ===================================================================
@@ -2638,7 +2722,7 @@ function openAddHabitCategoryInSection(sectionId) {
 }
 
 function closeAddHabitCategoryModal() {
-  document.getElementById('addHabitCategoryModal').classList.remove('visible');
+  { const m = document.getElementById('addHabitCategoryModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveNewHabitCategory() {
@@ -2649,8 +2733,10 @@ async function saveNewHabitCategory() {
   const shortname = document.getElementById('newHabitCategoryShortname').value.trim() || null;
   const color = document.getElementById('newHabitCategoryColor').value;
   let name = segments[segments.length - 1];
+  let parentMasked = false;
   try {
     const parentId = await ensureHabitSectionChain(segments.slice(0, -1), startParentId);
+    parentMasked = !!(parentId && isMasked(habitNodePrivacyChain(parentId)));
     if (siblingNameTaken([..._habitCatMap.values()], parentId, name, null)) {
       showToast(t('toast.category_exists_at_level', name), 'error'); return;
     }
@@ -2664,7 +2750,7 @@ async function saveNewHabitCategory() {
   }
   await loadHabitCategories();
   closeAddHabitCategoryModal();
-  showToast(t('habits.category_created', name), 'success');
+  showToast(t('habits.category_created', parentMasked ? t('privacy.hidden_bucket') : name), 'success');
   renderHabits();
 }
 
@@ -2672,9 +2758,10 @@ async function deleteHabitCategory(catId) {
   const cat = _habitCatMap.get(catId);
   if (!cat) return;
   const habitsInCat = state.allHabits.filter(c => catIdForHabit(c) === catId);
+  const shownName = isMasked(habitNodePrivacyChain(catId)) ? t('privacy.hidden_bucket') : cat.name;
   const msg = habitsInCat.length > 0
-    ? `Delete "${cat.name}" and its ${habitsInCat.length} habit(s)? This cannot be undone.`
-    : `Delete empty category "${cat.name}"?`;
+    ? `Delete "${shownName}" and its ${habitsInCat.length} habit(s)? This cannot be undone.`
+    : `Delete empty category "${shownName}"?`;
 
   showConfirmAction(t('common.delete'), msg, async () => {
     // Snapshots for rollback.
@@ -2688,7 +2775,7 @@ async function deleteHabitCategory(catId) {
     }
     const { error } = await state.db.from('habit_categories').delete().eq('id', catId);
     if (error) { showToast(t('toast.delete_failed') + ': ' + error.message, 'error'); return; }
-    showToast(t('habits.category_deleted', cat.name), 'info');
+    showToast(t('habits.category_deleted', shownName), 'info');
     await refreshHabits();
     // Attachment cleanup runs unawaited after the refresh (v2.32.198) —
     // see the TODOs clear-done: reference set once per batch.
@@ -2727,7 +2814,7 @@ function deleteHabitSection(sectionId) {
   const cat = _habitCatMap.get(sectionId);
   if (!node || !cat || !isSectionRow(cat) || cat.is_protected) return;
   if (!node.children.length) {
-    showConfirmAction(t('common.delete'), t('common.section_delete_empty', cat.name), async () => {
+    showConfirmAction(t('common.delete'), t('common.section_delete_empty', isMasked(habitNodePrivacyChain(sectionId)) ? t('privacy.hidden_bucket') : cat.name), async () => {
       await state.db.from('habit_categories').delete().eq('id', sectionId);
       showToast(t('toast.deleted'), 'info');
       await refreshHabits();
@@ -2738,7 +2825,7 @@ function deleteHabitSection(sectionId) {
   const modal = document.getElementById('deleteHabitSectionModal');
   if (!modal) return;
   modal.innerHTML = deleteHabitSectionModalHTML();
-  document.getElementById('deleteHabitSectionName').textContent = cat.name;
+  document.getElementById('deleteHabitSectionName').textContent = isMasked(habitNodePrivacyChain(sectionId)) ? t('privacy.hidden_bucket') : cat.name;
   modal.classList.add('visible');
 }
 
@@ -2756,14 +2843,14 @@ function deleteHabitSectionModalHTML() {
 
 function closeDeleteHabitSectionModal() {
   _pendingHabitSectionDelete = null;
-  document.getElementById('deleteHabitSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteHabitSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
 }
 
 async function deleteHabitSectionMoveUp() {
   const sectionId = _pendingHabitSectionDelete;
   if (!sectionId) return;
   _pendingHabitSectionDelete = null;
-  document.getElementById('deleteHabitSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteHabitSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
   const node = _habitTree.byId.get(sectionId);
   if (!node) return;
   const parentId = node.parentId || null;
@@ -2792,7 +2879,7 @@ async function deleteHabitSectionSubtree() {
   const sectionId = _pendingHabitSectionDelete;
   if (!sectionId) return;
   _pendingHabitSectionDelete = null;
-  document.getElementById('deleteHabitSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteHabitSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
   const node = _habitTree.byId.get(sectionId);
   if (!node) return;
   const subtree = [node, ...descendantsOf(node)];
@@ -2860,7 +2947,9 @@ const habitAttachments = createAttachmentQueue({
   i18nPrefix: 'habits',
 });
 
-window.attachToHabit = (id, el) => habitAttachments.attach(id, el);
+// Attaching is explicit intent too, and the pending chips would
+// otherwise be masked out of existence while the upload runs.
+window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };
 window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el);
 window.cancelHabitAttachment = (id, fileId, el) => habitAttachments.cancel(id, fileId, el);
 window.retryHabitAttachment = (id, fileId, el) => habitAttachments.retry(id, fileId, el);
@@ -3061,7 +3150,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshHabits, renderHabits, initHabitModals, editHabitInline, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit };
+export { refreshHabits, renderHabits, initHabitModals, editHabitInline, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml };
 
 window.setHabitFilter = setHabitFilter;
 window.openAddHabitModal = openAddHabitModal;
@@ -3176,6 +3265,9 @@ async function shareExistingHabit(id, el) {
         end_date: habit.end_date || null, is_finished: sharedFinished ? 1 : 0,
         snoozed_until: habit.snoozed_until || null,
         is_auto: habit.is_auto ? 1 : 0,
+        // The explicit setting moves to the pointer; the shared item
+        // above never carries it, so the group can't tell it exists.
+        privacy: normalizePrivacy(habit.privacy),
       }).select().single();
       if (ptrErr) {
         // Back out the staged shared item — it hasn't uploaded yet.
@@ -3282,6 +3374,7 @@ async function bulkShareHabitCategory(catId, el) {
               end_date: habit.end_date || null, is_finished: sharedFinished ? 1 : 0,
               snoozed_until: habit.snoozed_until || null,
               is_auto: habit.is_auto ? 1 : 0,
+              privacy: normalizePrivacy(habit.privacy),
             }).select().single();
             if (ptrErr) {
               // Back out the staged shared item — it hasn't uploaded yet.
@@ -3369,6 +3462,7 @@ async function unshareHabit(id, el) {
           is_auto: habit.is_auto ? 1 : 0,
           is_finished: habit.is_finished ? 1 : 0,
           attachments: serializeAttachments(habit.attachments),
+          privacy: normalizePrivacy(habit.privacy),
         }).select().single();
         if (insErr) { showToast(insErr.message, 'error'); return; }
         // 2. Recreate completions locally
@@ -3448,6 +3542,7 @@ async function copyHabitToPersonal(id, el) {
       is_auto: habit.is_auto ? 1 : 0,
       is_finished: habit.is_finished ? 1 : 0,
       attachments: serializeAttachments(habit.attachments),
+      privacy: normalizePrivacy(habit.privacy),
     }).select().single();
     if (insErr) { showToast(insErr.message, 'error'); return; }
     // Copy completions
@@ -3492,7 +3587,7 @@ function openHabitSnoozeModal(habitId) {
 }
 
 function closeHabitSnoozeModal() {
-  document.getElementById('habitSnoozeModal')?.classList.remove('visible');
+  { const m = document.getElementById('habitSnoozeModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // the opener rebuilds it
 }
 
 async function applyHabitSnooze(habitId, snoozedUntil) {
@@ -3654,8 +3749,12 @@ window.openHabitImportModal = async function() {
   const { openBatchImportModal, ensureImportCategories, chunkedBatchInsert } = await import('./batch-import.js');
   const { parseHabitImportJSON, validateHabitImportItem } = await import('./habit-import.js');
 
+  // Categories travel by raw path here (checkbox data, datalist,
+  // copied prompt), so a bucket with any masked path segment isn't
+  // offered — revealing it first brings it back. Pasted JSON can
+  // still name it; that's the user's own text, not the app leaking.
   const cats = [..._habitTree.byId.values()]
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedHabitCatId && n.row.name !== '')
+    .filter(n => n.kind === 'bucket' && n.id !== _sharedHabitCatId && n.row.name !== '' && !habitPathHasMaskedSegment(n))
     .sort((a, b) => compareOrderKeys(orderKeyOf(a, _habitTree.byId), orderKeyOf(b, _habitTree.byId)))
     .map(n => ({ ...n.row, _path: pathLabelOf(n, _habitTree.byId) }));
 

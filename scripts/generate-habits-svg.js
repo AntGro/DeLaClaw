@@ -24,6 +24,13 @@
 // replica version (scripts/data/replica-version.txt), so a version
 // bump alone does not churn the replicas.
 //
+// A habit the data marks hidden paints the app's privacy placeholder
+// and its eye: name, free-text frequency, attachment chips and group
+// name go, while a structured schedule, the status bar and the meta
+// dates stay. Categories here are derived from category strings, so
+// they carry no stored flag to mask — Lists is where a masked bucket
+// paints.
+//
 // Usage: node scripts/generate-habits-svg.js [--dataset generic|showcase] [--out path]
 //   [--mode demo|gdrive|local] [--width N] [--height N]
 // Defaults: gdrive mode on a 1440×900 canvas (a 15-inch screen); the
@@ -36,7 +43,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, makeFrozenDate, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, makeFrozenDate, phoneFrame, makePrivacy, paintMaskedLabel, paintPrivacyMask, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 const LC = loadLucideColors();
 const T = THEME;
@@ -278,11 +285,14 @@ function normalizeData(data) {
       snoozed_until: isDateOnly(row.snoozed_until) ? row.snoozed_until : null,
       attachments: normalizeAttachments(row.attachments),
       shared_group: row.shared_group ? String(row.shared_group) : null,
+      privacy: row.privacy ?? null,
       completionCount: stamps.length,
       lastDone,
       next_due: isDateOnly(next_due) ? next_due : null,
     });
   }
+  const privacy = makePrivacy('habit_categories', []);
+  for (const h of habits) h.masked = privacy.rowMasked('habits', h);
   const extraCategories = Array.isArray(data.extra_categories)
     ? data.extra_categories.filter(c => typeof c === 'string')
     : [];
@@ -575,7 +585,7 @@ function chipWidth(a) {
 }
 
 function chipRowsFor(habit, contentW) {
-  if (!habit.attachments.length) return 0;
+  if (habit.masked || !habit.attachments.length) return 0; // filenames leak
   let rows = 1, rowW = 0;
   for (const a of habit.attachments) {
     const w = chipWidth(a);
@@ -632,9 +642,12 @@ function itemBlock(h, itemW) {
   const borderLeft = bar ? 3 : 1;
   const contentW = itemW - borderLeft - 1 - G.itemPadX * 2;
   const infoW = contentW - 10; // .habit-row gap; the actions grid is 0 wide at rest
-  const names = nameLines(h.name, infoW);
+  const names = h.masked ? [null] : nameLines(h.name, infoW);
+  // A structured rule is schedule and stays; a free-text one is the
+  // user's own words, so it masks with the name (habitFrequencyHtml).
+  const freqMasked = !!(h.masked && h.frequency_rule && !FREQ.isStructuredRule(h.frequency_rule));
   const freqText = formatFrequency(h.frequency_rule);
-  const freqs = freqText ? wrapPlain(freqText, infoW, G.freqSize, 400) : [];
+  const freqs = freqMasked ? [null] : (freqText ? wrapPlain(freqText, infoW, G.freqSize, 400) : []);
   const infoH = names.length * G.nameLine + 2 + freqs.length * G.freqLine;
   const rowH = Math.max(infoH, actionsHeight(h, status));
   const chipRows = chipRowsFor(h, contentW);
@@ -667,7 +680,7 @@ function paintItem(out, h, x, y, w) {
   const contentX = x + b.borderLeft + G.itemPadX;
   let cy = y + 1 + G.itemPadY;
   if (h.shared_group) {
-    const label = h.shared_group;
+    const label = h.masked ? '' : h.shared_group; // badge stays, group name goes
     const bw = 8 + 12 + 4 + textWidth(label, 10.88, 400) + 8;
     g.push(pathEl(roundRectPath(contentX, cy, bw, G.badgeH, 4, 4, 4, 4), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
     g.push(iconSvg('users', 12, LC['users'], contentX + 8, cy + (G.badgeH - 12) / 2));
@@ -678,11 +691,13 @@ function paintItem(out, h, x, y, w) {
   // grid usually sets the row height).
   const infoTop = cy + (b.rowH - b.infoH) / 2;
   b.names.forEach((line, li) => {
-    paintSegmentsLine(g, contentX, baseline(infoTop + li * G.nameLine, G.nameLine, G.nameSize), line, { size: G.nameSize, weight: 600 });
+    if (line === null) paintMaskedLabel(g, contentX, infoTop, G.nameLine, { size: G.nameSize, weight: 600, fill: T.text });
+    else paintSegmentsLine(g, contentX, baseline(infoTop + li * G.nameLine, G.nameLine, G.nameSize), line, { size: G.nameSize, weight: 600 });
   });
   const freqTop = infoTop + b.names.length * G.nameLine + 2;
   b.freqs.forEach((line, li) => {
-    g.push(textEl(contentX, baseline(freqTop + li * G.freqLine, G.freqLine, G.freqSize), line, { size: G.freqSize, fill: T.muted, italic: true }));
+    if (line === null) paintPrivacyMask(g, contentX, baseline(freqTop, G.freqLine, G.freqSize), { size: G.freqSize, fill: T.muted });
+    else g.push(textEl(contentX, baseline(freqTop + li * G.freqLine, G.freqLine, G.freqSize), line, { size: G.freqSize, fill: T.muted, italic: true }));
   });
   let below = cy + b.rowH;
   if (b.chipRows) {

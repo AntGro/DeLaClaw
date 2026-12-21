@@ -1,14 +1,14 @@
 # Sharing — Feature Contract
 
 ## Purpose
-Cross-user collaborative sharing via Google Drive. Group creator hosts shared data in a Drive folder; members connect via DLC1 invite codes and read/write the shared folder through the Drive API. Supports shared TODOs, habits (with completions), and list items. Drive is the only sharing path.
+Cross-user collaborative sharing via Google Drive. Group creator hosts shared data in a Drive folder; members connect via DLC1 invite codes and read/write the shared folder through the Drive API. Supports shared TODOs, habits (with completions), list items and calendar events. Drive is the only sharing path.
 
 **Shipped design (decided 2026-09-07):** 14 design decisions recorded in the "DeLaClaw design decisions" space ("Drive sharing" tab). Assumption: sharing is not yet exposed, no groups in the wild, no backward-compatibility constraints (greenfield). `docs-site/sharing.md` describes the flows; this contract must stay in sync with it.
 
 User jobs:
 - create a sharing group → invite others via DLC1 invite code
 - join a group from another user's Drive
-- share/unshare items (todos, habits, list items) to a group
+- share/unshare items (todos, habits, list items, events) to a group
 - complete shared habits and todos collaboratively
 - manage members: invite, revoke, leave
 - view shared items inline alongside personal items
@@ -19,7 +19,7 @@ Five modules, layered:
 - `sharing-envelope.js` — invite code encode/decode (`DLC1.<base64url JSON>`)
 - `sharing-drive.js` — Drive adapter implementing `SharingInterface`
 - `sharing-ui.js` — Group tab card, share popovers, badges, join picker, completion modals, and the per-group management card (`sharingGroupCardHtml`) rendered by the Group tab
-- `groups.js` — Group tab view: group sidebar + selection state; all mutations reuse the `sharing-ui.js` actions via data-action delegation, no logic of its own
+- `groups.js` — Group tab view: group sidebar + selection state + the read-only shared-items index under the management card; all mutations reuse the `sharing-ui.js` actions via data-action delegation, and the index never edits items
 - `sharing.js` — factory that picks adapter and validates it
 
 ## Entry & Ownership
@@ -63,6 +63,7 @@ Five modules, layered:
 - **Join picker:** `sharingOpenJoinPicker` — method picker for joining (paste invite code or open invite link); the Picker selection must be the full 16-file set
 - **Share popovers:** `submitSharePopover` — share/unshare items to groups; `sharePopoverOpenSharing` — no-groups hint switches to the Group tab
 - **Clipboard:** `sharingCopyCode` / `sharingCopyLink` / `sharingCopyMemberCode` / `sharingCopyMemberLink` — copy invite code or link to clipboard
+- **Shared-items index (Group tab):** `groups.js` renders `state.sharing.getItems(group.id)` below the management card, sections in tab order (TODOs, habits, calendar, lists), empty types omitted. Inside TODOs/habits/lists, rows group under flat local-category headers (colour dot + segment-masked full path through the shared `bucketLabelHtml`, Welcome's dialect, never nested section headers), headers in the local tree's order via `orderKeyOf`, settled rows dimmed last inside their category; the payload's origin bucket and the sharer never render. Events stay flat chronological, and pointer-less items form a trailing unsynced group rather than pretending to be in General. Rows are plain escaped text — remote titles never render as markdown. A row click resolves `shared_id + shared_group_id` to the local pointer row in the DB (never the in-memory caches) and hands over: deep-link navigation for TODOs/habits/list items, `navigateToCalendarEvent` (day panel + highlight, funnel/search filters give way) for events; a missing pointer toasts. Item-level adapter events refresh only the index pane and the counts in place, so a poll can't wipe an invite being typed — structural events still re-render the tab
 - **Completion modal:** `sharingCompleteSubmit` — submit shared habit/todo completions with attribution
 
 ## Drive Adapter Operations
@@ -114,7 +115,7 @@ No RPC layer — both users read/write the shared folder directly via the Drive 
 ## Adapter & Backend
 - Adapter pattern: `sharing.js` factory creates adapter and validates via `SHARING_INTERFACE`
 - All view code (`todos.js`, `habits.js`, `lists.js`) talks to `state.sharing` abstraction, never directly to Drive
-- **Read-only cache adapter (`createSharing('cache', { snapshot })`):** main.js mirrors the Drive adapter's public state (groups via `getAllGroups()`, per-group item files via `getItems()`, current user + per-group member ids) into the offline cache after the initial load, after uploads land, and after remote/structural changes. When Drive auth is lost, a cold-start read-only boot initializes sharing from that blob: reads resolve with the live adapter's shapes, every mutation rejects with the shared `read_only` error, there is no polling and no sync intents — the blob is replaced wholesale on the next successful online sync. Without a blob (older snapshot), the read-only boot drops the content-less shared pointer rows instead
+- **Read-only cache adapter (`createSharing('cache', { snapshot })`):** main.js mirrors the Drive adapter's public state (groups via `getAllGroups()`, per-group item files via `getItems()`, current user + per-group member ids) into the offline cache after the initial load, after uploads land, and after remote/structural changes. When Drive auth is lost, a cold-start read-only boot initializes sharing from that blob: reads resolve with the live adapter's shapes, every mutation rejects with the shared `read_only` error, there is no polling and no sync intents — the blob is replaced wholesale on the next successful online sync. Without a blob (older snapshot), the read-only boot drops the content-less shared pointer rows instead. `SHARING_ITEM_TYPES` in `sharing-interface.js` is the only enumeration of shared types — file key, pointer table and typed getter per type — and the Drive file set, `buildSharingCacheBlob` (which lives beside the map so tests run the real builder), the cached adapter's typed and untyped reads, the demo stub's array queries and every pointer-table sweep (no-blob drop, access-loss purge, group delete, restore cleanup) derive from it. That matters because the hand-written lists it replaced had all fallen behind events: shared events vanished offline with no error, an unreachable group's event pointers survived the purge, and restore left stale event group refs in place. The suite walks the map itself, so a future type is covered the day it's declared, and a type without its interface getter — or a getter without a type — fails. The blob stays `v: 1`: a new file key is additive and the reader treats a missing key as empty
 
 ## Cross-Feature Edges
 - **todos.js:** `syncSharedTodos()` merges shared items into `state.allTodos`; shared badge via `sharedBadge()`
@@ -139,3 +140,10 @@ No RPC layer — both users read/write the shared folder directly via the Drive 
 ## Test Hooks
 - `bun tests/tests.js`: CODEMAP freshness, esc usage, named imports
 - Manual: create group → invite → join from second account → share TODO → verify both see it → complete → verify attribution
+
+## Privacy masking (v2.32.305)
+
+- The `privacy` flag is personal-row state, exactly like placement and `sort_order`: for a shared item it lives on the pointer, syncs across that member's own devices, and never enters a group file, a payload or an invite. Other members can't tell it exists, and each member's choice is their own. Buckets and sections were never shared, so hiding one is local by construction.
+- Every identity change carries the flag onto the new personal row — share-existing, bulk share, unshare, keep-copies on leave, copy-to-personal, events included — through `normalizePrivacy`. Dropping it would unmask something the user hid as a side effect of an unrelated action.
+- The Group tab index renders what the group holds, so it needs the pointers beside the group items. `loadIndexPrivacy` reads them in one batched load per index render — the four pointer tables and the three category trees in parallel, never a query per row — and loading finishes before the pane paints. Rendering first and masking after would flash exactly the titles the user hid; with no copy at all the pane says it's loading, and a failed reload keeps the last good copy rather than painting everything bare.
+- An index row's verdict is the pointer's own flag, then the bucket it sits in here and the sections above it. An item with no pointer yet shows normally, since there's no personal row to carry a flag. Masked rows lose the title and the tooltip, and the local bucket's path masks segment by segment, so a row hidden by its bucket doesn't name it while a visible override keeps the segments it may show. Who shared it and its status stay. One eye at a time, outside the row button: a masked row keeps its item eye (tapping it must not reveal a subtree by surprise), a visible row with a masked path gets the bucket's eye. Clicking through lands masked rather than auto-revealed.

@@ -31,6 +31,14 @@
 // bottom and the scroll-edge shadow is painted, as at rest in the
 // app.
 //
+// Privacy masking has to hold on every surface this page aggregates,
+// or hiding something in its own tab would just move the leak here:
+// focus TODOs and due habits paint the placeholder and their eye
+// (attachment chips and group name gone, dates kept), the strip's
+// chips mask without an eye as calendar chips do, and a masked
+// birthday loses its name and turning age while the day label stays.
+// Titles are emptied at strip collection, as collectRangeEvents does.
+//
 // Usage:
 //   node scripts/generate-today-svg.js
 //   node scripts/generate-today-svg.js --dataset showcase --out /tmp/x.svg
@@ -53,7 +61,8 @@ const {
   textEl, baseline, roundRectPath, rect, pathEl,
   paintBackground, paintChromeShell, paintFooter, FOOTER_H, formatFileSize,
   stormLogoSvg, chromeHeights, footerHeight, viewOpts, scrollClipDef, scrollAnimEl,
-  evalModule, makeFrozenDate, parseCli, phoneFrame,
+  evalModule, makeFrozenDate, parseCli, phoneFrame, makePrivacy, paintMaskedLabel, paintPrivacyMask, maskedLabelWidth,
+  CAL_CHIP_GAP, calChipLeadReservedWidth, calChipTrailingReservedWidth, paintCalChipArrow, paintCalChipLead, calChipTitleBoxWidth,
 } = kit;
 
 const REPO = path.join(__dirname, '..');
@@ -243,7 +252,7 @@ function mdPlain(text) {
 // Wrap md segments into lines of { segs: [{ text, ...flags, w }] } at
 // (size, weight) — same word-wrap contract as the kit's wrapText but
 // style-aware (bold words measure at 600, links at 500).
-function wrapSegments(segs, maxW, size, baseWeight = 500) {
+function wrapSegments(segs, maxW, size, baseWeight = 500, firstW = maxW) {
   const lines = [];
   let line = [];
   let lineW = 0;
@@ -256,7 +265,7 @@ function wrapSegments(segs, maxW, size, baseWeight = 500) {
       if (word === '' && wi !== 0 && wi !== words.length - 1) return;
       const w = textWidth(word, size, weight);
       const add = (line.length ? spaceW : 0) + w;
-      if (lineW + add > maxW && line.length) flush();
+      if (lineW + add > (lines.length ? maxW : firstW) && line.length) flush();
       if (line.length) { line.push({ text: ' ', w: spaceW, seg }); lineW += spaceW; }
       line.push({ text: word, w, seg });
       lineW += w;
@@ -266,9 +275,9 @@ function wrapSegments(segs, maxW, size, baseWeight = 500) {
   return lines;
 }
 // Paint wrapped lines; returns the y after the last line.
-function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, baseWeight = 500) {
+function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, baseWeight = 500, firstX = x) {
   lines.forEach((words, li) => {
-    let cx = x;
+    let cx = li === 0 ? firstX : x;
     for (const word of words) {
       if (word.text !== ' ') {
         out.push(textEl(cx, firstBaseline + li * lineH, word.text, {
@@ -308,6 +317,12 @@ function normalizeData(data) {
     if (!h || typeof h.id !== 'string' || typeof h.name !== 'string') fail('habit row needs string id and name');
     if (seen.has(h.id)) fail('duplicate habit id ' + h.id);
     seen.add(h.id);
+  }
+  // Privacy through the app's own chains (svg-kit), decided once on
+  // the rows so every aggregated surface reads the same verdict.
+  const privacy = makePrivacy(null, []);
+  for (const [table, rows] of [['todos', out.todos], ['habits', out.habits], ['birthdays', out.birthdays], ['events', out.events]]) {
+    for (const row of rows) row.masked = privacy.rowMasked(table, row);
   }
   return out;
 }
@@ -471,7 +486,7 @@ function collectStrip(data, ctx) {
     const d = (td.due_date || '').slice(0, 10);
     if (!d) continue;
     const node = catNode(ctx.todoCats, td);
-    const base = { type: 'todo', id: td.id, title: td.text || '', catColor: node.color };
+    const base = { type: 'todo', id: td.id, title: td.masked ? '' : (td.text || ''), masked: !!td.masked, catColor: node.color };
     const overdue = d < today;
     if (d >= start && d <= end) push(d, { ...base, ...(overdue ? { overdue: true } : {}) });
     if (overdue && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
@@ -481,7 +496,7 @@ function collectStrip(data, ctx) {
     if (h.is_draft || h.is_finished) continue;
     const rule = FREQ.normalizeFrequencyRule(h.frequency_rule || '');
     const node = catNode(ctx.habitCats, h);
-    const base = { type: 'habit', id: h.id, title: h.name || '', catColor: node.color };
+    const base = { type: 'habit', id: h.id, title: h.masked ? '' : (h.name || ''), masked: !!h.masked, catColor: node.color };
     const snoozed = CAL.isHabitSnoozed(h, today);
     const ndStr = (h.next_due || '').slice(0, 10);
     const habitOverdue = !!ndStr && ndStr < today;
@@ -513,7 +528,7 @@ function collectStrip(data, ctx) {
 
   for (const b of data.birthdays) {
     for (const occ of CAL.birthdaysInRange(b.birthday, start, end)) {
-      push(occ.date, { type: 'birthday', id: b.id, title: b.name || '', avatar: b.avatar_url || null, catColor: PINK });
+      push(occ.date, { type: 'birthday', id: b.id, title: b.masked ? '' : (b.name || ''), masked: !!b.masked, avatar: b.masked ? null : (b.avatar_url || null), catColor: PINK });
     }
   }
 
@@ -521,9 +536,10 @@ function collectStrip(data, ctx) {
     const placements = CAL.eventDatesInRange(ev, start, end, VIEWER_TZ);
     if (!placements.length) continue;
     const base = {
-      type: 'event', id: ev.id, title: ev.title || '', catColor: EVENT_COLOR,
+      type: 'event', id: ev.id, title: ev.masked ? '' : (ev.title || ''), masked: !!ev.masked, catColor: EVENT_COLOR,
       allDay: !!ev.all_day,
       startTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.start_ts, VIEWER_TZ),
+      endTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.end_ts, VIEWER_TZ),
     };
     for (const p of placements) push(p.date, { ...base, startsHere: p.startsHere, endsHere: p.endsHere });
   }
@@ -702,7 +718,7 @@ function paintSpanLine(out, spans, x, yTop, lineH) {
 // ── Attachment chips (the Welcome variant: no remove button, 22px) ─
 function chipLayout(item, contentW) {
   const atts = Array.isArray(item.attachments) ? item.attachments : [];
-  if (!atts.length) return null;
+  if (item.masked || !atts.length) return null; // filenames leak
   const chips = atts.map(a => {
     const name = a.name || '';
     const size = formatFileSize(a.size || 0);
@@ -736,8 +752,8 @@ function paintChips(out, layout, x, y, contentW) {
 }
 
 // ── Shared badge (same component as the other tabs) ────────────────
-function paintSharedBadge(out, x, y, groupName) {
-  const label = groupName || S.shared;
+function paintSharedBadge(out, x, y, groupName, masked) {
+  const label = masked ? '' : (groupName || S.shared); // badge stays, group name goes
   const w = 8 + 12 + 4 + textWidth(label, 10.88, 500) + 8;
   out.push(pathEl(roundRectPath(x, y, w, 21.2, 9, 9, 9, 9), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
   out.push(iconSvg('users', 12, LC['users'], x + 8, y + (21.2 - 12) / 2));
@@ -815,8 +831,8 @@ function todoItemLayout(td, itemW) {
   const contentXOff = borderLeft + 12;
   const contentW = itemW - contentXOff - (1 + 12);
   const textW = contentW - 32 - 10; // flag + the row's two flex gaps
-  const truncated = isTruncated(td.text);
-  const lines = wrapSegments(mdSegments(truncateText(td.text)), textW, G.todoTextSize);
+  const truncated = !td.masked && isTruncated(td.text);
+  const lines = td.masked ? [[]] : wrapSegments(mdSegments(truncateText(td.text)), textW, G.todoTextSize);
   const rowH = Math.max(G.todoRowMinH, lines.length * G.todoTextLine);
   const chips = chipLayout(td, contentW);
   const due = todoDueInfo(td);
@@ -837,9 +853,12 @@ function habitItemLayout(h, itemW, ctx) {
   const contentXOff = borderLeft + 12;
   const contentW = itemW - contentXOff - (1 + 12);
   const infoW = contentW - 10;
-  const names = wrapSegments(mdSegments(h.name), infoW, G.habitNameSize);
-  const freqText = formatFrequency(FREQ.normalizeFrequencyRule(h.frequency_rule || ''));
-  const freqLines = freqText ? wrapText(freqText, infoW, G.habitFreqSize, 400) : [];
+  const names = h.masked ? [[]] : wrapSegments(mdSegments(h.name), infoW, G.habitNameSize);
+  const rule = FREQ.normalizeFrequencyRule(h.frequency_rule || '');
+  // A structured rule is schedule and stays; a free-text one masks.
+  const freqMasked = !!(h.masked && rule && !FREQ.isStructuredRule(rule));
+  const freqText = formatFrequency(rule);
+  const freqLines = freqMasked ? [null] : (freqText ? wrapText(freqText, infoW, G.habitFreqSize, 400) : []);
   const infoH = names.length * G.habitNameLine + 2 + freqLines.length * G.habitFreqLine;
   const rowH = Math.max(infoH, G.habitRowMinH); // 7 action buttons → 3 grid rows
   const chips = chipLayout(h, contentW);
@@ -880,7 +899,7 @@ function paintTodoItem(out, lay, x, y) {
   paintItemBody(out, x, y, lay.itemW, lay.height, lay.bar);
   let cy = y + 1 + G.itemPadY;
   const contentX = x + lay.contentXOff;
-  if (td.shared_group) { paintSharedBadge(out, contentX, cy, td.shared_group); cy += 21.2 + 4; }
+  if (td.shared_group) { paintSharedBadge(out, contentX, cy, td.shared_group, td.masked); cy += 21.2 + 4; }
   const rowY = cy;
   // Flag button (centred in the row)
   const flagged = td.priority && td.priority !== 'normal';
@@ -890,7 +909,8 @@ function paintTodoItem(out, lay, x, y) {
   const textX = contentX + 32;
   const textTop = rowY + (lay.rowH - lay.lines.length * G.todoTextLine) / 2;
   const firstBase = baseline(textTop, G.todoTextLine, G.todoTextSize);
-  paintWrappedLines(out, lay.lines, textX, firstBase, G.todoTextLine, G.todoTextSize, T.text);
+  if (td.masked) paintMaskedLabel(out, textX, textTop, G.todoTextLine, { size: G.todoTextSize, weight: 500, fill: T.text });
+  else paintWrappedLines(out, lay.lines, textX, firstBase, G.todoTextLine, G.todoTextSize, T.text);
   if (lay.truncated) {
     const lastLine = lay.lines[lay.lines.length - 1].slice();
     if (lastLine.length && lastLine[lastLine.length - 1].text === ' ') lastLine.pop();
@@ -915,13 +935,16 @@ function paintHabitItem(out, lay, x, y) {
   paintItemBody(out, x, y, lay.itemW, lay.height, lay.bar);
   let cy = y + 1 + G.itemPadY;
   const contentX = x + lay.contentXOff;
-  if (h.shared_group) { paintSharedBadge(out, contentX, cy, h.shared_group); cy += 21.2 + 4; }
+  if (h.shared_group) { paintSharedBadge(out, contentX, cy, h.shared_group, h.masked); cy += 21.2 + 4; }
   const rowY = cy;
   const infoY = rowY + (lay.rowH - lay.infoH) / 2;
   const nameBase = baseline(infoY, G.habitNameLine, G.habitNameSize);
-  paintNameLines(out, lay.names, contentX, nameBase, G.habitNameLine, G.habitNameSize, T.text);
+  if (h.masked) paintMaskedLabel(out, contentX, infoY, G.habitNameLine, { size: G.habitNameSize, weight: 600, fill: T.text });
+  else paintNameLines(out, lay.names, contentX, nameBase, G.habitNameLine, G.habitNameSize, T.text);
   lay.freqLines.forEach((line, i) => {
-    out.push(textEl(contentX, baseline(infoY + lay.names.length * G.habitNameLine + 2 + i * G.habitFreqLine, G.habitFreqLine, G.habitFreqSize), line, { size: G.habitFreqSize, fill: T.muted, italic: true }));
+    const top = infoY + lay.names.length * G.habitNameLine + 2 + i * G.habitFreqLine;
+    if (line === null) paintPrivacyMask(out, contentX, baseline(top, G.habitFreqLine, G.habitFreqSize), { size: G.habitFreqSize, fill: T.muted });
+    else out.push(textEl(contentX, baseline(top, G.habitFreqLine, G.habitFreqSize), line, { size: G.habitFreqSize, fill: T.muted, italic: true }));
   });
   cy += lay.rowH;
   if (lay.chips) { cy += G.blockGap; paintChips(out, lay.chips, contentX, cy, lay.contentW); cy += lay.chips.height; }
@@ -1043,10 +1066,34 @@ function firstCatName(cats) {
 // ── Calendar strip ──────────────────────────────────────────────────
 const DOWS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 function chipTitleSegs(e) {
-  let title = e.title;
-  if (e.type === 'event' && !e.allDay && e.startsHere && e.startTimeLabel) title = `${e.startTimeLabel} ${title}`;
-  if (e.type === 'birthday' || e.type === 'event') return [{ text: title, bold: false, italic: false, link: false, code: false }];
-  return mdSegments(title);
+  // The title alone: an event's time and continuation arrows are
+  // their own flex items in the app (chipHTML), so the painter
+  // places them beside the wrapped title rather than inside it.
+  if (e.type === 'birthday' || e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
+  return mdSegments(e.title);
+}
+function chipParts(e) {
+  return e.type === 'event' ? CAL.eventChipParts(e) : { leadingArrow: false, time: '', trailingArrow: false };
+}
+// A strip chip's text, phone and desktop alike. The strip paints the
+// calendar's own day cells, so a multi-day event carries the same
+// symmetric arrows and times here. Masked chips keep those marks and
+// their colour, with no eye — the cell opens the day panel, and the
+// eye lives there (js/calendar.js).
+function paintStripChipText(out, chip, chipX, chipY) {
+  const base = baseline(chipY + 1, G.chipLine, 13.6);
+  let mx = chipX + 17;
+  const leadPainted = paintCalChipLead(out, chip.parts, mx, base, { size: 13.6, fill: T.text });
+  const firstX = mx + (leadPainted ? leadPainted + CAL_CHIP_GAP : 0);
+  let titleBoxW;
+  if (chip.e.masked) {
+    paintPrivacyMask(out, firstX, base, { size: 13.6, fill: T.text });
+    titleBoxW = chip.titleW;
+  } else {
+    paintWrappedLines(out, chip.lines, mx, base, G.chipLine, 13.6, T.text, 400, firstX);
+    titleBoxW = calChipTitleBoxWidth(chip.lines, chip.titleW);
+  }
+  if (chip.parts.trailingArrow) paintCalChipArrow(out, mx + titleBoxW + CAL_CHIP_GAP, base, { size: 13.6, fill: T.text });
 }
 function buildStripCells(ctx) {
   const cellW = PHONE ? SECTION_CONTENT_W : (SECTION_CONTENT_W - 6 * G.stripGap) / 7;
@@ -1061,8 +1108,11 @@ function buildStripCells(ctx) {
       // Chip text is weight 400 in the app (.cal-chip inherits the
       // body weight); at 500 borderline titles wrap that the browser
       // keeps on one line.
-      const lines = wrapSegments(chipTitleSegs(e), textW, 13.6, 400).slice(0, 2);
-      return { e, lines, h: 2 + lines.length * G.chipLine };
+      const parts = chipParts(e);
+      const titleW = Math.max(8, textW - calChipTrailingReservedWidth(parts));
+      const leadW = calChipLeadReservedWidth(parts, 13.6);
+      const lines = e.masked ? [[]] : wrapSegments(chipTitleSegs(e), titleW, 13.6, 400, Math.max(8, titleW - leadW)).slice(0, 2);
+      return { e, lines, parts, titleW, h: 2 + lines.length * G.chipLine };
     });
     let chipsH = chips.reduce((a, c) => a + c.h, 0) + 2 * Math.max(0, chips.length - 1);
     if (entries.length > 3) chipsH += 2 + G.moreH;
@@ -1117,7 +1167,7 @@ function paintStripSection(out, x, y, w, sc) {
         const bg = mixSrgb(chip.e.catColor, T.surface, 14);
         out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
         out.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
-        paintWrappedLines(out, chip.lines, chipX + 17, baseline(chipY + 1, G.chipLine, 13.6), G.chipLine, 13.6, T.text, 400);
+        paintStripChipText(out, chip, chipX, chipY);
         chipY += chip.h + 2;
       }
       if (cell.entries.length > 3) {
@@ -1160,7 +1210,7 @@ function paintStripSection(out, x, y, w, sc) {
       const bg = mixSrgb(chip.e.catColor, T.surface, 14);
       out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
       out.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
-      paintWrappedLines(out, chip.lines, chipX + 17, baseline(chipY + 1, G.chipLine, 13.6), G.chipLine, 13.6, T.text, 400);
+      paintStripChipText(out, chip, chipX, chipY);
       chipY += chip.h + 2;
     }
     if (cell.entries.length > 3) {
@@ -1235,9 +1285,9 @@ function birthdayItemLayout(b) {
   const badgeText = b.daysUntil === 0 ? S.todayBirthday : b.daysUntil === 1 ? S.tomorrowBirthday : S.inDays(b.daysUntil);
   return {
     b, badgeText,
-    nameW: textWidth(b.row.name || '', 14.4, 400),
+    nameW: b.row.masked ? maskedLabelWidth(14.4, 400) : textWidth(b.row.name || '', 14.4, 400),
     badgeW: textWidth(badgeText, 12, 400) + 14,
-    height: 8 + G.birthdayMainH + (b.showAge ? 2 + G.birthdayMetaH : 0) + 8,
+    height: 8 + G.birthdayMainH + (b.showAge && !b.row.masked ? 2 + G.birthdayMetaH : 0) + 8,
   };
 }
 function paintBirthdayItem(out, lay, x, y, sectionBg) {
@@ -1246,12 +1296,15 @@ function paintBirthdayItem(out, lay, x, y, sectionBg) {
   out.push(`<circle cx="${r1(x + 25)}" cy="${r1(y + 8 + 15)}" r="15" fill="${grad}"/>`);
   out.push(iconSvg('user', 16, '#ffffff', x + 25 - 8, y + 8 + 15 - 8));
   const nameX = x + 10 + 38;
-  out.push(textEl(nameX, baseline(y + 8, G.birthdayMainH, 14.4), b.row.name || '', { size: 14.4, fill: T.text }));
+  // Masked, the name and the turning age go; the generic user disc
+  // the replica already paints (never a photo) and the day label stay.
+  if (b.row.masked) paintMaskedLabel(out, nameX, y + 8, G.birthdayMainH, { size: 14.4, fill: T.text });
+  else out.push(textEl(nameX, baseline(y + 8, G.birthdayMainH, 14.4), b.row.name || '', { size: 14.4, fill: T.text }));
   const badgeX = nameX + lay.nameW + 8;
   const badgeY = y + 8 + (G.birthdayMainH - 17.6) / 2;
   out.push(pathEl(roundRectPath(badgeX, badgeY, lay.badgeW, 17.6, 4, 4, 4, 4), mixSrgb(T.accent, sectionBg, 12)));
   out.push(textEl(badgeX + lay.badgeW / 2, baseline(badgeY, 17.6, 12), lay.badgeText, { size: 12, fill: T.muted, anchor: 'middle' }));
-  if (b.showAge) {
+  if (b.showAge && !b.row.masked) {
     out.push(textEl(nameX, baseline(y + 8 + G.birthdayMainH + 2, G.birthdayMetaH, 12.48), S.turning(b.turningAge), { size: 12.48, fill: T.muted }));
   }
   return lay.height;

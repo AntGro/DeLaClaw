@@ -234,6 +234,65 @@ export function wallTimeToInstant(dateStr, timeStr, timeZone) {
 }
 
 /**
+ * Timed-event form rules, on real datetimes now the form carries an
+ * end date of its own (an event can run 22:00 to 02:00 next day).
+ *
+ * Moving the start TIME: a still-valid end stays exactly where it is,
+ * so moving 09:00-12:00 to a 10:00 start keeps the 12:00 end. Only an
+ * end at or before the new start moves, to one hour later, crossing
+ * midnight naturally — the old 23:59 clamp is gone. That hour is an
+ * INSTANT hour, computed through wallTimeToInstant in the form's
+ * timezone: across a spring-forward night a 01:30 start ends at wall
+ * 03:30, because 02:30 doesn't exist and the event really lasts an
+ * hour. Nonexistent and ambiguous wall times keep whatever policy
+ * wallTimeToInstant already has; these rules never invent a second one.
+ */
+const _validTime = (v) => typeof v === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+function _timedFieldsValid(f) {
+  return f && isValidDateOnly(f.startDate) && isValidDateOnly(f.endDate)
+    && _validTime(f.startTime) && _validTime(f.endTime);
+}
+export function timedEventEndAfterStartTimeChange(fields) {
+  const { startDate, startTime, endDate, endTime, timeZone } = fields || {};
+  if (!_timedFieldsValid(fields)) return { endDate, endTime };
+  const tz = timeZone || 'UTC';
+  let startMs, endMs;
+  try {
+    startMs = Date.parse(wallTimeToInstant(startDate, startTime, tz));
+    endMs = Date.parse(wallTimeToInstant(endDate, endTime, tz));
+  } catch { return { endDate, endTime }; }
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs > startMs) return { endDate, endTime };
+  const endIso = new Date(startMs + 3600000).toISOString();
+  return { endDate: instantToDateStr(endIso, tz), endTime: instantToTimeStr(endIso, tz) };
+}
+
+/**
+ * Moving the start DATE shifts the end date by the same number of
+ * days, preserving the duration: a three-hour event moved a week
+ * later stays three hours, and an overnight event stays overnight.
+ * This one is calendar arithmetic on purpose — wall times don't
+ * change, so 22:00-02:00 is still 22:00-02:00 after the move, even
+ * when a DST transition in between makes the instant duration an
+ * hour longer or shorter. Malformed dates change nothing.
+ */
+export function timedEventEndDateAfterStartDateChange(prevStartDate, startDate, endDate) {
+  if (!isValidDateOnly(prevStartDate) || !isValidDateOnly(startDate) || !isValidDateOnly(endDate)) return endDate;
+  const delta = Math.round((parseLocalDate(startDate) - parseLocalDate(prevStartDate)) / 86400000);
+  return delta ? addDays(endDate, delta) : endDate;
+}
+
+/**
+ * The all-day end date after the user changes the start date. Equal
+ * dates are a valid one-day event, so this fires only when the end
+ * has fallen before the start, and then the end comes with the start
+ * (a one-day event again, rather than an error on save).
+ */
+export function allDayEventEndAfterStartChange(startDate, endDate) {
+  if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate)) return endDate;
+  return endDate < startDate ? startDate : endDate;
+}
+
+/**
  * The full day span an event occupies for a viewer in viewerTz:
  * { startDate, endDate } ('YYYY-MM-DD', inclusive) or null when the
  * event carries no usable dates. Timed events: the days overlapped
@@ -273,6 +332,34 @@ export function eventDatesInRange(ev, rangeStart, rangeEnd, viewerTz) {
     if (d === end) break;
   }
   return out;
+}
+
+/**
+ * What a calendar chip says around an event's title on one occupied
+ * day: { leadingArrow, time, trailingArrow }. The scheme is
+ * symmetric, so every chip says where the reader is in the event
+ * without opening the day: a 22:00-02:00 party reads "22:00 Party ->"
+ * then "-> 02:00 Party", a day in the middle carries an arrow on
+ * each side and no time (neither end is that day), and a single-day
+ * event keeps just its start time. Full-day events get the same
+ * arrows minus the times.
+ *
+ * Placement already decided the hard cases, and this only reads its
+ * flags: an end exactly at midnight claims no part of the next day,
+ * so such an event ends where it is painted and never grows a
+ * trailing arrow promising a chip that doesn't exist. Times arrive
+ * pre-formatted in the viewer's timezone, like the placement itself.
+ * The SVG generators call this too, so a replica can't drift from
+ * the app's chips.
+ */
+export function eventChipParts({ allDay, startsHere, endsHere, startTimeLabel, endTimeLabel } = {}) {
+  return {
+    leadingArrow: startsHere === false,
+    time: allDay ? ''
+      : startsHere ? (startTimeLabel || '')
+      : endsHere ? (endTimeLabel || '') : '',
+    trailingArrow: endsHere === false,
+  };
 }
 
 /**

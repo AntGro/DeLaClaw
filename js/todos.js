@@ -8,6 +8,7 @@ import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
+import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
 
 // ===================================================================
 // TODOS — DATA & CRUD (Category Card Layout)
@@ -50,11 +51,17 @@ async function loadTodoCategories() {
 }
 
 /** Full display path of a category ('Reading > Fiction'); buckets at the
- *  top level and the special rows keep their plain display name. */
+ *  top level and the special rows keep their plain display name. Each
+ *  masked segment is replaced (privacyPathLabel), so every display
+ *  surface that asks for a path — pickers here, Welcome, Calendar —
+ *  gets the masked form without asking again. The raw path
+ *  (pathLabelOf) stays reserved for functional keys: the by-path map
+ *  and import matching, which never render it for a masked node. */
 function getTodoCatPath(catId) {
   const node = _todoTree.byId.get(catId);
-  if (!node || !node.parentId) return getCatDisplayName(catId);
-  return pathLabelOf(node, _todoTree.byId);
+  if (!node) return getCatDisplayName(catId);
+  if (!node.parentId) return isMasked(todoNodePrivacyChain(catId)) ? PRIVACY_MASK : getCatDisplayName(catId);
+  return privacyPathLabel('todo_categories', node, _todoTree.byId);
 }
 
 /** Tree ordering key for a category (see sections-pure.orderKeyOf). */
@@ -148,14 +155,43 @@ function getTodoCategories() { return _todoCatMap; }
 function getCatColor(catId) { return _todoCatMap.get(catId)?.color || GENERAL_CATEGORY_COLOR; }
 function getCatShortname(catId) { return _todoCatMap.get(catId)?.shortname || null; }
 function getCatName(catId) { return _todoCatMap.get(catId)?.name ?? ''; }
-function getCatDisplayName(catId) {
-  const cat = _todoCatMap.get(catId);
-  if (!cat) return t('common.category_default');
-  if (cat.name === '') return t('common.category_default');
-  if (cat.name === SHARED_CATEGORY) return t('sharing.shared');
-  return cat.name;
-}
+function getCatDisplayName(catId) { return bucketDisplayName(_todoCatMap.get(catId)); }
 function catIdForTodo(todo) { return todo.category_id || _todoCatByName.get(todo.category ?? '')?.id || _defaultCatId; }
+
+// ── Privacy masking ──
+// The flag lives on the personal row — for a shared TODO that's the
+// pointer, and refreshTodos enriches pointers field by field (text,
+// priority, done, due_date, snooze_until, attachments), so
+// row.privacy survives enrichment untouched. These two chains are
+// the export other surfaces (Welcome, Calendar) ask with isMasked().
+function todoNodePrivacyChain(catId) {
+  return privacyChainForNode('todo_categories', catId, _todoTree.byId);
+}
+function todoPrivacyChain(todo) {
+  return privacyChainForItem({ table: 'todos', row: todo, bucketTable: 'todo_categories', bucketId: catIdForTodo(todo), byId: _todoTree.byId });
+}
+/** Does this node's own name answer a search? A masked node never
+ *  does — neither its name nor its shortname (shortnames aren't
+ *  searched at all here, masked or not). */
+function todoNodeNameMatches(node, q) {
+  if (!q || isMasked(todoNodePrivacyChain(node.id))) return false;
+  return (node.row.name || '').toLowerCase().includes(q);
+}
+/** True when any segment of the node's path is masked. The batch
+ *  import identifies categories by their raw path in the DOM
+ *  (data-cat-name, datalist values, the copied prompt), so a bucket
+ *  whose path would leak a hidden name isn't offered at all —
+ *  revealing it first brings it back. */
+function todoPathHasMaskedSegment(node) {
+  let cur = node;
+  const seen = new Set();
+  while (cur && !seen.has(cur.id)) {
+    if (isMasked(todoNodePrivacyChain(cur.id))) return true;
+    seen.add(cur.id);
+    cur = cur.parentId ? _todoTree.byId.get(cur.parentId) : null;
+  }
+  return false;
+}
 
 // Backward-compat: accepts name or ID. Used by habits.js and welcome.js.
 function getCategoryColor(nameOrId) {
@@ -175,6 +211,10 @@ async function setCategoryColor(nameOrId, color) {
 function openEditCategoryModal(catId) {
   const cat = _todoCatMap.get(catId);
   if (!cat) return;
+  // Editing is explicit intent: the modal shows the real name, and the
+  // reveal keeps the card behind it honest for the rest of the session
+  // window. No re-render — the modal is about to cover the view.
+  revealPrivacy(privacyKey('todo_categories', catId), { rerender: false });
   const modal = document.getElementById('editCategoryModal');
   modal.innerHTML = editCategoryModalHTML();
   document.getElementById('editCategoryOldName').value = catId; // store ID, not name
@@ -187,7 +227,7 @@ function openEditCategoryModal(catId) {
 }
 
 function closeEditCategoryModal() {
-  document.getElementById('editCategoryModal').classList.remove('visible');
+  { const m = document.getElementById('editCategoryModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveEditCategory() {
@@ -252,12 +292,14 @@ async function saveEditCategory() {
 
 
 let _lastRefreshTodos = 0;
-async function refreshTodos() {
+async function refreshTodos(force = false) {
   if (!state.db.connected) return;
   // Cooldown: skip if a refresh completed within 500ms (avoids double-fetch
   // when explicit refresh + realtime-triggered refresh fire back-to-back).
+  // A privacy write passes force: the flag must land now, not whenever
+  // the next incidental refresh happens to fall outside the cooldown.
   const now = Date.now();
-  if (now - _lastRefreshTodos < 500) return;
+  if (!force && now - _lastRefreshTodos < 500) return;
   await loadTodoCategories();
   let data;
   try {
@@ -337,14 +379,20 @@ function getFilteredTodosForCategory(catId) {
   const now = new Date();
   let filtered = allTodos.filter(t => catIdForTodo(t) === catId);
 
-  // Apply search filter
+  // Apply search filter. A masked TODO answers nothing about itself
+  // (text, attachment names — notes aren't rendered or searched on
+  // this page at all), and a masked bucket's name matches nothing
+  // either; a visible bucket name still brings its masked TODOs
+  // along as placeholders, and a visible override inside a hidden
+  // bucket stays findable by its own text.
   if (todoSearchQuery) {
     const q = todoSearchQuery.toLowerCase();
-    filtered = filtered.filter(t =>
+    const bucketNameMatches = !isMasked(todoNodePrivacyChain(catId))
+      && getCatDisplayName(catId).toLowerCase().includes(q);
+    filtered = filtered.filter(t => bucketNameMatches || (!isMasked(todoPrivacyChain(t)) && (
       (t.text && t.text.toLowerCase().includes(q)) ||
-      (getCatDisplayName(catIdForTodo(t)).toLowerCase().includes(q)) ||
       normalizeAttachments(t.attachments).some(a => (a.name || '').toLowerCase().includes(q))
-    );
+    )));
   }
 
   if (todoFilter === 'pending') {
@@ -441,8 +489,7 @@ function renderTodos() {
 function todoNodeSearchVisible(node, ancestorMatched) {
   if (!todoSearchQuery) return true;
   const q = todoSearchQuery.toLowerCase();
-  const name = (node.row.name || '').toLowerCase();
-  if (ancestorMatched || name.includes(q)) return true;
+  if (ancestorMatched || todoNodeNameMatches(node, q)) return true;
   if (node.kind === 'bucket') {
     return getFilteredTodosForCategory(node.id).length > 0;
   }
@@ -453,7 +500,7 @@ function renderTodoLevel(nodes, ancestorMatched) {
   let html = '';
   for (const node of nodes) {
     if (!todoNodeSearchVisible(node, ancestorMatched)) continue;
-    const matched = ancestorMatched || (todoSearchQuery && (node.row.name || '').toLowerCase().includes(todoSearchQuery.toLowerCase()));
+    const matched = ancestorMatched || todoNodeNameMatches(node, todoSearchQuery.toLowerCase());
     html += node.kind === 'section' ? renderTodoSection(node, matched) : renderCategoryCard(node.id);
   }
   return html;
@@ -472,16 +519,20 @@ function renderTodoSection(node, ancestorMatched = false) {
       : allTodos.filter(td => catIdForTodo(td) === child.id).length;
     const label = isSec ? (childCat.shortname || childCat.name || '') : (childCat.shortname || getCatDisplayName(child.id));
     const title = isSec ? (childCat.name || '') : getCatDisplayName(child.id);
+    // A masked chip keeps its colour and count; name and shortname
+    // stay out of the text and the title alike.
+    const childMasked = isMasked(todoNodePrivacyChain(child.id));
     const color = childCat.color || GENERAL_CATEGORY_COLOR;
     const action = isSec ? 'navigate-to-todo-section' : 'navigate-to-category';
-    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(child.id)}" title="${esc(title)}">${esc(label)} (${count})</button>`;
+    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(child.id)}" title="${esc(childMasked ? t('privacy.hidden_content') : title)}">${childMasked ? privacyMaskHtml() : esc(label)} (${count})</button>`;
   }).join('');
   const childrenHtml = renderTodoLevel(node.children, ancestorMatched)
     || `<p class="empty-msg">${t('common.section_empty')}</p>`;
+  const sectionMasked = isMasked(todoNodePrivacyChain(cat.id));
   return `<div class="section-block" id="todo-section-${esc(cat.id)}" data-node-kind="section" data-node-id="${esc(cat.id)}" style="--cat-color:${cat.color || SECTION_DEFAULT_COLOR};--cat-on-color:${onColorFor(cat.color || SECTION_DEFAULT_COLOR)}">
     <div class="section-header" data-action="toggle-section-chips">
       <div class="section-header-left">
-        <h3 class="section-name">${lucideIcon('folder', 16)} ${esc(cat.name || '')}</h3>
+        <h3 class="section-name">${lucideIcon('folder', 16)} ${sectionMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('todo_categories', cat.id)) : esc(cat.name || '')}</h3>
         <span class="section-stats">${pending} ${t('todos.pending').toLowerCase()} · ${total}</span>
       </div>
       <div class="section-header-actions">
@@ -489,6 +540,7 @@ function renderTodoSection(node, ancestorMatched = false) {
           `<button class="todo-cat-shortname-btn" data-action="open-add-category-in-section" data-category="${esc(cat.id)}" title="${esc(t('todos.add_category'))}">${lucideIcon('folder-plus', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="open-edit-category-modal" data-category="${esc(cat.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="todocat" data-id="${esc(cat.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          privacyActionBtn('todo_categories', cat, 'todo-cat-shortname-btn'),
           `<button class="todo-cat-delete-btn" data-action="delete-section" data-category="${esc(cat.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
         ])}
       </div>
@@ -516,9 +568,10 @@ function renderCategoryToolbarButtons(categoryIdList) {
     const name = getCatDisplayName(catId);
     const shortname = cat.shortname;
     const displayName = isShared ? t('sharing.shared') : (shortname || name);
+    const masked = isMasked(todoNodePrivacyChain(catId));
     const color = cat.color || GENERAL_CATEGORY_COLOR;
     const action = isSection ? 'navigate-to-todo-section' : 'navigate-to-category';
-    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(catId)}" title="Go to ${esc(name)}">${esc(displayName)}</button>`;
+    return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="${action}" data-category="${esc(catId)}" title="${masked ? esc(t('privacy.hidden_content')) : `Go to ${esc(name)}`}">${masked ? privacyMaskHtml() : esc(displayName)}</button>`;
   }).join('');
 }
 
@@ -627,6 +680,13 @@ function renderCategoryCard(catId) {
 
   const headerIcon = isSharedDeck ? `${lucideIcon('users', 16)} ` : '';
 
+  // Protected rows (General, __shared__) get no privacy setting: the
+  // Local triggers abort updates to them and backup restore skips
+  // them, so the flag could never stick. Everything else carries it
+  // behind the kebab, after copy-link.
+  const bucketMasked = isMasked(todoNodePrivacyChain(catId));
+  const privacyBtn = cat.is_protected ? '' : privacyActionBtn('todo_categories', cat, 'todo-cat-shortname-btn');
+
   const addRow = isSharedDeck ? '' : `<div class="todo-cat-add">
       <textarea placeholder="${t('todos.add_todo_placeholder')}" maxlength="${TODO_MAX_LEN}" class="todo-cat-input" data-category="${esc(catId)}" data-priority="normal" data-action="add-todo-to-category" rows="1" style="resize:none;overflow:hidden;"></textarea>
       <button class="todo-add-priority-btn" data-action="open-quick-add-priority-picker" title="${esc(t('todos.set_priority'))}">${lucideIcon('circle-off', 16, 'var(--muted)')}</button>
@@ -641,12 +701,12 @@ function renderCategoryCard(catId) {
       <div class="todo-cat-header-left">
         ${catDragHandle}
         <div class="todo-cat-info">
-          <h3 class="todo-cat-name">${headerIcon}${esc(catName)}</h3>
+          <h3 class="todo-cat-name">${headerIcon}${bucketMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('todo_categories', catId)) : esc(catName)}</h3>
           <span class="todo-cat-stats">${statsText}</span>
         </div>
       </div>
       <div class="todo-cat-header-actions">
-        ${overflowActionsHtml([shareAllBtn, shortnameBtn, copyLinkBtn, deleteBtn])}
+        ${overflowActionsHtml([shareAllBtn, shortnameBtn, copyLinkBtn, privacyBtn, deleteBtn])}
       </div>
     </div>
     ${addRow}
@@ -659,7 +719,12 @@ function renderCategoryCard(catId) {
 
 function renderTodoItem(td) {
   const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
-  const attachmentsChipsHtml = attachmentsHtml(td, { pending: todoAttachments.pendingFor(td.id), actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, i18nPrefix: 'todos' });
+  // Masked means absent: no text, no attachment chips (filenames
+  // leak), no group name. The structure stays — done, dates,
+  // priority, drag, every action — and the eye reveals for now.
+  // Done TODOs render through here too, search or no search.
+  const masked = isMasked(todoPrivacyChain(td));
+  const attachmentsChipsHtml = masked ? '' : attachmentsHtml(td, { pending: todoAttachments.pendingFor(td.id), actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, i18nPrefix: 'todos' });
   const now = new Date();
   const isOverdue = td.due_date && !td.done && isDueOverdue(td.due_date, now);
   const isSnoozed = td.snooze_until && new Date(td.snooze_until) > now;
@@ -704,14 +769,14 @@ function renderTodoItem(td) {
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === td.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', td.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : td.shared_group_id); // no group id either: the badge tooltip would list the members
   }
 
   return `<div class="${classes}" data-todo-id="${td.id}">
     ${sharedHtml}
     <div class="todo-row">
       ${flagBtn}
-      <span class="todo-text">${td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text)}</span>
+      <span class="todo-text">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('todos', td.id)) : (td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text))}</span>
       ${td.done && td.updated_at ? `<span class="todo-completed-date">${new Date(td.updated_at).toLocaleDateString(getLang(), { month: 'short', day: 'numeric' })}</span>` : ''}
       <div class="todo-actions">
         ${!td.done ? `<button data-todo-id="${esc(td.id)}" data-action="toggle-todo" data-id="${esc(td.id)}" data-done="true" title="${t('common.done')}" class="todo-done-btn">${lucideIcon("circle-check",16)}</button>` : `<button data-todo-id="${esc(td.id)}" data-action="toggle-todo" data-id="${esc(td.id)}" data-done="false" title="${t('common.undo')}" class="todo-undo-btn">${lucideIcon("refresh-cw",16)}</button>`}
@@ -721,6 +786,7 @@ function renderTodoItem(td) {
         ${isShared && !td.done && !_myCreatedSharedIds.has(td.shared_id) ? `<button data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
         ${canAttach && !td.done ? `<button data-action="attach-to-todo" data-id="${esc(td.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
         <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
+        ${privacyActionBtn('todos', td)}
         <button data-action="edit-todo-inline" data-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>
         <button data-action="delete-todo" data-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
       </div>
@@ -1162,7 +1228,7 @@ function toggleDoneTodos(catId) {
 async function deleteAllDoneTodos(catId) {
   const doneTodos = allTodos.filter(t => catIdForTodo(t) === catId && t.done);
   if (!doneTodos.length) return;
-  const catName = getCatDisplayName(catId);
+  const catName = isMasked(todoNodePrivacyChain(catId)) ? t('privacy.hidden_bucket') : getCatDisplayName(catId);
   showConfirmAction(
     t('todos.delete_all_done'),
     `Delete all ${doneTodos.length} completed TODO${doneTodos.length > 1 ? 's' : ''} in "${catName}"? This cannot be undone.`,
@@ -1204,6 +1270,10 @@ async function deleteAllDoneTodos(catId) {
 async function editTodoInline(id, itemEl, opts = {}) {
   const todo = allTodos.find(t => t.id === id);
   if (!todo) return;
+  // Editing — pencil or double-click, same path — is explicit intent,
+  // so the TODO reveals first. No re-render: the editor is about to
+  // replace this row's text in place, and a repaint would detach it.
+  revealPrivacy(privacyKey('todos', id), { rerender: false });
   if (!itemEl) itemEl = document.querySelector(`.todo-item[data-todo-id="${id}"]`);
   if (!itemEl) return;
   const textEl = opts.textEl || itemEl.querySelector('.todo-text');
@@ -1450,7 +1520,7 @@ function populateTodoParentSelect(currentRow) {
   const sections = [..._todoTree.byId.values()]
     .filter(n => n.kind === 'section' && !excluded.has(n.id) && !n.row.is_protected);
   sel.innerHTML = `<option value="">${esc(t('common.section_root'))}</option>` + sections
-    .map(n => `<option value="${esc(n.id)}">${esc(pathLabelOf(n, _todoTree.byId))}</option>`).join('');
+    .map(n => `<option value="${esc(n.id)}">${esc(privacyPathLabel('todo_categories', n, _todoTree.byId))}</option>`).join('');
   sel.value = currentRow?.parent_id || '';
 }
 
@@ -1502,7 +1572,7 @@ function openAddCategoryInSection(sectionId) {
 }
 
 function closeAddCategoryModal() {
-  document.getElementById('addCategoryModal').classList.remove('visible');
+  { const m = document.getElementById('addCategoryModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
 }
 
 async function saveNewCategory() {
@@ -1542,9 +1612,10 @@ async function deleteCategory(catId) {
   const cat = _todoCatMap.get(catId);
   if (!cat || cat.is_protected) return;
   const todosInCat = allTodos.filter(t => catIdForTodo(t) === catId);
+  const shownName = isMasked(todoNodePrivacyChain(catId)) ? t('privacy.hidden_bucket') : cat.name;
   const msg = todosInCat.length > 0
-    ? `Delete "${cat.name}" and its ${todosInCat.length} TODO(s)? This cannot be undone.`
-    : `Delete empty category "${cat.name}"?`;
+    ? `Delete "${shownName}" and its ${todosInCat.length} TODO(s)? This cannot be undone.`
+    : `Delete empty category "${shownName}"?`;
 
   showConfirmAction(t('common.delete'), msg, async () => {
     // Snapshots for rollback.
@@ -1596,7 +1667,7 @@ function deleteSection(sectionId) {
   const cat = _todoCatMap.get(sectionId);
   if (!node || !cat || !isSectionRow(cat) || cat.is_protected) return;
   if (!node.children.length) {
-    showConfirmAction(t('common.delete'), t('common.section_delete_empty', cat.name), async () => {
+    showConfirmAction(t('common.delete'), t('common.section_delete_empty', isMasked(todoNodePrivacyChain(sectionId)) ? t('privacy.hidden_bucket') : cat.name), async () => {
       await state.db.from('todo_categories').delete().eq('id', sectionId);
       showToast(t('toast.deleted'), 'info');
       await refreshTodos();
@@ -1607,7 +1678,7 @@ function deleteSection(sectionId) {
   const modal = document.getElementById('deleteSectionModal');
   if (!modal) return;
   modal.innerHTML = deleteSectionModalHTML();
-  document.getElementById('deleteSectionName').textContent = cat.name;
+  document.getElementById('deleteSectionName').textContent = isMasked(todoNodePrivacyChain(sectionId)) ? t('privacy.hidden_bucket') : cat.name;
   modal.classList.add('visible');
 }
 
@@ -1625,14 +1696,14 @@ function deleteSectionModalHTML() {
 
 function closeDeleteSectionModal() {
   _pendingTodoSectionDelete = null;
-  document.getElementById('deleteSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
 }
 
 async function deleteSectionMoveUp() {
   const sectionId = _pendingTodoSectionDelete;
   if (!sectionId) return;
   _pendingTodoSectionDelete = null;
-  document.getElementById('deleteSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
   const node = _todoTree.byId.get(sectionId);
   if (!node) return;
   const parentId = node.parentId || null;
@@ -1661,7 +1732,7 @@ async function deleteSectionSubtree() {
   const sectionId = _pendingTodoSectionDelete;
   if (!sectionId) return;
   _pendingTodoSectionDelete = null;
-  document.getElementById('deleteSectionModal')?.classList.remove('visible');
+  { const m = document.getElementById('deleteSectionModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name left in hidden DOM
   const node = _todoTree.byId.get(sectionId);
   if (!node) return;
   const subtree = [node, ...descendantsOf(node)];
@@ -1716,7 +1787,7 @@ function openSnoozeModal(todoId) {
 }
 
 function closeSnoozeModal() {
-  document.getElementById('snoozeModal').classList.remove('visible');
+  { const m = document.getElementById('snoozeModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // the opener rebuilds it
 }
 
 async function snoozeFor(amount, unit) {
@@ -2269,7 +2340,9 @@ const todoAttachments = createAttachmentQueue({
   i18nPrefix: 'todos',
 });
 
-window.attachToTodo = (id, el) => todoAttachments.attach(id, el);
+// Attaching is explicit intent too, and the pending chips would
+// otherwise be masked out of existence while the upload runs.
+window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };
 window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
 window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
 window.retryTodoAttachment = (id, fileId, el) => todoAttachments.retry(id, fileId, el);
@@ -2344,6 +2417,9 @@ async function shareExistingTodo(id, el) {
         sort_order: todo.sort_order || 0,
         shared_id: sharedId,
         shared_group_id: groupId,
+        // The explicit setting moves to the pointer; the payload
+        // above never carries it, so the group can't tell it exists.
+        privacy: normalizePrivacy(todo.privacy),
       });
       if (ptrErr) {
         // Back out the staged shared item — it hasn't uploaded yet.
@@ -2419,6 +2495,7 @@ async function bulkShareTodoCategory(catId, el) {
               sort_order: todo.sort_order ?? 0,
               shared_id: sharedId,
               shared_group_id: groupId,
+              privacy: normalizePrivacy(todo.privacy),
             });
             if (ptrErr) {
               // Back out the staged shared item — it hasn't uploaded yet.
@@ -2491,6 +2568,7 @@ async function unshareTodo(id, el) {
           sort_order: todo.sort_order || 0,
           snooze_until: todo.snooze_until || null,
           attachments: serializeAttachments(todo.attachments),
+          privacy: normalizePrivacy(todo.privacy),
         }).select().single();
         if (insErr) { showToast(insErr.message, 'error'); return; }
         // 2. Delete the local pointer and refresh immediately; the shared
@@ -2557,6 +2635,7 @@ async function copyTodoToPersonal(id, el) {
       sort_order: minOrder,
       snooze_until: todo.snooze_until || null,
       attachments: serializeAttachments(todo.attachments),
+      privacy: normalizePrivacy(todo.privacy),
     });
     if (insErr) { showToast(insErr.message, 'error'); return; }
     // Do NOT delete shared item — it stays for other members
@@ -2576,7 +2655,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline };
+export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoPrivacyChain, todoNodePrivacyChain };
 
 window.setTodoFilter = setTodoFilter;
 window.addTodoToCategory = addTodoToCategory;
@@ -2685,8 +2764,12 @@ window.openTodoImportModal = async function() {
   const { openBatchImportModal, ensureImportCategories, chunkedBatchInsert } = await import('./batch-import.js');
   const { parseTodoImportJSON, validateTodoImportItem, TODO_IMPORT_PRIORITIES } = await import('./todo-import.js');
 
+  // Categories travel by raw path here (checkbox data, datalist,
+  // copied prompt), so a bucket with any masked path segment isn't
+  // offered — revealing it first brings it back. Pasted JSON can
+  // still name it; that's the user's own text, not the app leaking.
   const cats = [..._todoTree.byId.values()]
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedCatId && n.row.name !== '')
+    .filter(n => n.kind === 'bucket' && n.id !== _sharedCatId && n.row.name !== '' && !todoPathHasMaskedSegment(n))
     .sort((a, b) => compareOrderKeys(orderKeyOf(a, _todoTree.byId), orderKeyOf(b, _todoTree.byId)))
     .map(n => ({ ...n.row, _path: pathLabelOf(n, _todoTree.byId) }));
 

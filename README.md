@@ -29,7 +29,7 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 | **TODOs** | Categorized tasks with 5 priority levels, due dates, snooze, drag-and-drop reordering, file attachments |
 | **Habits** | Recurring habits with flexible scheduling (structured rules + free text), completion tracking, streaks, file attachments |
 | **Memory** | Spaced repetition (FSRS algorithm) with deck organization and text memorization mode |
-| **Calendar** | Month, week, day and year views bringing together TODOs, habits, birthdays and your own events (with file attachments), with per-type filters |
+| **Calendar** | Month, week, day and year views bringing together TODOs, habits, birthdays and your own events (timed events can run past midnight, with file attachments), with per-type filters |
 | **Lists** | General-purpose checklists with file attachments (Google Drive) |
 | **Group** | [COMING] Sharing-group management: members, invites, shared-item counts |
 
@@ -37,6 +37,7 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 
 - **Google Drive storage**: data saved as per-table JSON files in a `DeLaClaw/` folder in your Drive
 - **Google Calendar sync**: optionally mirror habits, TODOs, birthdays, and events to a dedicated Google Calendar
+- **Privacy masking**: hide an item, bucket or section on screen — a fixed placeholder replaces the content outright, checkboxes and dates keep working, and an eye reveals one thing at a time for the session only. Shared items hide per member, so your choice never reaches the group ([docs](docs-site/privacy-masking.md))
 - **PWA**: installable on mobile and desktop via service worker with network-first caching
 - **Dark and light themes** with automatic OS preference detection
 - **Internationalization**: English, French, Spanish
@@ -109,6 +110,8 @@ js/
   lists.js              Checklists
   attachments.js        File attachments: upload queue, chips, Drive grants (Lists, TODOs, Habits, events)
   sections-pure.js      Nested-section tree logic for TODOs, Habits and Lists (pure)
+  privacy-pure.js       On-screen privacy masking: inheritance and session reveals (pure)
+  privacy.js            Privacy masking UI: placeholder, eye, three-state popover
   groups.js             Sharing-group management tab
   sharing.js            Sharing factory (selects the adapter by backend)
   sharing-ui.js         Sharing and group UI

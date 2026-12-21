@@ -15,6 +15,10 @@
  *   know a string's width before they can wrap or centre it.
  * - Lucide icons: path data parsed out of js/icons.js (single source —
  *   LUCIDE_PATHS), drawn with the same stroke settings as lucideIcon().
+ * - Privacy masking: js/privacy-pure.js evaluated whole plus the
+ *   placeholder sliced from js/privacy.js, so a hidden row masks in a
+ *   replica under the app's own inheritance rules and its real text
+ *   never reaches a published SVG.
  * - The storm logo: js/logo.js generateStorm() is procedural, so its
  *   output for the default parameters is embedded verbatim below; the
  *   test suite re-derives it from js/logo.js and fails if it drifts.
@@ -361,6 +365,172 @@ function rect(x, y, w, h, fill, extra = '') {
 
 function pathEl(d, fill, extra = '') {
   return `<path d="${d}" fill="${escAttr(fill)}" ${extra}/>`;
+}
+
+// ── Privacy masking (js/privacy.js + js/privacy-pure.js) ─────────────
+//
+// A replica is a screen, and a published one at that: a row the data
+// marks hidden must never paint its real text into an SVG, in any
+// generator. The inheritance rules are the app's own — privacy-pure.js
+// evaluated whole, the way the generators already reuse the layout
+// engine — so the nearest explicit setting wins here exactly as it
+// does there, and an explicit 'visible' item still shows inside a
+// hidden bucket. The placeholder string is sliced out of js/privacy.js
+// for the same reason: one source, no drift. Reveals never exist in a
+// replica; the resting screen is the masked one.
+
+// PRIVACY_MASK from js/privacy.js (fixed width on purpose — the
+// placeholder must not leak how long the hidden content is).
+const PRIVACY_MASK = (() => {
+  const src = fs.readFileSync(path.join(ROOT, 'js', 'privacy.js'), 'utf8');
+  const m = /export const PRIVACY_MASK = '([^']*)'/.exec(src);
+  if (!m) throw new Error('svg-kit: PRIVACY_MASK not found in js/privacy.js');
+  return m[1];
+})();
+
+let _privacyPure = null;
+function loadPrivacyPure() {
+  if (!_privacyPure) _privacyPure = evalModule('js/privacy-pure.js', {});
+  _privacyPure.clearPrivacyReveals(); // a replica holds no session
+  return _privacyPure;
+}
+
+/**
+ * A resolver over one bucket/section table. `rows` are the personal
+ * rows (id + privacy, plus parent_id / parentId / a parent object —
+ * whichever shape the generator's tree carries); the byId map matches
+ * what privacy-pure expects from sections-pure's tree. Generators
+ * whose categories are derived rather than stored pass their derived
+ * rows, privacy flag included when the input carries one.
+ *
+ * Returns nodeMasked(id) for a bucket or section, itemMasked(table,
+ * row, bucketId) for an item inside one, and rowMasked(table, row)
+ * for the bucket-less rows (events, birthdays).
+ */
+function makePrivacy(bucketTable, rows) {
+  const P = loadPrivacyPure();
+  const byId = new Map();
+  for (const row of rows || []) {
+    if (!row || row.id == null) continue;
+    const parentId = row.parent_id ?? row.parentId ?? (row.parent && row.parent.id) ?? null;
+    byId.set(row.id, { row, parentId });
+  }
+  return {
+    byId,
+    normalize: P.normalizePrivacy,
+    nodeMasked: (id) => P.isMasked(P.privacyChainForNode(bucketTable, id, byId)),
+    itemMasked: (table, row, bucketId) => P.isMasked(P.privacyChainForItem({
+      table, row, bucketTable, bucketId, byId,
+    })),
+    rowMasked: (table, row) => P.isMasked(P.privacyChainForItem({ table, row })),
+  };
+}
+
+// .privacy-mask (style.css): letter-spacing 2px, opacity 0.65, colour
+// from the surface — a coloured header keeps its derived on-colour, a
+// row keeps the row's text colour. The eye is .privacy-eye-btn: the
+// site's own Lucide 'eye' at 15px (js/privacy.js privacyEyeBtn, paths
+// parsed from js/icons.js like every other icon here), 5px padding
+// each side, opacity 0.75. It's the one control masking adds to the
+// resting screen, so replicas paint it even though hover actions
+// stay absent.
+const PRIVACY_MASK_SPACING = 2;
+const PRIVACY_EYE_W = 25; // 15px icon + 5px padding each side
+
+function privacyMaskWidth(size, weight = 400) {
+  // letter-spacing follows every character, the last one included.
+  return textWidth(PRIVACY_MASK, size, weight) + PRIVACY_MASK_SPACING * [...PRIVACY_MASK].length;
+}
+
+function paintPrivacyMask(out, x, yBaseline, { size, weight = 400, fill = THEME.text } = {}) {
+  out.push(textEl(x, yBaseline, PRIVACY_MASK,
+    { size, weight, fill, spacing: PRIVACY_MASK_SPACING, opacity: 0.65 }));
+  return privacyMaskWidth(size, weight);
+}
+
+function paintPrivacyEye(out, x, centerY, color = THEME.text) {
+  out.push(iconSvg('eye', 15, color, x + 5, centerY - 7.5, 0.75));
+  return PRIVACY_EYE_W;
+}
+
+/**
+ * The masked form of a name or an item's text: placeholder, then the
+ * eye, both centred in the (top, lh) line box the real text would
+ * have used. Returns the width painted, so a caller can place a count
+ * or a badge after it exactly as it would after a name. `eye: false`
+ * is for the places the app masks without offering a reveal of their
+ * own (navigation chips, calendar chips) — the row or header nearby
+ * carries the eye.
+ */
+function paintMaskedLabel(out, x, top, lh, { size, weight = 400, fill = THEME.text, eye = true } = {}) {
+  const w = paintPrivacyMask(out, x, baseline(top, lh, size), { size, weight, fill });
+  return w + (eye ? paintPrivacyEye(out, x + w, top + lh / 2, fill) : 0);
+}
+
+function maskedLabelWidth(size, weight = 400, eye = true) {
+  return privacyMaskWidth(size, weight) + (eye ? PRIVACY_EYE_W : 0);
+}
+
+// ── Calendar chip continuation arrows (js/calendar.js chipHTML) ──
+// A multi-day event's chip carries symmetric arrows and, on its
+// first and last days, the time that belongs to that day
+// (eventChipParts in js/calendar-pure.js, which both chip painters
+// call). In the app the arrow is typography and the browser falls
+// back for it; here it can't be, because U+2192 isn't in DM Sans at
+// all, let alone in the embedded subset, and a missing-glyph box in
+// a published replica would be worse than the bare chip it replaces.
+// So the arrow is stroked, exactly as the Drive badge's diagonal one
+// already is. The layout mirrors .cal-chip-body: a 4px gap between
+// the leading marks, the title and the trailing arrow, with the
+// marks holding their width and only the title giving up room.
+const CAL_CHIP_ARROW_W = 11;
+const CAL_CHIP_GAP = 4;
+
+function calChipLeadWidth(parts, size, weight = 400) {
+  if (!parts || (!parts.leadingArrow && !parts.time)) return 0;
+  return (parts.leadingArrow ? CAL_CHIP_ARROW_W : 0)
+    + (parts.leadingArrow && parts.time ? CAL_CHIP_GAP : 0)
+    + (parts.time ? textWidth(parts.time, size, weight) : 0);
+}
+
+// Room the marks take, gaps included. The leading marks are inline
+// on the title's first line in the app, so they narrow that line
+// alone and the second line keeps the cell's full width; the
+// trailing arrow is a flex item of its own and narrows both.
+function calChipLeadReservedWidth(parts, size, weight = 400) {
+  const lead = calChipLeadWidth(parts, size, weight);
+  return lead ? lead + CAL_CHIP_GAP : 0;
+}
+function calChipTrailingReservedWidth(parts) {
+  return parts && parts.trailingArrow ? CAL_CHIP_GAP + CAL_CHIP_ARROW_W : 0;
+}
+
+function paintCalChipArrow(out, x, yBaseline, { size, fill = THEME.text } = {}) {
+  const cy = yBaseline - size * 0.32;
+  const head = 3.6;
+  out.push(`<path d="M ${r1(x)} ${r1(cy)} H ${r1(x + CAL_CHIP_ARROW_W)} M ${r1(x + CAL_CHIP_ARROW_W - head)} ${r1(cy - head)} L ${r1(x + CAL_CHIP_ARROW_W)} ${r1(cy)} L ${r1(x + CAL_CHIP_ARROW_W - head)} ${r1(cy + head)}" stroke="${escAttr(fill)}" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`);
+  return CAL_CHIP_ARROW_W;
+}
+
+// Paint the leading arrow and/or time; returns the width painted, so
+// the caller can place the title after it (plus CAL_CHIP_GAP).
+function paintCalChipLead(out, parts, x, yBaseline, { size, weight = 400, fill = THEME.text } = {}) {
+  let cx = x;
+  if (parts.leadingArrow) cx += paintCalChipArrow(out, cx, yBaseline, { size, fill }) + (parts.time ? CAL_CHIP_GAP : 0);
+  if (parts.time) {
+    out.push(textEl(cx, yBaseline, parts.time, { size, weight, fill }));
+    cx += textWidth(parts.time, size, weight);
+  }
+  return cx - x;
+}
+
+// The title's flex box grows into every pixel it was offered
+// (.cal-chip-title is flex:1), so a trailing arrow always sits at
+// the chip's right edge — the event visibly leaves the cell, however
+// short its name is. Lines are accepted and ignored so callers read
+// the same either way.
+function calChipTitleBoxWidth(lines, titleW) {
+  return titleW;
 }
 
 // ── Page background (the light theme's layered radial gradients, approximated) ──
@@ -1081,6 +1251,9 @@ module.exports = {
   r1, formatFileSize,
   THEME, TAB_DEFS, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
   textEl, baseline, roundRectPath, rect, pathEl,
+  PRIVACY_MASK, PRIVACY_EYE_W, loadPrivacyPure, makePrivacy,
+  privacyMaskWidth, paintPrivacyMask, paintPrivacyEye, paintMaskedLabel, maskedLabelWidth,
+  CAL_CHIP_ARROW_W, CAL_CHIP_GAP, calChipLeadWidth, calChipLeadReservedWidth, calChipTrailingReservedWidth, paintCalChipArrow, paintCalChipLead, calChipTitleBoxWidth,
   paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, backendLogoSvg,
   PHONE_MAX_W, chromeHeights, footerHeight,
   scrollClipDef, scrollAnimEl, scrollCycleDuration,

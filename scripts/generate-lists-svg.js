@@ -34,7 +34,12 @@
  *
  * Resting state only: controls the app shows only on hover (item
  * actions, card header actions) are absent, exactly as the app looks
- * untouched. Cards render at full content height (the app's internal
+ * untouched. Privacy masking is the exception that proves it: a
+ * hidden item, bucket or section paints the app's fixed placeholder
+ * and its eye (the one control masking adds to the resting screen),
+ * resolved through js/privacy-pure.js itself, and the real text —
+ * name, item text, note, attachment names — never reaches the SVG.
+ * An item marked visible still shows inside a hidden bucket. Cards render at full content height (the app's internal
  * scroll cap on very long lists is not reproduced). Collapsed notes
  * show the app's own collapsed form (first line + … + ▼).
  *
@@ -51,7 +56,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, compositeOver, onColorFor, listColorFor, oklchToHex, textWidth, iconSvg, paintHeaderActions, stormLogoSvg, r1, formatFileSize, loadLucideColors, wrapText, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, compositeOver, onColorFor, listColorFor, oklchToHex, textWidth, iconSvg, paintHeaderActions, stormLogoSvg, r1, formatFileSize, loadLucideColors, wrapText, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, makePrivacy, privacyMaskWidth, paintPrivacyMask, paintMaskedLabel, maskedLabelWidth, loadLayoutEngine: kitLoadLayoutEngine, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 // Per-icon colours, parsed from js/icons.js LUCIDE_COLORS — the colour
 // lucideIcon() paints when a call site passes none. Used only where
@@ -186,6 +191,7 @@ function normalizeData(data) {
       id: row.id, name: row.name, shortname: row.shortname || null,
       color: row.color || null, icon: row.icon || null, kind,
       parent_id: row.parent_id || null, sort_order: Number(row.sort_order) || 0,
+      privacy: row.privacy ?? null,
     });
   }
   const byId = new Map(lists.map(l => [l.id, l]));
@@ -205,7 +211,18 @@ function normalizeData(data) {
       attachments: normalizeAttachments(row.attachments),
       shared_group: row.shared_group && typeof row.shared_group.name === 'string'
         ? { name: row.shared_group.name } : null,
+      privacy: row.privacy ?? null,
     });
+  }
+  // Privacy, resolved once through the app's own chains (svg-kit):
+  // painters read `masked` and never re-derive inheritance, and a
+  // masked row's content stops here rather than at each paint site.
+  // The flag sits on the personal row, so a shared item in the input
+  // carries its pointer's setting, exactly as the app stores it.
+  const privacy = makePrivacy('lists', lists);
+  for (const l of lists) l.masked = privacy.nodeMasked(l.id);
+  for (const [listId, items] of itemsByList) {
+    for (const item of items) item.masked = privacy.itemMasked('list_items', item, listId);
   }
   // The app's item order: unchecked first, then sort_order (renderLists).
   for (const items of itemsByList.values()) {
@@ -315,6 +332,12 @@ function itemTextAvail(itemW) {
 }
 
 function itemBlock(item, avail) {
+  // A masked item is one placeholder line: its note and its
+  // attachment chips are content too, so they don't paint, while
+  // the checkbox, the shared badge and the row's place stay.
+  if (item.masked) {
+    return { masked: true, lines: [], truncated: false, textH: G.textLine, chipRows: 0, blockH: G.textLine };
+  }
   const { segs, truncated } = truncateSegments(item.text, 120);
   const lines = wrapSegments(segs, avail, G.textSize, G.textWeight);
   const textH = lines.length === 1 ? G.textLine : lines.length * G.textWrapLH;
@@ -371,7 +394,10 @@ function paintItem(out, item, x, y, w) {
   const contentX = x + G.itemBorder + G.itemPadX;
   let cy = y + G.itemBorder + G.itemPadY;
   if (item.shared_group) {
-    const label = item.shared_group.name;
+    // A masked shared item keeps the badge and loses the group name
+    // (the app passes an empty name to sharedBadge) — who you share
+    // it with is content too.
+    const label = item.masked ? '' : item.shared_group.name;
     const bw = 8 + 12 + 4 + textWidth(label, 10.88, 400) + 8;
     out.push(pathEl(roundRectPath(contentX, cy, bw, G.badgeH, 4, 4, 4, 4), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
     out.push(iconSvg('users', 12, LC['users'], contentX + 8, cy + (G.badgeH - 12) / 2));
@@ -383,6 +409,10 @@ function paintItem(out, item, x, y, w) {
   const blockTop = cy + (rowH - block.blockH) / 2;
   out.push(iconSvg(checked ? 'check-square' : 'square', 16, checked ? T.accent : T.muted,
     contentX + 2, cy + (rowH - 20) / 2 + 2));
+  if (block.masked) {
+    paintMaskedLabel(out, textX, blockTop, G.textLine,
+      { size: G.textSize, weight: G.textWeight, fill: T.text });
+  }
   block.lines.forEach((line, li) => {
     const lineTop = blockTop + (li === 0 ? 0 : G.textLine + (li - 1) * G.textWrapLH + (G.textWrapLH - G.textLine));
     const endX = paintSegmentsLine(out, textX, baseline(lineTop, G.textLine, G.textSize), line,
@@ -394,7 +424,7 @@ function paintItem(out, item, x, y, w) {
     }
   });
   let below = blockTop + block.textH;
-  if (item.note) {
+  if (item.note && !item.masked) {
     const n = truncateSegments(item.note, 500);
     const firstLine = n.segs.map(s => s.t).join('');
     const noteY = below + 2;
@@ -417,7 +447,7 @@ function paintItem(out, item, x, y, w) {
     }
     below = noteY + G.noteLine;
   }
-  if (item.attachments.length) {
+  if (item.attachments.length && !item.masked) {
     let cx = textX, rowY = below + (PHONE ? 7 : 4);
     for (const a of item.attachments) {
       const cw = chipWidth(a);
@@ -437,31 +467,43 @@ function paintItem(out, item, x, y, w) {
 
 // ── Paint: chips (nav + section) ─────────────────────────────────────
 
-function measureChip(label, count) {
-  return 8 + textWidth(`${label} (${count})`, G.chipFont, 600) + 8;
+function measureChip(label, count, masked) {
+  // A masked chip keeps its count and loses its name; it carries no
+  // eye of its own — the bucket or section header below does.
+  const labelW = masked ? privacyMaskWidth(G.chipFont, 600) : textWidth(label, G.chipFont, 600);
+  return 8 + labelW + textWidth(` (${count})`, G.chipFont, 600) + 8;
 }
 
-function paintChip(out, x, y, label, count, color) {
-  const w = measureChip(label, count);
+function paintChip(out, x, y, label, count, color, masked) {
+  const w = measureChip(label, count, masked);
   const bg = mixSrgb(color, T.surface, 12);
   const fg = mixSrgb(color, T.text, 80);
   out.push(pathEl(roundRectPath(x, y, w, G.chipH, 12, 12, 12, 12), bg));
-  out.push(textEl(x + 8, baseline(y, G.chipH, G.chipFont), `${label} (${count})`, { size: G.chipFont, weight: 600, fill: fg }));
+  if (masked) {
+    const mw = paintPrivacyMask(out, x + 8, baseline(y, G.chipH, G.chipFont), { size: G.chipFont, weight: 600, fill: fg });
+    out.push(textEl(x + 8 + mw, baseline(y, G.chipH, G.chipFont), ` (${count})`, { size: G.chipFont, weight: 600, fill: fg }));
+  } else {
+    out.push(textEl(x + 8, baseline(y, G.chipH, G.chipFont), `${label} (${count})`, { size: G.chipFont, weight: 600, fill: fg }));
+  }
   return w;
 }
 
 // A centred row of chips; returns its height.
 function paintChipRow(out, chips, cx, cy, containerW) {
-  const widths = chips.map(c => measureChip(c.label, c.count));
+  const widths = chips.map(c => measureChip(c.label, c.count, c.masked));
   const total = widths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 5;
   let x = cx + (containerW - total) / 2;
-  chips.forEach((c, i) => { x += paintChip(out, x, cy, c.label, c.count, c.color) + 5; });
+  chips.forEach((c, i) => { x += paintChip(out, x, cy, c.label, c.count, c.color, c.masked) + 5; });
   return G.chipH;
 }
 
 function chipLabel(node) {
   if (node.row.name === SHARED_LIST_NAME) return S.shared;
   return node.row.shortname || node.row.name;
+}
+
+function chipFor(node) {
+  return { label: chipLabel(node), count: node.total, color: listColorFor(node.row, 0), masked: !!node.row.masked };
 }
 
 // ── Measure + paint: buckets and sections ────────────────────────────
@@ -476,6 +518,9 @@ function bucketTitleW(node, w) {
 // wraps inside the narrower header, growing it by 20.8 per extra line.
 function bucketHeaderH(node, w) {
   if (!PHONE) return G.cardHeaderH;
+  // The placeholder and its eye are one short line, whatever the
+  // hidden name's length — that's the point of a fixed width.
+  if (node.row.masked) return 15.2 + 20.8;
   const name = node.row.name === SHARED_LIST_NAME ? S.shared : node.row.name;
   const avail = bucketTitleW(node, w);
   const lines = wrapText(name, avail, 16, 700);
@@ -512,12 +557,16 @@ function paintBucket(out, node, x, y, w, stretchH) {
   out.push(pathEl(roundRectPath(x + 1, y, w - 2, headerH, 10, 10, 0, 0), color));
   const nameX = x + 16 + 18 + 8;
   if (PHONE) {
-    out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + (headerH - 18) / 2));
-    const lines = wrapText(name, bucketTitleW(node, w), 16, 700);
+    out.push(iconSvg(isShared ? 'users' : (node.row.masked ? 'list' : (node.row.icon || 'list')), 18, on, x + 16, y + (headerH - 18) / 2));
+    // A masked header keeps its colour and its count, but wears
+    // the generic icon — a chosen one can say as much as a name; the
+    // eye here is the one that reveals the whole bucket.
+    const lines = node.row.masked ? [null] : wrapText(name, bucketTitleW(node, w), 16, 700);
     lines.forEach((line, li) => {
-      out.push(textEl(nameX, baseline(y + 7.6 + li * 20.8, 20.8, 16), line, { size: 16, weight: 700, fill: on }));
+      if (line === null) paintMaskedLabel(out, nameX, y + 7.6, 20.8, { size: 16, weight: 700, fill: on });
+      else out.push(textEl(nameX, baseline(y + 7.6 + li * 20.8, 20.8, 16), line, { size: 16, weight: 700, fill: on }));
     });
-    const lastW = textWidth(lines[lines.length - 1], 16, 700);
+    const lastW = node.row.masked ? maskedLabelWidth(16, 700) : textWidth(lines[lines.length - 1], 16, 700);
     const countY = y + 7.6 + (lines.length - 1) * 20.8;
     const countOnOwnLine = lastW + 6 + textWidth(`(${node.items.length})`, 12.48, 400) > bucketTitleW(node, w);
     if (countOnOwnLine) {
@@ -529,9 +578,11 @@ function paintBucket(out, node, x, y, w, stretchH) {
     // the desktop render omits); the shared list has no actions.
     if (!isShared) paintHeaderActions(out, [['share', 14], ['pencil', 14], ['more-vertical', 16]], x + w - 13, y + headerH / 2, on, 6);
   } else {
-    out.push(iconSvg(isShared ? 'users' : (node.row.icon || 'list'), 18, on, x + 16, y + (G.cardHeaderH - 18) / 2));
-    out.push(textEl(nameX, baseline(y, G.cardHeaderH, 16), name, { size: 16, weight: 700, fill: on }));
-    out.push(textEl(nameX + textWidth(name, 16, 700) + 6, baseline(y, G.cardHeaderH, 12.48), `(${node.items.length})`, { size: 12.48, fill: on, opacity: 0.75 }));
+    out.push(iconSvg(isShared ? 'users' : (node.row.masked ? 'list' : (node.row.icon || 'list')), 18, on, x + 16, y + (G.cardHeaderH - 18) / 2));
+    const nameW = node.row.masked
+      ? paintMaskedLabel(out, nameX, y, G.cardHeaderH, { size: 16, weight: 700, fill: on })
+      : (out.push(textEl(nameX, baseline(y, G.cardHeaderH, 16), name, { size: 16, weight: 700, fill: on })), textWidth(name, 16, 700));
+    out.push(textEl(nameX + nameW + 6, baseline(y, G.cardHeaderH, 12.48), `(${node.items.length})`, { size: 12.48, fill: on, opacity: 0.75 }));
   }
   let cy = y + headerH;
   if (!isShared) {
@@ -594,14 +645,19 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(pathEl(roundRectPath(hx, y + G.sectionBorder, hw, G.sectionHeaderH, 6, 6, 0, 0), color));
   out.push(iconSvg('folder', 16, on, hx + 14, y + G.sectionBorder + (G.sectionHeaderH - 16) / 2));
   const nameX = hx + 14 + 16 + 6;
-  out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.row.name, { size: 16, weight: 700, fill: on }));
-  out.push(textEl(nameX + textWidth(node.row.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), `(${node.total})`, { size: 12, fill: on, opacity: 0.75 }));
+  // A masked section masks its own name and, through inheritance,
+  // everything under it that didn't say otherwise; its eye reveals
+  // the whole subtree, so it paints here like a bucket's does.
+  const nameW = node.row.masked
+    ? paintMaskedLabel(out, nameX, y + G.sectionBorder, G.sectionHeaderH, { size: 16, weight: 700, fill: on })
+    : (out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.row.name, { size: 16, weight: 700, fill: on })), textWidth(node.row.name, 16, 700));
+  out.push(textEl(nameX + nameW + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), `(${node.total})`, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
   const innerX = x + G.sectionBorder + G.sectionPadX;
   const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   if (node.children.length > 1) {
-    paintChipRow(out, node.children.map(c => ({ label: chipLabel(c), count: c.total, color: listColorFor(c.row, 0) })), innerX, cy, innerW);
+    paintChipRow(out, node.children.map(chipFor), innerX, cy, innerW);
     cy += G.chipH + G.sectionGap;
   }
   if (node.children.length === 0) {
@@ -681,8 +737,8 @@ function paintListsToolbar(out, ty, roots) {
     out.push(iconSvg('search', 16, LC['search'], searchX + 9, ty + 8 + 9));
     const navRoots = roots.filter(n => n.row.name !== SHARED_LIST_NAME || n.items.length > 0)
       .sort((a, b) => (a.row.name === SHARED_LIST_NAME ? 0 : 1) - (b.row.name === SHARED_LIST_NAME ? 0 : 1));
-    const chips = navRoots.map(n => ({ label: chipLabel(n), count: n.total, color: listColorFor(n.row, 0) }));
-    const widths = chips.map(c => measureChip(c.label, c.count));
+    const chips = navRoots.map(chipFor);
+    const widths = chips.map(c => measureChip(c.label, c.count, c.masked));
     const rows = [];
     let row = [], rowW = 0;
     chips.forEach((c, i) => {
@@ -694,7 +750,7 @@ function paintListsToolbar(out, ty, roots) {
     for (const r of rows) {
       const total = r.reduce((a, i) => a + widths[i], 0) + (r.length - 1) * 5;
       let x = (W - total) / 2;
-      for (const i of r) x += paintChip(out, x, cy, chips[i].label, chips[i].count, chips[i].color) + 5;
+      for (const i of r) x += paintChip(out, x, cy, chips[i].label, chips[i].count, chips[i].color, chips[i].masked) + 5;
       cy += 28;
     }
     return ty + 50 + 8 + rows.length * 23 + (rows.length - 1) * 5;
@@ -714,9 +770,7 @@ function paintListsToolbar(out, ty, roots) {
   // descendant counts), Shared first when it has items.
   const navRoots = roots.filter(n => n.row.name !== SHARED_LIST_NAME || n.items.length > 0)
     .sort((a, b) => (a.row.name === SHARED_LIST_NAME ? 0 : 1) - (b.row.name === SHARED_LIST_NAME ? 0 : 1));
-  paintChipRow(out, navRoots.map(n => ({
-    label: chipLabel(n), count: n.total, color: listColorFor(n.row, 0),
-  })), 0, ny + 8, W);
+  paintChipRow(out, navRoots.map(chipFor), 0, ny + 8, W);
   return ny + G.navRowH;
 }
 

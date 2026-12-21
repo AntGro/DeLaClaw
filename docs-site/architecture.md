@@ -211,6 +211,8 @@ js/
   calendar-pure.js         Pure calendar date/expansion logic
   lists.js                 Checklists
   sections-pure.js         Nested-section tree logic for TODOs, Habits and Lists (pure)
+  privacy-pure.js          On-screen privacy masking: inheritance and session reveals (pure)
+  privacy.js               Privacy masking UI: placeholder, eye, three-state popover
   daily-visits.js          Daily-visit aggregate tracking (pure)
   drive-folders.js         Environment-aware Drive folder names
   import-pure.js           Batch-import parsing helpers (pure)

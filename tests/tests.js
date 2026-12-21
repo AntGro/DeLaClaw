@@ -318,9 +318,10 @@ test('main.js purges item pointers on sharing-group-purge-items (no dialog)', ()
     'main.js must listen for sharing-group-purge-items');
   const idx = main.indexOf("document.addEventListener('sharing-group-purge-items'");
   const slice = main.slice(idx, idx + 1500);
-  for (const table of ['habits', 'todos', 'list_items']) {
-    assert(slice.includes(`'${table}'`), `purge handler must delete pointer rows from ${table}`);
-  }
+  // Derived, not restated: the hand-written list here is what let an
+  // unreachable group's event pointers survive the purge.
+  assert(slice.includes('SHARING_POINTER_TABLES'), 'purge handler must sweep every declared pointer table');
+  assert(slice.includes('refreshEvents()'), 'purge handler must refresh events too');
   assert(slice.includes('.delete()'), 'purge handler must delete the pointer rows outright');
   assert(!slice.includes('showConfirmAction'), 'purge handler must not show a dialog');
   assert(slice.includes("'sharing-changed'"), 'purge handler must trigger a view refresh');
@@ -1676,7 +1677,11 @@ test('Projects removal: migration 2.32.190 moves projects/tasks/prompts into Lis
   db.exec(`INSERT INTO tasks VALUES ('t3', 'p1', 'Shipped idea', 'idea-shipped', NULL, NULL, NULL, 2, 'u1', '2026-01-01', '2026-01-02')`);
   db.exec(`INSERT INTO prompts VALUES ('p1', 'Prompt for Alpha', 'u1', '2026-01-02')`);
   db.exec(`INSERT INTO prompts VALUES ('global', 'Pickup prompt', 'u1', '2026-01-02')`);
-  db.exec(`INSERT INTO lists VALUES ('l0', 'Existing', NULL, '#3b82f6', NULL, 0, 0, 'bucket', NULL, 'u1', '2026-01-01', '2026-01-01')`);
+  // Named columns: this runs against the real schema, which gains a
+  // column now and then (privacy, 2.32.305) and would break a
+  // positional insert.
+  db.exec(`INSERT INTO lists (id, name, color, sort_order, archived, kind, owner_id, created_at, updated_at)
+    VALUES ('l0', 'Existing', '#3b82f6', 0, 0, 'bucket', 'u1', '2026-01-01', '2026-01-01')`);
   db.exec(`INSERT INTO settings VALUES ('archived_project_ids', '["p2"]', 'u1', '2026-01-02')`);
   db.exec(`INSERT INTO settings VALUES ('schema_version', '2.32.189', 'u1', '2026-01-02')`);
   LOCAL_MIGRATIONS['2.32.190'](db);
@@ -1851,7 +1856,10 @@ test('demo adapter: restoring a pre-2.0.9 backup runs the full migration chain',
     '2.32.190 must run after the older Drive-context migrations');
   assert(!('projects' in store) && !('vestiaire' in store),
     'the source tables must be deleted by their migrations');
-  assert(store.settings.find((s) => s.key === 'schema_version').value === '2.32.199',
+  // Derived, not pinned: a new migration shouldn't fail this test for
+  // having been added (it did, at 2.32.305).
+  const latestMigration = Object.keys(DRIVE_MIGRATIONS).sort(compareVersions).pop();
+  assert(store.settings.find((s) => s.key === 'schema_version').value === latestMigration,
     'schema_version must end at the latest migration');
 });
 
@@ -5328,9 +5336,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // Golden phone canvases: the viewport replicas fill the screen;
     // the lists page height follows the single-column layout,
     // with two header actions plus the kebab, plus
-    // the frame's 54-unit status bar.
+    // the frame's 54-unit status bar. The hidden Gifts demo bucket
+    // stacks in the single column here (+321.8), where on desktop it
+    // filled the empty slot beside Wardrobe and the canvas held.
     const listsSvg = cases[0][2](cases[0][1]);
-    assert(listsSvg.includes('viewBox="0 0 402 3355.1"'), 'lists iPhone golden height is 3355.1 (3301.1 of page + the status bar)');
+    assert(listsSvg.includes('viewBox="0 0 402 3676.9"'), 'lists iPhone golden height is 3676.9 (3622.9 of page + the status bar)');
     const calSvg = cases[4][2](cases[4][1]);
     assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
     const setSvg = cases[6][2](cases[6][1]);
@@ -5525,6 +5535,70 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A', kind: 'bucket', parent_id: 'nope' }], items: [] }), 'a dangling parent_id must fail');
     assertThrows(() => gen.renderListsSvg({ lists: [{ id: 's', name: 'S', kind: 'section' }], items: [{ id: 'i', list_id: 's', text: 'x' }] }), 'an item in a section must fail');
     assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }], items: [] }), 'a duplicate list id must fail');
+  });
+
+  test('svg replicas: privacy masking keeps hidden content out of every generator', () => {
+    const kit = require('../scripts/svg-kit.js');
+    // The kit evaluates js/privacy-pure.js itself and slices the
+    // placeholder from js/privacy.js, so the replicas can't drift
+    // from the app's inheritance or its fixed width.
+    assert(kit.PRIVACY_MASK === '••••••••', 'the placeholder must be the app\'s fixed PRIVACY_MASK');
+    const p = kit.makePrivacy('lists', [
+      { id: 'sec', privacy: 'hidden' }, { id: 'in', parent_id: 'sec' }, { id: 'shown', parent_id: 'sec', privacy: 'visible' },
+    ]);
+    assert(p.nodeMasked('in') && !p.nodeMasked('shown'), 'the nearest explicit setting must win in a replica');
+    assert(!p.itemMasked('list_items', { id: 'i', privacy: 'visible' }, 'in'), 'a visible item must show inside a hidden bucket');
+    // Lists is where a masked bucket paints (its rows are stored):
+    // the showcase gift list masks its chip, header and inheriting
+    // items, keeps the one visible item, and leaks no note or
+    // attachment name. The eye is the site's own Lucide path.
+    const lists = require('../scripts/generate-lists-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'lists-svg-showcase.json'), 'utf-8'));
+    const svg = lists.renderListsSvg(showcase);
+    assert((svg.match(/••••••••/g) || []).length === 4, 'the hidden gift list must mask chip, header and two items');
+    assert(svg.includes(kit.loadLucide()['eye']), 'masked rows must carry the site\'s own eye icon');
+    for (const secret of ['Gifts', 'Vinyl', 'Scarf', 'wardrobe', 'gift-receipt']) {
+      assert(!svg.includes(secret), `hidden content must not reach the Lists SVG: ${secret}`);
+    }
+    assert(svg.includes('Wrap') && svg.includes('Friday'), 'the visible override must still render');
+    const section = lists.renderListsSvg({
+      lists: [{ id: 's', name: 'Family secrets', kind: 'section', privacy: 'hidden' }, { id: 'b', name: 'Plans', kind: 'bucket', parent_id: 's' }],
+      items: [{ id: 'i', list_id: 'b', text: 'Surprise party' }],
+    });
+    assert(!/Family|Plans|Surprise/.test(section), 'a hidden section must mask its whole subtree');
+    // The derived-category tabs and the aggregators mask at item
+    // level, so hiding something in its own tab can't move the leak.
+    const todos = require('../scripts/generate-todos-svg.js').renderTodosSvg({ todos: [
+      { id: 'a', text: 'Secret task', category: 'Work', privacy: 'hidden', due_date: '2026-12-08', priority: 'high', attachments: [{ name: 'secret.pdf', size: 10 }], shared_group: 'Hidden Group' },
+      { id: 'b', text: 'Open task', category: 'Work' },
+    ] });
+    assert(todos.includes('••••••••') && !/Secret|secret\.pdf|Hidden Group/.test(todos) && todos.includes('Open'),
+      'a hidden TODO must mask with its chips and group name, dates and siblings kept');
+    const habits = require('../scripts/generate-habits-svg.js').renderHabitsSvg({ habits: [
+      { id: 'a', name: 'Therapy homework', category: 'Health', privacy: 'hidden', frequency_rule: 'after therapy' },
+      { id: 'c', name: 'Medication', category: 'Health', privacy: 'hidden', frequency_rule: 'every_N_days:1' },
+    ] });
+    assert(!/Therapy|therapy|Medication/.test(habits) && habits.includes('Daily'),
+      'a free-text frequency must mask with the name while a structured schedule stays');
+    for (const [label, gen, fn, file] of [
+      ['today', '../scripts/generate-today-svg.js', 'renderTodaySvg', 'today-svg-showcase.json'],
+      ['calendar', '../scripts/generate-calendar-svg.js', 'renderCalendarSvg', 'calendar-svg-showcase.json'],
+    ]) {
+      const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', file), 'utf-8'));
+      const words = [];
+      for (const k of ['todos', 'habits', 'birthdays', 'events']) {
+        for (const row of data[k] || []) {
+          row.privacy = 'hidden';
+          // Distinctive words only: the font stack alone carries
+          // "apple", and Memory counts say "due" whatever happens.
+          words.push(...String(row.text || row.name || row.title || '').split(/[^A-Za-z]+/)
+            .filter(w => w.length > 6 && !/^(every|morning|evening|somewhere)$/i.test(w)));
+        }
+      }
+      const out = require(gen)[fn](data);
+      assert(out.includes('••••••••'), `the ${label} replica must paint the placeholder`);
+      for (const w of words) assert(!out.includes(w), `hidden content must not reach the ${label} SVG: ${w}`);
+    }
   });
 
   // ===================================================================
@@ -7725,7 +7799,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const del = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
       assert(del.includes("case 'calendar-day-nav':"), 'delegation must route calendar-day-nav');
       const i18n = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
-      assert((i18n.match(/prev_day:/g) || []).length === 3 && (i18n.match(/next_day:/g) || []).length === 3,
+      assert((i18n.match(/\bprev_day:/g) || []).length === 3 && (i18n.match(/\bnext_day:/g) || []).length === 3,
         'prev_day/next_day must exist in all 3 locales');
     });
 
@@ -8143,6 +8217,41 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'an event outside the range places nothing');
       assert(mod.eventSpan({ all_day: 0, start_ts: '', end_ts: '' }, 'Europe/Paris') === null,
         'a timed event without instants has no span');
+      // Symmetric continuation arrows, from the placement flags alone.
+      const chip = (p, extra = {}) => mod.eventChipParts({
+        allDay: false, startTimeLabel: '22:00', endTimeLabel: '02:00', ...p, ...extra });
+      const eqParts = (got, leadingArrow, time, trailingArrow, why) =>
+        assert(got.leadingArrow === leadingArrow && got.time === time && got.trailingArrow === trailingArrow,
+          `${why}: got ${JSON.stringify(got)}`);
+      eqParts(chip({ startsHere: true, endsHere: true }), false, '22:00', false,
+        'a single-day timed event keeps its start time and grows no arrows');
+      eqParts(chip({ startsHere: true, endsHere: false }), false, '22:00', true,
+        'the first day of an overnight event trails an arrow');
+      eqParts(chip({ startsHere: false, endsHere: false }), true, '', true,
+        'a middle day has an arrow on each side and no time, since neither end is that day');
+      eqParts(chip({ startsHere: false, endsHere: true }), true, '02:00', false,
+        'the last day leads with an arrow and the end time');
+      eqParts(chip({ startsHere: true, endsHere: false }, { allDay: true }), false, '', true,
+        'a full-day event gets the same arrows minus the times');
+      eqParts(chip({ startsHere: false, endsHere: true }, { allDay: true }), true, '', false,
+        'the last day of a full-day event leads with an arrow alone');
+      // The midnight case falls out of placement rather than needing a
+      // rule here: London sees one day, so that chip is single-day and
+      // never promises a continuation that isn't painted.
+      const london = mod.eventDatesInRange(night, '2026-10-01', '2026-10-31', 'Europe/London');
+      eqParts(chip(london[0], { startTimeLabel: '22:00', endTimeLabel: '00:00' }), false, '22:00', false,
+        'an end exactly at midnight grows no trailing arrow');
+      // A range-clipped chip still knows where it sits in the event.
+      eqParts(chip(clipped[0]), true, '02:00', false,
+        'a continuation clipped by the visible range keeps its leading arrow and end time');
+      // The replicas call the same helper and stroke the arrow, since
+      // U+2192 isn't in DM Sans or its embedded subset.
+      for (const g of ['scripts/generate-calendar-svg.js', 'scripts/generate-today-svg.js']) {
+        assert(fs.readFileSync(path.join(__dirname, '..', g), 'utf-8').includes('CAL.eventChipParts'),
+          `${g} must take its chip arrows from calendar-pure, not a second copy of the rule`);
+      }
+      assert(!new Set(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts/data/dmsans-subset.json'), 'utf-8')).codepoints).has(8594),
+        'the arrow stays a stroked path while the embedded subset has no U+2192');
     });
 
     test('events: table, sharing and sync registration sweep', async () => {
@@ -8155,8 +8264,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(read('js/demo-data.js').includes('const events = ['), 'demo data must register the events table');
       // Sharing: interface + stub key map + Drive item types + convenience getter
       assert(read('js/sharing-interface.js').includes('getAllSharedEvents'), 'sharing interface must require getAllSharedEvents');
-      assert(read('js/sharing.js').includes("event: 'events'"), 'sharing stub SHARING_TYPE_KEY must map event -> events');
-      assert(read('js/sharing-drive.js').includes("const ITEM_TYPES       = ['todos', 'habits', 'lists', 'events'];"), 'sharing-drive ITEM_TYPES must include events (group events.json)');
+      assert(/event:\s+\{ file: 'events'/.test(read('js/sharing-interface.js')), 'the type map must carry events, file and table');
+      assert(read('js/sharing-drive.js').includes('const ITEM_TYPES       = SHARING_FILE_KEYS'), 'sharing-drive must derive its file set, not restate it');
       assert(read('js/sharing-drive.js').includes('getAllSharedEvents()'), 'sharing-drive must implement getAllSharedEvents');
       // Calendar sync: prefs, table map, payload builder, syncable branch, settings key preserved on restore
       const sync = read('js/calendar-sync.js');
@@ -8179,7 +8288,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const evjs = read('js/events.js');
       assert(evjs.includes('event-schedule-layer'), 'event form must stack the timed/all-day layers (constant modal height)');
       assert(evjs.includes('<textarea id="${p}EventNote"'), 'event note must be a multi-line textarea');
-      assert(evjs.includes('id="newEventGroup"'), 'add event form must offer a group select');
+      assert(evjs.includes("{ id: 'newEventGroup' }"), 'add event form must offer a group choice');
       assert(evjs.includes('convertEventToShared'), 'share conversion must be shared by edit-share and create-share');
       assert(evjs.includes("title=\"${t('common.delete')}\""), 'edit event delete button must be icon-only with a title');
       assert(read('js/birthdays.js').includes('<textarea id="newBirthdayNote"'), 'birthday note must be a multi-line textarea');
@@ -8193,6 +8302,152 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(bdays.includes('birthday-date-row'), 'birthday date must sit in the aligned name-column row');
       assert(bdays.includes('birthday-identity'), 'avatar must group with the name+date fields (centered against them)');
       assert(del.includes("case 'birthday-field'"), 'delegation must route birthday-field to the summary updater');
+    });
+
+    test('calendar-pure: an event end follows a start change only when it must (datetime matrix)', async () => {
+      const mod = await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const PARIS = 'Europe/Paris';
+      const afterTime = (startDate, startTime, endDate, endTime, timeZone = PARIS) =>
+        mod.timedEventEndAfterStartTimeChange({ startDate, startTime, endDate, endTime, timeZone });
+      const eq = (got, endDate, endTime, why) =>
+        assert(got.endDate === endDate && got.endTime === endTime,
+          `${why}: expected ${endDate} ${endTime}, got ${got.endDate} ${got.endTime}`);
+      let cases = 0;
+      const T = (...args) => { cases++; eq(...args); };
+
+      // Antoine's screenshot and its neighbours: one minute either
+      // side of the boundary, equal, and the start moving backwards.
+      T(afterTime('2026-12-26','11:00','2026-12-26','10:00'), '2026-12-26','12:00', 'end before start moves to +1h');
+      T(afterTime('2026-12-26','11:00','2026-12-26','11:00'), '2026-12-26','12:00', 'end equal to start moves');
+      T(afterTime('2026-12-26','11:00','2026-12-26','10:59'), '2026-12-26','12:00', 'end a minute before moves');
+      T(afterTime('2026-12-26','11:00','2026-12-26','11:01'), '2026-12-26','11:01', 'a one-minute valid duration stays');
+      T(afterTime('2026-12-26','10:00','2026-12-26','12:00'), '2026-12-26','12:00', 'a still-valid duration keeps its end');
+      T(afterTime('2026-12-26','08:00','2026-12-26','10:00'), '2026-12-26','10:00', 'start moved backwards keeps the end');
+      T(afterTime('2026-12-26','00:00','2026-12-25','23:00'), '2026-12-26','01:00', 'end on a previous day moves');
+      // Overnight ranges are ordinary datetimes now.
+      T(afterTime('2026-12-26','23:00','2026-12-27','02:00'), '2026-12-27','02:00', 'overnight end stays while valid');
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00'), '2026-12-27','00:30', '+1h crosses midnight, no clamp');
+      T(afterTime('2026-12-26','23:59','2026-12-26','10:00'), '2026-12-27','00:59', '23:59 needs no pull-back anymore');
+      T(afterTime('2026-12-31','23:30','2026-12-31','10:00'), '2027-01-01','00:30', '+1h crosses the year');
+      T(afterTime('2028-02-28','23:30','2028-02-28','10:00'), '2028-02-29','00:30', '+1h lands on leap day');
+      T(afterTime('2028-02-29','23:30','2028-02-29','10:00'), '2028-03-01','00:30', '+1h leaves leap day');
+      T(afterTime('2026-12-26','22:00','2026-12-29','02:00'), '2026-12-29','02:00', 'multi-day valid end untouched');
+      // DST, Europe/Paris. The added hour is an instant hour, and
+      // wallTimeToInstant's existing policy owns the weird wall times:
+      // a spring-gap 02:30 resolves forward to 03:30, an ambiguous
+      // fall 02:30 resolves to the second (CET) occurrence.
+      assert(mod.instantToTimeStr(mod.wallTimeToInstant('2026-03-29','02:30',PARIS), PARIS) === '03:30', 'gap policy: 02:30 reads back 03:30'); cases++;
+      assert(mod.wallTimeToInstant('2026-10-25','02:30',PARIS) === '2026-10-25T01:30:00.000Z', 'ambiguous policy: second occurrence'); cases++;
+      T(afterTime('2026-03-29','01:30','2026-03-29','01:00'), '2026-03-29','03:30', 'spring: +1 instant hour skips the gap');
+      T(afterTime('2026-03-29','02:30','2026-03-29','02:00'), '2026-03-29','04:30', 'spring: gap start follows wallTimeToInstant, then +1h');
+      T(afterTime('2026-03-28','23:30','2026-03-28','10:00'), '2026-03-29','00:30', 'spring night overnight before the jump');
+      T(afterTime('2026-10-25','01:30','2026-10-25','01:00'), '2026-10-25','02:30', 'fall: +1 instant hour lands in the repeated hour');
+      T(afterTime('2026-10-25','02:30','2026-10-25','02:00'), '2026-10-25','03:30', 'fall: ambiguous start is the CET one, +1h is 03:30');
+      T(afterTime('2026-10-24','23:30','2026-10-24','10:00'), '2026-10-25','00:30', 'fall night overnight before the repeat');
+      // Other zones, including one where the local day differs.
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00','America/New_York'), '2026-12-27','00:30', 'New York midnight');
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00','Asia/Tokyo'), '2026-12-27','00:30', 'Tokyo midnight');
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00','UTC'), '2026-12-27','00:30', 'UTC midnight');
+      // Malformed or incomplete fields pass through for the form.
+      T(afterTime('2026-12-26','','2026-12-26','10:00'), '2026-12-26','10:00', 'incomplete start time');
+      T(afterTime('2026-12-26','24:00','2026-12-26','10:00'), '2026-12-26','10:00', 'malformed start time');
+      T(afterTime('2026-02-31','11:00','2026-12-26','10:00'), '2026-12-26','10:00', 'unreal start date');
+      T(afterTime('2026-12-26','11:00','','10:00'), '','10:00', 'missing end date passes through');
+
+      // Start-date moves shift the end date by the same days, so the
+      // duration — overnight included — survives the move.
+      const D = (prev, start, end, want, why) => { cases++;
+        assert(mod.timedEventEndDateAfterStartDateChange(prev, start, end) === want, `${why}: expected ${want}`); };
+      D('2026-12-26','2027-01-02','2026-12-26','2027-01-02', 'a week later, same-day event');
+      D('2026-12-26','2026-12-19','2026-12-26','2026-12-19', 'a week earlier');
+      D('2026-12-26','2026-12-27','2026-12-27','2026-12-28', 'overnight moved a day stays overnight');
+      D('2026-12-26','2026-12-25','2026-12-27','2026-12-26', 'overnight moved back a day');
+      D('2026-12-26','2027-01-02','2026-12-27','2027-01-03', 'overnight across the year boundary');
+      D('2027-01-02','2026-12-26','2027-01-03','2026-12-27', 'and back across it');
+      D('2026-01-30','2026-02-02','2026-01-31','2026-02-03', 'across a month boundary');
+      D('2028-02-27','2028-02-29','2028-02-28','2028-03-01', 'onto leap day, overnight');
+      D('2028-02-29','2028-03-07','2028-03-01','2028-03-08', 'off leap day by a week');
+      D('2026-12-26','2026-12-26','2026-12-27','2026-12-27', 'zero delta (input then change) does nothing');
+      D('2026-12-26','2027-12-26','2026-12-29','2027-12-29', 'multi-day moved a year');
+      D('','2026-12-27','2026-12-27','2026-12-27', 'no previous date changes nothing');
+      D('2026-12-26','2026-02-31','2026-12-27','2026-12-27', 'unreal new date changes nothing');
+      // Duration really is preserved for an ordinary move, measured
+      // in instants, and wall times survive a DST-crossing move.
+      const dur = (d1,t1,d2,t2) => (Date.parse(mod.wallTimeToInstant(d2,t2,PARIS)) - Date.parse(mod.wallTimeToInstant(d1,t1,PARIS))) / 3600000;
+      assert(dur('2026-12-26','09:00','2026-12-26','12:00') === 3
+        && dur('2027-01-02','09:00', mod.timedEventEndDateAfterStartDateChange('2026-12-26','2027-01-02','2026-12-26'), '12:00') === 3,
+        'three hours stays three hours a week later'); cases++;
+      assert(dur('2026-03-21','22:00','2026-03-22','04:00') === 6
+        && dur('2026-03-28','22:00', mod.timedEventEndDateAfterStartDateChange('2026-03-21','2026-03-28','2026-03-22'), '04:00') === 5,
+        'moved onto the spring-forward night the wall times hold and the instant duration loses the skipped hour'); cases++;
+
+      // All-day: equal dates are valid, so only an end in the past moves.
+      assert(mod.allDayEventEndAfterStartChange('2026-12-28', '2026-12-26') === '2026-12-28', 'all-day end before start comes with it'); cases++;
+      assert(mod.allDayEventEndAfterStartChange('2026-12-28', '2026-12-28') === '2026-12-28', 'one-day all-day stays'); cases++;
+      assert(mod.allDayEventEndAfterStartChange('2026-12-28', '2027-01-02') === '2027-01-02', 'valid all-day range keeps its end'); cases++;
+      assert(mod.allDayEventEndAfterStartChange('2026-02-31', '2026-12-26') === '2026-12-26', 'unreal all-day start changes nothing'); cases++;
+      assert(cases >= 45, `datetime matrix should stay broad, got ${cases} cases`);
+    });
+
+    test('events: modal group select everywhere, only start fields move the end', () => {
+      const read = (q) => fs.readFileSync(path.join(__dirname, '..', q), 'utf-8');
+      const evjs = read('js/events.js');
+      const ui = read('js/sharing-ui.js');
+      const del = read('js/delegation.js');
+      const habits = read('js/habits.js');
+      const batch = read('js/batch-import.js');
+      // The old gate read a property no adapter ever set, so the row
+      // was hidden for everyone, always, while a structural test
+      // happily confirmed the select existed.
+      assert(!evjs.includes('state.sharing.initialized'), 'events must not gate on the nonexistent sharing.initialized');
+      assert(evjs.includes("state.sharing?.isReady?.() === true"), 'events must use the guarded isReady gate the other tabs use');
+      // Modals get a plain select from one shared component; radios
+      // stay in the popover, where the choice is the whole interaction.
+      assert(ui.includes('export function renderShareGroupSelectRow') && ui.includes('export function shareGroupSelectOptionsHtml'),
+        'sharing-ui must own the modal group select');
+      assert(evjs.includes("renderShareGroupSelectRow(shareRow, groups, { id: 'newEventGroup' })"),
+        'the add-event row must render through the shared select');
+      assert(habits.includes("{ id: 'newHabitGroup', selectedId: groupId || '' }"),
+        'the habit modal must render through the same select, preselection included');
+      assert(batch.includes('parsedRaw[i]?.group_id') && batch.includes('shareGroupSelectOptionsHtml(cfg.groups'),
+        'batch import must use the same select options');
+      assert(!evjs.includes('shareGroupOptionsHtml') && !habits.includes('shareGroupOptionsHtml'),
+        'no modal may render the popover radio list');
+      assert(ui.includes('shareGroupOptionsHtml(groups, { selectedId: selectedGroupId })'),
+        'the popover keeps its radios');
+      assert(ui.includes("t('sharing.no_group')") && !read('js/i18n.js').includes('personal_option'),
+        'one wording for the empty choice, in every modal');
+      assert(evjs.includes("document.getElementById('newEventGroup')?.value"), 'saving must read the select');
+      assert(evjs.includes("failurePrefix: t('events.share_failed_personal')"),
+        'a failed share at creation must say the event stayed personal');
+      // Delegation has to name the field that changed, on both the
+      // input and change paths, or the summary can't tell a start
+      // edit from an end edit.
+      assert((del.match(/updateEventSummary', \[el\.dataset\.prefix, el\]/g) || []).length === 2,
+        'both event-field paths must pass the changed element');
+      assert(evjs.includes('timedEventEndAfterStartTimeChange({') && evjs.includes('timedEventEndDateAfterStartDateChange(dateEl.dataset.prev'),
+        'start-time and start-date changes must run the pure timed rules');
+      assert(evjs.includes("allDayEventEndAfterStartChange(g('AllDayDate').value, g('EndDate').value)"),
+        'an all-day start change must run the pure all-day rule');
+      assert(evjs.includes("g('TimedEndDate').value = instantToDateStr(ev.end_ts, tz)"),
+        'editing must round-trip the end date in the event timezone');
+      assert(evjs.includes('wallTimeToInstant(endDate, endTime, tz)'),
+        'saving must convert the end on its own date');
+      const summaryStart = evjs.indexOf('function updateEventSummary');
+      const summaryEnd = evjs.indexOf('\nfunction fillEventForm', summaryStart);
+      const summary = evjs.slice(summaryStart, summaryEnd);
+      assert(!summary.includes('changedEl?.id === `${prefix}EventEndTime`')
+        && !summary.includes('changedEl?.id === `${prefix}EventEndDate`')
+        && !summary.includes('changedEl?.id === `${prefix}EventTimedEndDate`'),
+        'editing an end field must never trigger the adjustment');
+      assert(summary.indexOf('timedEventEndAfterStartTimeChange') < summary.indexOf('let html'),
+        'the adjustment must land before the summary is built');
+      // Labels attach each time to its own day, midnight included.
+      assert(read('js/groups.js').includes('endTs: payload.end_ts || null')
+        && read('js/groups.js').includes("instantToDateStr(st.endTs, tz)"),
+        'the group pill must carry and date the end instant');
+      assert(read('js/calendar.js').includes('const labelEnd = instantToDateStr(ev.end_ts, viewerTz)'),
+        'the day panel must date a midnight end by the instant, not the span');
     });
 
     test('calendar-pure: month grid, habit expansion, birthdays', async () => {
@@ -10442,6 +10697,85 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('sharing types: one map drives the snapshot, the cache reads and the stubs', async () => {
+      // The regression this pins: events arrived after the offline
+      // snapshot was written, three hand-written lists didn't notice,
+      // and a shared event vanished offline with no error. The type
+      // map in sharing-interface.js is now the only enumeration, so
+      // this test walks IT — a future type is covered the day it's
+      // declared, and a type declared without its interface getter
+      // (or a getter without a type) fails here.
+      if (globalThis.document && !globalThis.document.addEventListener) globalThis.document.addEventListener = () => {};
+      if (!globalThis.window) globalThis.window = { addEventListener: () => {} };
+      else if (!globalThis.window.addEventListener) globalThis.window.addEventListener = () => {};
+      const iface = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+      const { createSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing.js')).href);
+      const types = Object.entries(iface.SHARING_ITEM_TYPES);
+      assert(types.length >= 4 && iface.SHARING_ITEM_TYPES.event, 'the type map must carry at least the four known types');
+
+      const typedGetters = Object.keys(iface.SHARING_INTERFACE)
+        .filter(k => /^getAllShared(?!Items$)/.test(k)).sort();
+      assert(JSON.stringify(typedGetters) === JSON.stringify(types.map(([, t]) => t.getter).sort()),
+        `every typed getter needs a type and every type its getter: interface ${typedGetters}, map ${types.map(([, t]) => t.getter)}`);
+
+      // Run the REAL builder against a stubbed live adapter holding one
+      // item of every declared type, then read it back through the
+      // cached adapter. Hand-writing the blob would only prove the
+      // reader reads what the test imagined.
+      const group = { id: 'g1', name: 'Family', backendType: 'googledrive', created_by: 'm1', folderId: 'f1',
+        members: [{ member_id: 'm1', role: 'creator', status: 'joined', display_name: 'Alice' }] };
+      const live = {
+        getAllGroups: () => [group],
+        getItems: (gid, type) => [{ id: `i-${type}`, item_type: type, payload: { text: type },
+          ...(type === 'habit' ? { completions: [] } : {}),
+          done: false, created_by: 'm1', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' }],
+        getCurrentMemberId: async () => 'm1',
+        getCurrentUser: async () => ({ display_name: 'Alice' }),
+      };
+      const blob = await iface.buildSharingCacheBlob(live);
+      for (const [type, spec] of types) {
+        assert(blob.itemsByGroup.g1[spec.file]?.[0]?.id === `i-${type}`,
+          `the snapshot must carry ${type} under its file key ${spec.file}`);
+      }
+      const sharing = await createSharing('cache', { snapshot: blob });
+      assert(sharing.getItems('g1').length === types.length, 'untyped getItems must return every type');
+      assert(sharing.getAllSharedItems().length === types.length, 'untyped getAllSharedItems must return every type');
+      for (const [type, spec] of types) {
+        assert(sharing.getItems('g1', type)[0]?.id === `i-${type}`, `typed getItems must serve ${type}`);
+        assert(sharing.getAllSharedItems(type)[0]?.id === `i-${type}`, `typed getAllSharedItems must serve ${type}`);
+        assert(sharing[spec.getter]()[0]?.id === `i-${type}`, `${spec.getter} must serve ${type} from the cache`);
+      }
+
+      // A blob written before a type existed still boots: missing keys
+      // are empty, never a throw.
+      const old = JSON.parse(JSON.stringify(blob));
+      delete old.itemsByGroup.g1.events;
+      const oldSharing = await createSharing('cache', { snapshot: old });
+      assert(oldSharing.getAllSharedEvents().length === 0 && oldSharing.getItems('g1', 'event').length === 0,
+        'an old blob without events must read as empty');
+      assert(oldSharing.getItems('g1').length === types.length - 1, 'the rest of an old blob must still resolve');
+      assert((await createSharing('cache', { snapshot: { v: 1, groups: [group] } })).getAllSharedItems().length === 0,
+        'a blob with no itemsByGroup at all must not throw');
+
+      // Demo stub: every typed getter returns an array, not a promise.
+      const demoSharing = await createSharing('demo');
+      for (const [, spec] of types) {
+        assert(Array.isArray(demoSharing[spec.getter]()), `demo ${spec.getter} must return an array`);
+      }
+      assert(Array.isArray(demoSharing.getRequiredGroupFiles()), 'demo getRequiredGroupFiles must return an array');
+
+      // No hand-written type list may creep back into the sweeps.
+      for (const f of ['main.js', 'sharing.js', 'sharing-drive.js', 'sharing-ui.js']) {
+        assert(!/\['(todos|habits)', ?'(habits|todos)', ?'(lists|list_items)'\]/.test(jsFiles[f]),
+          `${f} must derive shared types from sharing-interface.js, not restate a list that can fall behind`);
+      }
+      // Groups keeps its own tab order, but it must be the same set.
+      const indexTypes = jsFiles['groups.js'].match(/SHARED_INDEX_TYPES = \[([^\]]+)\]/)[1]
+        .split(',').map(x => x.trim().replace(/'/g, '')).sort();
+      assert(JSON.stringify(indexTypes) === JSON.stringify(types.map(([t]) => t).sort()),
+        'the Group index tab order must cover exactly the declared types');
+    });
+
     test('main: sharing snapshot builder + cache sharing boot are wired', () => {
       assert(mainSrc.includes('buildSharingCacheBlob') && mainSrc.includes('cacheSharingSnapshot(driveCacheScope(email), blob)'),
         'main.js must build the sharing blob and store it in the Drive cache scope');
@@ -10639,6 +10973,311 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(drive.includes('store.flashcard_decks'), 'drive 2.32.34 must backfill flashcard_decks');
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
       assert(sw.includes("'js/sections-pure.js'"), 'sw.js precache must include sections-pure.js');
+    });
+
+    // ===================================================================
+    // ON-SCREEN PRIVACY MASKING (2.32.305) — the pure half, the column,
+    // and the migration. The renderer half is tested with the views.
+    // ===================================================================
+    // One tree for every inheritance case: a hidden outer section holding
+    // an inheriting inner section, which holds an inheriting bucket and
+    // a bucket the user marked visible anyway, plus open ground outside.
+    const privacyRows = () => ([
+      { id: 'g', name: '', kind: 'bucket', parent_id: null, sort_order: 0, is_protected: 1 },
+      { id: 'outer', name: 'Outer', kind: 'section', parent_id: null, sort_order: 1, privacy: 'hidden' },
+      { id: 'inner', name: 'Inner', kind: 'section', parent_id: 'outer', sort_order: 0 },
+      { id: 'bIn', name: 'Inside', kind: 'bucket', parent_id: 'inner', sort_order: 0 },
+      { id: 'bShown', name: 'Shown anyway', kind: 'bucket', parent_id: 'inner', sort_order: 1, privacy: 'visible' },
+      { id: 'bOpen', name: 'Open', kind: 'bucket', parent_id: null, sort_order: 2 },
+    ]);
+
+    test('privacy-pure: the nearest explicit setting wins, through nested sections', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      p.clearPrivacyReveals();
+      const { byId } = buildSectionTree(privacyRows());
+      const chain = (row, bucketId) => p.privacyChainForItem({
+        table: 'todos', row, bucketTable: 'todo_categories', bucketId, byId,
+      });
+      // The chain itself: the item first, then its bucket and every
+      // section above it, nearest first. Renderers and reveals both
+      // depend on that order and on those keys.
+      assert(chain({ id: 't1' }, 'bIn').map(e => e.key).join(',')
+        === 'todos:t1,todo_categories:bIn,todo_categories:inner,todo_categories:outer',
+        'an item chain walks item, bucket, inner section, outer section');
+      assert(p.privacyChainForNode('todo_categories', 'bIn', byId).map(e => e.privacy).join(',')
+        === ',,hidden', 'only the outer section says anything, and it says hidden');
+
+      assert(p.isMasked(chain({ id: 't1' }, 'bIn')),
+        'an inheriting item two sections under a hidden one is masked');
+      assert(p.isMasked(chain({ id: 't1', privacy: null }, 'bIn')),
+        'an explicit null inherits exactly like a missing key');
+      assert(!p.isMasked(chain({ id: 't2', privacy: 'visible' }, 'bIn')),
+        'a visible item stays visible inside a hidden bucket');
+      assert(p.isMasked(chain({ id: 't3', privacy: 'hidden' }, 'bOpen')),
+        'a hidden item is masked on open ground');
+      assert(!p.isMasked(chain({ id: 't4' }, 'bOpen')),
+        'silence all the way up is visible');
+      assert(!p.isMasked(chain({ id: 't5' }, 'bShown')),
+        'a visible bucket shields its inheriting items from the hidden section above it');
+      assert(p.isMasked(chain({ id: 't6', privacy: 'hidden' }, 'bShown')),
+        'hiding one item still works inside that visible bucket');
+
+      // The nodes themselves, which is what headers ask about.
+      const node = (id) => p.privacyChainForNode('todo_categories', id, byId);
+      assert(p.isMasked(node('inner')) && p.isMasked(node('bIn')),
+        'an inheriting section and bucket under a hidden section are masked');
+      assert(!p.isMasked(node('bShown')) && !p.isMasked(node('bOpen')) && !p.isMasked(node('g')),
+        'the visible bucket, the open bucket and General are not');
+
+      // Events and birthdays have no bucket, so the row is the whole chain.
+      assert(p.isMasked(p.privacyChainForItem({ table: 'events', row: { id: 'e1', privacy: 'hidden' } })),
+        'a hidden event masks on its own row');
+      assert(!p.isMasked(p.privacyChainForItem({ table: 'birthdays', row: { id: 'bd1' } })),
+        'an inheriting birthday has nothing to inherit from, so it shows');
+      // A pointer whose bucket is gone, and rows that aren't there at all.
+      assert(!p.isMasked(chain({ id: 't7' }, 'missing')), 'a missing bucket leaves the item visible');
+      assert(p.privacyChainForNode('todo_categories', 'bIn', null).length === 0, 'no tree, no chain');
+      assert(p.resolvePrivacy([]) === 'visible' && p.resolvePrivacy(null) === 'visible',
+        'an empty chain resolves to visible rather than hiding by default');
+      assert(p.privacyEntry('todos', null) === null && p.privacyEntry('todos', { privacy: 'hidden' }) === null,
+        'a row without an id makes no entry, since a reveal couldn\'t name it');
+    });
+
+    test('privacy-pure: anything that isn\'t hidden or visible means inherit', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      p.clearPrivacyReveals();
+      for (const junk of [undefined, null, '', 'inherit', 'Hidden', 'HIDDEN', ' hidden', 0, 1, true, false, {}, []]) {
+        assert(p.normalizePrivacy(junk) === null, `${JSON.stringify(junk)} must read as inherit`);
+      }
+      assert(p.normalizePrivacy('hidden') === 'hidden' && p.normalizePrivacy('visible') === 'visible',
+        'the two real settings pass through');
+      const { byId } = buildSectionTree(privacyRows());
+      const chain = (row, bucketId) => p.privacyChainForItem({
+        table: 'todos', row, bucketTable: 'todo_categories', bucketId, byId,
+      });
+      // The point isn't just that junk doesn't hide: it must not stop the
+      // walk either, or a hand-edited value would unhide an item the user
+      // hid by hiding its section.
+      assert(p.isMasked(chain({ id: 't1', privacy: 'inherit' }, 'bIn')),
+        'a garbage value on the item still inherits the hidden section above it');
+      assert(!p.isMasked(chain({ id: 't2', privacy: 1 }, 'bOpen')),
+        'a truthy garbage value doesn\'t hide an open item');
+      assert(p.resolvePrivacy([{ key: 'a', privacy: 'yes' }, { key: 'b', privacy: 'hidden' }]) === 'hidden',
+        'resolution skips a garbage entry instead of stopping at it');
+      assert(p.resolvePrivacy([null, undefined, { key: 'b', privacy: 'visible' }]) === 'visible',
+        'holes in a chain are skipped too');
+    });
+
+    test('privacy-pure: a corrupt parent loop stops instead of spinning', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      p.clearPrivacyReveals();
+      // Through the real tree first: sections-pure already degrades a
+      // cycle to the top level, so neither section inherits the other.
+      const { byId } = buildSectionTree([
+        { id: 'a', name: 'A', kind: 'section', parent_id: 'b', sort_order: 0, privacy: 'hidden' },
+        { id: 'b', name: 'B', kind: 'section', parent_id: 'a', sort_order: 1 },
+      ]);
+      assert(p.isMasked(p.privacyChainForNode('todo_categories', 'a', byId)),
+        'the hidden half of a cycle keeps its own setting');
+      assert(!p.isMasked(p.privacyChainForNode('todo_categories', 'b', byId)),
+        'the other half doesn\'t inherit through a link the tree refused');
+      // Then belt and braces, on a hand-built map no tree would produce:
+      // the seen set has to end the walk and name each node once.
+      const loop = new Map([
+        ['a', { row: { id: 'a' }, parentId: 'b' }],
+        ['b', { row: { id: 'b', privacy: 'hidden' }, parentId: 'c' }],
+        ['c', { row: { id: 'c' }, parentId: 'a' }],
+        ['self', { row: { id: 'self' }, parentId: 'self' }],
+      ]);
+      const chain = p.privacyChainForNode('todo_categories', 'a', loop);
+      assert(chain.map(e => e.key).join(',') === 'todo_categories:a,todo_categories:b,todo_categories:c',
+        'a loop yields each node once and stops, got ' + chain.map(e => e.key));
+      assert(p.isMasked(chain), 'and the hidden setting inside the loop still counts');
+      assert(p.privacyChainForNode('todo_categories', 'self', loop).length === 1,
+        'a row that is its own parent is a one-entry chain');
+    });
+
+    test('privacy-pure: a reveal opens one item or a whole subtree, and clearing re-hides', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      const { byId } = buildSectionTree(privacyRows());
+      const chain = (row, bucketId) => p.privacyChainForItem({
+        table: 'todos', row, bucketTable: 'todo_categories', bucketId, byId,
+      });
+      const one = chain({ id: 't1' }, 'bIn');
+      const sibling = chain({ id: 't2' }, 'bIn');
+      const outside = chain({ id: 't3', privacy: 'hidden' }, 'bOpen');
+      try {
+        p.clearPrivacyReveals();
+        assert(!p.hasPrivacyReveals() && p.isMasked(one), 'a clean session starts masked');
+
+        // An item's eye opens that item. Its sibling in the same hidden
+        // bucket keeps its own eye — that's the difference between the
+        // two controls, and it's worth pinning.
+        p.revealPrivacyKey(p.privacyKey('todos', 't1'));
+        assert(!p.isMasked(one), 'revealing the item unmasks it');
+        assert(p.isMasked(sibling), 'and leaves its sibling masked');
+        assert(p.isChainHidden(one), 'the setting underneath hasn\'t changed — only the session has');
+
+        p.clearPrivacyReveals();
+        p.revealPrivacyKey(p.privacyKey('todo_categories', 'bIn'));
+        assert(!p.isMasked(one) && !p.isMasked(sibling),
+          'a bucket\'s eye opens everything in the bucket');
+        assert(!p.isMasked(p.privacyChainForNode('todo_categories', 'bIn', byId)),
+          'including the bucket header itself');
+        assert(p.isMasked(p.privacyChainForNode('todo_categories', 'inner', byId)),
+          'but not the section above it, which the user didn\'t ask to open');
+
+        p.clearPrivacyReveals();
+        p.revealPrivacyKey(p.privacyKey('todo_categories', 'outer'));
+        assert(!p.isMasked(one) && !p.isMasked(sibling)
+          && !p.isMasked(p.privacyChainForNode('todo_categories', 'inner', byId)),
+          'the outer section\'s eye opens the whole subtree, however deep');
+        assert(p.isMasked(outside), 'a hidden item elsewhere is none of that reveal\'s business');
+
+        // A reveal can't hide anything, and it can't make a visible
+        // chain look masked.
+        assert(!p.isMasked(chain({ id: 't4' }, 'bOpen')), 'visible stays visible');
+        p.hidePrivacyKey(p.privacyKey('todo_categories', 'outer'));
+        assert(p.isMasked(one) && !p.hasPrivacyReveals(), 'dropping the one reveal re-hides the subtree');
+
+        p.revealPrivacyKey(p.privacyKey('todos', 't1'));
+        p.revealPrivacyKey(p.privacyKey('todos', 't3'));
+        p.clearPrivacyReveals();
+        assert(p.isMasked(one) && p.isMasked(outside) && !p.hasPrivacyReveals(),
+          'clearing takes every reveal with it — that\'s tab switch and the idle minute');
+        p.revealPrivacyKey(null);
+        p.revealPrivacyKey('');
+        assert(!p.hasPrivacyReveals(), 'an empty key reveals nothing');
+      } finally {
+        // The reveal set is module state and these tests share the
+        // module: leaving one behind would quietly unmask another test.
+        p.clearPrivacyReveals();
+      }
+    });
+
+    test('privacy: migration 2.32.305 adds the column on both backends', async () => {
+      const tables = ['todo_categories', 'habit_categories', 'todos', 'habits',
+        'birthdays', 'events', 'lists', 'list_items'];
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      for (const table of tables) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(start >= 0, `schema.sql missing ${table}`);
+        const ddl = schema.slice(start, schema.indexOf(');', start));
+        assert(/\n {2}privacy TEXT,/.test(ddl), `${table} must carry a nullable privacy column for fresh databases`);
+        // No CHECK: Demo's validateRow rejects null for a constrained
+        // column, and null is what inherit is.
+        assert(!/privacy TEXT[^,\n]*CHECK/.test(ddl), `${table}.privacy must not carry a CHECK constraint`);
+        assert(!ddl.includes("privacy TEXT DEFAULT"), `${table}.privacy must default to NULL, not to a setting`);
+      }
+      for (const table of ['flashcard_decks', 'flashcards', 'texts']) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(!schema.slice(start, schema.indexOf(');', start)).includes('privacy'),
+          `${table} isn't maskable, so it gets no column`);
+      }
+      const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(local.includes("'2.32.305':"), 'local migrations must include 2.32.305');
+      for (const table of tables) {
+        assert(local.includes(`ALTER TABLE ${table} ADD COLUMN privacy TEXT;`),
+          `the local migration must add privacy to ${table}`);
+      }
+      const driveSrc = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+      assert(driveSrc.includes("'2.32.305':"), 'drive migrations must include 2.32.305');
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/privacy.js'") && sw.includes("'js/privacy-pure.js'"),
+        'sw.js precache must include both privacy modules, or the PWA won\'t boot offline');
+
+      // The Drive half, run for real. An ordinary account has no privacy
+      // anywhere, and the migration must leave it exactly as it found it.
+      const { DRIVE_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+      const ordinary = {
+        todos: [{ id: 't1', text: 'Buy milk' }],
+        habits: [{ id: 'h1', name: 'Stretch' }],
+        settings: [{ key: 'schema_version', value: '2.32.199' }],
+      };
+      const before = JSON.stringify(ordinary);
+      await DRIVE_MIGRATIONS['2.32.305'](ordinary);
+      assert(JSON.stringify(ordinary) === before,
+        'rows without the key must come through untouched, schema_version included');
+
+      const store = { settings: [{ key: 'schema_version', value: '2.32.199' }] };
+      for (const table of tables) {
+        store[table] = [
+          { id: 'keep-hidden', privacy: 'hidden' },
+          { id: 'keep-visible', privacy: 'visible' },
+          { id: 'keep-null', privacy: null },
+          { id: 'scrub-word', privacy: 'inherit' },
+          { id: 'scrub-case', privacy: 'Hidden' },
+          { id: 'scrub-number', privacy: 1 },
+          { id: 'scrub-object', privacy: { hidden: true } },
+          { id: 'missing', name: 'no key at all' },
+        ];
+      }
+      await DRIVE_MIGRATIONS['2.32.305'](store);
+      for (const table of tables) {
+        const byId = Object.fromEntries(store[table].map(r => [r.id, r]));
+        assert(byId['keep-hidden'].privacy === 'hidden' && byId['keep-visible'].privacy === 'visible',
+          `${table}: real settings survive`);
+        assert(byId['keep-null'].privacy === null, `${table}: an explicit null stays null`);
+        for (const id of ['scrub-word', 'scrub-case', 'scrub-number', 'scrub-object']) {
+          assert(byId[id].privacy === null, `${table}: ${id} must scrub to null, which is how the app read it anyway`);
+        }
+        assert(!('privacy' in byId.missing), `${table}: missing stays missing`);
+      }
+      assert(store.settings[0].value === '2.32.199',
+        'the migration must never touch schema_version — the runner owns the stamp');
+
+      // Sparse stores: a table absent, a table that isn't an array, holes
+      // in an array. A migration that throws here blocks the whole batch.
+      await DRIVE_MIGRATIONS['2.32.305']({});
+      await DRIVE_MIGRATIONS['2.32.305']({ todos: null, habits: 'nope', lists: [null, undefined, { id: 'l1', privacy: 'x' }] });
+
+      // And the local half against a database shaped like the one before
+      // it, so the ALTERs are proven rather than merely present.
+      let Database;
+      try {
+        ({ Database } = await import('bun:sqlite'));
+      } catch {
+        console.log('  (skip: bun:sqlite unavailable for the local half of 2.32.305)');
+        return;
+      }
+      const { LOCAL_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'local-migrations.js')).href);
+      const db = new Database(':memory:');
+      for (const table of tables) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, name TEXT);`);
+      db.exec("INSERT INTO todos VALUES ('t1', 'keep me');");
+      db.exec(LOCAL_MIGRATIONS['2.32.305']);
+      for (const table of tables) {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+        const col = cols.find(c => c.name === 'privacy');
+        assert(col && col.type === 'TEXT' && col.notnull === 0 && col.dflt_value === null,
+          `${table}.privacy must be nullable TEXT with no default`);
+      }
+      const row = db.prepare("SELECT id, name, privacy FROM todos WHERE id = 't1'").get();
+      assert(row.name === 'keep me' && row.privacy === null,
+        'existing rows keep their data and start inheriting');
+      db.close();
+    });
+
+    test('server: a fresh database is stamped current, not replayed from 1.0.0', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf-8');
+      // schema.sql builds a fresh database at today's shape. Stamping it
+      // 1.0.0 sent it into 1.270, whose ALTER TABLE failed on a column
+      // the schema had just created, and the runner stopped there on
+      // every startup after that.
+      const freshAt = src.indexOf('const isFreshDb');
+      assert(freshAt >= 0 && freshAt < src.indexOf('db.exec(schema)'),
+        'freshness must be decided before schema.sql runs, since afterwards every database has tables');
+      assert(src.includes("Object.keys(LOCAL_MIGRATIONS).sort(compareVersions).pop()"),
+        'the stamp must come from the migrations themselves, not from a version typed here');
+      assert(src.includes("isFreshDb && latestMigration ? latestMigration : '1.0.0'"),
+        'a database with tables but no schema_version row must still start at 1.0.0 — claiming it\'s current would skip migrations it may need');
+      assert(src.includes('ON CONFLICT (key) DO NOTHING'),
+        'an existing schema_version must keep its value');
     });
 
     test('sections: views render sections, bucket-only pickers, no calendar resync on section save', () => {
@@ -10907,8 +11546,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
       assert(chooser.includes("['todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items']"),
         'parseCustomJSON must recognise the events table');
-      assert(chooser.includes('wallTimeToInstant(r.date, r.start_time, r.timezone)') && chooser.includes('r.all_day = r.all_day ? 1 : 0'),
-        'normalizeCustomData must convert LLM event times to UTC instants and coerce all_day to 0/1');
+      assert(chooser.includes('wallTimeToInstant(r.date, r.start_time, r.timezone)') && chooser.includes('wallTimeToInstant(r.end_date || r.date, r.end_time, r.timezone)') && chooser.includes('wallTimeToInstant(addDays(r.date, 1), r.end_time, r.timezone)') && chooser.includes('r.all_day = r.all_day ? 1 : 0'),
+        'normalizeCustomData must convert LLM event times to UTC instants, roll an overnight end to the next day, and coerce all_day to 0/1');
     });
 
     test('sections: section chips navigate via explicit delegation cases, sections have copy-link', () => {
@@ -10955,8 +11594,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(utilsSrc.includes("todocat: 'todos'") && utilsSrc.includes("habitcat: 'habits'"),
         'deep-link type map must know todocat/habitcat');
       const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
-      assert(mainSrc.includes('todocat: `#todosView [data-node-id=') && mainSrc.includes('habitcat: `#habitsView [data-node-id='),
-        'findItemElement must resolve todocat/habitcat inside their views');
+      assert(mainSrc.includes('todocat: `[data-node-id=') && mainSrc.includes('habitcat: `[data-node-id=')
+        && mainSrc.includes('return sel && root ? root.querySelector(sel) : null;'),
+        'findItemElement must resolve todocat/habitcat inside their views (the lookup root is the destination view)');
     });
 
     // Copy-link coverage: buckets (TODOs/Habits), Memory sections,
@@ -10992,9 +11632,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(utilsSrc.includes(`${type}: 'flashcards'`),
           `DEEP_LINK_TYPE_MAP must map ${type} to the flashcards view`);
       }
-      assert(mainSrc.includes('flashsection: `#flashcardsView [data-node-id='),
-        'findItemElement must resolve flashsection inside the Memory view');
-      assert(mainSrc.includes('flashdeck: `#flashcardsView [data-node-id='),
+      assert(mainSrc.includes('flashsection: `[data-node-id=')
+        && mainSrc.includes('return sel && root ? root.querySelector(sel) : null;'),
+        'findItemElement must resolve flashsection inside the Memory view (the lookup root is the destination view)');
+      assert(mainSrc.includes('flashdeck: `[data-node-id='),
         'findItemElement must resolve flashdeck inside the Memory view');
       assert(mainSrc.includes('flashtext: `[data-text-id='),
         'findItemElement must resolve flashtext via data-text-id');
@@ -11039,6 +11680,110 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the initial switchView must skip its hash sync when the hash is a deep link');
       assert(mainSrc.includes('switchView(view, true);'),
         'navigateToItem must keep the deep-link hash instead of replacing it with #<view>');
+    });
+
+    // A leftover search in the destination tab used to strand navigation:
+    // the tab only rendered matches, so the named item wasn't in the DOM
+    // and the user got "item not found" for an item that exists.
+    // navigateToItem now clears that view's search through the delegated
+    // input route, which only works while every searchable destination
+    // keeps its .page-search inside #<view>View with a filter-* action
+    // delegation routes — pin that shape for the whole type map.
+    test('navigation clears the destination search for every deep-link type', () => {
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      const utilsSrc = fs.readFileSync(path.join(JS_DIR, 'utils.js'), 'utf-8');
+      const delegationSrc = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+      const indexHtml = fs.readFileSync(INDEX_FILE, 'utf-8');
+      const nav = mainSrc.slice(mainSrc.indexOf('function navigateToItem'),
+        mainSrc.indexOf('function findItemElement'));
+      assert(nav.indexOf('clearDestinationSearch(view)') !== -1
+        && nav.indexOf('clearDestinationSearch(view)') < nav.indexOf('switchView(view, true)'),
+        'navigateToItem must clear the destination search before the render switchView triggers');
+      assert(mainSrc.includes("document.querySelector(`#${view}View .page-search`)")
+        && mainSrc.includes("if (!input || !input.value) return;"),
+        'only the destination view is touched, and only when its box holds something');
+      assert(mainSrc.includes("input.dispatchEvent(new Event('input', { bubbles: true }))"),
+        'clearing goes through the delegated input route, so the view clears its own query state');
+      const mapBlock = utilsSrc.slice(utilsSrc.indexOf('DEEP_LINK_TYPE_MAP = {'),
+        utilsSrc.indexOf('};', utilsSrc.indexOf('DEEP_LINK_TYPE_MAP = {')));
+      const views = [...new Set([...mapBlock.matchAll(/:\s*'([a-z]+)'/g)].map(m => m[1]))];
+      assert(views.length >= 4, 'the type map must still name its destination views');
+      for (const view of views) {
+        const start = indexHtml.indexOf(`id="${view}View"`);
+        if (start === -1) continue; // removed view (birthdays): no box to clear
+        const next = indexHtml.slice(start + 10).search(/id="[a-z]+View"/);
+        const chunk = indexHtml.slice(start, next === -1 ? undefined : start + 10 + next);
+        const search = chunk.match(/class="page-search"[^>]*data-action="(filter-[a-z-]+)"/);
+        assert(search, `#${view}View must keep its .page-search with a filter-* action`);
+        assert(delegationSrc.includes(`case '${search[1]}':`),
+          `delegation must route ${search[1]}, or clearing it would not reach the view's state`);
+      }
+      // A done TODO hides inside the collapsed Done list; highlighting it
+      // there showed nothing at all, so landing opens that list.
+      assert(mainSrc.includes('const root = document.getElementById(`${view}View`);')
+        && mainSrc.includes('return sel && root ? root.querySelector(sel) : null;'),
+        'the lookup must stay inside the destination view, or Welcome\'s hidden copy of a focus TODO/habit wins');
+      assert(mainSrc.includes("el.closest('.archived-tasks:not(.visible)')")
+        && mainSrc.includes("'toggle-done-todos'"),
+        'landing on a done TODO must open its collapsed Done list through its own toggle');
+    });
+
+    // The filter buttons exclude items from the DOM exactly the way a
+    // search does, so landing resets the destination view's set too —
+    // by clicking its own default button. That only works while the
+    // defaults table, the static buttons, the delegation routes and the
+    // module vars all agree, so pin them against each other rather than
+    // restating the table.
+    test('navigation resets the destination filter buttons, TODOs across their partition', () => {
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      const delegationSrc = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+      const indexHtml = fs.readFileSync(INDEX_FILE, 'utf-8');
+      const nav = mainSrc.slice(mainSrc.indexOf('function navigateToItem'),
+        mainSrc.indexOf('function findItemElement'));
+      assert(nav.indexOf('resetDestinationFilter(view)') !== -1
+        && nav.indexOf('resetDestinationFilter(view)') < nav.indexOf('switchView(view, true)'),
+        'navigateToItem must reset the destination filter before the render switchView triggers');
+      assert(mainSrc.includes("if (btn && !btn.classList.contains('active')) btn.click();"),
+        'only an active filter gives way — an unfiltered landing must not re-render needlessly');
+      const table = mainSrc.slice(mainSrc.indexOf('DESTINATION_FILTER_DEFAULTS = {'),
+        mainSrc.indexOf('};', mainSrc.indexOf('DESTINATION_FILTER_DEFAULTS = {')));
+      const specs = [...table.matchAll(/(\w+): \['(\w+)', '(\w+)'\]/g)]
+        .map(m => ({ view: m[1], container: m[2], filter: m[3] }));
+      assert(specs.map(s => s.view).sort().join() === 'flashcards,habits,todos',
+        'the reset covers exactly the three filter-button sets — the Lists name sort is not a filter');
+      const moduleVar = { todos: ['todos.js', 'todoFilter'], habits: ['habits.js', 'habitFilter'], flashcards: ['flashcards.js', 'flashcardFilter'] };
+      for (const { view, container, filter } of specs) {
+        const start = indexHtml.indexOf(`id="${container}"`);
+        assert(start !== -1, `#${container} must exist for the ${view} reset`);
+        const chunk = indexHtml.slice(start, indexHtml.indexOf('</select>', start));
+        const buttons = [...chunk.matchAll(/class="filter-btn( active)?" data-filter="(\w+)" data-action="([\w-]+)"/g)]
+          .map(m => ({ active: !!m[1], filter: m[2], action: m[3] }));
+        const target = buttons.find(b => b.filter === filter);
+        assert(target && target.active,
+          `${filter} must be the button #${container} ships active, or the reset lands somewhere the app never starts`);
+        assert(delegationSrc.includes(`case '${target.action}':`),
+          `delegation must route ${target.action}, or clicking it would not reach the view's state`);
+        assert(delegationSrc.includes(`'${target.action}': 1`),
+          `${target.action} must stay read-only-allowed, or landing cannot reset it on cached data`);
+        const [file, varName] = moduleVar[view];
+        const src = fs.readFileSync(path.join(JS_DIR, file), 'utf-8');
+        assert(src.includes(`let ${varName} = '${filter}';`),
+          `${varName} must start at '${filter}' — the filters are session-only, with no stored copy to write through`);
+        assert(!new RegExp(`${varName}[^\\n]*(localStorage|settings)`).test(src),
+          `${varName} must stay unpersisted, or the reset would need the same write path a button click takes`);
+      }
+      // Pending/Snoozed partition the undone TODOs, so the reset alone
+      // cannot show a snoozed one: a missing TODO gets one look on the
+      // other side, and a dead link puts the filter back.
+      const other = mainSrc.slice(mainSrc.indexOf('function findTodoInOtherFilter'),
+        mainSrc.indexOf('function navigateToItem'));
+      assert(other.includes("['pending', 'snoozed'].includes(b.dataset.filter)")
+        && other.includes('other.click();') && other.includes('if (!el) current.click();'),
+        'a TODO missing after the reset gets one look across the partition, kept only when it turns up');
+      assert(nav.indexOf('findTodoInOtherFilter(id, view)') < nav.indexOf('let attempts'),
+        'the first cross-partition look runs before the retries, in the same task, so Pending never paints for a snoozed target');
+      assert((nav.match(/findTodoInOtherFilter\(id, view\)/g) || []).length >= 2,
+        'the retries must repeat the look, or a TODO whose data arrives late still toasts');
     });
 
     test('utils: onColorFor picks white on dark colors, near-black on pale ones', async () => {
@@ -11407,10 +12152,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         db.close();
       }
       // habits.js must keep re-exporting computeNextDue for its callers.
+      // The export list grows (privacy masking appended the two chain
+      // helpers), so pin the guarantee rather than the list's tail:
+      // the import names computeNextDue, and so does the export
+      // statement, wherever in the list it sits.
       const habitsSrc = fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8');
+      const habitsExport = habitsSrc.match(/^export \{[^}]*\};/m)?.[0] || '';
       assert(habitsSrc.includes('computeNextDue, localDateStr } from \'./frequency-rule.js\'')
-        && habitsSrc.includes('computeNextDue, isMyCreatedSharedHabit };'),
+        && /\bcomputeNextDue\b/.test(habitsExport),
         'habits.js must import computeNextDue from frequency-rule and keep re-exporting it');
+      assert(/\bhabitPrivacyChain\b/.test(habitsExport) && /\bhabitNodePrivacyChain\b/.test(habitsExport),
+        'habits.js must export the privacy chain helpers the other views mask through');
     });
 
     test('delete confirms render markdown names instead of raw [text](url) syntax', () => {
@@ -12001,7 +12753,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const start = groupsJs.indexOf('// ── Pure groups helpers ──');
       const end = groupsJs.indexOf('// ── End pure groups helpers ──');
       assert(start !== -1 && end > start, 'could not find the pure groups helpers block in groups.js');
-      return new Function(`${groupsJs.slice(start, end)}; return { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY };`)();
+      return new Function(`${groupsJs.slice(start, end)}; return { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY, buildSharedIndex, sharedIndexRow, groupSharedRowsByBucket };`)();
     }
 
     test('groups: early-access phrase match and gate decision', () => {
@@ -12020,6 +12772,65 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(groupsGateOpen({ gateOn: true, unlocked: false, groupCount: 0 }) === false, 'gate holds otherwise');
       assert(jsFiles['groups.js'].includes('data-action="groups-alpha-phrase"'), 'gate renders the phrase box');
       assert(jsFiles['delegation.js'].includes("'groupsAlphaPhrase'"), 'delegation routes the phrase box input');
+    });
+
+    test('groups: shared-items index normalises shapes, orders settled last, omits empty types', () => {
+      const { buildSharedIndex } = loadGroupsHelpers();
+      const spanFor = item => item.payload.span || null;
+      const items = [
+        { id: 'li2', item_type: 'list_item', done: true, created_by: 'b', payload: { text: 'Milk', list_name: 'Shopping' } },
+        { id: 't-done', item_type: 'todo', done: true, created_by: 'a', payload: { text: 'Book train', category: 'Travel', due_date: '2026-12-01' } },
+        { id: 'ev-old', item_type: 'event', created_by: 'a', payload: { title: 'Old dinner', all_day: true, span: { startDate: '2026-11-02', endDate: '2026-11-02' } } },
+        { id: 'h1', item_type: 'habit', name: 'Water plants', creator_category: 'Home', next_due: '2026-12-24T00:00:00.000Z', created_by: 'b' },
+        { id: 't-late', item_type: 'todo', done: false, created_by: 'b', payload: { text: 'Renew passport', category: 'Admin', due_date: '2027-01-10' } },
+        { id: 't-soon', item_type: 'todo', done: false, created_by: 'a', payload: { text: 'Buy gift', category: 'Parents', due_date: '2026-12-22' } },
+        { id: 't-undated', item_type: 'todo', done: false, created_by: 'a', payload: { text: 'Someday', due_date: '2026-02-31' } },
+        { id: 'ev-next', item_type: 'event', created_by: 'b', payload: { title: 'Dentist', all_day: false, start_ts: '2026-12-23T09:00:00.000Z', span: { startDate: '2026-12-23', endDate: '2026-12-23' } } },
+        { id: 'ev-recent', item_type: 'event', created_by: 'a', payload: { title: 'Concert', all_day: true, span: { startDate: '2026-12-19', endDate: '2026-12-19' } } },
+        { id: 'li1', item_type: 'list_item', done: false, created_by: 'a', payload: { text: 'Avocados', list_name: 'Shopping' } },
+        { id: 'h-fin', item_type: 'habit', name: 'Old challenge', creator_category: 'Sport', is_finished: 1, created_by: 'a' },
+        { id: 'future', item_type: 'message', created_by: 'a', payload: { text: 'not an index row' } },
+      ];
+      const sections = buildSharedIndex(items, '2026-12-21', spanFor);
+      assert(sections.map(x => x.type).join(',') === 'todo,habit,event,list_item', 'sections follow tab order, unknown types dropped');
+      const ids = type => sections.find(x => x.type === type).rows.map(r => r.item.id).join(',');
+      assert(ids('todo') === 't-soon,t-late,t-undated,t-done', 'TODOs: due first, invalid date treated as undated, done last');
+      assert(ids('habit') === 'h1,h-fin', 'habits: finished last');
+      assert(ids('event') === 'ev-next,ev-recent,ev-old', 'events: upcoming first, past most-recent-first');
+      assert(ids('list_item') === 'li1,li2', 'list items: checked last');
+      const habit = sections[1].rows[0];
+      assert(habit.title === 'Water plants' && habit.status.kind === 'next-due' && habit.status.date === '2026-12-24', 'habit top-level shape normalises');
+      assert(!('origin' in sections[0].rows[0]), 'the sharer origin bucket is not even modelled');
+      assert(sections[0].rows[3].settled && sections[2].rows[1].settled && !sections[2].rows[0].settled, 'settled flags drive dimming');
+      assert(buildSharedIndex([], '2026-12-21', spanFor).length === 0, 'empty group has no sections');
+      assert(buildSharedIndex([items[3]], '2026-12-21', spanFor).map(x => x.type).join() === 'habit', 'empty types are omitted');
+      // Structural pins for the parts a pure test cannot reach.
+      const groups = jsFiles['groups.js'];
+      assert(groups.includes("pane.innerHTML = sharedIndexHtml(selected)"), 'item changes refresh only the items pane');
+      assert(groups.includes(".eq('shared_id', sharedId).eq('shared_group_id', groupId)"), 'click-through resolves the pointer in the DB');
+      assert(!groups.includes('renderMd('), 'remote item text never renders as markdown in the index');
+      assert(jsFiles['calendar.js'].includes('function navigateToCalendarEvent'), 'calendar can land on one event');
+      assert(jsFiles['delegation.js'].includes("'groups-open-shared-item': 1"), 'read-only mode allows the click-through');
+      // Category headers name the viewer's buckets, not the
+      // sharer's origin ones: the pointer load carries names and
+      // colours, and the label is the component Welcome and the
+      // day panel paint.
+      assert(groups.includes("'id,parent_id,kind,sort_order,privacy,name,color'"), 'the index load carries bucket names and colours');
+      assert(groups.includes('bucketLabelHtml(bucket.color'), 'the index paints the shared bucket label');
+      assert(!groups.includes('row.origin'), 'the sharer origin bucket never renders');
+      assert(!groups.includes('avatarDot') && !groups.includes('memberLabel'), 'the index does not show the sharer');
+      // Grouping: tree order beats the alphabet and first appearance,
+      // settled stays last inside its category, unplaced trails.
+      const { groupSharedRowsByBucket } = loadGroupsHelpers();
+      const zebra = { id: 'z', orderKey: [0] }, apple = { id: 'a', orderKey: [1] }, nested = { id: 'n', orderKey: [1, 0] };
+      const mk = (id, bucket, done = false, due = null) => ({ row: { item: { id }, type: 'todo', title: id, settled: done, dateKey: due, span: null }, bucket });
+      const staged = [mk('apple-1', apple), mk('orphan', null), mk('z-done', zebra, true), mk('z-late', zebra, false, '2027-01-01'), mk('nested-1', nested), mk('z-soon', zebra, false, '2026-12-22')];
+      const grouped = groupSharedRowsByBucket(staged.map(x => x.row), row => staged.find(x => x.row === row).bucket);
+      assert(grouped.map(g => g.bucket?.id || 'unplaced').join(',') === 'z,a,n,unplaced', 'headers follow tree order, nested after its section sibling, unplaced last');
+      assert(grouped[0].rows.map(r => r.item.id).join(',') === 'z-soon,z-late,z-done', 'active by date then settled last, inside the category');
+      assert(groupSharedRowsByBucket([], () => null).length === 0, 'no rows, no headers');
+      assert(jsFiles['welcome.js'].includes('bucketLabelHtml(') && jsFiles['calendar.js'].includes('bucketLabelHtml('), 'Welcome and the day panel paint the same label');
+      assert(jsFiles['privacy.js'].includes('export function bucketDisplayName'), 'General and Shared read through one helper');
     });
 
     function loadGroupAcl() {
@@ -12188,8 +12999,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('lists: the Lists search filter uses listItemMatchesSearch', () => {
       const listsSrc = jsFiles['lists.js'];
-      assert(listsSrc.includes('if (listSearchQuery && !listItemMatchesSearch(item, listSearchQuery)) return;'),
-        'the item filter must match text, note and attachment names');
+      assert(listsSrc.includes('if (listSearchQuery && (isMasked(listItemPrivacyChain(item)) || !listItemMatchesSearch(item, listSearchQuery))) return;'),
+        'the item filter must match text, note and attachment names, and a masked item must drop out before matching so a hidden term finds nothing until it is revealed');
     });
 
     test('lists: memberDisplayName resolves a member id, null when unknown', () => {
@@ -12897,17 +13708,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           { id: 'hc-gen', name: 'General', is_protected: 1 },
         ],
         todos: [
-          { id: 't1', text: '', shared_id: 'sh-t1', shared_group_id: 'g1', category_id: 'tc-shared' },
+          { id: 't1', text: '', shared_id: 'sh-t1', shared_group_id: 'g1', category_id: 'tc-shared', privacy: 'hidden' },
           { id: 't2', text: 'plain', shared_id: 'sh-t2', shared_group_id: 'g1', category_id: 'tc-gen' },
         ],
         habits: [
-          { id: 'h1', name: '', shared_id: 'sh-h1', shared_group_id: 'g1', category_id: 'hc-shared', frequency_rule: '' },
+          { id: 'h1', name: '', shared_id: 'sh-h1', shared_group_id: 'g1', category_id: 'hc-shared', frequency_rule: '', privacy: 'visible' },
         ],
         list_items: [
-          { id: 'l1', text: '', note: '', shared_id: 'sh-l1', shared_group_id: 'g1' },
+          { id: 'l1', text: '', note: '', shared_id: 'sh-l1', shared_group_id: 'g1', privacy: 'hidden' },
         ],
         events: [
-          { id: 'e1', title: '', shared_id: 'sh-e1', shared_group_id: 'g1' },
+          { id: 'e1', title: '', shared_id: 'sh-e1', shared_group_id: 'g1', privacy: 'hidden' },
         ],
       };
       const sharedTodos = [
@@ -12953,7 +13764,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const serStart = attSrc.indexOf('function serializeAttachments(list) {');
       const serEnd = attSrc.indexOf('\n}\n', serStart) + 3;
       const serializeAttachments = new Function(`${attSrc.slice(normStart, normEnd)}; ${attSrc.slice(serStart, serEnd)}; return serializeAttachments;`)();
-      const convert = new Function('state', 'serializeAttachments', `${uiSrc.slice(start, end)}; return _convertGroupItemsToPersonal;`)(fakeState, serializeAttachments);
+      // normalizePrivacy is a module import too — same treatment, the
+      // real helper out of privacy-pure.js rather than a stub.
+      const privacySrc = fs.readFileSync(path.join(JS_DIR, 'privacy-pure.js'), 'utf-8');
+      const npStart = privacySrc.indexOf('function normalizePrivacy(v) {');
+      const npEnd = privacySrc.indexOf('\n}\n', npStart) + 3;
+      assert(npStart >= 0 && npEnd > npStart, 'normalizePrivacy must live in privacy-pure.js');
+      const normalizePrivacy = new Function(`${privacySrc.slice(npStart, npEnd)}; return normalizePrivacy;`)();
+      assert(uiSrc.includes("import { normalizePrivacy } from './privacy-pure.js';"),
+        'sharing-ui must import normalizePrivacy from privacy-pure, not re-derive the three states');
+      const convert = new Function('state', 'serializeAttachments', 'normalizePrivacy', `${uiSrc.slice(start, end)}; return _convertGroupItemsToPersonal;`)(fakeState, serializeAttachments, normalizePrivacy);
       await convert('g1');
       const todoPatch = updates.find(u => u.table === 'todos' && u.id === 't1')?.patch;
       assert(todoPatch && todoPatch.shared_id === null && todoPatch.shared_group_id === null, 'the kept TODO must be unlinked from the group');
@@ -12970,6 +13790,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const eventPatch = updates.find(u => u.table === 'events' && u.id === 'e1')?.patch;
       assert(eventPatch && eventPatch.title === 'Dinner' && eventPatch.note === 'Italian', 'the kept event must keep its shared title and note');
       assert(eventPatch && eventPatch.attachments === JSON.stringify(eventAtts), 'the kept event must carry the original attachment records');
+      // Privacy masking: the flag lives on the pointer, so keeping an
+      // item must never unmask it — including t1, which also moves
+      // out of __shared__ into General on the way home.
+      assert(todoPatch && todoPatch.privacy === 'hidden', 'a hidden TODO must stay hidden when the group goes, category move included');
+      assert(plainPatch && plainPatch.privacy === null, 'a TODO with no setting of its own must keep inheriting (null, not a dropped field)');
+      assert(habitPatch && habitPatch.privacy === 'visible', 'an explicitly visible habit must stay visible');
+      assert(listPatch && listPatch.privacy === 'hidden', 'a hidden list item must stay hidden');
+      assert(eventPatch && eventPatch.privacy === 'hidden', 'a hidden event must stay hidden');
     });
 
     test('lists: sharedListItemPayload carries attachments only when the item has any', () => {
@@ -13120,12 +13948,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(attSrc.includes('data-action="${actions.remove}"'), 'attachment chips must offer removal');
       assert(listsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(listsSrc.includes('attachmentsChipsHtml = attachmentsHtml(item, {'), 'attachments must render as chips under the item');
+      assert(listsSrc.includes("const attachmentsChipsHtml = masked ? '' : attachmentsHtml(item, {"), 'attachments must render as chips under the item, and a masked item must render none at all (a chip is a file name)');
       assert(listsSrc.includes('item.attachments = normalizeAttachments(sh.payload?.attachments)'),
         'shared items must read attachments from the sharing payload');
       assert(attSrc.includes("shareFileWithGroup(item.shared_group_id, record.drive_file_id, 'reader')"),
         'an attachment on a shared item must be shared with the group before the payload update');
-      assert(listsSrc.includes('window.attachToListItem = (id, el) => listItemAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(listsSrc.includes("window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the item for the session first');
       assert(listsSrc.includes('window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el)'), 'the remove flow must be window-exposed for delegation');
       const delSrc = jsFiles['delegation.js'];
       assert(delSrc.includes("case 'attach-to-list-item':"), 'delegation must route the attach action');
@@ -13232,12 +14060,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(todosSrc.includes("'remove-todo-attachment'"), 'the TODO queue must wire the remove action');
       assert(todosSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(todosSrc.includes('attachmentsChipsHtml = attachmentsHtml(td, {'), 'attachments must render as chips under the TODO');
+      assert(todosSrc.includes("const attachmentsChipsHtml = masked ? '' : attachmentsHtml(td, {"), 'attachments must render as chips under the TODO, and a masked TODO must render none at all (a chip is a file name)');
       assert(todosSrc.includes('todo.attachments = normalizeAttachments(sh.payload?.attachments)'),
         'shared TODOs must read attachments from the sharing payload');
       assert(todosSrc.includes('sharedTodoPayload(todo, { attachments: payload })'),
         'shared TODO attachment writes must go through the live payload');
-      assert(todosSrc.includes('window.attachToTodo = (id, el) => todoAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(todosSrc.includes("window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the TODO for the session first');
       assert(todosSrc.includes('window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(todosSrc.includes('shareAttachmentsWithGroup(groupId, todoAttachmentsShare)'), 'sharing a TODO must grant its files first');
       assert(todosSrc.includes('attachments: serializeAttachments(todo.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -13343,12 +14171,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(habitsSrc.includes("'remove-habit-attachment'"), 'the habit queue must wire the remove action');
       assert(habitsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(habitsSrc.includes('attachmentsChipsHtml = attachmentsHtml(habit, {'), 'attachments must render as chips under the habit');
+      assert(habitsSrc.includes("const attachmentsChipsHtml = masked ? '' : attachmentsHtml(habit, {"), 'attachments must render as chips under the habit, and a masked habit must render none at all (a chip is a file name)');
       assert(habitsSrc.includes('habit.attachments = normalizeAttachments(sh.attachments)'),
         'shared habits must read attachments top-level, not from a payload');
       assert(habitsSrc.includes('await state.sharing.updateSharedHabit(habit.shared_group_id, habit.shared_id, { attachments: payload })'),
         'shared habit attachment writes must publish the array top-level');
-      assert(habitsSrc.includes('window.attachToHabit = (id, el) => habitAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(habitsSrc.includes("window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the habit for the session first');
       assert(habitsSrc.includes('window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(habitsSrc.includes('shareAttachmentsWithGroup(groupId, habitAttachmentsShare)'), 'sharing a habit must grant its files first');
       assert(habitsSrc.includes('attachments: serializeAttachments(habit.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -13397,11 +14225,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(calSrc.includes("(ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search))"),
         'calendar search must match attachment names');
       // Day-panel TODO/habit rows show the same read-only chips (their
-      // items must carry the records into the panel first).
-      assert(calSrc.includes('attachments: td.attachments || []'),
-        'day-panel TODO items must carry their attachments');
-      assert(calSrc.includes('attachments: h.attachments || []'),
-        'day-panel habit items must carry their attachments');
+      // items must carry the records into the panel first). A masked
+      // row carries none of them: the records stop here rather than
+      // at each paint site, which is also what keeps the search above
+      // from matching a hidden file name.
+      assert(calSrc.includes('attachments: masked ? [] : (td.attachments || []),'),
+        'day-panel TODO items must carry their attachments, and a masked TODO must carry none');
+      assert(calSrc.includes('attachments: hMasked ? [] : (h.attachments || []),'),
+        'day-panel habit items must carry their attachments, and a masked habit must carry none');
+      assert(calSrc.includes('attachments: evMasked ? [] : normalizeAttachments(ev.attachments),'),
+        'day-panel events must carry their attachments, and a masked event must carry none');
       assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })"),
         'the day panel must show read-only chips inside TODO rows');
       assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })"),
@@ -14234,6 +15067,137 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'a newer live version must refuse with a message');
     assert(typeof data.checkSchemaVersion(null, '2.32.102') === 'string',
       'a missing live version must refuse (setup incomplete)');
+  });
+
+  test('extension privacy: a hidden section masks the picker, and the names stay in the worker', async () => {
+    const data = await import(pathToFileURL(path.join(EXT_PROD, 'data.js')).href);
+    const cats = [
+      { id: '_default_todo_categories', name: '', is_protected: 1, kind: 'bucket', parent_id: null },
+      { id: '_shared_todo_cat', name: '__shared__', is_protected: 1, kind: 'bucket', parent_id: null },
+      { id: 'sec', name: 'Medical', kind: 'section', parent_id: null, privacy: 'hidden', sort_order: 1 },
+      { id: 'b1', name: 'Appointments', kind: 'bucket', parent_id: 'sec', sort_order: 0 },
+      { id: 'b2', name: 'Pharmacy', kind: 'bucket', parent_id: 'sec', privacy: 'visible', sort_order: 1 },
+      { id: 'b3', name: 'Admin', kind: 'bucket', parent_id: null, sort_order: 2 },
+      { id: 'b4', name: 'Diary', kind: 'bucket', parent_id: null, privacy: 'hidden', sort_order: 3 },
+      // A bucket pointing at another bucket: the app's tree refuses the
+      // link, so this one sits at the top level and inherits nothing.
+      { id: 'b5', name: 'Corrupt link', kind: 'bucket', parent_id: 'b4', sort_order: 4 },
+    ];
+    const options = data.popupCategoryOptions(cats);
+    const byId = Object.fromEntries(options.map((o) => [o.id, o]));
+    assert(options.length === 6 && !byId._default_todo_categories && !byId._shared_todo_cat,
+      'the picker still offers user categories only');
+    assert(byId.sec.masked && byId.b1.masked && byId.b4.masked,
+      'the hidden section, the bucket inheriting from it, and the hidden bucket are all masked');
+    assert(!byId.b2.masked && byId.b2.name === 'Pharmacy',
+      'a bucket marked visible shows its name, even inside a hidden section');
+    assert(!byId.b3.masked && byId.b3.name === 'Admin', 'open categories are untouched');
+    assert(!byId.b5.masked,
+      'a corrupt parent link degrades the way the app degrades it, so it can\'t hide or unhide by accident');
+    assert(byId.sec.name === data.PRIVACY_MASK && byId.b1.name === data.PRIVACY_MASK,
+      'masked options carry the fixed placeholder, which doesn\'t leak the name\'s length');
+    // The strong version of the claim: the real names aren't in what the
+    // worker sends at all, in any field.
+    const sent = JSON.stringify(options);
+    for (const secret of ['Medical', 'Appointments', 'Diary']) {
+      assert(!sent.includes(secret), `${secret} must not leave the service worker`);
+    }
+    // Selectable all the same — the id is what quick-add sends back, and
+    // the worker re-reads the rows to name the row it writes.
+    assert(options.every((o) => o.id), 'every option keeps its id');
+    assert(data.PRIVACY_MASK === '••••••••', 'the placeholder must match PRIVACY_MASK in js/privacy.js');
+    const appPrivacy = fs.readFileSync(path.join(__dirname, '..', 'js', 'privacy.js'), 'utf8');
+    assert(appPrivacy.includes(`export const PRIVACY_MASK = '${data.PRIVACY_MASK}';`),
+      'the app and the popup must mask with the same placeholder');
+    assert(data.popupCategoryOptions([]).length === 0 && data.popupCategoryOptions(null).length === 0,
+      'no categories, no options, no throw');
+  });
+
+  test('extension privacy: due habits inherit from habit categories, overrides and all', async () => {
+    const data = await import(pathToFileURL(path.join(EXT_PROD, 'data.js')).href);
+    const today = '2026-12-21';
+    const cats = [
+      { id: 'g', name: '', is_protected: 1, kind: 'bucket', parent_id: null },
+      { id: 'sec', name: 'Health', kind: 'section', parent_id: null, privacy: 'hidden', sort_order: 1 },
+      { id: 'b1', name: 'Treatment', kind: 'bucket', parent_id: 'sec', sort_order: 0 },
+      { id: 'b2', name: 'Exercise', kind: 'bucket', parent_id: 'sec', privacy: 'visible', sort_order: 1 },
+      { id: 'b3', name: 'House', kind: 'bucket', parent_id: null, sort_order: 2 },
+    ];
+    const habits = [
+      { id: 'h1', name: 'Take the pill', category_id: 'b1', next_due: today },
+      { id: 'h2', name: 'Book the dentist', category_id: 'b1', next_due: today, privacy: 'visible' },
+      { id: 'h3', name: 'Water the plants', category_id: 'b3', next_due: '2026-12-20', privacy: 'hidden' },
+      { id: 'h4', name: 'Take the bins out', category_id: 'b3', next_due: today },
+      { id: 'h5', name: 'Stretch', category_id: 'b2', next_due: today },
+      { id: 'h6', name: 'Odd value', category_id: 'b1', next_due: today, privacy: 'inherit' },
+      { id: 'h7', name: 'No category', category_id: null, next_due: today },
+      { id: 'h8', name: 'Shared and hidden', category_id: 'b1', next_due: today, shared_id: 's1' },
+      { id: 'h9', name: 'Not due yet', category_id: 'b1', next_due: '2026-12-25' },
+    ];
+    const due = data.popupDueHabits(habits, [], today, cats);
+    const byId = Object.fromEntries(due.map((h) => [h.id, h]));
+    assert(!byId.h8 && !byId.h9, 'masking doesn\'t change who is due — shared and future habits stay out');
+    assert(byId.h1.masked, 'a habit in a bucket under a hidden section is masked');
+    assert(!byId.h2.masked, 'a habit marked visible shows, wherever it lives');
+    assert(byId.h3.masked && byId.h3.next_due === '2026-12-20',
+      'a hidden habit on open ground is masked, and still reads as overdue');
+    assert(!byId.h4.masked && !byId.h5.masked,
+      'open habits show, and so do habits in a visible bucket under a hidden section');
+    assert(byId.h6.masked, 'a garbage privacy value inherits rather than unhiding the habit');
+    assert(!byId.h7.masked, 'a habit with no category has nothing to inherit from');
+    // The name does travel, deliberately: the eye reveals from memory
+    // instead of going back to Drive. Nothing else about the row does.
+    assert(byId.h1.name === 'Take the pill', 'the masked name reaches the popup in memory, for the eye');
+    assert(Object.keys(byId.h1).sort().join(',') === 'id,masked,name,next_due',
+      'and the rest of the row stays in the worker');
+    assert(data.popupDueHabits(habits, [], today, []).find((h) => h.id === 'h1').masked === false,
+      'without category rows only the habit\'s own setting can speak — which is why the worker refuses to load without them');
+  });
+
+  test('extension privacy: the worker loads habit categories, the popup only honours the verdict', async () => {
+    const worker = fs.readFileSync(path.join(EXT_PROD, 'service-worker.js'), 'utf8');
+    assert(worker.includes("findFile(files, 'habit_categories.json')"),
+      'getPopupData must load habit_categories.json, or it can\'t see a hidden bucket');
+    assert(worker.includes('!habitCategoriesFile'),
+      'a missing habit_categories.json must fail the load rather than guess that habits are visible');
+    assert(worker.includes('popupDueHabits(habits, completions, today, habitCategories)')
+      && worker.includes('popupCategoryOptions(categories)'),
+      'the worker must send masked shapes, not whole rows');
+    // Both pure modules are the app's, byte for byte, in both variants.
+    for (const dir of [EXT_PROD, EXT_DEV]) {
+      for (const f of ['privacy-pure.js', 'sections-pure.js']) {
+        assert(fs.readFileSync(path.join(dir, f), 'utf8')
+          === fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'),
+          `${f} in ${path.basename(dir)} must be the app's module verbatim — re-run node extension/package.mjs`);
+      }
+    }
+    const popup = fs.readFileSync(path.join(EXT_PROD, 'popup.js'), 'utf8');
+    assert(!popup.includes('innerHTML'), 'the eye is built node by node; the popup still sets no markup');
+    assert(popup.includes('name.textContent = PRIVACY_MASK'),
+      'a masked habit puts the placeholder in the DOM and nothing else');
+    assert(popup.includes("revealPrivacyKey(privacyKey('habits', habit.id))"),
+      'the eye reveals through privacy-pure\'s session set, which dies with the popup document');
+    assert(!popup.includes('chrome.storage') && !worker.includes('revealPrivacyKey'),
+      'no reveal is stored anywhere, and the worker never holds one');
+    assert(popup.includes("t('reveal')") && popup.includes("t('hiddenContent')"),
+      'the eye and the mask must carry translated labels');
+    const i18n = await import(pathToFileURL(path.join(EXT_PROD, 'i18n.js')).href);
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(i18n.STRINGS[lang].reveal && i18n.STRINGS[lang].hiddenContent,
+        `${lang} needs both privacy strings`);
+    }
+    // Writes don't disturb the flag: a quick-added TODO carries no
+    // privacy key, so one filed into a hidden category is hidden in
+    // the app the moment it lands, and Done spreads the habit row it
+    // read rather than rebuilding it.
+    const data = await import(pathToFileURL(path.join(EXT_PROD, 'data.js')).href);
+    assert(!('privacy' in data.buildTodoRow({ text: 'x', categoryId: 'b1', sortOrder: 0 })),
+      'a quick-added TODO must inherit, not carry a setting of its own');
+    assert(worker.includes('{ ...h, next_due, is_finished, updated_at: nowIso }'),
+      'Done must spread the habit row, or it would drop privacy along with everything else it doesn\'t know about');
+    const css = fs.readFileSync(path.join(EXT_PROD, 'popup.css'), 'utf8');
+    assert(css.includes('.privacy-mask') && css.includes('.privacy-eye-btn'),
+      'popup.css must style the mask and the eye');
   });
 
   test('extension i18n: every popup string exists in EN, FR and ES', async () => {

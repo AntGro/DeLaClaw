@@ -82,3 +82,10 @@ Today / Welcome aggregation — focus TODOs, due habits, flashcard reviews, text
 ## References
 - `CODEMAP.json:features[welcome]`
 - Entry: `js/welcome.js`, State aggregates
+
+## Privacy masking (v2.32.305)
+
+- Welcome aggregates, so it's where a leak would land if a tab masked something and this page didn't. Every surface here asks the owning tab's chain (`todoPrivacyChain`, `habitPrivacyChain`, the birthday's own row) with `isMasked()`; nothing re-derives inheritance, and the calendar strip inherits the calendar's already-emptied titles.
+- Masked content never reaches the DOM: TODO and habit text, read-only attachment chips, group names, a birthday's name, photo and turning age. The day label, dates, counts and actions stay, and each masked row carries its eye. Category labels arrive segment-masked from the owning tab and gain an eye when the category itself is masked, so one tap reveals the group.
+- Memory isn't covered in this pass — decks, cards and texts have no setting, and this page must not invent one for them.
+- A privacy change or a reveal re-renders every view, not just the visible one: a hidden tab keeps its old DOM, and hiding something in its own tab must not leave the text sitting in Welcome's markup.

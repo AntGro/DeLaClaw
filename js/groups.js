@@ -1,8 +1,11 @@
 import { lucideIcon } from './icons.js';
-import state, { COMING_SOON } from './state.js';
-import { esc } from './utils.js';
-import { t } from './i18n.js';
+import state, { COMING_SOON, GENERAL_CATEGORY_COLOR } from './state.js';
+import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll } from './utils.js';
+import { t, getLang } from './i18n.js';
+import { eventSpan, instantToDateStr, instantToTimeStr, isDateOnly, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
+import { buildSectionTree, orderKeyOf } from './sections-pure.js';
+import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, PRIVACY_MASK } from './privacy.js';
 
 // ── Pure groups helpers ──
 const GROUPS_ALPHA_PHRASE = 'alpha group';
@@ -22,14 +25,162 @@ function groupsGateOpen({ gateOn, unlocked, groupCount }) {
   if (!gateOn) return true;
   return !!unlocked || groupCount > 0;
 }
+
+// Shared-items index, in tab order. The four item types do not share a
+// shape: habits carry their fields top-level, while TODOs, events and
+// list items wrap theirs in `payload`. Normalising that difference
+// here keeps the renderer from caring which file an item came from.
+const SHARED_INDEX_TYPES = ['todo', 'habit', 'event', 'list_item'];
+
+function _sharedText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function _sharedDateOnly(value) {
+  const d = typeof value === 'string' ? value.slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const [y, m, day] = d.split('-').map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, day));
+  return parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === day ? d : null;
+}
+
+function _sharedDue(value) {
+  if (typeof value !== 'string' || !_sharedDateOnly(value)) return null;
+  return Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+/**
+ * One index row's display model: title, the status that
+ * matters for its type, and whether it reads as settled (dimmed, sorted
+ * last). `span` is the event's viewer-timezone day span, computed by
+ * the caller so this stays pure.
+ */
+function sharedIndexRow(item, todayStr, span) {
+  const type = item?.item_type;
+  const payload = item?.payload || {};
+  let title = '';
+  let status = { kind: 'none' };
+  let settled = false;
+  let dateKey = null;
+  if (type === 'todo') {
+    title = _sharedText(payload.text) || _sharedText(payload.title);
+    const due = _sharedDue(payload.due_date);
+    settled = !!item.done;
+    dateKey = due;
+    status = settled ? { kind: 'done' } : due ? { kind: 'due', date: due } : { kind: 'none' };
+  } else if (type === 'habit') {
+    title = _sharedText(item.name);
+    const nextDue = _sharedDateOnly(item.next_due);
+    settled = !!item.is_finished;
+    dateKey = nextDue;
+    status = settled ? { kind: 'finished' } : nextDue ? { kind: 'next-due', date: nextDue } : { kind: 'none' };
+  } else if (type === 'event') {
+    title = _sharedText(payload.title);
+    settled = !span || span.endDate < todayStr;
+    dateKey = span?.startDate || null;
+    status = span
+      ? { kind: 'event-date', startDate: span.startDate, endDate: span.endDate, allDay: !!payload.all_day, startTs: payload.start_ts || null, endTs: payload.end_ts || null }
+      : { kind: 'none' };
+  } else if (type === 'list_item') {
+    title = _sharedText(payload.text) || _sharedText(payload.title);
+    settled = !!item.done;
+    status = { kind: settled ? 'checked' : 'unchecked' };
+  }
+  return { item, type, title, status, settled, dateKey, span: span || null };
+}
+
+function _sharedTitleOrder(a, b) {
+  return a.title.toLowerCase().localeCompare(b.title.toLowerCase())
+    || String(a.item.id).localeCompare(String(b.item.id));
+}
+
+/**
+ * Deterministic row order within a type. Active work comes first, by
+ * the date that matters (due, next due, event start), with undated
+ * rows after dated ones; settled rows follow, dimmed. Past events run
+ * most-recent-first, because the interesting end of that list is the
+ * recent one. List items have no date, so they run by title; grouping by the viewer's local category happens once the pointers are known.
+ */
+function compareSharedIndexRows(a, b) {
+  if (a.settled !== b.settled) return a.settled ? 1 : -1;
+  if (a.type === 'list_item') return _sharedTitleOrder(a, b);
+  if (a.type === 'event' && a.settled) {
+    const ae = a.span?.endDate || '';
+    const be = b.span?.endDate || '';
+    if (ae !== be) return be.localeCompare(ae);
+    return _sharedTitleOrder(a, b);
+  }
+  if (!!a.dateKey !== !!b.dateKey) return a.dateKey ? -1 : 1;
+  if (a.dateKey && b.dateKey && a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+  return _sharedTitleOrder(a, b);
+}
+
+/**
+ * Group a group's items into the index sections, tab order, empty
+ * types omitted. Unknown item types are dropped rather than guessed
+ * at — a future file should not render as a broken row.
+ */
+function buildSharedIndex(items, todayStr, spanFor) {
+  const byType = new Map(SHARED_INDEX_TYPES.map(type => [type, []]));
+  for (const item of items || []) {
+    if (!item || !byType.has(item.item_type) || !item.id) continue;
+    const span = item.item_type === 'event' && typeof spanFor === 'function' ? spanFor(item) : null;
+    byType.get(item.item_type).push(sharedIndexRow(item, todayStr, span));
+  }
+  return SHARED_INDEX_TYPES
+    .map(type => ({ type, rows: byType.get(type).sort(compareSharedIndexRows) }))
+    .filter(section => section.rows.length > 0);
+}
+
+/**
+ * Group one type's rows under the viewer's local buckets, the way
+ * Welcome groups focus TODOs: one flat header per bucket carrying
+ * its full path, never nested section headers. Bucket order is the
+ * local tree's own (each bucket carries its orderKey — the
+ * sort_order chain from the top level down), so the index reads in
+ * the order the Todos tab does, not the alphabet's and not first
+ * appearance. Rows keep their own order inside a bucket, settled
+ * last there rather than collecting at the bottom of the type.
+ * Rows whose bucketFor answers null (no pointer yet) form one
+ * trailing unplaced group instead of vanishing or pretending to
+ * be in General.
+ */
+function groupSharedRowsByBucket(rows, bucketFor) {
+  const byBucket = new Map();
+  const unplaced = [];
+  for (const row of rows || []) {
+    const bucket = bucketFor(row);
+    if (!bucket) { unplaced.push(row); continue; }
+    if (!byBucket.has(bucket.id)) byBucket.set(bucket.id, { bucket, rows: [] });
+    byBucket.get(bucket.id).rows.push(row);
+  }
+  const compareKeys = (a, b) => {
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+      if (a[i] === undefined) return -1;
+      if (b[i] === undefined) return 1;
+      if (a[i] !== b[i]) return a[i] - b[i];
+    }
+    return 0;
+  };
+  const groups = [...byBucket.values()].sort((a, b) =>
+    compareKeys(a.bucket.orderKey || [], b.bucket.orderKey || [])
+    || String(a.bucket.id).localeCompare(String(b.bucket.id)));
+  for (const g of groups) g.rows.sort(compareSharedIndexRows);
+  if (unplaced.length) groups.push({ bucket: null, rows: unplaced.sort(compareSharedIndexRows) });
+  return groups;
+}
+
 // ── End pure groups helpers ──
 
 // ===================================================================
 // GROUPS — dedicated tab for managing sharing groups.
 // Sidebar lists the groups (+ Add Group at the top); the detail pane shows
 // the selected group's management card (members, invite, shared-item count,
-// delete/leave). All mutations reuse the sharing-ui.js actions through
-// data-action delegation — this module only owns layout + selection state.
+// delete/leave) above a read-only index of the items the group holds, whose
+// rows click through to each item's own tab. All mutations reuse the
+// sharing-ui.js actions through data-action delegation — this module owns
+// layout, selection state, and the index, never item editing.
 // ===================================================================
 
 let selectedGroupId = null;
@@ -49,17 +200,23 @@ document.addEventListener('keydown', (e) => {
   if (state.currentView === 'groups') renderGroups();
 });
 
-// Structural adapter events only: item-level changes (item-added, …) don't
-// affect this view, and re-rendering on them could wipe an in-progress invite.
+// Structural adapter events re-render the whole tab. Item-level changes
+// must not: a poll landing mid-invite would wipe the address being typed,
+// so they refresh only the items pane and the counts, in place.
 const STRUCTURAL_EVENTS = new Set([
   'group-created', 'group-discovered', 'group-deleted', 'group-joined',
   'member-invited', 'member-removed', 'member-joined', 'group-changed',
 ]);
+const ITEM_EVENTS = new Set(['item-added', 'item-updated', 'item-deleted', 'items-changed']);
 
 function ensureSubscribed() {
   if (_subscribed || !state.sharing || typeof state.sharing.onUpdate !== 'function') return;
   _subscribed = true;
   state.sharing.onUpdate((event, detail) => {
+    if (ITEM_EVENTS.has(event)) {
+      if (state.currentView === 'groups') refreshSharedIndex();
+      return;
+    }
     if (!STRUCTURAL_EVENTS.has(event)) return;
     // Auto-select only on 'group-created' (this device): a group discovered
     // via another device's poll ('group-discovered') must not steal selection.
@@ -82,12 +239,351 @@ function skippedGroupItemHtml(s) {
   </div>`;
 }
 
+
+// ── Shared-items index ──
+// Read-only on purpose: the Group tab answers "what does this group
+// hold?", and each row hands over to the surface that already owns
+// editing. Item text comes from other
+// members, so rows paint plain escaped text — never markdown, which
+// would turn another member's links into live ones here.
+
+const SHARED_INDEX_SECTIONS = {
+  todo: { icon: 'list-checks', labelKey: 'nav.todos' },
+  habit: { icon: 'repeat', labelKey: 'nav.habits' },
+  event: { icon: 'calendar', labelKey: 'nav.calendar' },
+  list_item: { icon: 'list', labelKey: 'nav.lists' },
+};
+
+function _todayStr() {
+  const now = new Date();
+  return toDateStr(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+function _shortDay(dateStr) {
+  return parseLocalDate(dateStr).toLocaleDateString(getLang(), { month: 'short', day: 'numeric' });
+}
+
+// ── Index privacy ──
+// The index renders what the GROUP holds, but a privacy flag is
+// personal: it lives on this device's pointer row and on the bucket
+// the pointer sits in, and the group file never carries it. So the
+// index needs the pointers and the three category trees beside the
+// group items. One batched load per index render — seven narrow
+// table reads in parallel, never a query per row — cached so the
+// synchronous renderer has something to read and a failed reload can
+// keep the last good copy instead of painting everything bare.
+//
+// Loading always finishes BEFORE the pane paints. Rendering first
+// and masking after would flash exactly the titles the user hid,
+// which is the one failure this feature can't have; with no copy at
+// all, the pane says it's loading rather than guessing.
+const INDEX_POINTER_TABLES = {
+  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy', bucketTable: 'todo_categories', bucketFk: 'category_id' },
+  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy', bucketTable: 'habit_categories', bucketFk: 'category_id' },
+  event: { table: 'events', columns: 'id,shared_id,shared_group_id,privacy' },
+  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy', bucketTable: 'lists', bucketFk: 'list_id' },
+};
+let _indexPrivacy = null; // { pointers: Map<type, Map<groupId:sharedId, row>>, trees: Map<table, byId> }
+let _indexPrivacyLoad = null; // in-flight load, so overlapping renders share one
+
+async function loadIndexPrivacy() {
+  if (_indexPrivacyLoad) return _indexPrivacyLoad;
+  _indexPrivacyLoad = (async () => {
+    try {
+      const specs = Object.entries(INDEX_POINTER_TABLES);
+      // Names and colours ride along: the same trees that decide
+      // masking also label each row with the bucket it lives in here.
+      // Lists have no is_protected column (their shared list is an
+      // ordinary row), so the columns differ by table.
+      const bucketTables = ['todo_categories', 'habit_categories', 'lists'];
+      const bucketColumns = table => table === 'lists'
+        ? 'id,parent_id,kind,sort_order,privacy,name,color'
+        : 'id,parent_id,kind,sort_order,privacy,name,color,is_protected';
+      const [pointerRows, bucketRows] = await Promise.all([
+        Promise.all(specs.map(([, spec]) => fetchAll(() => state.db.from(spec.table).select(spec.columns)))),
+        Promise.all(bucketTables.map(table => fetchAll(() => state.db.from(table).select(bucketColumns(table))))),
+      ]);
+      const pointers = new Map();
+      specs.forEach(([type], i) => {
+        const byShared = new Map();
+        for (const row of pointerRows[i] || []) {
+          if (row.shared_id && row.shared_group_id) byShared.set(`${row.shared_group_id}:${row.shared_id}`, row);
+        }
+        pointers.set(type, byShared);
+      });
+      const trees = new Map(bucketTables.map((table, i) => [table, buildSectionTree(bucketRows[i] || []).byId]));
+      _indexPrivacy = { pointers, trees };
+    } catch (e) {
+      // Keep the last good copy: stale flags mask almost everything
+      // the fresh ones would, and that's far better than none.
+      console.warn('loadIndexPrivacy:', e);
+    } finally {
+      _indexPrivacyLoad = null;
+    }
+    return _indexPrivacy;
+  })();
+  return _indexPrivacyLoad;
+}
+
+/**
+ * The local half of one index row: the masking verdict (the
+ * pointer's own flag, then the bucket it sits in here and the
+ * sections above it) and that bucket itself, labelled the way
+ * Welcome and the calendar day panel label theirs — colour dot and
+ * path, hidden segments masked one by one. The bucket is the
+ * viewer's, never the sharer's: the payload's origin bucket is
+ * often empty and answers the wrong question when it isn't. An
+ * item with no pointer yet (sync hasn't planted one) shows normally
+ * and carries no bucket, since there's no personal row to carry
+ * either a flag or a placement; events have no bucket at all.
+ */
+function indexRowLocal(group, row) {
+  const spec = INDEX_POINTER_TABLES[row.type];
+  const pointer = spec && _indexPrivacy?.pointers.get(row.type)?.get(`${group.id}:${row.item.id}`);
+  if (!pointer) return { masked: false, key: null, bucket: null };
+  const byId = spec.bucketTable ? _indexPrivacy.trees.get(spec.bucketTable) : null;
+  let bucketId = spec.bucketFk ? pointer[spec.bucketFk] : null;
+  if (byId && (!bucketId || !byId.has(bucketId)) && spec.bucketTable !== 'lists') {
+    // Legacy pointers may carry only the category name, exactly as
+    // catIdForTodo/catIdForHabit resolve them on their own tabs;
+    // anything still unresolved lives in General there, so it says
+    // General here too rather than going unlabelled.
+    const nodes = [...byId.values()];
+    bucketId = nodes.find(n => n.row.name === (pointer.category ?? ''))?.id
+      || nodes.find(n => n.row.is_protected && n.row.name === '')?.id
+      || bucketId;
+  }
+  const chain = privacyChainForItem({
+    table: spec.table, row: pointer,
+    bucketTable: spec.bucketTable, bucketId,
+    byId,
+  });
+  let bucket = null;
+  const node = byId && bucketId ? byId.get(bucketId) : null;
+  if (node) {
+    const emptyIsGeneral = spec.bucketTable !== 'lists';
+    const labelFor = n => bucketDisplayName(n.row, { emptyIsGeneral });
+    const masked = isMasked(privacyChainForNode(spec.bucketTable, node.id, byId));
+    bucket = {
+      id: node.id,
+      // A top-level bucket keeps its display name (General, Shared);
+      // deeper, each masked segment goes dark on its own.
+      label: node.parentId
+        ? privacyPathLabel(spec.bucketTable, node, byId, labelFor)
+        : (masked ? PRIVACY_MASK : labelFor(node)),
+      color: node.row.color || GENERAL_CATEGORY_COLOR,
+      masked,
+      key: privacyKey(spec.bucketTable, node.id),
+      // The tree's own ordering key, so category headers follow
+      // the order the item's own tab shows.
+      orderKey: orderKeyOf(node, byId),
+    };
+  }
+  return { masked: isMasked(chain), key: privacyKey(spec.table, pointer.id), bucket };
+}
+
+function sharedStatusHtml(row) {
+  const st = row.status;
+  const pill = (icon, label, cls = '') =>
+    `<span class="groups-shared-status${cls ? ` ${cls}` : ''}">${lucideIcon(icon, 13, 'currentColor')} ${esc(label)}</span>`;
+  if (st.kind === 'done') return pill('circle-check', t('common.done'), 'is-settled');
+  if (st.kind === 'finished') return pill('circle-check', t('habits.finished'), 'is-settled');
+  if (st.kind === 'checked') return pill('circle-check', t('groups.item_checked'), 'is-settled');
+  if (st.kind === 'unchecked') return pill('square', t('groups.item_unchecked'));
+  if (st.kind === 'due') {
+    const label = isDateOnly(st.date) ? formatRelativeDay(st.date) : formatRelativeDate(new Date(st.date));
+    const overdue = st.date.slice(0, 10) < _todayStr();
+    return pill(overdue ? 'alert-triangle' : 'calendar', t('groups.item_due', label), overdue ? 'is-overdue' : '');
+  }
+  if (st.kind === 'next-due') {
+    const overdue = st.date < _todayStr();
+    return pill(overdue ? 'alert-triangle' : 'repeat', t('groups.item_next_due', formatRelativeDay(st.date)), overdue ? 'is-overdue' : '');
+  }
+  if (st.kind === 'event-date') {
+    // A timed event crossing midnight attaches each time to its own
+    // day — "Dec 21 – Dec 22 · 22:00" reads as Dec 22 at 22:00. The
+    // label's end day is the end instant's day, not the last occupied
+    // one, so a midnight end isn't misdated by a day.
+    const tz = localTimeZone();
+    const labelEnd = (!st.allDay && st.endTs) ? (instantToDateStr(st.endTs, tz) || st.endDate) : st.endDate;
+    let label;
+    if (!st.allDay && st.startDate !== labelEnd && st.startTs && st.endTs) {
+      label = `${_shortDay(st.startDate)} ${instantToTimeStr(st.startTs, tz)} – ${_shortDay(labelEnd)} ${instantToTimeStr(st.endTs, tz)}`;
+    } else {
+      label = st.startDate === labelEnd
+        ? formatRelativeDay(st.startDate)
+        : `${_shortDay(st.startDate)} – ${_shortDay(labelEnd)}`;
+      if (!st.allDay && st.startTs) label += ` · ${instantToTimeStr(st.startTs, tz)}`;
+    }
+    if (st.allDay) label += ` · ${t('events.all_day')}`;
+    return pill(st.allDay ? 'calendar' : 'clock', label, row.settled ? 'is-settled' : '');
+  }
+  return '';
+}
+
+function sharedIndexRowHtml(group, row, local) {
+  const { masked, key } = local;
+  const title = row.title || t('groups.untitled_item');
+  const firstLine = title.split('\n')[0];
+  // One line: title, status, chevron. The category header above
+  // says where the item lives, and the sharer isn't shown at all —
+  // in a group you belong to, the item matters more than its
+  // author, and the meta line cost every row a second line on the
+  // phone. Masked, the title attribute goes with the text, the
+  // status stays, and the row still clicks through; the
+  // destination lands masked, never auto-revealed. The item eye
+  // sits outside the row button (a button inside a button is
+  // invalid) and reveals only this item; the header's eye, when
+  // the bucket is masked, reveals the subtree, and the two can
+  // share the screen because they're visibly attached to
+  // different things.
+  const rowBtn = `<button type="button" class="groups-shared-row${row.settled ? ' is-settled' : ''}" data-action="groups-open-shared-item" data-group-id="${esc(group.id)}" data-item-type="${esc(row.type)}" data-shared-id="${esc(row.item.id)}"${masked ? '' : ` title="${esc(title)}"`}>
+      <span class="groups-shared-title">${masked ? privacyMaskHtml() : esc(firstLine)}</span>
+      ${sharedStatusHtml(row)}
+      <span class="groups-shared-go">${lucideIcon('chevron-right', 15, 'currentColor')}</span>
+    </button>`;
+  return masked && key ? `<div class="privacy-row-line">${rowBtn}${privacyEyeBtn(key)}</div>` : rowBtn;
+}
+
+/** The index pane for one group, from the items already in memory.
+ *  Callers await loadIndexPrivacy() first; without any copy of the
+ *  flags this refuses to paint titles at all. */
+function sharedIndexHtml(group) {
+  if (!_indexPrivacy) return `<p class="setting-hint">${t('common.loading')}</p>`;
+  const items = state.sharing.getItems(group.id);
+  const tz = localTimeZone();
+  const sections = buildSharedIndex(items, _todayStr(), item => eventSpan(item.payload || {}, tz));
+  if (!sections.length) {
+    return `<div class="groups-shared-empty">
+        ${lucideIcon('users', 22, 'var(--muted)')}
+        <p>${t('groups.items_empty')}</p>
+      </div>`;
+  }
+  for (const section of sections) {
+    for (const row of section.rows) row.local = indexRowLocal(group, row);
+  }
+  return sections.map(({ type, rows }) => {
+    const meta = SHARED_INDEX_SECTIONS[type];
+    // Events have no bucket and stay one flat chronological list.
+    // Everything else sits under flat bucket headers carrying the
+    // full path, exactly as Welcome groups its focus TODOs and due
+    // habits; a masked header keeps its eye, which reveals the
+    // subtree, and a visible override still shows beneath it.
+    const body = type === 'event'
+      ? `<div class="groups-shared-rows">${rows.map(row => sharedIndexRowHtml(group, row, row.local)).join('')}</div>`
+      : groupSharedRowsByBucket(rows, row => row.local.bucket).map(({ bucket, rows: bucketRows }) => `
+        <div class="groups-shared-category" data-bucket-id="${esc(bucket?.id || '')}">
+          ${bucket
+            ? bucketLabelHtml(bucket.color, bucket.label, bucket.masked, bucket.key)
+            : `<div class="welcome-todo-cat-label groups-shared-unplaced"><span class="bucket-label-name">${esc(t('groups.items_not_synced'))}</span></div>`}
+          <div class="groups-shared-rows">${bucketRows.map(row => sharedIndexRowHtml(group, row, row.local)).join('')}</div>
+        </div>`).join('');
+    return `<section class="groups-shared-section" data-shared-type="${type}">
+        <h5 class="groups-shared-heading">${lucideIcon(meta.icon, 15)} ${t(meta.labelKey)} <span class="groups-shared-count">(${rows.length})</span></h5>
+        ${body}
+      </section>`;
+  }).join('');
+}
+
+function _groupMetaText(group) {
+  const memberCount = visibleMembers(group).length;
+  const itemCount = state.sharing.getItems(group.id).length;
+  const memberStr = memberCount === 1 ? t('sharing.member') : t('sharing.members', memberCount);
+  const itemStr = itemCount === 1 ? t('sharing.shared_item') : t('sharing.shared_items', itemCount);
+  return `${memberStr} \u00b7 ${itemStr}`;
+}
+
+/**
+ * Refresh the items pane and every count after an item-level change,
+ * touching nothing else. The management card keeps its DOM, so an
+ * invite being typed keeps its value and its focus.
+ */
+let _indexRefreshSeq = 0;
+function refreshSharedIndex() {
+  const layout = document.querySelector('#groupsView .groups-layout');
+  if (!layout || !state.sharing) return;
+  const groups = state.sharing.getAllGroups();
+  for (const group of groups) {
+    const meta = layout.querySelector(`.groups-list-item[data-group-id="${CSS.escape(group.id)}"] .groups-list-item-meta`);
+    if (meta) meta.textContent = _groupMetaText(group);
+  }
+  const selected = selectedGroupId ? groups.find(g => g.id === selectedGroupId) : null;
+  if (!selected) return;
+  const stats = layout.querySelector('.groups-detail .sharing-group-stats');
+  if (stats) stats.textContent = _groupMetaText(selected);
+  // Counts land at once; the pane waits for fresh pointers, because
+  // the change that triggered this may be the pointer sync planting
+  // a row in a hidden bucket. Only the pane's innerHTML moves, so an
+  // invite being typed in the card above keeps value and focus. The
+  // sequence guard drops a paint that a newer refresh superseded.
+  const seq = ++_indexRefreshSeq;
+  loadIndexPrivacy().then(() => {
+    if (seq !== _indexRefreshSeq || selectedGroupId !== selected.id) return;
+    const pane = document.querySelector('#groupsView .groups-layout .groups-shared-index');
+    if (pane && pane.dataset.groupId === selected.id) pane.innerHTML = sharedIndexHtml(selected);
+  });
+}
+
+/** Repaint just the index pane from the flags already loaded — a
+ *  privacy eye or the idle re-hide changes what's revealed, not
+ *  what's stored, so no reload and no touching the card above it. */
+function rerenderSharedIndex() {
+  const pane = document.querySelector('#groupsView .groups-shared-index');
+  const selected = selectedGroupId && state.sharing
+    ? state.sharing.getAllGroups().find(g => g.id === selectedGroupId)
+    : null;
+  if (pane && selected && pane.dataset.groupId === selected.id) pane.innerHTML = sharedIndexHtml(selected);
+}
+
+const SHARED_POINTER_TABLES = { todo: 'todos', habit: 'habits', event: 'events', list_item: 'list_items' };
+const SHARED_DEEP_LINK_TYPES = { todo: 'todo', habit: 'habit', list_item: 'listitem' };
+
+/**
+ * Click-through: resolve the shared id to this device's pointer row,
+ * then hand over to the surface that owns the item. The lookup goes
+ * to the DB rather than the in-memory caches, which may not have
+ * loaded yet (TODOs aren't even in shared state). A pointer that
+ * sync hasn't planted yet — the creator grace period, say — toasts
+ * instead of failing silently.
+ */
+export async function groupsOpenSharedItem(groupId, itemType, sharedId, el) {
+  const table = SHARED_POINTER_TABLES[itemType];
+  if (!table || !groupId || !sharedId || el?.dataset.opening) return;
+  if (el) el.dataset.opening = '1';
+  try {
+    const { data, error } = await state.db.from(table)
+      .select('id').eq('shared_id', sharedId).eq('shared_group_id', groupId).limit(1);
+    const pointerId = !error && data?.[0]?.id;
+    if (!pointerId) { showToast(t('groups.item_not_synced'), 'error'); return; }
+    if (itemType === 'event') {
+      const item = (state.sharing?.getItems(groupId, 'event') || []).find(i => i.id === sharedId);
+      const span = item ? eventSpan(item.payload || {}, localTimeZone()) : null;
+      if (!span) { showToast(t('groups.item_not_synced'), 'error'); return; }
+      // An event already under way opens on today, not on its first day.
+      const today = _todayStr();
+      const date = today > span.startDate && today <= span.endDate ? today : span.startDate;
+      if (!window.navigateToCalendarEvent?.(pointerId, date)) showToast(t('groups.item_not_synced'), 'error');
+      return;
+    }
+    window.navigateToItem?.(SHARED_DEEP_LINK_TYPES[itemType], pointerId);
+  } catch (e) {
+    console.warn('groupsOpenSharedItem:', e);
+    showToast(t('groups.item_not_synced'), 'error');
+  } finally {
+    if (el) delete el.dataset.opening;
+  }
+}
+
 /** Detail pane HTML for the selected group (or the empty state). */
 async function detailPaneHtml(selected) {
   const groups = state.sharing.getAllGroups();
+  // This was already async for the management card, so the pointer
+  // load rides along and the index never paints before its flags.
+  if (selected) await loadIndexPrivacy();
   return selected
     ? `<button class="btn groups-back-btn" data-action="groups-back">${lucideIcon('chevron-left', 16)} ${t('groups.back_to_groups')}</button>
-       ${await sharingGroupCardHtml(selected)}`
+       ${await sharingGroupCardHtml(selected)}
+       <div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`
     : `<div class="page-empty-state">
         <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
         <h3>${t('sharing.groups')}</h3>
@@ -150,15 +646,11 @@ function addMenuHtml() {
 }
 
 function groupListItemHtml(group, selected) {
-  const memberCount = visibleMembers(group).length;
-  const itemCount = state.sharing.getItems(group.id).length;
-  const memberStr = memberCount === 1 ? t('sharing.member') : t('sharing.members', memberCount);
-  const itemStr = itemCount === 1 ? t('sharing.shared_item') : t('sharing.shared_items', itemCount);
   return `<button class="groups-list-item${selected ? ' selected' : ''}" data-action="groups-select" data-group-id="${esc(group.id)}" aria-current="${selected ? 'true' : 'false'}">
     <span class="groups-list-item-icon">${lucideIcon('users', 16)}</span>
     <span class="groups-list-item-text">
       <span class="groups-list-item-name">${esc(group.name)}</span>
-      <span class="groups-list-item-meta">${memberStr} \u00b7 ${itemStr}</span>
+      <span class="groups-list-item-meta">${esc(_groupMetaText(group))}</span>
     </span>
   </button>`;
 }
@@ -248,3 +740,5 @@ window.groupsAddMenu = groupsAddMenu;
 window.groupsAddChoice = groupsAddChoice;
 window.groupsAlphaPhrase = groupsAlphaPhrase;
 window.renderGroups = renderGroups;
+window.groupsOpenSharedItem = groupsOpenSharedItem;
+export { rerenderSharedIndex, refreshSharedIndex };

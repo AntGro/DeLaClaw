@@ -1,0 +1,73 @@
+# Privacy Masking
+
+Privacy masking hides content on screen without hiding it from you. A gift list, a medical habit, a surprise event — anything you'd rather not read out to whoever can see your screen — shows as `••••••••` until you tap an eye to reveal it. The data itself doesn't change, and neither does anything that isn't a screen: see [Honest limits](#honest-limits) before relying on this for more than it promises.
+
+This page is about the masking feature. The legal policy is [Privacy](privacy.md).
+
+## Three states, nearest one wins
+
+Every item, bucket and section in TODOs, Habits and Lists carries a **Privacy on screen** setting, in its row or header actions. Calendar events and birthdays carry one too, at item level — they don't live in buckets, so there's nothing above them to inherit from. The setting has three states:
+
+- **Inherit** — follow whatever contains it. This is the default, and it's what most rows keep.
+- **Hidden** — mask the content until you reveal it.
+- **Visible** — always show it, even inside something hidden.
+
+Resolution walks outward from the item — item, bucket, section, parent sections — and the nearest explicit setting wins. Silence all the way up means visible, so a fresh account masks nothing.
+
+A worked example. You keep a **Gifts** list and set the bucket itself to Hidden. The bucket's name and every item in it mask, because the items inherit. One item is a shared errand you don't mind anyone seeing — "Wrap everything by Friday" — so you set that item to Visible. Its own setting is nearer than the bucket's, so it shows in plain text inside an otherwise masked bucket. Later you file Gifts under a **Family** section and hide the section as well; nothing about Gifts changes, because the bucket's setting still sits closer to its items than the section's does.
+
+The protected **General** and **Shared** buckets can't carry the setting themselves — they're the app's furniture, not yours to hide — but items inside them can be hidden one by one.
+
+## What a masked thing looks like
+
+Masking is real absence, not a blur. The renderers decide before they build any markup, so hidden text never reaches the page in any form — not as text, not in a tooltip, not in an accessibility label, not in a data attribute. In its place sits a fixed-width `••••••••`, fixed on purpose: a placeholder that grew with the original would leak how long the hidden name is.
+
+Content goes; structure stays. A masked item keeps its checkbox, its dates and its place in the order, and you can still tick it, drag it and open its actions. Counts don't change. The line between the two is drawn where a leak would be: notes and attachment names mask with the item they belong to, a masked shared item keeps its shared badge but loses the group name, a masked birthday loses the photo and the turning age along with the name, and a habit's free-text frequency ("after therapy") masks because it's your own words, while a structured one stays because it's only a schedule. A masked list even wears the generic icon, since a chosen one — a gift box, say — can give away as much as a name; its colour and its place still identify it to you. A masked bucket or section masks its name everywhere that name would appear — the header, the navigation chips, and category pickers, where each segment of a path is judged on its own. A visible bucket inside a hidden section reads `•••••••• > Bucket` in a picker, so the picker stays usable without naming what you hid. Confirm dialogs follow the same rule, asking about "a hidden item" rather than naming it.
+
+Calendar chips are the one place without an eye of their own: a masked chip keeps its colour and its schedule — the start or end time that belongs to that day, plus the arrows that say a multi-day event runs on — and the eye waits in the day panel where there's room for it.
+
+## Revealing, for now
+
+A masked row or header carries an eye button, and it's the only control masking adds to the resting screen. The eye on an item reveals that item; the eye on a bucket or section reveals its whole subtree, because everything underneath passes through it.
+
+Editing counts as intent, so opening an edit modal reveals that one thing — the modal has to show you the real name to let you change it, and the reveal runs on the same clock as any other. Events and birthdays keep their privacy control in that edit modal, since they have no row actions of their own.
+
+A reveal is for this session only, and a short one. It re-hides when you switch tabs, when the page reloads, and after a minute without another reveal — at which point the view re-renders, so the revealed text doesn't linger in the page behind your back. Nothing about a reveal is saved or synced, and there's deliberately no reveal-all: one button that unmasked everything would undo the point of hiding things separately.
+
+## Search
+
+Search asks the same question the renderers ask, so a hidden term matches nothing. Typing a masked item's text, its note, an attachment's name, or a hidden bucket's name into a search box doesn't surface it — otherwise the search box would be an oracle anyone could probe. Two things still work the way you'd expect: searching a *visible* bucket's name brings its masked items along as placeholders, and a visible item inside a hidden bucket stays findable by its own text. An item you've revealed for the session searches normally, since you've already chosen to have it on screen. Sorting by name treats a masked item as the placeholder, too — its alphabetical position would otherwise hint at where the real name sits.
+
+## Shared items: your flag, your devices
+
+For a shared item, the setting lives on your personal [pointer row](sharing.md), exactly like which bucket you filed it in and where it sits in the order. The group file never changes, and other members can't tell the flag exists — hiding a shared TODO hides it on your screens only, while everyone else keeps seeing it as usual. Each member makes their own choice, and yours syncs across your own devices with the rest of your personal data. The Group tab's shared-item index honours the same pointer, so an item you hid in its own tab doesn't read out in the index either.
+
+Buckets and sections were never shared in the first place, so hiding one is a purely local decision about your own filing.
+
+## Chrome extension
+
+The extension popup is a screen too, so it masks the same way. A due habit you've hidden — directly, or through its bucket or a section above it — shows the placeholder with its own eye, and closing the popup is what re-hides it. Hidden category names mask in the TODO picker as well; the category keeps its place and stays selectable, because quick-add doesn't need you to read the name to file something under it.
+
+## Honest limits
+
+Masking is **on-screen only**. It's for screen shares, open-plan offices and shoulders, not for keeping data from anyone who has access to it:
+
+- **Your data is untouched.** Hidden content sits in your Drive (or your local database) in the same form as everything else. There's no encryption and no password on the eye — anyone holding your unlocked device can tap it.
+- **Agents, exports and backups see everything.** Delegated agent access, data exports and backup files all carry real names and real text, masked or not.
+- **Google Calendar sync is untouched.** A hidden event still syncs under its real title, and so do synced TODOs, habits and birthdays. If the synced calendar is visible to other people, masking in DeLaClaw won't protect what's on it.
+- **Memory isn't covered yet.** Decks, cards and texts have no privacy setting in this pass.
+- **Structure still shows.** Counts, dates, colours and the shape of your sections remain visible. Masking hides what things say, not that they exist.
+
+## Data model
+
+| Where | What |
+|---|---|
+| `privacy` column | Nullable text on `todos`, `habits`, `list_items`, `events`, `birthdays`, `todo_categories`, `habit_categories` and `lists`. `NULL` means inherit; the only explicit values are `'hidden'` and `'visible'`, and anything else reads as inherit |
+| `js/privacy-pure.js` | The inheritance logic and the session reveal set, DOM-free so tests and the extension use the app's own rules rather than a copy |
+| `js/privacy.js` | The shared UI half: placeholder, eye button, the three-state popover, and the reveal lifecycle |
+
+## Related
+
+- [Sharing](sharing.md) — pointer rows, per-member buckets, the Group tab index
+- [Lists](lists.md) — lists, sections, items and attachments
+- [Privacy](privacy.md) — the legal policy

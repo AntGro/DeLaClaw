@@ -21,15 +21,17 @@ const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'accou
 const VALID_VIEWS = ['welcome', 'todos', 'habits', 'calendar', 'flashcards', 'lists', 'groups'];
 import { refreshTodos, renderTodos, getTodoCounts, initTodoModals, syncSharedTodos, repairSharedTodoPointers } from './todos.js';
 import { refreshHabits, renderHabits, initHabitModals, syncSharedHabits, repairSharedHabitPointers } from './habits.js';
-import { refreshBirthdays, initBirthdayModals } from './birthdays.js';
-import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPointers } from './events.js';
-import { renderCalendar } from './calendar.js';
+import { refreshBirthdays, initBirthdayModals, renderEditBirthdayPrivacySlot } from './birthdays.js';
+import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPointers, renderEditEventPrivacySlot } from './events.js';
+import { renderCalendar, rerenderOpenCalendarDayPanel } from './calendar.js';
 import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts } from './flashcards.js';
 import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
-import { renderGroups } from './groups.js';
+import { renderGroups, rerenderSharedIndex, refreshSharedIndex } from './groups.js';
+import { setPrivacyHooks, clearReveals, hasPrivacyReveals } from './privacy.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
 import { isHabitSnoozed } from './calendar-pure.js';
 import './sharing-ui.js'; // side effects: window.* sharing actions
+import { SHARING_POINTER_TABLES, buildSharingCacheBlob } from './sharing-interface.js';
 import { renderAgentsPane, applyAgentsI18n } from './agents-ui.js';
 import { refreshWelcome, renderWelcome } from './welcome.js';
 import { DEFAULT_CATEGORY_PALETTE, GENERAL_CATEGORY_COLOR } from './state.js';
@@ -925,31 +927,11 @@ window.notifyReadOnly = () => showToast(t('toast.readonly_blocked'), 'info');
 // the initial load, after sharing uploads land, and after remote /
 // structural sharing changes — i.e. it always mirrors what the live
 // adapter currently shows, the latest online version.
-async function buildSharingCacheBlob() {
-  const s = state.sharing;
-  if (!s?.getAllGroups) return null;
-  const groups = s.getAllGroups();
-  const itemsByGroup = {};
-  const currentMemberIds = {};
-  for (const g of groups) {
-    itemsByGroup[g.id] = {
-      todos: s.getItems(g.id, 'todo'),
-      habits: s.getItems(g.id, 'habit'),
-      lists: s.getItems(g.id, 'list_item'),
-    };
-    try { currentMemberIds[g.id] = await s.getCurrentMemberId(g.id); }
-    catch { currentMemberIds[g.id] = null; }
-  }
-  let currentUser = null;
-  try { currentUser = await s.getCurrentUser(); } catch { /* identity is optional in the blob */ }
-  return { v: 1, groups, itemsByGroup, currentUser, currentMemberIds };
-}
-
 async function snapshotSharingCache() {
   try {
     const email = getStoredDriveEmail();
     if (!email || !state.driveMode) return;
-    const blob = await buildSharingCacheBlob();
+    const blob = await buildSharingCacheBlob(state.sharing);
     if (blob) await cacheSharingSnapshot(driveCacheScope(email), blob);
   } catch (e) { console.warn('sharing cache snapshot:', e); }
 }
@@ -1059,7 +1041,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
       readOnlySharingBlob = snap.tables.__sharing__?.[0] || null;
       delete snap.tables.__sharing__;
       if (!readOnlySharingBlob) {
-        for (const tbl of ['todos', 'habits', 'list_items']) {
+        for (const tbl of SHARING_POINTER_TABLES) {
           if (Array.isArray(snap.tables[tbl])) snap.tables[tbl] = snap.tables[tbl].filter(r => !r.shared_id);
         }
       }
@@ -1662,7 +1644,7 @@ document.addEventListener('sharing-group-purge-items', async (e) => {
   const groupId = e.detail?.groupId;
   if (!groupId || !state.db) return;
   try {
-    for (const table of ['habits', 'todos', 'list_items']) {
+    for (const table of SHARING_POINTER_TABLES) {
       await state.db.from(table).delete().eq('shared_group_id', groupId);
     }
   } catch (err) { console.warn('sharing purge items:', err); return; }
@@ -1672,6 +1654,7 @@ document.addEventListener('sharing-group-purge-items', async (e) => {
   await refreshTodos();
   await refreshHabits();
   await refreshLists();
+  await refreshEvents();
   document.dispatchEvent(new CustomEvent('sharing-changed'));
 });
 
@@ -3304,8 +3287,7 @@ async function performImportFromText(text) {
     if (state.sharing?.isReady?.() === true) {
       showProgress(t('menu.settings_restore_sharing'), step, totalSteps);
       const validGroupIds = new Set(state.sharing.getAllGroups().map(g => g.id));
-      const sharedTables = ['todos', 'habits', 'list_items'];
-      for (const table of sharedTables) {
+      for (const table of SHARING_POINTER_TABLES) {
         try {
           const { data: rows } = await state.db.from(table).select('id,shared_group_id');
           if (!rows) continue;
@@ -3432,6 +3414,76 @@ window.confirmPasteBackup = confirmPasteBackup;
 // ===================================================================
 // currentView is in state
 
+// ── Privacy masking routes ──
+// privacy.js can't import a view (every view imports it), so main.js
+// hands it the render and refresh routes. Flashcards aren't maskable
+// and don't appear here at all.
+//
+// The Group tab gets pane-level treatment rather than a full render:
+// renderGroups() rebuilds the management card, which would wipe an
+// invite being typed just because someone clicked an eye. A reveal
+// repaints the index from the flags already loaded; a flag change
+// reloads the pointers first, since the cached copy is exactly what's
+// stale. An index that was never rendered holds nothing to leak, and
+// its first render loads the flags before it paints.
+function renderGroupsPrivacy(reloadFlags) {
+  if (!document.querySelector('#groupsView .groups-shared-index')) {
+    if (!reloadFlags) renderGroups();
+    return;
+  }
+  if (reloadFlags) refreshSharedIndex();
+  else rerenderSharedIndex();
+}
+
+const _privacyRenders = {
+  welcome: () => renderWelcome(),
+  todos: () => renderTodos(),
+  habits: () => renderHabits(),
+  calendar: () => renderCalendar(),
+  lists: () => renderLists(),
+  groups: () => renderGroupsPrivacy(false),
+};
+
+function rerenderPrivacyView(view) {
+  _privacyRenders[view]?.();
+  // A day panel can sit over Welcome, whose render doesn't touch the
+  // modal. renderCalendar() already repaints it on the Calendar tab,
+  // and repainting it twice would only cost its scroll position.
+  if (view !== 'calendar') rerenderOpenCalendarDayPanel();
+}
+
+setPrivacyHooks({
+  // An eye click, or the idle minute running out.
+  rerenderCurrent: () => rerenderPrivacyView(state.currentView),
+  // A flag changed. Every view repaints, not just the visible one:
+  // a hidden tab keeps its old DOM, and hiding something here must
+  // not leave its text sitting in Welcome's markup. Each render is
+  // guarded on its own, because a view whose data hasn't loaded yet
+  // shouldn't stop the others from masking.
+  rerenderAll: () => {
+    for (const view of Object.keys(_privacyRenders)) {
+      try {
+        if (view === 'groups') renderGroupsPrivacy(true);
+        else _privacyRenders[view]();
+      } catch (e) { console.warn(`privacy rerender ${view}:`, e); }
+    }
+    try { rerenderOpenCalendarDayPanel(); } catch (e) { console.warn('privacy rerender day panel:', e); }
+    // The edit modal the change may have come from stays open on
+    // purpose — the user is editing that event or birthday — but its
+    // privacy icon should say what the setting now is.
+    try { renderEditEventPrivacySlot(); renderEditBirthdayPrivacySlot(); } catch {}
+  },
+  // Forced where the refresh has a cooldown: the flag was just
+  // written, and a skipped reload would repaint the old setting.
+  refreshTable: async (table) => {
+    if (table === 'todos' || table === 'todo_categories') await refreshTodos(true);
+    else if (table === 'habits' || table === 'habit_categories') await refreshHabits(true);
+    else if (table === 'lists' || table === 'list_items') await refreshLists(true);
+    else if (table === 'events') await refreshEvents();
+    else if (table === 'birthdays') await refreshBirthdays();
+  },
+});
+
 function switchView(view, skipHash) {
   // Unknown views (a stale saved view from a removed tab, a stale hash)
   // fall back to Welcome instead of showing a blank page.
@@ -3440,6 +3492,18 @@ function switchView(view, skipHash) {
   // below, since Habits/Memory restore the page scroll position while
   // rendering — scrolling first would be undone).
   const sameTab = view === state.currentView;
+  // Reveals don't travel. Leaving a tab drops every reveal and
+  // repaints the tab being left BEFORE the switch, because a hidden
+  // tab keeps its old DOM — without the repaint, revealed text would
+  // sit there waiting for whoever comes back. Re-clicking the same
+  // tab only scrolls to the top, so its reveals stay; the idle minute
+  // still closes them. This is also what keeps a deep link honest:
+  // navigation through here lands on a masked row, highlighted, and
+  // never auto-reveals it.
+  if (!sameTab && hasPrivacyReveals()) {
+    clearReveals();
+    try { rerenderPrivacyView(state.currentView); } catch (e) { console.warn('privacy rerender on switch:', e); }
+  }
   // Animate header logo on page transition
   const headerLogo = document.querySelector('.header-logo');
   if (headerLogo && view !== state.currentView) {
@@ -3650,8 +3714,15 @@ function toggleSearch(btn) {
     input.addEventListener('blur', function() {
       if (!input.value.trim()) {
         wrapper.classList.remove('expanded');
-        input.value = '';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        // Only a whitespace-only query needs clearing through the
+        // filter. An already-empty one was applied when it was typed,
+        // and re-dispatching here re-renders the grid mid-click — blur
+        // lands between mousedown and mouseup, so the row the user
+        // just pressed gets replaced and the click is lost.
+        if (input.value) {
+          input.value = '';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
       }
     });
   }
@@ -3740,20 +3811,103 @@ if (isTouchDevice()) {
 // ===================================================================
 // DEEP-LINK NAVIGATION
 // ===================================================================
+/**
+ * A click that names an item outranks a leftover search that would hide
+ * it (the rule navigateToCalendarEvent already applies to events), so
+ * navigation clears the destination view's search first. Emptying the
+ * input and dispatching `input` reuses the delegated search route:
+ * delegation cancels any pending debounce for that view and calls its
+ * own filter handler immediately, which clears the module's query state
+ * and re-renders — no per-view clear exports, and main.js never reaches
+ * into module internals. The re-render matters most when the user is
+ * already on the destination view, since navigateToItem doesn't
+ * re-render in that case. Only the destination view is touched, and
+ * only when its box actually holds something; the query state is set
+ * exclusively from these static inputs, so an empty box means no filter.
+ * Views without a search box (welcome, groups, and the removed
+ * birthdays view that DEEP_LINK_TYPE_MAP still names) are a no-op here.
+ */
+function clearDestinationSearch(view) {
+  const input = document.querySelector(`#${view}View .page-search`);
+  if (!input || !input.value) return;
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/**
+ * The filter buttons give way for the same reason the search does: each
+ * set removes items from the DOM outright (a snoozed TODO renders
+ * nowhere on Pending, Memory decks with nothing left under Mastered
+ * disappear entirely, so deck links fail too), and navigation ended in
+ * "item not found" for items that exist. Clicking the view's own default
+ * button goes through delegation to its set*Filter, which moves the
+ * module state, the buttons' active class and the render together.
+ * Nothing here persists — the three filters are module vars that start
+ * at these defaults on every load — so there's no stored copy to write
+ * through. Only the destination view, and only when its default button
+ * isn't already active, so an unfiltered landing renders exactly as
+ * before. The Lists name sort isn't a filter and stays untouched, even
+ * though it flattens sections away.
+ */
+const DESTINATION_FILTER_DEFAULTS = {
+  todos: ['todoFilters', 'pending'],
+  habits: ['habitFilters', 'all'],
+  flashcards: ['flashcardFilters', 'all'],
+};
+
+function resetDestinationFilter(view) {
+  const spec = DESTINATION_FILTER_DEFAULTS[view];
+  if (!spec) return;
+  const btn = document.querySelector(`#${spec[0]} .filter-btn[data-filter="${spec[1]}"]`);
+  if (btn && !btn.classList.contains('active')) btn.click();
+}
+
+/**
+ * TODOs are the one set with no unfiltered state to reset to: Pending
+ * and Snoozed partition the undone items, so whichever side navigation
+ * picks hides the other. The reset above lands on Pending, and a TODO
+ * that isn't there gets one look on the other side, kept only when the
+ * item actually turns up. Done TODOs never need this — the Done list
+ * ignores the filter. The flip, the lookup and the flip back for a dead
+ * link all run synchronously, so the browser never paints the
+ * intermediate state and a link to a deleted TODO leaves the filter
+ * where the reset put it.
+ */
+function findTodoInOtherFilter(id, view) {
+  const buttons = [...document.querySelectorAll('#todoFilters .filter-btn')];
+  const current = buttons.find(b => b.classList.contains('active'));
+  const other = buttons.find(b => b !== current && ['pending', 'snoozed'].includes(b.dataset.filter));
+  if (!current || !other) return null;
+  other.click();
+  const el = findItemElement('todo', id, view);
+  if (!el) current.click();
+  return el;
+}
+
 function navigateToItem(type, id) {
   const view = DEEP_LINK_TYPE_MAP[type];
   if (!view) { showToast(t('common.item_not_found'), 'error'); return; }
 
+  clearDestinationSearch(view);
+  resetDestinationFilter(view);
   if (state.currentView !== view) {
     // Keep the deep-link hash: the URL must go on pointing at the item
     // (a refresh re-lands on it) instead of being replaced by #<view>.
     switchView(view, true);
   }
+  // Settle a snoozed TODO's filter in this same task, before the browser
+  // paints: waiting for the first retry would show Pending for 150ms and
+  // then jump. The retries below repeat the look for data that arrives
+  // late, when a jump is unavoidable anyway.
+  if (type === 'todo' && !findItemElement(type, id, view)) findTodoInOtherFilter(id, view);
   let attempts = 0;
   const maxAttempts = 3;
   const tryFind = () => {
     attempts++;
-    const el = findItemElement(type, id);
+    // The other-filter look runs per attempt rather than once up front,
+    // so a TODO whose data arrives during the retries still lands.
+    const el = findItemElement(type, id, view)
+      || (type === 'todo' ? findTodoInOtherFilter(id, view) : null);
     if (el) {
       expandParentIfNeeded(type, id, el);
       highlightItem(el);
@@ -3766,7 +3920,7 @@ function navigateToItem(type, id) {
   requestAnimationFrame(() => setTimeout(tryFind, 150));
 }
 
-function findItemElement(type, id) {
+function findItemElement(type, id, view) {
   const eid = CSS.escape(id);
   const selectors = {
     todo: `[data-todo-id="${eid}"]`,
@@ -3774,20 +3928,39 @@ function findItemElement(type, id) {
     birthday: `.birthday-card[data-id="${eid}"]`,
     vest: `[data-vest-id="${eid}"]`,
     flashcard: `[data-card-id="${eid}"]`,
-    flashsection: `#flashcardsView [data-node-id="${eid}"]`,
-    flashdeck: `#flashcardsView [data-node-id="${eid}"]`,
+    flashsection: `[data-node-id="${eid}"]`,
+    flashdeck: `[data-node-id="${eid}"]`,
     flashtext: `[data-text-id="${eid}"]`,
     flashdraft: `[data-draft-id="${eid}"]`,
     list: `[data-list-id="${eid}"]`,
     listitem: `[data-item-id="${eid}"]`,
-    todocat: `#todosView [data-node-id="${eid}"]`,
-    habitcat: `#habitsView [data-node-id="${eid}"]`,
+    todocat: `[data-node-id="${eid}"]`,
+    habitcat: `[data-node-id="${eid}"]`,
   };
   const sel = selectors[type];
-  return sel ? document.querySelector(sel) : null;
+  // Scope to the destination view. Welcome renders focus TODOs and due
+  // habits with the same data-*-id attributes and sits earlier in the
+  // page, so a document-wide query matched that hidden copy first:
+  // navigation switched tabs, then scrolled and highlighted an element
+  // nobody could see. Only the bucket selectors were scoped before.
+  const root = document.getElementById(`${view}View`);
+  return sel && root ? root.querySelector(sel) : null;
 }
 
 function expandParentIfNeeded(type, id, el) {
+  // A done TODO is always in the DOM, but inside its bucket's collapsed
+  // Done list (.archived-tasks is display:none until opened), so
+  // highlighting it as-is showed the user nothing at all — no scroll, no
+  // highlight, no toast. Open that list through its own toggle, which
+  // also flips the arrow. Buckets and sections themselves don't collapse
+  // in the current renderers (only their chips rows do), so this is the
+  // one collapsed container a named item can hide inside.
+  const doneList = el.closest('.archived-tasks:not(.visible)');
+  if (doneList) {
+    const toggle = doneList.previousElementSibling;
+    if (toggle?.dataset.action === 'toggle-done-todos') toggle.click();
+    else doneList.classList.add('visible');
+  }
   const bucket = el.closest('.bucket-collapsed');
   if (bucket) {
     const header = bucket.querySelector('.bucket-header, .project-card-header');

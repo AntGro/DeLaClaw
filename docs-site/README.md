@@ -13,6 +13,7 @@ DeLaClaw is a no-build, self-hosted personal dashboard. It runs entirely in the 
 - **Lists** — Shareable lists for anything that doesn't fit elsewhere, with file attachments (Google Drive)
 - **Calendar** — Month, week, day and year views of TODOs, habits, birthdays and your own events (events with file attachments; birthday reminders with avatar photos)
 - **Sharing** — Share TODOs, habits, lists, and events with groups via shared Drive folders
+- **Privacy masking** — Hide an item, bucket or section on screen behind a fixed placeholder, revealed one at a time for the session only ([how it works, and its limits](privacy-masking.md))
 - **Google Calendar sync** — Optionally mirror habits, TODOs, birthdays, and events to a dedicated Google Calendar
 
 ## Highlights

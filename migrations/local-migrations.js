@@ -856,4 +856,24 @@ export const LOCAL_MIGRATIONS = {
   '2.32.199': `
     ALTER TABLE events ADD COLUMN attachments TEXT;
   `,
+
+  // 2.32.305: on-screen privacy masking. Every maskable personal row
+  // gains a nullable `privacy` column: NULL means inherit from whatever
+  // contains it, and the only explicit values are 'hidden' and
+  // 'visible' (js/privacy-pure.js, where normalizePrivacy treats
+  // anything else as inherit). No CHECK constraint on purpose — the
+  // Demo adapter's validateRow would reject the NULL that inherit
+  // depends on. Nothing is hidden yet, so existing rows start NULL and
+  // every chain resolves to visible. Flashcards and their decks are
+  // not maskable, so they get no column.
+  '2.32.305': `
+    ALTER TABLE todo_categories ADD COLUMN privacy TEXT;
+    ALTER TABLE habit_categories ADD COLUMN privacy TEXT;
+    ALTER TABLE todos ADD COLUMN privacy TEXT;
+    ALTER TABLE habits ADD COLUMN privacy TEXT;
+    ALTER TABLE birthdays ADD COLUMN privacy TEXT;
+    ALTER TABLE events ADD COLUMN privacy TEXT;
+    ALTER TABLE lists ADD COLUMN privacy TEXT;
+    ALTER TABLE list_items ADD COLUMN privacy TEXT;
+  `,
 };

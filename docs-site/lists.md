@@ -20,7 +20,7 @@ Lists are general-purpose checklists — anything that doesn't fit TODOs, habits
 
 ## Search
 
-The Lists filter matches item text, note, and attachment file names, case-insensitively.
+The Lists filter matches item text, note, and attachment file names, case-insensitively. Masked content is the exception: a hidden item, list or section doesn't match at all until you reveal it, so the search box can't be used to probe for what's hidden — see [Privacy Masking](privacy-masking.md).
 
 ## Attachments
 
@@ -46,12 +46,16 @@ TODOs and Habits support the same mechanism (v2.32.193): the paperclip sits on t
 
 Share a single item, share from the add row, or bulk-share a whole list. Unshare is offered on shared items you created; other members' shared items offer copy-to-personal instead. Group management is currently behind a release gate — the Group tab shows a coming-soon placeholder; the sharing logic and any existing groups are unaffected. Full model: [Sharing](sharing.md).
 
+## Privacy masking
+
+A list, a section or a single item can be hidden on screen — the name, text, notes and attachment names show as a fixed `••••••••`, while checkboxes, counts and drag keep working. The setting is three-state (inherit / hidden / visible) with the nearest explicit one winning, so a hidden gift list can still hold one item you chose to leave visible. Full model, including the limits: [Privacy Masking](privacy-masking.md).
+
 ## Data model
 
 | Table | Contents |
 |---|---|
-| `lists` | id, name, shortname, color, icon, sort_order, archived, kind (`'bucket'` / `'section'`), parent_id, owner_id |
-| `list_items` | id, list_id (FK, CASCADE on delete), text, checked, note, attachments (JSON string), sort_order, shared_id, shared_group_id, owner_id |
+| `lists` | id, name, shortname, color, icon, sort_order, archived, kind (`'bucket'` / `'section'`), parent_id, privacy, owner_id |
+| `list_items` | id, list_id (FK, CASCADE on delete), text, checked, note, attachments (JSON string), sort_order, privacy, shared_id, shared_group_id, owner_id |
 
 The `archived` column exists in the schema but list archival is not exposed in the UI.
 
@@ -60,5 +64,6 @@ Character limits: [Character Limits](char-limits.md) (list name 100 / shortname 
 ## Related
 
 - [Sharing](sharing.md) — group model, attachment group rules, design decisions 15–26
+- [Privacy Masking](privacy-masking.md) — hiding items, lists and sections on screen
 - [ADR 0010 — Nested sections](adrs/0010-nested-sections.md)
 - [Character Limits](char-limits.md)

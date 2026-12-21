@@ -18,10 +18,21 @@ const STATIC_ROOT = join(dirname(import.meta.path), "..");
 const db = new Database(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA foreign_keys = ON;");
+// A database with no tables at all is fresh, and schema.sql is about to
+// create it at the current shape — it needs no migration.
+const isFreshDb = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get().n === 0;
 const schema = readFileSync(join(dirname(import.meta.path), "schema.sql"), "utf8");
 db.exec(schema);
-// Seed schema_version for fresh DBs (existing DBs keep their value via ON CONFLICT)
-db.exec(`INSERT INTO settings (key, value) VALUES ('schema_version', '1.0.0')
+// Seed schema_version when it's missing (existing values keep theirs via
+// ON CONFLICT). A fresh DB gets the latest migration key, because
+// schema.sql just built it that way: stamping it 1.0.0 sent it into the
+// 1.270 migration, whose ALTER TABLE failed on a column the schema had
+// already created, and the runner stopped there for good. A database
+// that has tables but lost its schema_version row still starts at 1.0.0
+// — its real age is unknown, so claiming it's current would skip
+// migrations it may need.
+const latestMigration = Object.keys(LOCAL_MIGRATIONS).sort(compareVersions).pop();
+db.exec(`INSERT INTO settings (key, value) VALUES ('schema_version', '${isFreshDb && latestMigration ? latestMigration : '1.0.0'}')
   ON CONFLICT (key) DO NOTHING;`);
 db.exec(`INSERT INTO settings (key, value) VALUES ('db_created_at', '"' || datetime('now') || '"')
   ON CONFLICT (key) DO NOTHING;`);

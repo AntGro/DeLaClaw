@@ -24,7 +24,7 @@ import {
 export {
   normalizePrivacy, privacyKey, privacyEntry, privacyChainForNode,
   privacyChainForItem, resolvePrivacy, isChainHidden, isMasked,
-  isPrivacyKeyRevealed, hasPrivacyReveals,
+  isPrivacyKeyRevealed, hasPrivacyReveals, privacyLabelEyeKey,
 } from './privacy-pure.js';
 
 /** Fixed width on purpose: the placeholder must not leak length. */
@@ -108,11 +108,16 @@ export function bucketDisplayName(row, { emptyIsGeneral = true } = {}) {
  * The bucket label every surface shares: Welcome's group headings,
  * the calendar day panel's, and the Group index's category headers.
  * `name` arrives segment-masked from privacyPathLabel, so a visible
- * section above a hidden bucket still reads normally. A masked
- * label carries the bucket's own eye, which reveals the subtree.
+ * section above a hidden bucket still reads normally. `eyeKey` comes
+ * from privacyLabelEyeKey over the bucket's chain: the bucket's own
+ * key when it's masked, the nearest masked ancestor's when only a
+ * path segment is dots, and null when nothing in the path is hidden.
+ * Either eye reveals a whole subtree for the session. Category
+ * pickers don't use this label — an <option> can't hold a button, so
+ * their masked segments stay dots until revealed elsewhere.
  */
-export function bucketLabelHtml(color, name, masked, key) {
-  return `<div class="welcome-todo-cat-label" style="--cat-color:${color}"><span class="welcome-todo-cat-dot"></span><span class="bucket-label-name">${esc(name)}</span>${masked ? privacyEyeBtn(key) : ''}</div>`;
+export function bucketLabelHtml(color, name, eyeKey) {
+  return `<div class="welcome-todo-cat-label" style="--cat-color:${color}"><span class="welcome-todo-cat-dot"></span><span class="bucket-label-name">${esc(name)}</span>${eyeKey ? privacyEyeBtn(eyeKey) : ''}</div>`;
 }
 
 // ── Reveal lifecycle ─────────────────────────────────────────────────

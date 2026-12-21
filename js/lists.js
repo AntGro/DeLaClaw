@@ -1556,7 +1556,7 @@ async function repairSharedListItemPointers(rows, lists) {
   if (!state.db?.connected) return { rows: rows || [], changed: false };
   if (!rows) {
     rows = await fetchAll(() => state.db.from('list_items')
-      .select('id,shared_id,shared_group_id,list_id,updated_at')
+      .select('id,shared_id,shared_group_id,list_id,updated_at,privacy')
       .not('shared_id', 'is', null)).catch(() => []) || [];
   }
   if (!lists?.some(l => l.name === SHARED_LIST_NAME)) {
@@ -1578,7 +1578,7 @@ async function _doSyncSharedListItems() {
   try {
     const res = await fetchAll(() => state.db
       .from('list_items')
-      .select('id,shared_id,shared_group_id,list_id,updated_at')
+      .select('id,shared_id,shared_group_id,list_id,updated_at,privacy')
       .not('shared_id', 'is', null));
     localPointers = res || [];
   } catch { localPointers = []; }

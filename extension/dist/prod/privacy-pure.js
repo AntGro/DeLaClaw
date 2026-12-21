@@ -120,3 +120,22 @@ export function isMasked(chain) {
   if (!isChainHidden(chain)) return false;
   return !(chain || []).some(entry => entry && _reveals.has(entry.key));
 }
+
+/**
+ * The eye a bucket label should carry, or null. A masked bucket keeps
+ * its own eye, which reveals its subtree. A visible bucket inside a
+ * hidden section isn't masked itself — nearest explicit wins — while
+ * its path still shows dots for the section, and dots with no control
+ * are a dead end. So the label then carries the nearest masked
+ * ancestor's eye, which reveals that ancestor's whole subtree for the
+ * session, exactly as the ancestor's own header eye would. Each
+ * ancestor is judged on its own chain, so a revealed ancestor drops
+ * out and the next masked one above it takes the eye.
+ */
+export function privacyLabelEyeKey(chain) {
+  const entries = (chain || []).filter(Boolean);
+  for (let i = 0; i < entries.length; i++) {
+    if (isMasked(entries.slice(i))) return entries[i].key;
+  }
+  return null;
+}

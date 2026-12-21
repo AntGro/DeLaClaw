@@ -417,7 +417,7 @@ test('Footer identity links are rendered once from a shared definition', () => {
 
 test('Shared TODO sync reads local pointers from DB, not startup cache', () => {
   const todos = jsFiles['todos.js'];
-  assert(todos.includes("state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at')"),
+  assert(todos.includes("state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at,privacy')"),
     'syncSharedTodos must load local shared pointers from the DB');
   assert(!todos.includes('const localShared = allTodos.filter(t => t.shared_id)'),
     'syncSharedTodos must not depend on allTodos cache at startup');
@@ -11159,6 +11159,29 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('privacy-pure: a bucket label eye opens the nearest masked ancestor', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      const { byId } = buildSectionTree(privacyRows());
+      const node = (id) => p.privacyChainForNode('todo_categories', id, byId);
+      try {
+        p.clearPrivacyReveals();
+        assert(p.privacyLabelEyeKey(node('bIn')) === 'todo_categories:bIn',
+          'a masked bucket keeps its own eye, which reveals only its subtree');
+        assert(p.privacyLabelEyeKey(node('bShown')) === 'todo_categories:inner',
+          'a visible bucket under hidden sections carries the nearest masked ancestor, not no eye at all');
+        assert(p.privacyLabelEyeKey(node('bOpen')) === null && p.privacyLabelEyeKey([]) === null,
+          'nothing hidden in the path means no eye');
+        // Revealing the inner section leaves the outer segment masked;
+        // the next render must offer that eye instead of going quiet.
+        p.revealPrivacyKey('todo_categories:inner');
+        assert(p.privacyLabelEyeKey(node('bShown')) === 'todo_categories:outer',
+          'a revealed ancestor drops out and the masked one above it takes the eye');
+        p.revealPrivacyKey('todo_categories:outer');
+        assert(p.privacyLabelEyeKey(node('bShown')) === null, 'a fully revealed path needs no eye');
+      } finally { p.clearPrivacyReveals(); }
+    });
+
     test('privacy: migration 2.32.305 adds the column on both backends', async () => {
       const tables = ['todo_categories', 'habit_categories', 'todos', 'habits',
         'birthdays', 'events', 'lists', 'list_items'];
@@ -15483,6 +15506,80 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const failedDb = { from: () => ({ delete: () => ({ eq: async () => ({ error: new Error('read only') }) }) }) };
     const failed = await mod.repairDuplicateSharedPointers(failedDb, 'events', rows.slice(2, 4));
     assert(!failed.changed && failed.rows.length === 2, 'a failed delete must keep the row for a later repair');
+  });
+
+  test('shared pointers: repair never discards an explicit privacy setting', async () => {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    const isShared = r => r.category === '__shared__';
+    // The case that bites: the copy the user hid sits in Shared, the
+    // other has a personal bucket, so placement makes the hidden one
+    // the loser. Fetch order must not matter in either direction.
+    const hidden = { id: 'hidden-copy', shared_id: 's1', shared_group_id: 'g1', category: '__shared__', privacy: 'hidden', updated_at: '2026-12-14T00:05:00Z' };
+    const placed = { id: 'placed', shared_id: 's1', shared_group_id: 'g1', category: 'Medical', privacy: null, updated_at: '2026-12-14T00:01:00Z' };
+    for (const rows of [[hidden, placed], [placed, hidden]]) {
+      const [resolved] = mod.resolveSharedPointers(rows, isShared).values();
+      assert(resolved.keeper.id === 'placed' && resolved.keeper.privacy === 'hidden' && resolved.privacyChanged,
+        'the placed copy keeps the item and inherits the hidden flag, whatever the fetch order');
+    }
+    assert(mod.mergedPointerPrivacy([{ privacy: 'visible' }, { privacy: 'hidden' }]) === 'hidden',
+      'an unresolved duplicate must never make hidden content visible');
+    assert(mod.mergedPointerPrivacy([{ privacy: null }, { privacy: 'visible' }]) === 'visible',
+      'an explicit visible survives against inherit');
+    assert(mod.mergedPointerPrivacy([{}, { privacy: 'junk' }]) === null, 'junk and silence merge to inherit');
+
+    const fakeDb = ({ failUpdate = false, failDelete = false } = {}) => {
+      const calls = [];
+      return { calls, from: (table) => ({
+        update: (fields) => ({ eq: async (col, id) => {
+          calls.push(['update', table, fields, id]);
+          return { error: failUpdate ? new Error('write failed') : null };
+        } }),
+        delete: () => ({ eq: async (col, id) => {
+          calls.push(['delete', table, id]);
+          return { error: failDelete ? new Error('read only') : null };
+        } }),
+      }) };
+    };
+
+    const db = fakeDb();
+    const out = await mod.repairDuplicateSharedPointers(db, 'todos', [hidden, placed], isShared);
+    assert(db.calls.map(c => c[0]).join(',') === 'update,delete',
+      'the merged flag must land on the keeper before anything is deleted');
+    assert(db.calls[0][2].privacy === 'hidden' && db.calls[0][3] === 'placed' && db.calls[1][2] === 'hidden-copy',
+      'hidden is written onto the keeper, then the loser goes');
+    assert(out.rows.length === 1 && out.rows[0].id === 'placed' && out.rows[0].privacy === 'hidden' && out.changed,
+      'the returned rows carry the surviving setting');
+
+    // A failed write must not be followed by a delete of the only copy
+    // holding the setting; both rows wait for a later repair.
+    const badWrite = fakeDb({ failUpdate: true });
+    const kept = await mod.repairDuplicateSharedPointers(badWrite, 'todos', [placed, hidden], isShared);
+    assert(badWrite.calls.length === 1 && badWrite.calls[0][0] === 'update',
+      "a failed privacy write skips that item's deletes entirely");
+    assert(kept.rows.length === 2 && !kept.changed
+      && kept.rows.some(r => r.privacy === 'hidden'), 'the setting is still stored somewhere');
+
+    // A failed delete after a good write is harmless: the keeper
+    // already holds the flag, and the duplicate retries next time.
+    const badDelete = fakeDb({ failDelete: true });
+    const retried = await mod.repairDuplicateSharedPointers(badDelete, 'todos', [hidden, placed], isShared);
+    assert(retried.rows.length === 2 && retried.changed
+      && retried.rows.find(r => r.id === 'placed').privacy === 'hidden',
+      'the keeper holds hidden even while the duplicate survives');
+
+    const quiet = fakeDb();
+    await mod.repairDuplicateSharedPointers(quiet, 'todos',
+      [{ ...placed, privacy: 'hidden' }, { ...hidden, privacy: null }], isShared);
+    assert(quiet.calls.map(c => c[0]).join(',') === 'delete',
+      'repair writes nothing when the keeper already carries the merged flag');
+    // Every caller must actually fetch the columns resolution needs.
+    for (const file of ['todos.js', 'habits.js', 'lists.js', 'events.js', 'groups.js']) {
+      const loads = [...jsFiles[file].matchAll(/'id,shared_id,shared_group_id[^']*'/g)];
+      assert(loads.length && loads.every(m => m[0].includes('privacy') && m[0].includes('updated_at')),
+        `${file} must select privacy and updated_at wherever it loads pointers for repair or resolution`);
+    }
+    assert(jsFiles['groups.js'].includes('resolveSharedPointers('),
+      "the Group index resolves duplicates with repair's function, not fetch order");
   });
 
   test('shared pointers: all four types stamp, defer and repair', () => {

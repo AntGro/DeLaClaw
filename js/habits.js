@@ -3016,7 +3016,7 @@ async function syncSharedHabits() {
 async function repairSharedHabitPointers(rows) {
   if (!state.db?.connected) return { rows: rows || [], changed: false };
   if (!rows) {
-    const all = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id,category,category_id,updated_at')).catch(() => []);
+    const all = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id,category,category_id,updated_at,privacy')).catch(() => []);
     rows = (all || []).filter(h => h.shared_id);
   }
   return repairDuplicateSharedPointers(state.db, 'habits', rows, row =>
@@ -3031,7 +3031,7 @@ async function _doSyncSharedHabits() {
   // has populated state.allHabits.
   let localShared = [];
   try {
-    const rows = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id,category,category_id,updated_at'));
+    const rows = await fetchAll(() => state.db.from('habits').select('id,shared_id,shared_group_id,category,category_id,updated_at,privacy'));
     localShared = (rows || []).filter(h => h.shared_id);
   } catch (e) {
     console.warn('syncSharedHabits: failed to load local pointers', e);

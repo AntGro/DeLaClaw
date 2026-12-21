@@ -8,7 +8,7 @@ import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnooz
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
 import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml } from './habits.js';
 import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories, todoPrivacyChain, todoNodePrivacyChain } from './todos.js';
-import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml } from './privacy.js';
+import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml, privacyLabelEyeKey } from './privacy.js';
 import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
 import { getFlashcards, getTexts, getRevisableTextProgress } from './flashcards.js';
@@ -615,10 +615,9 @@ function renderWelcome() {
     const catKeys = Object.keys(todosByCategory);
     for (const catId of catKeys) {
       const catColor = getCategoryColor(catId);
-      const catMasked = isMasked(todoNodePrivacyChain(catId));
       const catName = getTodoCatPath(catId);
       if (catKeys.length > 1 || catName) {
-        html += bucketLabelHtml(catColor, catName, catMasked, privacyKey('todo_categories', catId));
+        html += bucketLabelHtml(catColor, catName, privacyLabelEyeKey(todoNodePrivacyChain(catId)));
       }
       for (const td of todosByCategory[catId]) {
         html += renderFocusTodoItem(td);
@@ -660,9 +659,8 @@ function renderWelcome() {
     const habitCatKeys = Object.keys(habitsByCategory);
     for (const catId of habitCatKeys) {
       const catColor = getHabitCategoryColor(catId);
-      const catMasked = isMasked(habitNodePrivacyChain(catId));
       const catLabel = getHabitCatPath(catId);
-      html += bucketLabelHtml(catColor, catLabel, catMasked, privacyKey('habit_categories', catId));
+      html += bucketLabelHtml(catColor, catLabel, privacyLabelEyeKey(habitNodePrivacyChain(catId)));
       for (const ch of habitsByCategory[catId]) {
         html += renderFocusHabitItem(ch);
       }

@@ -12,7 +12,7 @@ import { lucideIcon } from './icons.js';
 import { sharedBadge } from './sharing-ui.js';
 import { t, getLang } from './i18n.js';
 import { getTodos, catIdForTodo, getCategoryColor, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoPrivacyChain, todoNodePrivacyChain } from './todos.js';
-import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, revealPrivacy, privacyActionBtn, bucketLabelHtml } from './privacy.js';
+import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, revealPrivacy, privacyActionBtn, bucketLabelHtml, privacyLabelEyeKey } from './privacy.js';
 import { normalizeAttachments, attachmentsHtml } from './attachments.js';
 import { computeNextDue, isStructuredRule, normalizeFrequencyRule, catIdForHabit, getHabitCategoryColor, getHabitCatPath, getHabitCatOrderKey, isAutoHabit, editHabitInline, habitPrivacyChain, habitNodePrivacyChain } from './habits.js';
 import { compareOrderKeys } from './sections-pure.js';
@@ -136,7 +136,7 @@ function collectMonthEvents() {
  * search all see only the placeholder flag — search can't match text
  * that was never collected, while a session reveal collects the real
  * fields again. Bucket paths arrive segment-masked from
- * todos.js/habits.js; the node flag rides along for the label eye.
+ * todos.js/habits.js; the label's eye key rides along.
  */
 function collectRangeEvents(start, end, show = calShow, search = '') {
   const map = new Map(); // dateStr → [{ type, id, title, sub, avatar }]
@@ -156,12 +156,11 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
     if (!d) continue;
     const catId = catIdForTodo(td);
     const masked = isMasked(todoPrivacyChain(td));
-    const catMasked = isMasked(todoNodePrivacyChain(catId));
     const evBase = {
       type: 'todo', id: td.id, title: masked ? '' : (td.text || ''), sub: '', dueDate: d,
       masked, privacyKey: privacyKey('todos', td.id), privacy: td.privacy ?? null,
       catId, catColor: getCategoryColor(catId), catName: getTodoCatPath(catId) /* segment-masked by todos.js */, catOrder: getTodoCatOrderKey(catId),
-      catMasked, catPrivacyKey: privacyKey('todo_categories', catId),
+      catEyeKey: privacyLabelEyeKey(todoNodePrivacyChain(catId)),
       shared_id: td.shared_id || null, shared_group_id: td.shared_group_id || null,
       attachments: masked ? [] : (td.attachments || []),
     };
@@ -179,12 +178,11 @@ function collectRangeEvents(start, end, show = calShow, search = '') {
     const rule = normalizeFrequencyRule(h.frequency_rule || '');
     const hCatId = catIdForHabit(h);
     const hMasked = isMasked(habitPrivacyChain(h));
-    const hCatMasked = isMasked(habitNodePrivacyChain(hCatId));
     const hBase = {
       type: 'habit', id: h.id, title: hMasked ? '' : (h.name || ''), sub: '',
       masked: hMasked, privacyKey: privacyKey('habits', h.id), privacy: h.privacy ?? null,
       catId: hCatId, catColor: getHabitCategoryColor(hCatId), catName: getHabitCatPath(hCatId) /* segment-masked by habits.js */, catOrder: getHabitCatOrderKey(hCatId),
-      catMasked: hCatMasked, catPrivacyKey: privacyKey('habit_categories', hCatId),
+      catEyeKey: privacyLabelEyeKey(habitNodePrivacyChain(hCatId)),
       next_due: (h.next_due || '').slice(0, 10) || null,
       shared_id: h.shared_id || null, shared_group_id: h.shared_group_id || null,
       attachments: hMasked ? [] : (h.attachments || []),
@@ -1068,15 +1066,16 @@ function dayGroupsHTML(dateStr) {
       const byCat = new Map();
       for (const e of evs) {
         const key = e.catId || '__none';
-        if (!byCat.has(key)) byCat.set(key, { name: e.catName, color: e.catColor, order: e.catOrder || [0], catMasked: !!e.catMasked, catPrivacyKey: e.catPrivacyKey, items: [] });
+        if (!byCat.has(key)) byCat.set(key, { name: e.catName, color: e.catColor, order: e.catOrder || [0], catEyeKey: e.catEyeKey, items: [] });
         byCat.get(key).items.push(e);
       }
       const orderedGroups = [...byCat.values()].sort((a, b) => compareOrderKeys(a.order, b.order));
-      for (const { name, color, catMasked, catPrivacyKey, items: catItems } of orderedGroups) {
+      for (const { name, color, catEyeKey, items: catItems } of orderedGroups) {
         if (byCat.size > 1 || name) {
-          // A masked bucket label carries its own eye: revealing the
-          // bucket reveals everything it was hiding here at once.
-          items += bucketLabelHtml(color, name || '', catMasked, catPrivacyKey);
+          // The label's eye is the bucket's own when it's masked,
+          // or the nearest masked ancestor's when only a path
+          // segment is dots; either reveals that subtree here.
+          items += bucketLabelHtml(color, name || '', catEyeKey);
         }
         items += catItems.map(e => dayPanelRow(e, dateStr)).join('');
       }

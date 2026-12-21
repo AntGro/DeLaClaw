@@ -28,7 +28,7 @@ Calendar chips are the one place without an eye of their own: a masked chip keep
 
 ## Revealing, for now
 
-A masked row or header carries an eye button, and it's the only control masking adds to the resting screen. The eye on an item reveals that item; the eye on a bucket or section reveals its whole subtree, because everything underneath passes through it.
+A masked row or header carries an eye button, and it's the only control masking adds to the resting screen. The eye on an item reveals that item; the eye on a bucket or section reveals its whole subtree, because everything underneath passes through it. A bucket you've marked visible inside a hidden section gets an eye too, even though the bucket itself isn't masked — its path still shows dots for the section, and that eye is the section's, so tapping it reveals the section's whole subtree for the session rather than only its name. Category pickers are the exception: a dropdown option can't hold a button, so masked segments stay dots there until you reveal them elsewhere.
 
 Editing counts as intent, so opening an edit modal reveals that one thing — the modal has to show you the real name to let you change it, and the reveal runs on the same clock as any other. Events and birthdays keep their privacy control in that edit modal, since they have no row actions of their own.
 

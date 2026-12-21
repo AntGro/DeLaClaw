@@ -1,11 +1,12 @@
 import { lucideIcon } from './icons.js';
-import state, { COMING_SOON, GENERAL_CATEGORY_COLOR } from './state.js';
+import state, { COMING_SOON, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY } from './state.js';
 import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { eventSpan, instantToDateStr, instantToTimeStr, isDateOnly, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
 import { buildSectionTree, orderKeyOf } from './sections-pure.js';
-import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, PRIVACY_MASK } from './privacy.js';
+import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, privacyLabelEyeKey, PRIVACY_MASK } from './privacy.js';
+import { resolveSharedPointers } from './shared-pointers.js';
 
 // ── Pure groups helpers ──
 const GROUPS_ALPHA_PHRASE = 'alpha group';
@@ -278,10 +279,10 @@ function _shortDay(dateStr) {
 // which is the one failure this feature can't have; with no copy at
 // all, the pane says it's loading rather than guessing.
 const INDEX_POINTER_TABLES = {
-  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy', bucketTable: 'todo_categories', bucketFk: 'category_id' },
-  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy', bucketTable: 'habit_categories', bucketFk: 'category_id' },
-  event: { table: 'events', columns: 'id,shared_id,shared_group_id,privacy' },
-  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy', bucketTable: 'lists', bucketFk: 'list_id' },
+  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at', bucketTable: 'todo_categories', bucketFk: 'category_id' },
+  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at', bucketTable: 'habit_categories', bucketFk: 'category_id' },
+  event: { table: 'events', columns: 'id,shared_id,shared_group_id,privacy,updated_at' },
+  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy,updated_at', bucketTable: 'lists', bucketFk: 'list_id' },
 };
 let _indexPrivacy = null; // { pointers: Map<type, Map<groupId:sharedId, row>>, trees: Map<table, byId> }
 let _indexPrivacyLoad = null; // in-flight load, so overlapping renders share one
@@ -303,15 +304,26 @@ async function loadIndexPrivacy() {
         Promise.all(specs.map(([, spec]) => fetchAll(() => state.db.from(spec.table).select(spec.columns)))),
         Promise.all(bucketTables.map(table => fetchAll(() => state.db.from(table).select(bucketColumns(table))))),
       ]);
+      const trees = new Map(bucketTables.map((table, i) => [table, buildSectionTree(bucketRows[i] || []).byId]));
       const pointers = new Map();
-      specs.forEach(([type], i) => {
+      specs.forEach(([type, spec], i) => {
+        // Duplicates can be sitting here — a read-only boot keeps
+        // them all session, and this load isn't sequenced against an
+        // in-flight repair. Resolve them with repair's own function
+        // rather than letting fetch order overwrite the map: same
+        // keeper, and privacy merged so a visible duplicate can't
+        // unmask an item whose other copy says hidden.
+        const byId = spec.bucketTable ? trees.get(spec.bucketTable) : null;
+        const isSharedPlacement = row => {
+          const node = byId && spec.bucketFk ? byId.get(row[spec.bucketFk]) : null;
+          return node ? node.row.name === SHARED_CATEGORY : row.category === SHARED_CATEGORY;
+        };
         const byShared = new Map();
-        for (const row of pointerRows[i] || []) {
-          if (row.shared_id && row.shared_group_id) byShared.set(`${row.shared_group_id}:${row.shared_id}`, row);
+        for (const { keeper } of resolveSharedPointers(pointerRows[i] || [], isSharedPlacement).values()) {
+          byShared.set(`${keeper.shared_group_id}:${keeper.shared_id}`, keeper);
         }
         pointers.set(type, byShared);
       });
-      const trees = new Map(bucketTables.map((table, i) => [table, buildSectionTree(bucketRows[i] || []).byId]));
       _indexPrivacy = { pointers, trees };
     } catch (e) {
       // Keep the last good copy: stale flags mask almost everything
@@ -363,7 +375,8 @@ function indexRowLocal(group, row) {
   if (node) {
     const emptyIsGeneral = spec.bucketTable !== 'lists';
     const labelFor = n => bucketDisplayName(n.row, { emptyIsGeneral });
-    const masked = isMasked(privacyChainForNode(spec.bucketTable, node.id, byId));
+    const nodeChain = privacyChainForNode(spec.bucketTable, node.id, byId);
+    const masked = isMasked(nodeChain);
     bucket = {
       id: node.id,
       // A top-level bucket keeps its display name (General, Shared);
@@ -373,7 +386,9 @@ function indexRowLocal(group, row) {
         : (masked ? PRIVACY_MASK : labelFor(node)),
       color: node.row.color || GENERAL_CATEGORY_COLOR,
       masked,
-      key: privacyKey(spec.bucketTable, node.id),
+      // The bucket's own eye when masked, the nearest masked
+      // ancestor's when only a path segment is dots.
+      eyeKey: privacyLabelEyeKey(nodeChain),
       // The tree's own ordering key, so category headers follow
       // the order the item's own tab shows.
       orderKey: orderKeyOf(node, byId),
@@ -474,7 +489,7 @@ function sharedIndexHtml(group) {
       : groupSharedRowsByBucket(rows, row => row.local.bucket).map(({ bucket, rows: bucketRows }) => `
         <div class="groups-shared-category" data-bucket-id="${esc(bucket?.id || '')}">
           ${bucket
-            ? bucketLabelHtml(bucket.color, bucket.label, bucket.masked, bucket.key)
+            ? bucketLabelHtml(bucket.color, bucket.label, bucket.eyeKey)
             : `<div class="welcome-todo-cat-label groups-shared-unplaced"><span class="bucket-label-name">${esc(t('groups.items_not_synced'))}</span></div>`}
           <div class="groups-shared-rows">${bucketRows.map(row => sharedIndexRowHtml(group, row, row.local)).join('')}</div>
         </div>`).join('');
@@ -551,9 +566,15 @@ export async function groupsOpenSharedItem(groupId, itemType, sharedId, el) {
   if (!table || !groupId || !sharedId || el?.dataset.opening) return;
   if (el) el.dataset.opening = '1';
   try {
-    const { data, error } = await state.db.from(table)
-      .select('id').eq('shared_id', sharedId).eq('shared_group_id', groupId).limit(1);
-    const pointerId = !error && data?.[0]?.id;
+    // The index already resolved duplicates to repair's keeper, so
+    // land on that row; the DB lookup is only for a click the loaded
+    // copy can't answer (limit(1) over duplicates is arbitrary).
+    let pointerId = _indexPrivacy?.pointers.get(itemType)?.get(`${groupId}:${sharedId}`)?.id;
+    if (!pointerId) {
+      const { data, error } = await state.db.from(table)
+        .select('id').eq('shared_id', sharedId).eq('shared_group_id', groupId).limit(1);
+      pointerId = !error && data?.[0]?.id;
+    }
     if (!pointerId) { showToast(t('groups.item_not_synced'), 'error'); return; }
     if (itemType === 'event') {
       const item = (state.sharing?.getItems(groupId, 'event') || []).find(i => i.id === sharedId);

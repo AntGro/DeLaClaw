@@ -889,7 +889,7 @@ async function syncSharedEvents() {
 async function repairSharedEventPointers(rows) {
   if (!state.db?.connected) return { rows: rows || [], changed: false };
   if (!rows) {
-    const all = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id,updated_at')).catch(() => []);
+    const all = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id,updated_at,privacy')).catch(() => []);
     rows = (all || []).filter(ev => ev.shared_id);
   }
   return repairDuplicateSharedPointers(state.db, 'events', rows);
@@ -901,7 +901,7 @@ async function _doSyncSharedEvents() {
   const allShared = state.sharing.getAllSharedItems().filter(i => i.item_type === 'event');
   let localShared = [];
   try {
-    const rows = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id,updated_at'));
+    const rows = await fetchAll(() => state.db.from('events').select('id,shared_id,shared_group_id,updated_at,privacy'));
     localShared = (rows || []).filter(ev => ev.shared_id);
   } catch (e) {
     console.warn('syncSharedEvents: failed to load local pointers', e);

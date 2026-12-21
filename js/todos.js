@@ -2109,7 +2109,7 @@ async function syncSharedTodos() {
 async function repairSharedTodoPointers(rows) {
   if (!state.db?.connected) return { rows: rows || [], changed: false };
   if (!rows) {
-    const all = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at')).catch(() => []);
+    const all = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at,privacy')).catch(() => []);
     rows = (all || []).filter(t => t.shared_id);
   }
   return repairDuplicateSharedPointers(state.db, 'todos', rows, row =>
@@ -2124,7 +2124,7 @@ async function _doSyncSharedTodos() {
   // Startup sync runs before refreshTodos(), so the cache may still be empty.
   let localShared = [];
   try {
-    const rows = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at'));
+    const rows = await fetchAll(() => state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at,privacy'));
     localShared = (rows || []).filter(t => t.shared_id);
   } catch (e) {
     console.warn('syncSharedTodos: failed to load local pointers', e);

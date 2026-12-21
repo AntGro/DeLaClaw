@@ -600,6 +600,26 @@ test('style.css disables scroll anchoring on the lists grid', () => {
     'Missing #listsGrid overflow-anchor rule');
 });
 
+// Safari scrolling was janky while Chrome was fluid (Dec 2026). A/B tests
+// on a Mac cleared the backdrop blur, the noise layer and the translucent
+// cards one by one; only flattening the body background helped, and the
+// same gradients on a fixed element scrolled smoothly. WebKit repaints a
+// background-attachment:fixed background against the scrolling page,
+// where Chrome caches it. The gradients therefore live on body::before,
+// a fixed layer behind #app, and no rule may bring the attachment back.
+test('style.css keeps the ambient gradients on a fixed layer, not a fixed-attachment background', () => {
+  const css = styleCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert(!css.includes('background-attachment'),
+    'No rule may use background-attachment: WebKit repaints a fixed-attachment background on scroll');
+  assert(css.includes("body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;"),
+    'The ambient gradients must live on the fixed body::before layer');
+  assert(css.includes('[data-theme="light"] body::before{background:'),
+    'The light theme must carry its own gradient set on the same layer');
+  const body = css.match(/(?:^|\n)body\{([^}]*)\}/);
+  assert(body && !body[1].includes('radial-gradient'),
+    'The body itself must stay flat: no gradients in the body rule');
+});
+
 // A long link in a list item text overflowed the card on phone (reported
 // 26 Nov 2026). The first fix (v2.32.182) put the wrapping rules on the
 // inline .list-item-text span; the review of aac524f showed the flex

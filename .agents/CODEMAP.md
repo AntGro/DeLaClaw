@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated 2026-12-23T13:22:20.239Z from 54 modules (v2.32.324). Total LOC 43986. Do not hand-edit.
+> Generated 2026-12-23T15:26:04.006Z from 54 modules (v2.32.325). Total LOC 44015. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -35,8 +35,8 @@
 | calendar | 1263 | - | attachments,calendar-pure,events,habits | main.js,welcome.js | esc:31,window:8 |
 | utils | 1101 | flashcards,x | calendar-pure,i18n,icons,sections-pure | - | esc:9,window:6 |
 | events | 986 | events | attachments,calendar-pure,i18n,icons | calendar.js,main.js | esc:13,pendingSet,window:8 |
-| groups | 809 | - | calendar-pure,i18n,icons,privacy | main.js | esc:14,window:6 |
-| calendar-pure | 698 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js | - |
+| groups | 819 | - | calendar-pure,i18n,icons,privacy | main.js | esc:14,window:6 |
+| calendar-pure | 717 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js | - |
 | attachments | 586 | - | i18n,icons,state,utils | calendar.js,events.js,habits.js,lists.js | esc:15,pendingSet |
 | sections-pure | 580 | flashcard_decks,flashcards,texts |  | calendar.js,flashcards.js,groups.js,habits.js | - |
 | batch-import | 568 | - | calendar-pure,icons,import-pure,sharing-ui | - | esc:10 |

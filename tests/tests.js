@@ -13191,6 +13191,38 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(jsFiles['privacy.js'].includes('export function bucketDisplayName'), 'General and Shared read through one helper');
     });
 
+    test('groups: a snoozed shared TODO goes quiet in the index, moon and all', async () => {
+      const { todoDueState, itemEdgeColor } =
+        await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const { sharedIndexRow } = loadGroupsHelpers();
+      const now = new Date('2026-12-23T12:00:00');
+      const mk = extra => sharedIndexRow({ id: 't', item_type: 'todo', done: false,
+        payload: { text: 'Renew passport', due_date: '2026-12-20', ...extra } }, '2026-12-23', null);
+      const state = row => todoDueState(row.status.date, row.snoozedUntil, now);
+      const edge = row => itemEdgeColor('todo', { settled: row.settled, priority: row.priority, overdue: state(row).overdue });
+      let row = mk({});
+      assert(state(row).overdue && !state(row).snoozed && edge(row) === 'var(--red)', 'overdue unsnoozed: alert and red edge');
+      row = mk({ snooze_until: '2026-12-30T09:00:00' });
+      assert(row.snoozedUntil === '2026-12-30T09:00:00' && row.status.date === '2026-12-20', 'snooze instant kept whole, due date still shown');
+      assert(state(row).snoozed && !state(row).overdue && edge(row) !== 'var(--red)', 'actively snoozed: quiet pill, no red edge');
+      row = mk({ snooze_until: '2026-12-23T15:00:00' });
+      assert(state(row).snoozed, 'timed snooze later today is active (instant test, never a day)');
+      row = mk({ snooze_until: '2026-12-23T09:00:00' });
+      assert(!state(row).snoozed && state(row).overdue && edge(row) === 'var(--red)', 'expired snooze: overdue returns');
+      row = mk({ snooze_until: '2026-12-30T09:00:00', priority: 'urgent' });
+      assert(edge(row).includes('--priority-urgent'), 'priority still takes precedence while snoozed');
+      row = mk({ priority: 'low' });
+      assert(edge(row).includes('--priority-low'), 'priority takes precedence over overdue');
+      for (const bad of ['soon', '2026-02-31T09:00:00', 42, { }, '2026-12-30T99:99']) {
+        row = mk({ snooze_until: bad });
+        assert(row.snoozedUntil === null && state(row).overdue, `malformed payload snooze ${JSON.stringify(bad)} quiets nothing`);
+      }
+      // The pill and the edge read the same decision, moon included.
+      const groups = jsFiles['groups.js'];
+      assert(groups.includes("pill(snoozed ? 'moon' : overdue ? 'alert-triangle' : 'calendar'"), 'snoozed TODO pill wears the moon, like the habit');
+      assert(groups.split('todoDueState(').length - 1 === 2 && !groups.includes('isDueOverdue'), 'pill and edge share todoDueState; no bare overdue check survives');
+    });
+
     function loadGroupAcl() {
       // driveGet + driveListPermissions + the group ACL helpers, with a
       // fake fetch injected — the module itself can't be imported in node.

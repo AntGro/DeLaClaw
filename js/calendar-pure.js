@@ -64,6 +64,25 @@ export function isHabitSnoozed(habit, todayStr) {
   return !!(habit && habit.snoozed_until && todayStr && habit.snoozed_until > todayStr);
 }
 
+// Active TODO snooze, the tabs' exact instant test: timed snoozes
+// included, so a snooze expiring at 15:00 is active at 14:59.
+export function isTodoSnoozed(snoozeUntil, now = new Date()) {
+  return !!(snoozeUntil && new Date(snoozeUntil) > now);
+}
+
+/**
+ * A TODO's due state for a surface that keeps the row in sight (the
+ * Group index): snoozed wins over overdue, so the pill and the edge
+ * go quiet together while the due date stays shown. Overdue here is
+ * the tabs' instant check — a timed deadline earlier today counts —
+ * where the calendar's placement compares date strings, a chip being
+ * a day's thing; only the snooze test is shared.
+ */
+export function todoDueState(due, snoozeUntil, now = new Date()) {
+  const snoozed = isTodoSnoozed(snoozeUntil, now);
+  return { snoozed, overdue: !snoozed && isDueOverdue(due, now) };
+}
+
 /**
  * A TODO's calendar placement (decided 2026-12-23: keep the chip,
  * drop the nag). The chip always sits on the real due date, so the
@@ -80,7 +99,7 @@ export function isHabitSnoozed(habit, todayStr) {
  * make planning lie.
  */
 export function todoCalendarPlacement(dueDateStr, todayStr, snoozeUntil, now = new Date()) {
-  const snoozed = !!(snoozeUntil && new Date(snoozeUntil) > now);
+  const snoozed = isTodoSnoozed(snoozeUntil, now);
   const overdue = !!(dueDateStr && todayStr && dueDateStr < todayStr && !snoozed);
   return { snoozed, overdue, mirrorToday: overdue };
 }

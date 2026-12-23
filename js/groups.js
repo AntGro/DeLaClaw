@@ -2,7 +2,7 @@ import { lucideIcon } from './icons.js';
 import state, { COMING_SOON, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, ALL_TABS } from './state.js';
 import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, applySectionGrid, onColorFor } from './utils.js';
 import { t, getLang } from './i18n.js';
-import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isDueOverdue, isHabitSnoozed, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
+import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isHabitSnoozed, todoDueState, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
 import { buildSectionTree, orderKeyOf } from './sections-pure.js';
 import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, privacyLabelEyeKey, PRIVACY_MASK } from './privacy.js';
@@ -45,7 +45,12 @@ function _sharedDateOnly(value) {
   return parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === day ? d : null;
 }
 
-function _sharedDue(value) {
+// An ISO date or instant, as written: a valid calendar day up front
+// and a parseable whole. A TODO's due date and its snooze both come
+// through here — the snooze can be timed (1h, 3h presets), so it must
+// never be coerced to a day, and a member's malformed value reads as
+// absent rather than quieting or crashing anything.
+function _sharedInstant(value) {
   if (typeof value !== 'string' || !_sharedDateOnly(value)) return null;
   return Number.isFinite(Date.parse(value)) ? value : null;
 }
@@ -64,15 +69,17 @@ function sharedIndexRow(item, todayStr, span) {
   let settled = false;
   let dateKey = null;
   // The left edge's inputs, normalised with the rest: a TODO's
-  // priority and a habit's snooze live in different shapes too.
+  // priority and snooze live in different shapes too (a habit's
+  // snooze a local day, a TODO's an instant).
   let priority = null;
   let snoozedUntil = null;
   if (type === 'todo') {
     title = _sharedText(payload.text) || _sharedText(payload.title);
-    const due = _sharedDue(payload.due_date);
+    const due = _sharedInstant(payload.due_date);
     settled = !!item.done;
     dateKey = due;
     priority = typeof payload.priority === 'string' ? payload.priority : null;
+    snoozedUntil = _sharedInstant(payload.snooze_until);
     status = settled ? { kind: 'done' } : due ? { kind: 'due', date: due } : { kind: 'none' };
   } else if (type === 'habit') {
     title = _sharedText(item.name);
@@ -413,8 +420,11 @@ function sharedStatusHtml(row) {
   // Pills are for dates — the information the title doesn't carry.
   if (st.kind === 'due') {
     const label = isDateOnly(st.date) ? formatRelativeDay(st.date) : formatRelativeDate(new Date(st.date));
-    const overdue = isDueOverdue(st.date); // the tabs' own check: a timed deadline earlier today is overdue, a date-only one is due at day end
-    return pill(overdue ? 'alert-triangle' : 'calendar', t('groups.item_due', label), overdue ? 'is-overdue' : '');
+    // A snoozed TODO is not overdue while it sleeps, as on the
+    // calendar and as the habit below already said. The date stays;
+    // the moon says why it is quiet.
+    const { snoozed, overdue } = todoDueState(st.date, row.snoozedUntil);
+    return pill(snoozed ? 'moon' : overdue ? 'alert-triangle' : 'calendar', t('groups.item_due', label), overdue ? 'is-overdue' : '');
   }
   if (st.kind === 'next-due') {
     // A snoozed habit is not overdue while it sleeps — the tabs say
@@ -453,7 +463,7 @@ function sharedStatusHtml(row) {
 function sharedRowEdge(row) {
   const today = _todayStr();
   if (row.type === 'todo') {
-    return itemEdgeColor('todo', { settled: row.settled, priority: row.priority, overdue: row.status.kind === 'due' && isDueOverdue(row.status.date) });
+    return itemEdgeColor('todo', { settled: row.settled, priority: row.priority, overdue: row.status.kind === 'due' && todoDueState(row.status.date, row.snoozedUntil).overdue });
   }
   if (row.type === 'habit') {
     return itemEdgeColor('habit', { settled: row.settled, habitStatus: habitDueStatus({ next_due: row.dateKey, snoozed_until: row.snoozedUntil }, today) });

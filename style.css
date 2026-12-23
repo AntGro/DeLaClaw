@@ -1582,6 +1582,11 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-seg-due { background:color-mix(in srgb, var(--fc-due) 50%, transparent); }
 .tr-seg-ok { background:var(--fc-ok); }
 .tr-seg-mastered { background:var(--fc-mastered); }
+/* A scene chunk with none of the focus role's lines: fine as it is,
+   so green — but hatched, never the solid green of a chunk actually
+   learned. 6px pitch at 45deg still shows three stripes on a 16px
+   segment, the bar's smallest. */
+.tr-seg-no-role { background:repeating-linear-gradient(45deg, var(--fc-mastered) 0 2.5px, color-mix(in srgb, var(--fc-mastered) 18%, transparent) 2.5px 6px); }
 /* A latest score of 0 has no visible fill, so the segment gets a red
    bottom border instead — a chunk revised and failed must never look
    like a chunk never revised. */

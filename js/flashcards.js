@@ -516,8 +516,7 @@ function revisableChunkProgress(tx) {
   const progress = allChunkProgress.filter(ch => ch.text_id === tx.id);
   if (!tx.focus_role) return progress;
   const chunks = getTextChunks(tx);
-  return progress.filter(ch => (chunks[ch.chunk_index] || [])
-    .some(ln => sceneSpeakersEqual(ln.speaker, tx.focus_role)));
+  return progress.filter(ch => chunkHasRoleLines(tx, ch.chunk_index, chunks));
 }
 function textPracticePool(scope, now) {
   return textsInPracticeScope(scope).flatMap(tx => revisableChunkProgress(tx)
@@ -2122,11 +2121,18 @@ function renderTextItem(tx, color) {
   let borderColor = color;
   if (totalChunks > 0) {
     let newCount = 0, dueCount = 0, okCount = 0, mastCount = 0;
+    // Scene chunks holding none of the focus role's lines are fine as
+    // they are — green hatched, never new or due, and out of the
+    // majority border below. The predicate is the pickers' own
+    // (chunkHasRoleLines), so bar and revision can never disagree.
+    const sceneChunks = tx.focus_role ? getTextChunks(tx) : null;
     const segments = chunks.map(ch => {
+      const noRole = !chunkHasRoleLines(tx, ch.chunk_index, sceneChunks);
       const isNew = !ch.last_review;
       const isDue = !isNew && (!ch.next_review || new Date(ch.next_review) <= now);
       let cls = 'tr-seg-ok';
-      if (isNew) { cls = 'tr-seg-new'; newCount++; }
+      if (noRole) { cls = 'tr-seg-no-role'; }
+      else if (isNew) { cls = 'tr-seg-new'; newCount++; }
       else if (isDue) { cls = 'tr-seg-due'; dueCount++; }
       else if (ch.stability >= 21) { cls = 'tr-seg-mastered'; mastCount++; }
       else { okCount++; }
@@ -2136,13 +2142,17 @@ function renderTextItem(tx, color) {
       // so it gets a red bottom border instead — a revised-and-failed
       // chunk must never look like an unrevised one. The exact value
       // lives in the tooltip and panel.
-      const latest = latestChunkScore(ch.recent_scores);
+      // A role-less chunk carries no score fill either: the hatching
+      // is the whole story, whatever a legacy progress row holds.
+      const latest = noRole ? null : latestChunkScore(ch.recent_scores);
       const chunkLabel = t('text_revision.chunk_title', ch.chunk_index + 1, totalChunks);
       const statusWord = isNew ? t('flashcards.new_card')
         : isDue ? t('flashcards.due')
         : (ch.stability >= 21 ? t('flashcards.filter_mastered') : t('text_revision.chunk_status_ok'));
       const scoreWord = latest === null ? t('text_revision.chunk_never') : `${scorePct(latest)}%`;
-      const title = `${chunkLabel} — ${statusWord} · ${t('text_revision.chunk_last_score')}: ${scoreWord}`;
+      const title = noRole
+        ? `${chunkLabel} — ${t('text_revision.chunk_no_role_short')}`
+        : `${chunkLabel} — ${statusWord} · ${t('text_revision.chunk_last_score')}: ${scoreWord}`;
       return `<button type="button" class="tr-seg ${cls}${latest === 0 ? ' tr-seg-zero' : ''}" data-action="open-chunk-panel" data-text-id="${esc(tx.id)}" data-chunk-index="${ch.chunk_index}" aria-label="${esc(chunkLabel)}" title="${esc(title)}">${latest === null ? '' : `<span class="tr-seg-fill" style="width:${scorePct(latest)}%"></span>`}</button>`;
     }).join('');
     const collapsedCount = isTouchDevice() ? TR_BAR_COLLAPSED_COUNT_TOUCH : TR_BAR_COLLAPSED_COUNT;
@@ -2695,9 +2705,9 @@ window.saveEditChunk = async function(textId, chunkIndex) {
 // getTextChunks is imported from there.
 // In scene mode, chunks holding none of the role's lines carry nothing to
 // learn and are skipped by the revision pickers.
-function chunkHasRoleLines(tx, chunkIndex) {
+function chunkHasRoleLines(tx, chunkIndex, chunks = null) {
   if (!tx.focus_role) return true;
-  const chunks = getTextChunks(tx);
+  chunks = chunks || getTextChunks(tx);
   const ch = chunks[chunkIndex];
   return !!ch && ch.some(ln => sceneSpeakersEqual(ln.speaker, tx.focus_role));
 }

@@ -536,7 +536,7 @@ function measureTextItem(model, tx, itemW) {
   // Majority border (renderTextItem's reduce order: mastered, ok, due, new).
   let border = model.deckById.get(tx.deck_id)?.color || FLASH_DEFAULT_COLOR;
   if (total > 0) {
-    const counts = ['mastered', 'ok', 'due', 'new'].map(cls => ({ cls, n: states.filter(s => s.cls === cls).length }));
+    const counts = ['mastered', 'ok', 'due', 'new'].map(cls => ({ cls, n: states.filter(s => s.revisable && s.cls === cls).length }));
     border = counts.reduce((a, b) => (b.n > a.n ? b : a)).cls;
     border = { mastered: FC.mastered, ok: mixSrgb(FC.ok, T.surface, 60), due: FC.due, new: FC.new }[border];
   }
@@ -883,6 +883,19 @@ function paintTextItem(out, m, x, y, w) {
     for (let i = 0; i < m.shown; i++) {
       const s = m.states[i];
       const sx = ix + i * (segW + 3);
+      if (!s.revisable) {
+        // .tr-seg-no-role: green hatching (45deg, 6px pitch, 2.5px
+        // stripes on an 18% tint), no score fill — fine as it is.
+        const cid = `trHatch-${Math.round(sx * 10)}-${Math.round(barY * 10)}-${i}`;
+        out.push(pathEl(roundRectPath(sx, barY, segW, 16, 2, 2, 2, 2), mixSrgb(FC.mastered, T.surface, 18)));
+        out.push(`<clipPath id="${cid}"><path d="${roundRectPath(sx, barY, segW, 16, 2, 2, 2, 2)}"/></clipPath>`);
+        const stripes = [];
+        for (let d = -16; d < segW + 16; d += 6 * Math.SQRT2) {
+          stripes.push(`<line x1="${r1(sx + d)}" y1="${r1(barY)}" x2="${r1(sx + d + 16)}" y2="${r1(barY + 16)}" stroke="${FC.mastered}" stroke-width="2.5"/>`);
+        }
+        out.push(`<g clip-path="url(#${cid})">${stripes.join('')}</g>`);
+        continue;
+      }
       out.push(pathEl(roundRectPath(sx, barY, segW, 16, 2, 2, 2, 2), segFill[s.cls]));
       if (s.latest !== null && s.latest > 0) {
         out.push(pathEl(roundRectPath(sx, barY, Math.max(2, segW * Math.min(1, s.latest)), 16, 2, 0, 0, 2), mixSrgb(T.text, segFill[s.cls], 32)));

@@ -1462,6 +1462,26 @@ test('Chunk scores: submit records the score for scheduled and free practice; th
     'i18n.js: chunk_recent_scores must exist in EN/FR/ES');
 });
 
+test('Chunk bar: a scene chunk with no role lines is green hatched, never new or due', () => {
+  const fc = jsFiles['flashcards.js'];
+  assert(fc.includes("const noRole = !chunkHasRoleLines(tx, ch.chunk_index, sceneChunks);"),
+    'flashcards.js: the bar must use the pickers own role-lines predicate, not a second test');
+  assert(fc.includes("if (noRole) { cls = 'tr-seg-no-role'; }"),
+    'flashcards.js: a role-less chunk must take the hatched class before new/due are considered');
+  assert(fc.includes("const latest = noRole ? null : latestChunkScore(ch.recent_scores);"),
+    'flashcards.js: a role-less chunk must carry no score fill');
+  assert(fc.includes("progress.filter(ch => chunkHasRoleLines(tx, ch.chunk_index, chunks))"),
+    'flashcards.js: revision counts and the bar must share chunkHasRoleLines');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+  assert(/\.tr-seg-no-role \{[^}]*repeating-linear-gradient\(45deg, var\(--fc-mastered\)/.test(css),
+    'style.css: role-less segments must be hatched in the bar own mastered green');
+  assert((jsFiles['i18n.js'].match(/chunk_no_role_short:/g) || []).length === 3,
+    'i18n.js: chunk_no_role_short must exist in EN/FR/ES');
+  const gen = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+  assert(gen.includes('tr-seg-no-role') && gen.includes('if (!s.revisable)'),
+    'generate-memory-svg.js: the Memory replica must hatch role-less chunks too');
+});
+
 test('Chunk scores: migration 2.32.149 adds recent_scores on both backends', async () => {  const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
   assert(local.includes("'2.32.149':") && local.includes('ALTER TABLE text_line_progress ADD COLUMN recent_scores TEXT'),
     'local-migrations.js: 2.32.149 must add the recent_scores column');

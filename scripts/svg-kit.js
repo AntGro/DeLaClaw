@@ -308,16 +308,18 @@ const THEME = {
   font: `'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif`,
 };
 
-// Per-tab colours, style.css .view-tab:nth-child(1..7).
-const TAB_DEFS = [
-  { view: 'welcome', label: 'Today', icon: 'home', color: '#3b82f6' },
-  { view: 'todos', label: 'TODOs', icon: 'list-checks', color: '#6366f1' },
-  { view: 'habits', label: 'Habits', icon: 'repeat', color: '#22c55e' },
-  { view: 'calendar', label: 'Calendar', icon: 'calendar', color: '#ec4899' },
-  { view: 'flashcards', label: 'Memory', icon: 'brain', color: '#f97316' },
-  { view: 'lists', label: 'Lists', icon: 'list', color: '#8b5cf6' },
-  { view: 'groups', label: 'Group', icon: 'users', color: '#06b6d4' },
-];
+// Tab identity sliced from js/state.js ALL_TABS — the replicas are
+// light theme, so nav text takes lightColor, exactly as the app does.
+const TAB_DEFS = (() => {
+  const src = fs.readFileSync(path.join(ROOT, 'js', 'state.js'), 'utf-8');
+  const m = src.match(/const ALL_TABS = (\[[\s\S]*?\]);/);
+  if (!m) throw new Error('svg-kit: ALL_TABS not found in js/state.js');
+  const labels = { welcome: 'Today', todos: 'TODOs', habits: 'Habits', calendar: 'Calendar', flashcards: 'Memory', lists: 'Lists', groups: 'Group' };
+  return new Function(`return ${m[1]};`)().map(tab => ({
+    view: tab.key, label: labels[tab.key] || tab.key, icon: tab.icon,
+    color: tab.lightColor || tab.color, bandColor: tab.color,
+  }));
+})();
 
 // Chrome geometry, measured in demo mode. The default canvas is a
 // 15-inch screen (1440 wide); generators pass their own width to

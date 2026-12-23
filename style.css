@@ -33,6 +33,9 @@
   --fc-draft: #6b7280;
   --link: oklch(0.75 0.14 264);
   --link-hover: oklch(0.82 0.12 264);
+  /* One card cap for every capped, internally scrolling card: bucket
+     cards, Welcome sections, calendar week days. */
+  --card-max-height: min(100vh, max(750px, 50vh));
 }
 /* Light theme overrides */
 [data-theme="light"] {
@@ -144,18 +147,8 @@ input,select,button{font-family:inherit;}
 .hero-feat{display:flex;flex-wrap:wrap;justify-content:center;gap:0.6rem 1.2rem;font-size:clamp(0.82rem,1.8vw,1.05rem);font-weight:600;letter-spacing:0.14em;text-transform:uppercase;}
 .hero-feat span{transition:none;text-shadow:0 0 20px var(--bg),0 0 40px var(--bg);}
 .hero-feat span + span::before{content:'\00b7';margin-right:1.2rem;color:var(--muted);opacity:0.3;font-weight:300;}
-.hero-feat span:nth-child(1){color:#6366f1;}
-.hero-feat span:nth-child(2){color:#22c55e;}
-.hero-feat span:nth-child(3){color:#ec4899;}
-.hero-feat span:nth-child(4){color:#f97316;}
-.hero-feat span:nth-child(5){color:#8b5cf6;}
-.hero-feat span:nth-child(6){color:#06b6d4;}
-[data-theme="light"] .hero-feat span:nth-child(1){color:#4f46e5;}
-[data-theme="light"] .hero-feat span:nth-child(2){color:#15803d;}
-[data-theme="light"] .hero-feat span:nth-child(3){color:#db2777;}
-[data-theme="light"] .hero-feat span:nth-child(4){color:#c2410c;}
-[data-theme="light"] .hero-feat span:nth-child(5){color:#7c3aed;}
-[data-theme="light"] .hero-feat span:nth-child(6){color:#0e7490;}
+.hero-feat span{color:var(--tab-color,var(--text));}
+[data-theme="light"] .hero-feat span{color:var(--tab-color-light,var(--tab-color,var(--text)));}
 .hero-subtitle{font-size:clamp(0.88rem,1.8vw,1.05rem);color:var(--muted);margin-top:1.5rem;letter-spacing:0.01em;font-weight:400;text-shadow:0 0 20px var(--bg),0 0 40px var(--bg);}
 
 /* Panel 3: Screenshot showcase */
@@ -591,7 +584,7 @@ input,select,button{font-family:inherit;}
    the scroll after the restore, because the anchor row was destroyed by the
    re-render (tick jump, v2.32.176). */
 #listsGrid{overflow-anchor:none;}
-.project-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;transition:all 0.25s ease;max-height:min(100vh, max(750px, 50vh));max-width:max(50vw,800px);container-type:inline-size;}
+.project-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;transition:all 0.25s ease;max-height:var(--card-max-height);max-width:max(50vw,800px);container-type:inline-size;}
 /* Card transition override, kept from the old project-expand block (removed with the Projects tab in 2.32.190): the override itself is shared by every bucket card, so it stays. */
 .project-card{transition:all 0.35s cubic-bezier(0.4,0,0.2,1);}
 .project-card:hover{box-shadow:0 4px 20px rgba(0,0,0,0.15),0 0 0 1px var(--accent-dim);}
@@ -1110,22 +1103,11 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
 .view-tab:hover{background:color-mix(in srgb,currentColor 7%,transparent);}
 .view-tab.active{font-weight:700;background:color-mix(in srgb,currentColor 8%,transparent);box-shadow:none;}
 .view-tab.active::after{content:'';position:absolute;bottom:0;left:20%;right:20%;height:2.5px;background:currentColor;border-radius:2px 2px 0 0;}
-.view-tab:nth-child(1){color:#3b82f6;}
-.view-tab:nth-child(2){color:#6366f1;}
-.view-tab:nth-child(3){color:#22c55e;}
-.view-tab:nth-child(4){color:#ec4899;}
-.view-tab:nth-child(5){color:#f97316;}
-.view-tab:nth-child(6){color:#8b5cf6;}
-.view-tab:nth-child(7){color:#06b6d4;}
-.view-tab:nth-child(8){color:#14b8a6;}
-[data-theme="light"] .view-tab:nth-child(1){color:#2563eb;}
-[data-theme="light"] .view-tab:nth-child(2){color:#4f46e5;}
-[data-theme="light"] .view-tab:nth-child(3){color:#15803d;}
-[data-theme="light"] .view-tab:nth-child(4){color:#db2777;}
-[data-theme="light"] .view-tab:nth-child(5){color:#c2410c;}
-[data-theme="light"] .view-tab:nth-child(6){color:#7c3aed;}
-[data-theme="light"] .view-tab:nth-child(7){color:#0e7490;}
-[data-theme="light"] .view-tab:nth-child(8){color:#0d9488;}
+/* Colour keyed by view, painted from ALL_TABS (main.js): reorder or
+   hide tabs and each keeps its own. currentColor drives hover tint,
+   active tint and underline above. */
+.view-tab{color:var(--tab-color,var(--text));}
+[data-theme="light"] .view-tab{color:var(--tab-color-light,var(--tab-color,var(--text)));}
 
 /* ===== TODOS VIEW ===== */
 .filter-btn{padding:5px 5px;border-radius:20px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:0.82rem;font-weight:500;transition:color 0.15s ease,background 0.15s ease;font-family:inherit;line-height:1.4;}
@@ -1312,12 +1294,10 @@ html.touch .section-header-actions,html.touch .project-card-header .project-head
    target spelled out, since it's the masked row's primary action. */
 html.touch .privacy-eye-btn{padding:8px 10px;min-width:40px;min-height:40px;justify-content:center;}
 html.touch .privacy-eye-btn svg{width:20px;height:20px;}
-/* A masked row whose whole surface is a button (calendar events and
-   birthdays, group index rows) can't hold the eye inside it, so the
-   eye rides beside the button on the same line. */
-.privacy-row-line{display:flex;align-items:center;min-width:0;}
-.privacy-row-line>button:first-child{flex:1;min-width:0;width:auto;}
-.privacy-row-line>.privacy-eye-btn{margin:0 4px;}
+/* No surface parks the eye beside its row any more: rows that used
+   to be whole-surface buttons (calendar day rows, Group index rows)
+   are divs with a real control inside, so the eye sits inline
+   beside the dots everywhere, as on the tabs. */
 .privacy-popover{min-width:240px;max-width:calc(100vw - 16px);}
 .privacy-popover-title{font-size:0.72rem;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--muted);padding:7px 12px 3px;}
 button.privacy-option{width:100%;background:none;border:none;font:inherit;text-align:left;}
@@ -1830,13 +1810,13 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .welcome-nav-shortcuts{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:20px;padding:0 8px;}
 
 .welcome-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;}
-.welcome-section{border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:14px;background:var(--surface);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:flex;flex-direction:column;max-height:min(100vh, max(750px, 50vh));overflow:hidden;}
-.welcome-section[style*="--cat-color"]{border-top:none;border-radius:11px;background:color-mix(in srgb, var(--cat-color) 6%, var(--surface));}
-.welcome-section[style*="--cat-color"]:hover{box-shadow:0 4px 20px color-mix(in srgb, var(--cat-color) 12%, transparent),0 0 0 1px color-mix(in srgb, var(--cat-color) 30%, var(--border));}
+.welcome-section{border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:14px;background:var(--surface);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:flex;flex-direction:column;max-height:var(--card-max-height);overflow:hidden;}
+.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]{border-top:none;border-radius:11px;background:color-mix(in srgb, var(--cat-color) 6%, var(--surface));}
+.welcome-section[style*="--cat-color"]:hover,.groups-shared-section[style*="--cat-color"]:hover{box-shadow:0 4px 20px color-mix(in srgb, var(--cat-color) 12%, transparent),0 0 0 1px color-mix(in srgb, var(--cat-color) 30%, var(--border));}
 .welcome-grid .welcome-section{margin-bottom:0;}
 .welcome-section-header{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.95rem;margin-bottom:12px;flex-shrink:0;}
 .welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:var(--cat-on-color,#fff);border-radius:11px 11px 0 0;margin:-18px -20px 12px;padding:14px 20px 12px;}
-.welcome-section[style*="--cat-color"] > .welcome-section-header svg.lucide-icon{stroke:currentColor;}
+.welcome-section[style*="--cat-color"] > .welcome-section-header svg.lucide-icon,.groups-shared-section[style*="--cat-color"] > .groups-shared-heading svg.lucide-icon{stroke:currentColor;}
 #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
 .welcome-section-header svg{flex-shrink:0;}
 
@@ -2308,12 +2288,16 @@ a.sharing-drive-link{text-decoration:none;}
 .sharing-danger-btn:hover{background:color-mix(in srgb, var(--danger,#e74c3c) 8%, transparent);}
 
 /* ── Groups tab ────────────────────────────────────────────────── */
-#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;}
+/* One 14px rhythm across the view, the bucket grids' own gap: page
+   padding, sidebar to pane, management card to index, card to card
+   in both axes, and the cards' inner padding. It was 0 / 16 / 16 /
+   14 / 12, which read as drift rather than a grid. */
+#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}
 .groups-unlock{margin-top:18px;display:flex;flex-direction:column;align-items:center;gap:8px;}
 .groups-unlock label{font-size:.85rem;color:var(--muted);}
 .groups-unlock-input{text-align:center;}
-.groups-layout{flex:1;display:flex;gap:16px;align-items:stretch;min-height:0;}
-.groups-sidebar{width:280px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0;}
+.groups-layout{flex:1;display:flex;gap:14px;align-items:stretch;min-height:0;}
+.groups-sidebar{width:280px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0;}
 .groups-sidebar-actions{display:flex;gap:8px;}
 .groups-add-wrap{position:relative;flex:1;}
 .groups-add-btn{width:100%;}
@@ -2331,35 +2315,68 @@ a.sharing-drive-link{text-decoration:none;}
 .groups-list-item-name{display:block;font-weight:600;font-size:0.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .groups-list-item-meta{display:block;font-size:0.75rem;color:var(--muted);margin-top:2px;}
 .groups-detail{flex:1;min-width:0;min-height:0;}
-.groups-detail .sharing-group-card{margin-bottom:0;}
-.groups-back-btn{display:none;margin-bottom:12px;}
-/* Shared-items index under the management card: compact read-only rows
-   that click through to each item's own tab. */
-.groups-shared-index{margin-top:16px;display:flex;flex-direction:column;gap:16px;}
-.groups-shared-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;}
-.groups-shared-heading{display:flex;align-items:center;gap:7px;margin:0 0 8px;font-size:.88rem;font-weight:650;color:var(--text);}
-.groups-shared-count{color:var(--muted);font-weight:500;}
-.groups-shared-rows{display:flex;flex-direction:column;gap:4px;}
-.groups-shared-row{display:flex;align-items:center;gap:12px;width:100%;padding:9px 10px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--text);cursor:pointer;text-align:left;font-family:inherit;min-width:0;}
-.groups-shared-row:hover{background:var(--surface2);}
-.groups-shared-row:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.groups-detail .sharing-group-card{margin-bottom:0;padding:14px;border-radius:12px;}
+.groups-back-btn{display:none;margin-bottom:14px;}
+/* Shared-items index under the management card: type cards in the
+   tabs' own adaptive grid (applySectionGrid sets the columns —
+   400px blocks, 700px cap, centred — this only supplies the grid
+   itself), compact read-only rows that click through to each
+   item's own tab. Cards in a row share its height, as buckets do;
+   a lone card stops at the block cap instead of stretching. */
+.groups-shared-index{margin-top:14px;display:grid;gap:14px;justify-content:center;justify-items:center;align-items:stretch;}
+.groups-shared-index>.groups-shared-empty,.groups-shared-index>.setting-hint{grid-column:1/-1;}
+.groups-shared-section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;min-width:0;width:100%;max-width:700px;}
+/* The type band is Welcome's bucket header: solid tab colour, text
+   derived from the band (--cat-on-color, the 3:1 floor), the 6%
+   tinted body shared with .welcome-section above. Category labels
+   inside set their own --cat-color, so the hierarchy stays legible:
+   one band, then dots. Padding is the card's 14px, not Welcome's
+   roomier 20, so the index keeps its density. */
+.groups-shared-heading{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:.95rem;font-weight:600;color:var(--text);}
+.groups-shared-section[style*="--cat-color"] > .groups-shared-heading{background:var(--cat-color);color:var(--cat-on-color,#fff);border-radius:11px 11px 0 0;margin:-14px -14px 10px;padding:12px 14px 10px;}
+.groups-shared-count{color:color-mix(in srgb, var(--cat-on-color,#fff) 75%, transparent);font-weight:500;}
+/* Rows are items, in the tabs' own component: .bucket-item's solid
+   surface and radius on the card's 6% tint, no resting outline —
+   the background and the 3px state edge (--item-edge, itemEdgeColor
+   in calendar-pure.js) are the separation, exactly as on the tabs,
+   and the border only speaks on hover. Left padding gives the edge
+   its 2 extra pixels back, so titles sit where they sat. The 3px
+   gap is the todo list's. */
+.groups-shared-rows{display:flex;flex-direction:column;gap:3px;}
+.groups-shared-row{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:5px 10px 5px 8px;border-left:3px solid var(--item-edge,var(--muted));color:var(--text);cursor:pointer;text-align:left;font-family:inherit;min-width:0;}
+.groups-shared-row:hover{background:var(--surface2);border-color:var(--accent);border-left-color:var(--item-edge,var(--muted));}
 .groups-shared-row.is-settled{opacity:.58;}
 .groups-shared-section:not([data-shared-type="event"]) .groups-shared-row.is-settled .groups-shared-title{text-decoration:line-through;text-decoration-thickness:1px;}
-.groups-shared-title{flex:1;min-width:0;font-size:.9rem;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-/* Category headers reuse Welcome's dot-and-path label; the first one
-   sits closer to the type heading, and an unsynced trailing group
-   reads muted rather than borrowing a bucket colour. */
-.groups-shared-category .welcome-todo-cat-label{padding-top:10px;}
+/* Title takes only the room it needs, so the status pill sits beside
+   it rather than at the far edge of a wide card; a long title still
+   ellipsises before pushing the pill out. */
+.groups-shared-title{flex:0 1 auto;min-width:0;font-size:.88rem;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* Category headers reuse Welcome's dot-and-path label, a touch larger
+   here so the grouping reads at a glance in a dense card; the first
+   one sits closer to the type heading, and an unsynced trailing
+   group reads muted rather than borrowing a bucket colour. */
+.groups-shared-category .welcome-todo-cat-label{padding-top:10px;font-size:.78rem;font-weight:700;}
 .groups-shared-category:first-of-type .welcome-todo-cat-label{padding-top:2px;}
 .groups-shared-unplaced{color:var(--muted);}
-.groups-shared-status{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;font-size:.76rem;font-weight:550;color:var(--muted);background:color-mix(in srgb,var(--muted) 12%,transparent);border-radius:999px;padding:4px 9px;white-space:nowrap;}
+.groups-shared-status{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;font-size:.74rem;font-weight:550;color:var(--muted);background:color-mix(in srgb,var(--muted) 12%,transparent);border-radius:999px;padding:2px 8px;white-space:nowrap;}
 .groups-shared-status.is-overdue{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent);}
-.groups-shared-go{display:inline-flex;color:var(--muted);flex-shrink:0;}
+/* The chevron keeps its space so rows don't shift, but only speaks
+   on hover or keyboard focus — sixteen of them at rest said nothing.
+   It is the row's real control now (the row is a div, so a masked
+   eye can sit inside it): keyboard focus lands here and shows it,
+   as the calendar pencil does. */
+.groups-shared-go{display:inline-flex;align-items:center;color:var(--muted);flex-shrink:0;margin-left:auto;opacity:0;transition:opacity .15s;background:none;border:none;cursor:pointer;padding:2px;border-radius:4px;font:inherit;}
+.groups-shared-row:hover .groups-shared-go,.groups-shared-row:focus-within .groups-shared-go{opacity:1;}
+.groups-shared-go:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
 .groups-shared-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:28px 16px;background:var(--surface);border:1px solid var(--border);border-radius:12px;color:var(--muted);}
 .groups-shared-empty p{margin:0;font-size:.86rem;max-width:420px;}
 @media (max-width: 560px){
-  .groups-shared-row{align-items:flex-start;gap:8px;padding:9px 8px;}
-  .groups-shared-status{font-size:.72rem;padding:3px 7px;white-space:normal;text-align:right;}
+  /* One column (the grid's own doing), rows a little taller than
+     desktop so touch targets stay honest. Page padding follows the
+     other tabs' phone sides; the 14px rhythm inside is unchanged. */
+  #groupsView{padding:6px 4px 14px;}
+  .groups-shared-row{min-height:40px;gap:8px;padding:7px 8px 7px 6px;}
+  .groups-shared-status{font-size:.72rem;padding:2px 7px;}
   .groups-shared-go{display:none;}
 }
 @media (max-width: 900px){
@@ -2531,14 +2548,27 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   gap: 5px;
   font-size: 0.85rem;
   line-height: 1.3;
-  padding: 1px 6px;
+  padding: 1px 3px 1px 5px;
+  /* The category colour, as an edge: it replaces the 6px square dot
+     that sat here — same encoding, stronger, and the title gains
+     the 9px the dot and its gap took (17px before the title, 8 now).
+     An avatar chip trims its left padding instead, so its title
+     keeps exactly the width it had. The right edge is reserved on
+     every chip, transparent, its 3px taken from the right padding
+     (6px either way), so overdue only colours it and no title ever
+     shifts. 2px corners stay: a chip is a ~20px dense label, not
+     an item card, and the tabs' 8px would eat the edges' ends. */
+  border-left: 3px solid var(--cat-color, var(--accent));
+  border-right: 3px solid transparent;
   border-radius: 2px;
   background: color-mix(in srgb, var(--cat-color, var(--accent)) 14%, transparent);
   overflow: hidden;
   min-width: 0;
 }
-.cal-chip-overdue { outline: 1px dashed var(--red); outline-offset: -1px; }
-.cal-chip > i { margin-top: 4px; }
+/* Overdue is the solid red right edge, the left edge's mirror — a
+   second signal beside the category, not a dashed outline over it. */
+.cal-chip-overdue { border-right-color: var(--red); }
+.cal-chip:has(> img) { padding-left: 3px; }
 .cal-chip > img { align-self: center; }
 /* The chip body is a flex row: the title (leading arrow and time
    inline on its first line, where nothing can truncate them) plus
@@ -2580,13 +2610,6 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.cal-chip i {
-  width: 6px;
-  height: 6px;
-  background: var(--cat-color, var(--accent));
-  flex: none;
-  border-radius: 1px;
-}
 /* All calendar chips share one 2px corner — the per-type shapes (todo
    square, habit pill, birthday/event rects) were flattened to a uniform
    2px radius; type is told by colour alone now. */
@@ -2595,8 +2618,8 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   color: var(--muted);
   padding-left: 6px;
 }
-/* Weekday label inside a week-view cell: hidden except in the
-   narrow two-row week layout, where the header row is hidden. */
+/* Weekday label inside a week-view cell: hidden except when the
+   week wraps, where the header row is hidden. */
 .cal-day-dow {
   display: none;
   font-size: 0.68rem;
@@ -2653,10 +2676,10 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 /* The row wrapper is a flex item of the column list: without
    min-width:0 a long unbroken attachment name pushes the whole row
    wider than the panel (v2.32.200). */
-.cal-row-wrap{min-width:0;background:var(--surface);border:1px solid transparent;border-radius:2px;transition:all 0.2s ease;}
-.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}
+.cal-row-wrap{min-width:0;background:var(--surface);border:1px solid transparent;border-left:3px solid var(--item-edge,transparent);border-right:3px solid transparent;border-radius:8px;transition:all 0.2s ease;}
+.cal-row-wrap:hover{border-color:var(--accent-dim);border-left-color:var(--item-edge,transparent);border-right-color:transparent;background:var(--surface2);}
 .cal-row-wrap > .cal-row, .cal-row-wrap > .cal-row:hover{background:transparent;border-color:transparent;}
-.cal-row-wrap .item-attachments{padding:0 12px 8px;}
+.cal-row-wrap .item-attachments{padding:0 10px 8px;}
 .cal-group-label {
   font-size: 0.72rem;
   font-weight: 700;
@@ -2670,18 +2693,31 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: 2px;
+  /* 2px back for each edge, so content sits where it sat: 3px edge
+     + 10px padding is the 13px the row always had, both sides now.
+     8px is the tabs' item radius (.bucket-item); the bucket card
+     around those is 11-12px, which a row never was. */
+  padding: 8px 10px;
+  border-radius: 8px;
   background: var(--surface);
   border: 1px solid transparent;
+  /* The tabs' state edge (--item-edge, itemEdgeColor); the category
+     is the label above the row, never the edge. Inside a wrapper
+     the wrapper is the card and carries it instead. */
+  border-left: 3px solid var(--item-edge, transparent);
+  /* Reserved on every row, coloured only when overdue. */
+  border-right: 3px solid transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   width: 100%;
   transition: all 0.2s ease;
 }
-button.cal-row { cursor: pointer; }
-.cal-row:hover { border-color: var(--accent-dim); background: var(--surface2); }
+/* Event and birthday rows edit on click; TODO and habit rows only
+   reveal their cluster, so only the first two take the pointer. */
+.cal-row[data-action] { cursor: pointer; }
+.cal-row:hover { border-color: var(--accent-dim); border-left-color: var(--item-edge, transparent); border-right-color: transparent; background: var(--surface2); }
+.cal-row-wrap .cal-row { border-left: none; border-right: none; }
 /* TODO/habit day rows carry their read-only attachment chips inside the
    card, on a full-width second line under the row's content. */
 .cal-row:has(> .item-attachments){flex-wrap:wrap;}
@@ -2824,36 +2860,31 @@ button.cal-row { cursor: pointer; }
     min-height: 44px;
   }
 }
-.cal-row .todo-done-btn,
-.cal-row .habit-done-btn {
-  flex: none;
-  min-width: 44px;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.cal-row .habit-done-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-/* Habit done button in calendar rows: a proper round button (the
-   global .habit-done-btn is a text pill on the Habits page and left
-   this icon-only button effectively unstyled here). */
-.cal-row .habit-done-btn {
-  width: 40px; height: 40px; min-width: 40px; min-height: 40px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, #22c55e 55%, transparent);
-  background: color-mix(in srgb, #22c55e 12%, transparent);
-  cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease;
-}
-.cal-row .habit-done-btn:hover { background: color-mix(in srgb, #22c55e 24%, transparent); border-color: #22c55e; }
-.cal-row .habit-done-btn:disabled { background: transparent; border-color: var(--border); }
-/* Overdue items (due-date instance and today's mirror) are flagged
-   with a red dashed border in the day panel and in grid chips. */
-.cal-row-overdue { border-color: var(--red); border-style: dashed; }
-.cal-row-actions{display:grid;grid-template-columns:auto auto;gap:2px;justify-items:center;max-width:0;overflow:hidden;opacity:0;transition:max-width 0.25s ease-out,opacity 0.2s ease-out;pointer-events:none;}
-.cal-row-actions.visible{max-width:120px;opacity:1;pointer-events:auto;}
+/* Overdue items (due-date instance and today's mirror) carry the
+   solid red right edge, in the day panel and in grid chips alike.
+   The right edge is the calendar's overdue signal, so the panel no
+   longer suppresses the left one: it stays itemEdgeColor exactly
+   as on the tabs and the Group index — an overdue low-priority
+   TODO is blue on the left and red on the right, saying both
+   things, while a plain overdue TODO or habit is red on both,
+   because that is what its state edge already said on its own tab.
+   Hover speaks with the accent top and bottom, never the edges. */
+.cal-row-overdue { border-right-color: var(--red); }
+.cal-row-overdue:hover { border-right-color: var(--red); }
+/* The tabs' actions cluster, value for value (.todo-actions /
+   .habit-actions): three columns, two when exactly four buttons,
+   hidden until the hover/click/tap reveal adds .visible. Keyboard
+   focus reveals it too — an event row is a div, so its pencil is
+   the tab stop, and it must be seen to be used. Done is an ordinary
+   icon button here now, not the big circle that used to sit apart
+   from the cluster; a future habit occurrence keeps it disabled. */
+.cal-row-actions{display:grid;grid-template-columns:auto auto auto;gap:2px;justify-items:center;max-width:0;overflow:hidden;opacity:0;transition:max-width 0.25s ease-out,opacity 0.2s ease-out;pointer-events:none;}
+.cal-row-actions:has(:nth-child(4)):not(:has(:nth-child(5))){grid-template-columns:auto auto;}
+.cal-row-actions.visible,.cal-row-actions:focus-within{max-width:120px;opacity:1;pointer-events:auto;}
 .cal-row-actions button{background:none;border:none;cursor:pointer;font-size:0.82rem;padding:3px 5px;border-radius:4px;transition:background 0.15s;white-space:nowrap;}
 .cal-row-actions button:hover{background:var(--surface2);}
+.cal-row-actions button:disabled{opacity:0.35;cursor:not-allowed;}
+.cal-row-actions button:disabled:hover{background:none;}
 
 /* Delete button inside modals */
 .modal-actions .modal-delete {
@@ -2895,17 +2926,13 @@ button.cal-row { cursor: pointer; }
   .cal-dot.cal-event { background: var(--event-color); }
   .cal-day-num { font-size: 0.75rem; }
   .calendar-month-label { font-size: 0.95rem; }
-  /* Week view on narrow screens: days wrap over two rows (4 + 3) so
-     each cell is wide enough to show chips again instead of dots.
-     The 7-column weekday header no longer aligns with the wrapped
-     grid, so it is hidden and each cell shows its weekday instead. */
-  #calendarGrid:has(> .cal-week-page) .cal-weekdays { display: none; }
-  .cal-week-page { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  /* Week cells keep their chips on phones (the column count itself
+     is the container queries below); only the month grid goes
+     dots-only. */
   .cal-week-page .cal-day { min-height: 118px; padding: 6px; align-items: stretch; }
   .cal-week-page .cal-chips { display: flex; }
   .cal-week-page .cal-more { display: block; }
   .cal-week-page .cal-dots { display: none; }
-  .cal-week-page .cal-day-dow { display: block; }
 }
 
 /* Calendar: chip avatars + day-panel header */
@@ -2985,14 +3012,73 @@ button.cal-row { cursor: pointer; }
 #calendarView { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 /* .main-content's margin:0 auto would shrink-wrap it as a flex item (auto
    cross-margins defeat stretch) — neutralize so the grid spans full width */
-#calendarView > .main-content { margin-left: 0; margin-right: 0; }
-#calendarGrid { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#calendarView > .main-content { margin-left: 0; margin-right: 0; display: flex; flex-direction: column; min-height: 0; }
+#calendarGrid { flex: 1; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }
 .cal-weeks { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .cal-week { flex: 1 0 auto; }
 .cal-week-page { flex: 1 0 auto; }
+/* Month summarises where week scrolls: above the dots breakpoint
+   the rows share the available height equally — five or six rows,
+   the same deliberate shape — and the chip fitter turns what does
+   not fit into a +N counter. 92px is the floor: below it the page
+   scrolls instead of cells becoming slivers. Chips never shrink
+   (a shrunken chip pretends to fit, which is how a busy day used to
+   set the row height), and the chips area is the definite height
+   the fitter measures against. */
+@media (max-width: 640px) {
+  /* Dots mode keeps its 56px cells: the rows do not stretch into
+     the height the flex chain now offers them. */
+  .cal-weeks .cal-week { flex: 0 0 auto; }
+}
+@media (min-width: 641px) {
+  .cal-weeks .cal-week { flex: 1 1 0; min-height: 92px; grid-template-rows: minmax(0, 1fr); }
+  .cal-weeks .cal-day { min-height: 0; }
+  .cal-weeks .cal-day-head { flex: none; }
+  .cal-weeks .cal-chips { flex: 1; min-height: 0; }
+  .cal-weeks .cal-chip, .cal-weeks .cal-more { flex: none; }
+}
 
 /* Calendar: week / day / year views */
 .cal-week-page .cal-day { min-height: 140px; }
+/* Week days cap at 60vh and scroll their chips inside, header
+   pinned: a twenty-habit Monday no longer sets the height of the
+   whole week. Shorter than the bucket cap on purpose — a bucket is
+   a card you work inside, a week column is one you glance across,
+   and 60vh leaves the next row's headers in sight. Plain 60vh, no
+   floor or ceiling: proportional is the point, and the cell's own
+   min-height already keeps a stubby window usable. Every chip
+   renders (no +N counter — nonsense inside a scroll area); the
+   shared scroll-edge shadows signal more below. Like the buckets,
+   no overscroll-behavior: the page takes over at the ends, which is
+   how the rest of the app scrolls. */
+.cal-week-page .cal-day { max-height: 60vh; }
+.cal-week-page .cal-day-head { flex: none; background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.cal-week-page .cal-chips { flex: 1; min-height: 0; overflow-y: auto; }
+.cal-week-page .cal-chip { flex: none; }
+/* Week columns never go under 160px: below the width seven of those
+   need (7*160 + 6*4 gap = 1144), the days wrap. The counts are chosen
+   for a seven-day week rather than taken raw from the width, so a pane
+   that could squeeze six columns reads 4 + 3 instead of 6 + 1; 5 and 6
+   never occur. Each step down is the width its count stops fitting:
+   4*160+12 = 652, 3*160+8 = 488, 2*160+4 = 324. Container queries, not
+   viewport ones, so a narrow desktop pane wraps the same way a phone
+   does. Wrapped, the 7-column weekday header no longer aligns, so it
+   hides and each cell names its own day. Month view is untouched: a
+   month that wraps is not a month. */
+@container (max-width: 1143px) {
+  .cal-week-page { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .cal-weekdays:has(+ .cal-week-page) { display: none; }
+  .cal-week-page .cal-day-dow { display: block; }
+}
+@container (max-width: 651px) {
+  .cal-week-page { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 487px) {
+  .cal-week-page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 323px) {
+  .cal-week-page { grid-template-columns: minmax(0, 1fr); }
+}
 .cal-dayview {
   max-width: 680px;
   margin: 0 auto;
@@ -3128,7 +3214,7 @@ button.cal-row { cursor: pointer; }
   padding: 8px 10px;
 }
 
-.cal-chip[data-hidden] { display: none; }
+.cal-chip[data-hidden], .cal-more[data-hidden] { display: none; }
 
 /* ===== TOUCH ROW ACTIONS — two primary + kebab menu ===== */
 /* On touch-first devices (html.touch, set at boot from isTouchDevice())
@@ -3139,29 +3225,37 @@ button.cal-row { cursor: pointer; }
 html.touch .todo-actions button,
 html.touch .habit-actions button,
 html.touch .list-item-actions button,
+html.touch .cal-row-actions button,
 html.touch .task-actions button{padding:8px 10px;min-width:40px;min-height:40px;}
 html.touch .todo-actions button svg,
 html.touch .habit-actions button svg,
 html.touch .list-item-actions button svg,
+html.touch .cal-row-actions button svg,
 html.touch .task-actions button svg{width:20px;height:20px;}
 html.touch .todo-actions,
 html.touch .habit-actions,
 html.touch .list-item-actions,
+html.touch .cal-row-actions,
 html.touch .task-actions{grid-template-columns:auto auto auto;}
 html.touch .todo-actions:has(:nth-child(4)):not(:has(:nth-child(5))),
 html.touch .habit-actions:has(:nth-child(4)):not(:has(:nth-child(5))),
+html.touch .cal-row-actions:has(:nth-child(4)):not(:has(:nth-child(5))),
 html.touch .task-actions:has(:nth-child(4)):not(:has(:nth-child(5))){grid-template-columns:auto auto auto;}
 html.touch .todo-actions.visible,
 html.touch .habit-actions.visible,
 html.touch .list-item-actions.visible,
+html.touch .cal-row-actions.visible,
+html.touch .cal-row-actions:focus-within,
 html.touch .task-actions.visible{max-width:140px;}
 html.touch .todo-actions > button.row-action-overflow,
 html.touch .habit-actions > button.row-action-overflow,
 html.touch .list-item-actions > button.row-action-overflow,
+html.touch .cal-row-actions > button.row-action-overflow,
 html.touch .task-actions > button.row-action-overflow{display:none;}
 html.touch .todo-actions > button.row-action-kebab,
 html.touch .habit-actions > button.row-action-kebab,
 html.touch .list-item-actions > button.row-action-kebab,
+html.touch .cal-row-actions > button.row-action-kebab,
 html.touch .task-actions > button.row-action-kebab{display:inline-flex;align-items:center;justify-content:center;}
 .row-actions-menu{position:fixed;display:none;z-index:300;background:var(--dropdown-bg);border:1px solid var(--border);border-radius:10px;overflow:hidden;min-width:180px;box-shadow:0 4px 20px rgba(0,0,0,0.25);padding:4px 0;}
 .row-actions-menu.open{display:block;}

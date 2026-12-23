@@ -2,7 +2,7 @@
 // generate-settings-svg.js — renders screenshots/settings.svg, an SVG
 // replica of the DeLaClaw Settings modal as it opens in demo mode
 // (PLAN-tabs-svg.md §7), generated from the app's own constants:
-// ALL_TABS is sliced from js/main.js and the labels from the i18n
+// ALL_TABS is sliced from js/state.js and the labels from the i18n
 // tables in js/i18n.js, so the replica tracks the app instead of a
 // hand-copied snapshot.
 //
@@ -37,11 +37,11 @@ const REPO = path.join(__dirname, '..');
 
 // ── App data, sliced from the sources ───────────────────────────────
 
-// ALL_TABS (js/main.js): key, icon, colour and label key per tab.
+// ALL_TABS (js/state.js): key, icon, colour and label key per tab.
 const ALL_TABS = (() => {
-  const src = fs.readFileSync(path.join(REPO, 'js', 'main.js'), 'utf-8');
+  const src = fs.readFileSync(path.join(REPO, 'js', 'state.js'), 'utf-8');
   const m = src.match(/const ALL_TABS = (\[[\s\S]*?\]);/);
-  if (!m) throw new Error('generate-settings-svg: ALL_TABS not found in js/main.js');
+  if (!m) throw new Error('generate-settings-svg: ALL_TABS not found in js/state.js');
   return new Function(`return ${m[1]};`)();
 })();
 

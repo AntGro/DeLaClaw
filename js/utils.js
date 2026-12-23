@@ -61,6 +61,23 @@ function renderMd(text) {
   return html;
 }
 
+/**
+ * The words renderMd would show, with none of its markup: links keep
+ * only their label, emphasis and code markers go, bare URLs stay as
+ * written. For titles that sit inside another control — a live anchor
+ * inside a button is invalid and ambiguous — and for remote text that
+ * must never become live markup. Returns plain text; callers esc() it.
+ */
+function mdPlainText(text) {
+  if (!text) return '';
+  return String(text)
+    .replace(/```\w*\n?([\s\S]*?)```/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^\s)]+\)/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '$1');
+}
+
 /** Parse pipe-delimited markdown tables within already-escaped HTML */
 function renderMdTables(html) {
   // Split by newlines, identify contiguous table blocks, convert them
@@ -1062,7 +1079,7 @@ function setConfirmActionProgress(text) {
 }
 
 export {
-  esc, escQ, deepEqual, renderMd, showToast, formatRelativeDate, formatRelativeDay, formatSnoozeUntil,
+  esc, escQ, deepEqual, renderMd, mdPlainText, showToast, formatRelativeDate, formatRelativeDay, formatSnoozeUntil,
   showConfirmAction, closeConfirmAction, executeConfirmAction, setConfirmActionProgress,
   updateFooterStats, renderFooterIdentity, truncateWithShowMore,
   isEditing, balanceGrid, applySectionGrid, fetchAll,

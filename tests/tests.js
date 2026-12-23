@@ -1183,6 +1183,25 @@ test('Touch row actions: splitRowActions keeps the first two preferred actions p
   assert(JSON.stringify(r.primary) === '[1,2]',
     'memory drafts (proposal exists): Edit + Delete stay visible');
 
+  // Calendar day rows carry the tabs' whole cluster in the tabs'
+  // order: Done + Edit primary, everything else behind the kebab; an
+  // automatic habit has no Done, an event or birthday keeps its edit
+  r = splitRowActions(['calendar-toggle-todo', 'open-snooze-modal', 'share-existing-todo', 'attach-to-todo', 'copy-item-link', 'privacy-open', 'calendar-edit-row', 'delete-todo'], P.todo);
+  assert(JSON.stringify(r.primary) === '[0,6]' && JSON.stringify(r.overflow) === '[1,2,3,4,5,7]',
+    'calendar todos: Done + Edit stay visible, snooze/share/attach/link/privacy/delete behind the kebab');
+  r = splitRowActions(['calendar-habit-done', 'open-habit-snooze-modal', 'open-habit-history', 'share-existing-habit', 'attach-to-habit', 'copy-item-link', 'privacy-open', 'calendar-edit-row', 'delete-habit'], P.habit);
+  assert(JSON.stringify(r.primary) === '[0,7]' && JSON.stringify(r.overflow) === '[1,2,3,4,5,6,8]',
+    'calendar habits: Done + Edit stay visible');
+  r = splitRowActions(['open-habit-history', 'copy-item-link', 'privacy-open', 'calendar-edit-row', 'delete-habit'], P.habit);
+  assert(JSON.stringify(r.primary) === '[3]' && JSON.stringify(r.overflow) === '[0,1,2,4]',
+    'calendar automatic habit: Edit alone stays visible');
+  r = splitRowActions(['share-event', 'attach-to-event', 'privacy-open', 'calendar-event-edit', 'delete-event'], P.event);
+  assert(JSON.stringify(r.primary) === '[3]' && JSON.stringify(r.overflow) === '[0,1,2,4]',
+    'calendar event: Edit primary, share/attach/privacy/delete behind the kebab');
+  r = splitRowActions(['privacy-open', 'calendar-birthday-edit', 'delete-birthday'], P.birthday);
+  assert(JSON.stringify(r.primary) === '[1]' && JSON.stringify(r.overflow) === '[0,2]',
+    'calendar birthday: Edit primary, privacy/delete behind the kebab');
+
   // Boundaries: unknown keys never become primary; empty input splits empty
   r = splitRowActions(['copy-item-link', 'delete-todo'], P.todo);
   assert(JSON.stringify(r.primary) === '[]' && JSON.stringify(r.overflow) === '[0,1]',
@@ -4870,9 +4889,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // Golden geometry from the live demo page (measured with the real
     // DM Sans): the container caps at 1200 wide and centres, so the
     // 1440 default canvas only moves it sideways — both item columns
-    // cap at 750, the strip cells at 170, the flash/birthday row at
+    // cap at 750, the strip cells at 152.3 (one chip line shorter since
+    // the category edge replaced the dot — live strip 152.4 at 1280), the flash/birthday row at
     // 239.8 and Overview at 258.2.
-    assert(first.includes('viewBox="0 0 1440 1819.2"'), 'the default render must match the measured live height');
+    assert(first.includes('viewBox="0 0 1440 1801.5"'), 'the default render must match the measured live height');
     assert(first.includes('Good afternoon'), 'the greeting freezes at the noon reference');
     assert(first.includes('Monday, 7 December 2026'), 'the header date is the frozen reference date');
   });
@@ -4957,8 +4977,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(first === committed,
       'screenshots/calendar.svg is stale — run node scripts/generate-calendar-svg.js and commit the result');
     // Golden geometry: full-width grid on the default canvas (1440
-    // wide, gdrive), five week rows sized by their tallest cell.
-    assert(first.includes('viewBox="0 0 1440 1089.1"'), 'the default render must match the measured live height');
+    // wide, gdrive); the month fits the 900px screen.
+    assert(first.includes('viewBox="0 0 1440 900"'), 'the month fits the default canvas, footer included');
     assert(first.includes('December') && first.includes('2026'), 'the toolbar label shows the anchor month');
   });
 
@@ -4969,18 +4989,22 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(month.rows.length === 5, 'December 2026 spans five week rows');
     assert(month.rows[0].cells[0].date === '2026-11-30' && month.rows[4].cells[6].date === '2027-01-03',
       'the grid runs Mon Nov 30 to Sun Jan 3');
-    // Row heights are the tallest cell's full content (the app's chip
-    // fitter converges to showing every chip — see the generator's
-    // header), floored at the 92px cell minimum.
-    assert(month.rows.map(r => Math.round(r.h * 10) / 10).join(',') === '92,224.1,202.4,206.4,145.4',
-      'row heights match the live page (0.1 rounding class)');
+    // Rows share the available height equally, floored at 92px; the
+    // fitter turns the rest into counters.
+    assert(month.rows.map(r => Math.round(r.h * 10) / 10).join(',') === '129.2,129.2,129.2,129.2,129.2',
+      'five equal rows fill the 900px canvas');
+    assert(month.rows.flatMap(r => r.cells).every(c => c.shown + c.more === c.chips.length),
+      'shown + N is every day total in the replica too');
     const cell = d => month.rows.flatMap(r => r.cells).find(c => c.date === d);
     const dec7 = cell('2026-12-07');
-    assert(dec7.isToday && dec7.chips.length === 7, 'today shows all seven entries (no +N cutoff in the month grid)');
+    // Every Dec 7 chip is one line since the category edge gave the
+    // title the dot's 9px back (live, real DM Sans: 19.67px each,
+    // title box 146.8), so the fitter keeps three where it kept two.
+    assert(dec7.isToday && dec7.chips.length === 7 && dec7.shown === 3 && dec7.more === 4, 'today fits three chips at 1280 and counts the other four');
     assert(dec7.chips.map(c => c.e.type).join(',') === 'event,habit,habit,habit,habit,habit,habit',
       'Dec 7 leads with the timed event, then habits (type order)');
     assert(dec7.chips.filter(c => c.e.overdue).map(c => c.e.title).join(',') === 'Meditate,Weekly meal prep',
-      'the two overdue habits mirror onto today with the dashed outline');
+      'the two overdue habits mirror onto today with the overdue flag');
     assert(cell('2026-12-10').chips[0].e.type === 'birthday' && cell('2026-12-10').chips[0].e.title === 'Sophie Müller',
       'birthdays sort first in their cell');
     // Category colours: sections are #3b82f6 and consume no palette
@@ -4992,7 +5016,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(cell('2026-11-30').chips.length === 0 && cell('2027-01-01').chips.length === 0,
       'out-of-month cells stay empty');
     const svg = gen.renderCalendarSvg(gen.extractDemoCalendar());
-    assert(!svg.includes('>+4<'), 'the month grid never paints a +N counter (the fitter hides it)');
+    assert(svg.includes('>+4<'), 'the month grid paints the +N counter the fitter leaves');
   });
 
   test('calendar.svg renderer: showcase features render and bad input fails', () => {
@@ -5118,7 +5142,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(model.nav.map(n => n.pane).join(',') === 'general,calendar,data,stats,agents,account',
       'nav order with the Calendar entry shown');
     assert(model.nav[0].active && model.nav[0].label === 'General', 'General is the active pane on open');
-    // Tab rows follow ALL_TABS (sliced from js/main.js): order,
+    // Tab rows follow ALL_TABS (sliced from js/state.js): order,
     // colours, labels — and welcome is the locked, always-visible row.
     assert(model.tabRows.map(t => t.key).join(',') === 'welcome,todos,habits,calendar,flashcards,lists,groups',
       'tab rows in ALL_TABS order');
@@ -5366,8 +5390,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const svg = render(gen);
       assert(svg === render(gen), `${name}: the scrolling render must be deterministic`);
       assert(svg.includes('viewBox="0 0 1440 900"'), `${name}: the scrolling canvas is the 1440x900 viewport`);
-      assert(svg.includes('<animateTransform') && svg.includes('repeatCount="indefinite"'), `${name}: the page body animates on a loop`);
-      assert(svg.includes('url(#scrollClip)'), `${name}: the page body is clipped to the viewport`);
+      if (name === 'calendar') {
+        // A month that fits the screen has nowhere to travel.
+        assert(!svg.includes('<animateTransform'), 'calendar: the fitted month does not scroll');
+      } else {
+        assert(svg.includes('<animateTransform') && svg.includes('repeatCount="indefinite"'), `${name}: the page body animates on a loop`);
+        assert(svg.includes('url(#scrollClip)'), `${name}: the page body is clipped to the viewport`);
+      }
       const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', `${name}-scroll.svg`), 'utf-8');
       assert(svg === committed,
         `screenshots/${name}-scroll.svg is stale — regenerate it with --scroll and commit the result`);
@@ -7777,7 +7806,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // Overdue rows show the bucket-style label (due date + days ago)
       // via one helper rendered by every row type (todo, habit, auto).
       assert(cal.includes('function calOverdueSub(ev)'), 'day rows must compute an overdue sub-line');
-      assert((cal.match(/calOverdueSub\(ev\)/g) || []).length >= 4, 'every day-panel row type must render the overdue sub-line');
+      assert((cal.match(/calOverdueSub\(ev\)/g) || []).length >= 3, 'todo and habit day rows render the overdue sub-line (one habit row, auto included)');
       assert(cal.includes("t('todos.overdue')") && cal.includes("t('habits.overdue')"), 'overdue sub-line must use the bucket i18n keys');
       // TODO events must carry their due date (the today mirror needs it).
       assert(cal.includes('dueDate: d'), 'todo calendar events must carry dueDate');
@@ -8452,7 +8481,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('calendar-pure: month grid, habit expansion, birthdays', async () => {
       const mod = await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
-      const { toDateStr, getMonthGrid, expandHabitOccurrences, birthdayInMonth, birthdaysInRange, toggleShow, addDays, getWeekDates } = mod;
+      const { toDateStr, getMonthGrid, expandHabitOccurrences, birthdayInMonth, birthdaysInRange, toggleShow, addDays, getWeekDates, fitChipCount } = mod;
+
+      // Month chip cutoff: all fitting wins, the counter is charged
+      // against the same area, and +1 never hides a chip that fits.
+      assert(fitChipCount([20, 20, 20], 64, 2, 12) === 3, 'all chips fitting exactly show, no counter');
+      assert(fitChipCount([20, 20, 20], 63, 2, 12) === 2, 'one pixel short, two chips plus the counter');
+      assert(fitChipCount([37, 37, 20], 53, 2, 12) === 1, 'a tall chip and the counter fill a floored cell');
+      assert(fitChipCount([37, 20], 40, 2, 12) === 0, 'nothing but the counter fits');
+      assert(fitChipCount([], 100, 2, 12) === 0, 'an empty day fits nothing');
+      assert(fitChipCount([20, 20], 1000, 2, 12) === 2, 'room to spare shows all');
 
       assert(toDateStr(2026, 9, 5) === '2026-10-05', 'toDateStr pads correctly');
 
@@ -9240,8 +9278,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const welcome = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
       assert(welcome.includes('if (isAutoHabit(c)) return false;'), 'Welcome due list must exclude automatic habits');
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
-      assert(cal.includes('is_auto: isAutoHabit(h)') && cal.includes('if (ev.is_auto) {'),
-        'Calendar day panel must not offer Done for automatic habits');
+      assert(cal.includes('is_auto: isAutoHabit(h)') && cal.includes("const doneBtn = ev.is_auto || snoozed ? '' :"),
+        'Calendar day panel must not offer Done for automatic or snoozed habits');
       assert(habits.includes('if (isAuto) sharedItem.is_auto = 1;'), 'shared creation must publish is_auto');
       assert(habits.includes('is_auto: autoVal };') || habits.includes('is_auto: autoVal }'), 'edit modal shared chain must publish is_auto');
       assert(habits.includes('habit._rowAuto = habit.is_auto ? 1 : 0;'), 'refresh must capture the pointer is_auto for row sync');
@@ -9282,6 +9320,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(isHabitSnoozed(null, '2026-10-14') === false, 'null habit is safe');
     });
 
+    test('snoozed TODO calendar: chip kept, nag dropped (todoCalendarPlacement)', async () => {
+      const { todoCalendarPlacement } =
+        await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const now = new Date('2026-12-23T12:00:00');
+      let r = todoCalendarPlacement('2026-12-20', '2026-12-23', '2026-12-30T09:00:00', now);
+      assert(r.snoozed && !r.overdue && !r.mirrorToday, 'active snooze: no overdue flag, no today mirror');
+      r = todoCalendarPlacement('2026-12-20', '2026-12-23', null, now);
+      assert(r.overdue && r.mirrorToday, 'unsnoozed overdue keeps flag and mirror');
+      r = todoCalendarPlacement('2026-12-20', '2026-12-23', '2026-12-23T12:00:00', now);
+      assert(!r.snoozed && r.overdue && r.mirrorToday, 'snooze expiring exactly now is over (tabs test is strictly future)');
+      r = todoCalendarPlacement('2026-12-20', '2026-12-23', '2026-12-23T15:00:00', now);
+      assert(r.snoozed && !r.overdue, 'timed snooze later today is still active');
+      r = todoCalendarPlacement('2026-12-28', '2026-12-23', '2026-12-30T09:00:00', now);
+      assert(r.snoozed && !r.overdue && !r.mirrorToday, 'future snoozed TODO is ordinary on its date');
+      r = todoCalendarPlacement('2026-12-23', '2026-12-23', null, now);
+      assert(!r.overdue, 'due today is not overdue');
+      assert(jsFiles['calendar.js'].includes('todoCalendarPlacement(d, today, td.snooze_until)'),
+        'collection must read the pure placement, shared rows included (snooze rides the enriched pointer)');
+    });
+
     test('habit snooze: card, modal, group-wide publish and surface exclusions', () => {
       const habits = jsFiles['habits.js'];
       const welcome = jsFiles['welcome.js'];
@@ -9292,8 +9350,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // button; active habits get the snooze (moon) button.
       assert(habits.includes('data-action="open-habit-snooze-modal"'), 'card must offer snooze');
       assert(habits.includes('data-action="unsnooze-habit"'), 'snoozed card must offer unsnooze');
-      assert(habits.includes("if (isHabitSnoozed(habit, habitTodayStr())) return 'snoozed';"),
-        'habitDueStatus must report snoozed so filters and badges agree');
+      assert(jsFiles['calendar-pure.js'].includes("if (isHabitSnoozed(habit, todayStr)) return 'snoozed';")
+        && habits.includes('return habitDueStatusFor(habit, habitTodayStr());'),
+        'habitDueStatus must report snoozed so filters and badges agree, from the one pure copy');
       // Modal with presets + custom date, future dates only.
       assert(habits.includes('function habitSnoozeModalHTML()'), 'snooze modal must exist');
       assert(habits.includes('data-action="habit-snooze-for"') && habits.includes('id="habitSnoozeCustomDate"'),
@@ -11856,8 +11915,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'bucket cards keep the thin neutral border with 11px top corners');
       assert(!css.includes('.project-card[style*="--cat-color"]{border:5px'),
         'the 5px border is sections-only, not buckets');
-      assert(css.includes('.welcome-section[style*="--cat-color"]{border-top:none;border-radius:11px;'),
-        'Welcome sections keep the thin neutral border with 11px top corners');
+      assert(css.includes('.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]{border-top:none;border-radius:11px;'),
+        'Welcome sections and Group index cards keep the thin neutral border with 11px top corners');
       assert(!css.includes('.welcome-section[style*="--cat-color"]{border:5px'),
         'the 5px border is sections-only, not Welcome sections');
       assert(!css.includes('var(--cat-color) 12%, transparent);display:flex;flex-direction:column;gap:10px'),
@@ -12243,38 +12302,284 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the prefs key must follow the claw_cc_* convention in state.js');
     });
 
-    test('calendar week view: narrow screens wrap to two rows with chips, not dots', () => {
+    test('calendar week view: 160px minimum day column, wrapping by container width', () => {
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.cal-week-page { grid-template-columns: repeat(4, minmax(0, 1fr)); }'),
-        'narrow week view must lay the 7 days out as 4 + 3');
+      assert(css.includes('#calendarGrid { flex: 1; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }'),
+        'the week grid must query its own width, not the viewport, so a narrow desktop pane wraps like a phone');
+      // Read the steps out of the stylesheet and check the arithmetic:
+      // each threshold is one pixel below what the next count up needs
+      // at 160px a day plus the 4px gaps, and 5 or 6 columns (the
+      // 6 + 1 orphan) never occur.
+      const steps = [...css.matchAll(/@container \(max-width: (\d+)px\) \{\s*\.cal-week-page \{ grid-template-columns: (?:repeat\((\d+), minmax\(0, 1fr\)\)|minmax\(0, 1fr\)); \}/g)]
+        .map(m => [Number(m[1]), m[2] ? Number(m[2]) : 1]);
+      assert(JSON.stringify(steps) === JSON.stringify([[1143, 4], [651, 3], [487, 2], [323, 1]]),
+        'week columns must step 7 -> 4 -> 3 -> 2 -> 1 as the container narrows');
+      const needs = n => n * 160 + (n - 1) * 4;
+      assert(steps[0][0] + 1 === needs(7), 'seven days hold until 160px each stops fitting');
+      for (let i = 1; i < steps.length; i++) {
+        assert(steps[i][0] + 1 === needs(steps[i - 1][1]),
+          `the step to ${steps[i][1]} columns must sit exactly where ${steps[i - 1][1]} at 160px stops fitting`);
+      }
+      assert(css.includes('.cal-week {\n  display: grid;\n  grid-template-columns: repeat(7, minmax(0, 1fr));'),
+        'month view stays seven columns; only the week page wraps');
       assert(css.includes('.cal-week-page .cal-chips { display: flex; }') && css.includes('.cal-week-page .cal-dots { display: none; }'),
-        'narrow week cells must show chips instead of dots');
-      assert(css.includes('#calendarGrid:has(> .cal-week-page) .cal-weekdays { display: none; }'),
+        'week cells must show chips instead of dots on phones');
+      assert(css.includes('.cal-weekdays:has(+ .cal-week-page) { display: none; }'),
         'the 7-column weekday header must hide when the week grid wraps');
       assert(css.includes('.cal-week-page .cal-day-dow { display: block; }'),
         'the in-cell weekday label must appear in the wrapped layout');
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
-      assert(cal.includes('dayCellHTML(date, true, events, names[i])'),
+      assert(cal.includes('dayCellHTML(date, true, events, names[i], { scrollable: true })'),
         'week cells must receive their weekday label');
     });
 
-    test('calendar: overdue habits and todos mirror onto today, dashed-red highlight', () => {
+    test('calendar: week days cap at 60vh and scroll, month rows fit with a counter', () => {
+      const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
+      const iu = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
+      assert(css.includes('--card-max-height: min(100vh, max(750px, 50vh));'),
+        'the card cap must be one variable');
+      assert((css.match(/var\(--card-max-height\)/g) || []).length >= 2,
+        'bucket cards and Welcome sections must share the cap');
+      assert(css.includes('.cal-week-page .cal-day { max-height: 60vh; }'),
+        'week days cap shorter than buckets, so the next row headers stay in sight');
+      assert(css.includes('.cal-week-page .cal-chips { flex: 1; min-height: 0; overflow-y: auto; }'));
+      assert(css.includes('.cal-week-page .cal-chip { flex: none; }'),
+        'chips must not flex-shrink to fit the cap instead of scrolling');
+      assert(iu.includes('.cal-week-page .cal-chips'),
+        'week chip scrollers must get the shared scroll-edge shadows');
+      assert(cal.includes('!scrollable && i >= MAX_CHIPS') && cal.includes('(fitted || evs.length > MAX_CHIPS)'),
+        'a scrolling week cell shows every chip; a fitted month cell always carries its counter');
+      assert(cal.includes("'.cal-weeks .cal-day'") && cal.includes('fitChipCount('),
+        'the chip fitter fits month cells only, through the pure cutoff');
+      assert(css.includes('.cal-weeks .cal-week { flex: 1 1 0; min-height: 92px; grid-template-rows: minmax(0, 1fr); }'),
+        'month rows share the available height equally, floored at 92px');
+      assert(css.includes('.cal-weeks .cal-chip, .cal-weeks .cal-more { flex: none; }'),
+        'month chips must not shrink to pretend they fit');
+      assert(css.includes('.cal-weeks .cal-week { flex: 0 0 auto; }'),
+        'dots mode keeps its 56px rows instead of stretching');
+      assert(cal.includes('<button type="button" class="cal-day-head"'),
+        'the pinned week header carries keyboard access; the cell is not a button');
+    });
+
+    test('calendar: overdue habits and todos mirror onto today, red right edge', () => {
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
       assert(cal.includes('(r, lastDone) => computeNextDue(r, lastDone),\n      today,'),
         'calendar must pass today into expandHabitOccurrences for the overdue model');
       assert(cal.includes('overdue: true, dueToday: true'),
         'overdue items must be mirrored onto today with overdue + dueToday flags');
-      assert(cal.includes('const canComplete = isNextDue || ev.dueToday;'),
+      assert(cal.includes('const canComplete = (ev.next_due && dateStr === ev.next_due) || ev.dueToday;'),
         "the habit done button must be enabled on today's overdue mirror");
       assert(cal.includes('cal-chip-overdue') && cal.includes('cal-row-overdue'),
         'chips and day-panel rows must carry the overdue highlight class');
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.cal-row-overdue { border-color: var(--red); border-style: dashed; }'),
-        'overdue day-panel rows get a red dashed border');
-      assert(css.includes('.cal-chip-overdue { outline: 1px dashed var(--red);'),
-        'overdue grid chips get a red dashed outline');
-      assert(css.includes('.cal-row .habit-done-btn {') && css.includes('border-radius: 50%;'),
-        'the calendar habit done button is a styled round button');
+      assert(css.includes('.cal-row-overdue { border-right-color: var(--red); }')
+        && css.includes('.cal-chip-overdue { border-right-color: var(--red); }'),
+        'overdue is the solid red right edge, panel and chips alike');
+      assert(!/\.cal-(row|chip)-overdue \{[^}]*dashed/.test(css),
+        'no dashed overdue outline remains on a calendar surface');
+      // Reserved on every row and chip, padding compensating, so
+      // colouring the edge shifts no content; hover repaints neither.
+      for (const rule of ['border-right: 3px solid transparent;', 'padding: 1px 3px 1px 5px;',
+        'padding: 8px 10px;', '.cal-row-overdue:hover { border-right-color: var(--red); }',
+        'border-right-color: transparent; background: var(--surface2); }'])
+        assert(css.includes(rule), `reserved overdue edge: ${rule}`);
+      assert(!css.includes('.cal-row-overdue { border-color'),
+        'the panel no longer suppresses the left state edge: priority stays, red right carries overdue');
+      assert(!css.includes('.cal-row .habit-done-btn {') && css.includes('.cal-row-actions button:disabled{opacity:0.35;cursor:not-allowed;}'),
+        'calendar Done is an ordinary cluster icon button, not a styled circle apart from it; a future occurrence keeps it disabled');
+    });
+
+    test('calendar day rows: the tabs actions cluster, eye inline, no row buttons', () => {
+      const cal = jsFiles['calendar.js'], iu = jsFiles['item-utils.js'];
+      // No row is a button, and the eye is never parked beside one:
+      // that broke the wrapper transparent-row selector (grey strip).
+      assert(!cal.includes('<button class="cal-row"') && !cal.includes('privacy-row-line'),
+        'day rows are divs and the masked eye is not parked beside a row button');
+      assert(cal.includes('if (ev.masked) return privacyMaskHtml() + privacyEyeBtn(ev.privacyKey);'),
+        'the masked eye sits inline beside the dots in the title, as on the tabs');
+      // Events/birthdays still edit on row click, pencil in the cluster.
+      for (const action of ['calendar-event-edit', 'calendar-birthday-edit']) {
+        assert(cal.includes(`<div class="cal-row"`) && cal.includes(`data-action="${action}"`),
+          `${action} stays on the row`);
+        assert(cal.includes(`calModalEditBtn('${action}', ev)`), `${action} pencil sits in the cluster`);
+      }
+      assert(cal.includes('todoActionsHtml(td, { doneBtn,') && cal.includes('habitActionsHtml(habit, { doneBtn,'),
+        'Done is handed to the tabs own cluster builders, first in the cluster, not apart from it');
+      assert(!cal.includes("lucideIcon('circle-check', 18)") && !cal.includes("lucideIcon('pencil', 15)"),
+        'cluster icons are the tabs 16px');
+      // The tabs cluster values, keyboard focus included.
+      for (const rule of ['.cal-row-actions{display:grid;grid-template-columns:auto auto auto;gap:2px;',
+        '.cal-row-actions:has(:nth-child(4)):not(:has(:nth-child(5))){grid-template-columns:auto auto;}',
+        '.cal-row-actions.visible,.cal-row-actions:focus-within{max-width:120px;opacity:1;pointer-events:auto;}',
+        '.cal-row[data-action] { cursor: pointer; }',
+        'html.touch .cal-row-actions button,',
+        'html.touch .cal-row-actions > button.row-action-overflow,',
+        'html.touch .cal-row-actions > button.row-action-kebab,'])
+        assert(styleCss.includes(rule), `day-row cluster rule: ${rule.slice(0, 48)}`);
+      assert(!styleCss.includes('.cal-row .todo-done-btn,\n.cal-row .habit-done-btn {'),
+        'no big always-visible Done circle remains');
+      // Touch recognises day rows by their cal type; the Group index
+      // keeps the eye-beside-button line, its rows still buttons.
+      assert(iu.includes("d.calType === 'todo'") && iu.includes("d.calType === 'habit'")
+        && iu.includes("d.calType === 'event'") && iu.includes("d.calType === 'birthday'"),
+        'touch compaction recognises every calendar day row');
+      assert(!Object.values(jsFiles).some(src => src.includes('privacy-row-line'))
+        && !styleCss.includes('.privacy-row-line{'),
+        'no surface parks the eye beside its row: privacy-row-line is gone everywhere');
+      // The Group row is a div with the eye in its title and the
+      // chevron as its real keyboard control; Welcome eyes sit in
+      // the text, not stranded at the card right end.
+      const groups = jsFiles['groups.js'], welcome = jsFiles['welcome.js'];
+      assert(groups.includes('privacyMaskHtml() + (key ? privacyEyeBtn(key) :')
+        && groups.includes('<button type="button" class="groups-shared-go"')
+        && !groups.includes('<button type="button" class="bucket-item groups-shared-row'),
+        'Group eye inline in the title, chevron the button');
+      for (const frag of ["privacyMaskHtml() + privacyEyeBtn(privacyKey('todos', td.id))",
+        "privacyMaskHtml() + privacyEyeBtn(privacyKey('habits', habit.id))",
+        "privacyMaskHtml() + privacyEyeBtn(privacyKey('birthdays', b.id))"])
+        assert(welcome.includes(frag), `Welcome eye in the text: ${frag.slice(38, 60)}`);
+      // Day rows take the tabs item radius; chips keep their own.
+      assert(styleCss.includes('.bucket-item{padding:8px 12px;background:var(--surface);border:1px solid transparent;border-radius:8px;')
+        && styleCss.includes('border-right:3px solid transparent;border-radius:8px;')
+        && /\.cal-row \{[\s\S]*?border-radius: 8px;/.test(styleCss)
+        && /\.cal-chip \{[\s\S]*?border-radius: 2px;/.test(styleCss),
+        'day rows 8px like bucket items, chips 2px');
+    });
+
+    test('calendar day rows: the tabs whole cluster, modal operations for events and birthdays', () => {
+      const cal = jsFiles['calendar.js'], todos = jsFiles['todos.js'], habits = jsFiles['habits.js'],
+        events = jsFiles['events.js'], iu = jsFiles['item-utils.js'];
+      // One builder per type, called by the tab and the day row: the
+      // set and order cannot drift, and no calendar copy of a handler
+      // exists — every button is the tab's own data-action.
+      assert(todos.includes('function todoActionsHtml(td, opts = {})')
+        && todos.includes('<div class="todo-actions">${todoActionsHtml(td)}</div>')
+        && cal.includes('todoActionsHtml(td, { doneBtn, editBtn: calRowEditBtn('),
+        'TODO cluster: one builder for tab and day row');
+      assert(habits.includes('function habitActionsHtml(habit, opts = {})')
+        && habits.includes('<div class="habit-actions">${habitActionsHtml(habit)}</div>')
+        && cal.includes('habitActionsHtml(habit, { doneBtn, editBtn: calRowEditBtn('),
+        'habit cluster: one builder for tab and day row');
+      // State decides in the builder: snoozed flips to unsnooze, auto
+      // and snoozed habits lose snooze, shared pointers unshare or copy
+      // by creator, the paperclip needs Drive.
+      for (const frag of ["data-action=\"unsnooze-todo\"", '_myCreatedSharedIds.has(td.shared_id)',
+        "typeof state.driveAdapter?.uploadAttachment === 'function'"])
+        assert(todos.includes(frag), `todo builder state: ${frag.slice(0, 40)}`);
+      for (const frag of ['!isSnoozed && !isAuto ? `<button data-action="open-habit-snooze-modal"',
+        '_myCreatedSharedHabitIds.has(habit.shared_id)', 'data-action="open-habit-history"'])
+        assert(habits.includes(frag), `habit builder state: ${frag.slice(0, 40)}`);
+      // The calendar hands in only Done and Edit; a future occurrence
+      // keeps Done disabled, auto/snoozed none, and the real row (never
+      // the collected copy) decides the rest.
+      assert(cal.includes("const doneBtn = ev.is_auto || snoozed ? '' :")
+        && cal.includes('disabled title="${esc(t(\'calendar.only_next_due\'))}"')
+        && cal.includes('getTodos().find(x => x.id === ev.id)')
+        && cal.includes('(state.allHabits || []).find(x => x.id === ev.id)'),
+        'day rows read the real row; future Done disabled, auto/snoozed none');
+      // Priority is the tab's flag beside the text, not a cluster copy.
+      assert(todos.includes('function todoPriorityFlagBtn(td)') && cal.includes('todoPriorityFlagBtn(td)'),
+        'priority flag shared with the tab');
+      // Events surface the modal's operations through its own builder
+      // and handlers; birthdays privacy/edit/delete; no invented deep
+      // link for either.
+      assert(events.includes('function eventShareActionBtn(ev,')
+        && events.includes("slot.innerHTML = eventShareActionBtn(ev, { cls: 'btn', size: 15 });")
+        && cal.includes('eventShareActionBtn(row)'),
+        'event share/unshare/copy: one builder, modal and day row');
+      for (const frag of ['data-action="attach-to-event"', "privacyActionBtn('events', row)",
+        'data-action="delete-event"', "privacyActionBtn('birthdays', row)", 'data-action="delete-birthday"'])
+        assert(cal.includes(frag), `event/birthday cluster: ${frag}`);
+      assert(!cal.includes('data-link-type="event"') && !cal.includes('data-link-type="birthday"'),
+        'no copy link where no deep link resolves');
+      // Freshness: refreshTodos/refreshHabits repaint grid or open
+      // panel (Welcome included), and the attachment queues follow
+      // unless an inline edit owns the row.
+      assert(cal.includes("for (const evt of ['todos-changed', 'habits-changed'])")
+        && cal.includes('document.addEventListener(evt, refreshCalendarSurfaces);')
+        && cal.includes('window.refreshCalendarSurfaces = refreshCalendarSurfaces;'),
+        'todo/habit changes repaint the calendar surfaces');
+      for (const src of [todos, habits])
+        assert(src.includes('else window.refreshCalendarSurfaces?.();'),
+          'attachment queue refreshes the calendar when no inline edit is open');
+      // Snooze and history modals sit above an open day panel, which
+      // was appended later at the same z-index.
+      for (const src of [todos, habits])
+        assert(src.includes('window.setCalendarDayBehind?.(true)')
+          && src.includes('window.setCalendarDayBehind?.(false)'),
+          'leaf modals push the day panel behind and restore it');
+      // The touch kebab must not bubble into an event row's edit.
+      assert(iu.includes('e.stopPropagation(); openRowActionsMenu(kebab, actions);'),
+        'kebab click stops before row-edit delegation');
+      // Unshare and copy keep the deadline: without it the TODO
+      // silently left the calendar.
+      assert((todos.match(/due_date: todo\.due_date \|\| null,/g) || []).length >= 2,
+        'unshare and copy-to-personal carry due_date home');
+      // Delete animates the row, not the Done button carrying the id.
+      assert(todos.includes('.cal-row[data-cal-type="todo"]') && habits.includes('.cal-row[data-cal-type="habit"]'),
+        'delete removal targets the day row');
+    });
+
+    test('item edge: state colours in the tabs language, chips lose the dot', async () => {
+      const mod = await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const edge = mod.itemEdgeColor;
+      const today = '2026-12-23';
+      // TODOs: priority over overdue over grey; an unknown priority
+      // from a shared payload is never interpolated.
+      assert(edge('todo', { priority: 'low', overdue: true }) === 'var(--priority-low, #3b82f6)', 'priority beats overdue');
+      assert(edge('todo', { priority: 'urgent' }).includes('--priority-urgent'), 'urgent');
+      assert(edge('todo', { overdue: true }) === 'var(--red)', 'overdue red');
+      assert(edge('todo', {}) === 'var(--fc-draft)', 'plain grey');
+      assert(edge('todo', { priority: 'x; background:url(evil)' }) === 'var(--fc-draft)' && edge('todo', { priority: 'constructor' }) === 'var(--fc-draft)', 'unknown priority falls back, never interpolates');
+      // Habits, through the one status copy.
+      const st = (next_due, snoozed_until) => mod.habitDueStatus({ next_due, snoozed_until }, today);
+      assert(st('2026-12-22') === 'overdue' && st(today) === 'due-today' && st('2026-12-24') === 'due-tomorrow'
+        && st('2026-12-30') === 'due-soon' && st('2026-12-31') === 'on-track' && st(null) === 'no-date',
+        'habit thresholds: week inclusive, then on track');
+      assert(st('2026-12-20', '2026-12-28') === 'snoozed', 'snooze wins over an overdue due date');
+      assert(edge('habit', { habitStatus: 'overdue' }) === 'var(--red)'
+        && edge('habit', { habitStatus: 'due-soon' }) === 'var(--yellow)'
+        && edge('habit', { habitStatus: 'on-track' }) === 'var(--green)'
+        && edge('habit', { habitStatus: 'snoozed' }) === 'var(--muted)'
+        && edge('habit', { habitStatus: 'no-date' }) === 'var(--muted)', 'habit state colours');
+      assert(edge('event', {}) === 'var(--event-color)' && edge('list_item', {}) === 'var(--muted)', 'event and list');
+      assert(edge('birthday', { date: today, today }) === '#f97316'
+        && edge('birthday', { date: '2026-12-30', today }) === '#f97316'
+        && edge('birthday', { date: '2026-12-31', today }) === 'var(--pink)'
+        && edge('birthday', { date: '2026-12-22', today }) === 'var(--pink)', 'birthday orange in its week only');
+      for (const type of ['todo', 'habit', 'event', 'list_item'])
+        assert(edge(type, { settled: true, priority: 'urgent', overdue: true, habitStatus: 'overdue' }) === 'var(--muted)',
+          `settled ${type} is muted whatever it was`);
+      // Surfaces: one helper, no second copy of the mapping.
+      const cal = jsFiles['calendar.js'], groups = jsFiles['groups.js'];
+      assert(cal.includes('itemEdgeColor(') && groups.includes('itemEdgeColor('), 'both surfaces paint through the helper');
+      assert(cal.includes('priority: td.priority || null'), 'collection carries TODO priority to the day row');
+      assert(cal.includes('habitDueStatus({ next_due: dateStr }, today)'),
+        'a habit occurrence takes its own distance, not the habit current status');
+      // Chips: the category edge replaces the square dot outright.
+      assert(!cal.includes('<i></i>') && !styleCss.includes('.cal-chip i {'), 'no chip dot remains');
+      assert(styleCss.includes('border-left: 3px solid var(--cat-color, var(--accent));'), 'chip category edge');
+      assert(styleCss.includes('.cal-chip:has(> img) { padding-left: 3px; }'), 'avatar chip title keeps its width');
+      // Rows: edge only, hover never repaints it, and the Group row
+      // keeps no resting outline (background + edge, as the tabs).
+      assert(styleCss.includes('border-left:3px solid var(--item-edge,var(--muted))')
+        && !/\.groups-shared-row\{[^}]*border-color:var\(--border\)/.test(styleCss),
+        'group rows: state edge, no resting border');
+      for (const rule of ['.groups-shared-row:hover{background:var(--surface2);border-color:var(--accent);border-left-color:var(--item-edge,var(--muted));}',
+        '.cal-row:hover { border-color: var(--accent-dim); border-left-color: var(--item-edge, transparent); border-right-color: transparent;',
+        '.cal-row-wrap:hover{border-color:var(--accent-dim);border-left-color:var(--item-edge,transparent);border-right-color:transparent;',
+        '.cal-row-overdue:hover { border-right-color: var(--red); }'])
+        assert(styleCss.includes(rule), `hover keeps the edge: ${rule.slice(0, 40)}`);
+      assert(styleCss.includes('.cal-row-wrap .cal-row { border-left: none; border-right: none; }'), 'the wrapper card carries the edge, not the row inside');
+      // Replicas paint the edge at the same geometry.
+      for (const g of ['generate-calendar-svg.js', 'generate-today-svg.js']) {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', g), 'utf-8');
+        assert(src.includes('roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2)')
+          && !src.includes('roundRectPath(chipX + 6, chipY + 5, 6, 6'), `${g} paints the edge, not the dot`);
+        assert(src.includes('roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED)')
+          && !/chip\.e\.overdue[^\n]*dasharray/.test(src), `${g} paints the red right edge, no dashes`);
+      }
     });
 
     test('sections-pure: runBucketToSectionMigration — checked writes, flip last, rollback on flip failure', async () => {
@@ -12829,9 +13134,39 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(buildSharedIndex([items[3]], '2026-12-21', spanFor).map(x => x.type).join() === 'habit', 'empty types are omitted');
       // Structural pins for the parts a pure test cannot reach.
       const groups = jsFiles['groups.js'];
-      assert(groups.includes("pane.innerHTML = sharedIndexHtml(selected)"), 'item changes refresh only the items pane');
+      assert(groups.includes('paintSharedIndex(pane, selected)'), 'item changes refresh only the items pane');
+      // Type cards take the tabs' adaptive grid, never a third dialect.
+      assert(groups.includes('applySectionGrid(pane)') && groups.includes('data-node-kind="bucket"'), 'index cards lay out through applySectionGrid');
+      assert(styleCss.includes('.groups-shared-section{') && styleCss.includes('max-width:700px'), 'a lone index card stops at the block cap');
+      // Type cards wear their tab's identity from the one ALL_TABS
+      // source, band text derived per colour, and the Group view
+      // keeps one 14px rhythm.
+      assert(groups.includes('ALL_TABS.find(tab => tab.key === key)') && groups.includes('onColorFor(meta.color)'), 'index bands take tab colour and derived text from ALL_TABS');
+      assert(!/SHARED_INDEX[\s\S]{0,300}#[0-9a-f]{6}/.test(groups), 'no second copy of the tab colours in groups.js');
+      assert(styleCss.includes('.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]'), 'index cards share Welcome tinted body');
+      for (const rule of ['#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}',
+        '.groups-layout{flex:1;display:flex;gap:14px;', '.groups-shared-index{margin-top:14px;display:grid;gap:14px;'])
+        assert(styleCss.includes(rule), `14px rhythm: ${rule.slice(0, 32)}`);
       assert(groups.includes(".eq('shared_id', sharedId).eq('shared_group_id', groupId)"), 'click-through resolves the pointer in the DB');
-      assert(!groups.includes('renderMd('), 'remote item text never renders as markdown in the index');
+      assert(!groups.includes('renderMd('), 'remote item text never renders as live markdown in the index');
+      // Nav colour follows the view, never position: ALL_TABS paints
+      // --tab-color by data-view, no nth-child colour rule survives,
+      // Welcome and the SVG kit read the same identity.
+      assert(!/\.view-tab:nth-child|\.hero-feat span:nth-child/.test(styleCss), 'no positional tab colour rules');
+      assert(jsFiles['main.js'].includes('.view-tab[data-view="${tab.key}"]') && jsFiles['main.js'].includes("setProperty('--tab-color', tab.color)"), 'nav painted from ALL_TABS by data-view');
+      assert(jsFiles['welcome.js'].includes("tabColor('todos')") && !jsFiles['welcome.js'].includes("--cat-color:#22c55e"), 'Welcome bands read ALL_TABS');
+      assert(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'svg-kit.js'), 'utf-8').includes("ALL_TABS not found in js/state.js"), 'replica nav sliced from ALL_TABS');
+      // Titles read as the words their markdown shows, link labels
+      // included, with no anchor nested in the row button.
+      const utilsJs = jsFiles['utils.js'];
+      const mdStart = utilsJs.indexOf('function mdPlainText');
+      const mdEnd = utilsJs.indexOf('\n}', mdStart) + 2;
+      const mdPlainText = new Function(`${utilsJs.slice(mdStart, mdEnd)}; return mdPlainText;`)();
+      assert(mdPlainText('Add payment as [expense](https://example.com/x)') === 'Add payment as expense', 'link keeps its label');
+      assert(mdPlainText('[train](#todo/abc-1) **soon** *maybe* `code`') === 'train soon maybe code', 'deep link, emphasis and code markers go');
+      assert(mdPlainText('see https://example.com/a') === 'see https://example.com/a', 'bare URLs stay as written');
+      assert(mdPlainText('<img src=x onerror=1>') === '<img src=x onerror=1>' && groups.includes('esc(firstLine)'), 'markup stays text for esc to neutralise');
+      assert(mdPlainText('') === '' && mdPlainText(null) === '', 'empty stays empty');
       assert(jsFiles['calendar.js'].includes('function navigateToCalendarEvent'), 'calendar can land on one event');
       assert(jsFiles['delegation.js'].includes("'groups-open-shared-item': 1"), 'read-only mode allows the click-through');
       // Category headers name the viewer's buckets, not the
@@ -12991,7 +13326,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the non-Drive chip span must share the link flex rule');
       assert(css.includes('.cal-row-wrap{min-width:0;background:var(--surface);'),
         'the day-panel row wrapper must not let a wide child push it past the panel, and it carries the card background so event chips sit inside the row’s card');
-      assert(css.includes('.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}'),
+      assert(css.includes('.cal-row-wrap:hover{border-color:var(--accent-dim);border-left-color:var(--item-edge,transparent);border-right-color:transparent;background:var(--surface2);}'),
         'the day-panel wrapper is the card: it takes the row hover, not the button inside it');
       assert(css.includes('.cal-row:has(> .item-attachments){flex-wrap:wrap;}'),
         'TODO/habit day rows must wrap so their chips take a second line inside the card');
@@ -14229,7 +14564,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'eventPayload must carry the records so share, unshare and copy carry them');
       assert(eventsSrc.includes('payload: sharedEventPayload(ev, { ...fields, all_day: !!fields.all_day })'),
         'saving an edit on a shared event must merge onto the live payload, never a from-scratch one');
-      assert(eventsSrc.includes('window.attachToEvent = (id, el) => eventAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(eventsSrc.includes("window.attachToEvent = (id, el) => { revealPrivacy(privacyKey('events', id), { rerender: false }); return eventAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, revealing a masked event first (the day-row paperclip)');
       assert(eventsSrc.includes('window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(eventsSrc.includes('shareAttachmentsWithGroup(groupId, evAttachmentsShare)'), 'sharing an event must grant its files first');
       assert(eventsSrc.includes('attachments: serializeAttachments(fields.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -14243,8 +14578,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // Calendar slice: read-only chips under the day-panel row, and the
       // search matches attachment names as well as titles.
       const calSrc = jsFiles['calendar.js'];
-      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'events' })"),
-        'the day panel must show read-only chips under event rows');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { pending: ev.masked ? [] : eventAttachmentPending(ev.id), actions: { cancel: 'cancel-event-attachment', retry: 'retry-event-attachment' }, removable: false, i18nPrefix: 'events' })"),
+        'the day panel must show read-only chips (pending uploads with cancel/retry) under event rows');
       assert(calSrc.includes("(ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search))"),
         'calendar search must match attachment names');
       // Day-panel TODO/habit rows show the same read-only chips (their
@@ -14258,9 +14593,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'day-panel habit items must carry their attachments, and a masked habit must carry none');
       assert(calSrc.includes('attachments: evMasked ? [] : normalizeAttachments(ev.attachments),'),
         'day-panel events must carry their attachments, and a masked event must carry none');
-      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })"),
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { pending: ev.masked ? [] : todoAttachmentPending(ev.id), actions: { cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, removable: false, i18nPrefix: 'todos' })"),
         'the day panel must show read-only chips inside TODO rows');
-      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })"),
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { pending: ev.masked ? [] : habitAttachmentPending(ev.id), actions: { cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' }, removable: false, i18nPrefix: 'habits' })"),
         'the day panel must show read-only chips inside habit rows');
       // The day panel's inline edit is the TODO/habit editor there, so
       // it manages attachments in its form (the day rows themselves

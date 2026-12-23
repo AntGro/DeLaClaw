@@ -106,15 +106,18 @@ export function resetDragVisuals() {
 // everything else goes behind the menu. Keys are a button's data-action
 // value, or 'tr-expand-toggle' for the text expand button (which carries
 // no data-action). Welcome rows use welcome-* variants of the same
-// actions, so both spellings are listed. Returns indices, so the caller
+// actions, and calendar day rows calendar-* ones, so every spelling
+// is listed. Returns indices, so the caller
 // applies the split positionally even when two buttons share a key.
 const TOUCH_PRIMARY_ACTIONS = {
-  todo: ['toggle-todo', 'welcome-toggle-todo', 'edit-todo-inline'],
-  habit: ['mark-habit-done', 'welcome-mark-habit-done', 'open-edit-habit-modal', 'edit-habit-inline'],
+  todo: ['toggle-todo', 'welcome-toggle-todo', 'calendar-toggle-todo', 'edit-todo-inline', 'calendar-edit-row'],
+  habit: ['mark-habit-done', 'welcome-mark-habit-done', 'calendar-habit-done', 'open-edit-habit-modal', 'edit-habit-inline', 'calendar-edit-row'],
   list: ['attach-to-list-item', 'edit-list-item-inline'],
   card: ['open-edit-flashcard', 'delete-flashcard'],
   text: ['start-text-practice-for-text', 'start-text-practice-all-chunks'],
   draft: ['request-proposal', 'start-inline-edit-draft', 'delete-draft'],
+  event: ['calendar-event-edit'],
+  birthday: ['calendar-birthday-edit'],
 };
 function splitRowActions(keys, primarySelectors) {
   const primary = [];
@@ -136,15 +139,20 @@ function splitRowActions(keys, primarySelectors) {
 // two primary actions plus a kebab menu with the rest (see
 // TOUCH_PRIMARY_ACTIONS). Runs inside initItemHoverDelay's touch branch,
 // so every surface using it is covered (TODOs, Habits, Lists,
-// Memory cards/texts/drafts, and the Welcome focus rows, which use the
-// welcome-* action variants). Unknown rows (calendar) are left alone.
+// Memory cards/texts/drafts, the Welcome focus rows, which use the
+// welcome-* action variants, and calendar day rows, recognised by
+// data-cal-type, events and birthdays included: their edit stays
+// primary and the rest goes behind the kebab). A row with no config
+// is left alone.
 function touchPrimaryConfigFor(item) {
   const d = (item && item.dataset) || {};
   if (d.cardId) return TOUCH_PRIMARY_ACTIONS.card;
   if (d.draftId) return TOUCH_PRIMARY_ACTIONS.draft;
   if (d.textId) return TOUCH_PRIMARY_ACTIONS.text;
-  if (d.todoId) return TOUCH_PRIMARY_ACTIONS.todo;
-  if (d.habitId) return TOUCH_PRIMARY_ACTIONS.habit;
+  if (d.todoId || d.calType === 'todo') return TOUCH_PRIMARY_ACTIONS.todo;
+  if (d.habitId || d.calType === 'habit') return TOUCH_PRIMARY_ACTIONS.habit;
+  if (d.calType === 'event') return TOUCH_PRIMARY_ACTIONS.event;
+  if (d.calType === 'birthday') return TOUCH_PRIMARY_ACTIONS.birthday;
   if (d.itemId) return TOUCH_PRIMARY_ACTIONS.list;
   if (d.taskId) return TOUCH_PRIMARY_ACTIONS.task;
   return null;
@@ -177,7 +185,10 @@ function compactRowActionsForTouch(item, actions) {
   kebab.setAttribute('aria-expanded', 'false');
   kebab.setAttribute('aria-controls', 'rowActionsMenu');
   kebab.innerHTML = lucideIcon('more-vertical', 16);
-  kebab.addEventListener('click', () => openRowActionsMenu(kebab, actions));
+  // stopPropagation: an event/birthday day row edits on row click via
+  // delegation, and the kebab carries no data-action of its own — the
+  // bubble would open the edit modal under the menu.
+  kebab.addEventListener('click', (e) => { e.stopPropagation(); openRowActionsMenu(kebab, actions); });
   actions.appendChild(kebab);
 }
 
@@ -860,7 +871,7 @@ export async function bulkSortOrder(tableName, updates) {
 // todo-cat-list, list-item-list, birthday-bucket-list)
 // lose their scrollTop. Capture before innerHTML, restore after.
 
-const SCROLLABLE_LIST_SELECTOR = '.task-list, .todo-cat-list, .list-item-list, .birthday-bucket-list, .welcome-items, .cal-day-list';
+const SCROLLABLE_LIST_SELECTOR = '.task-list, .todo-cat-list, .list-item-list, .birthday-bucket-list, .welcome-items, .cal-day-list, .cal-week-page .cal-chips';
 
 function scrollContainerKey(el) {
   // Key by the container's own identity (same attributes as bucketKey):
@@ -868,7 +879,7 @@ function scrollContainerKey(el) {
   // the grid id, so one tick snapped all lists to a single scroll
   // position. The ancestor id stays only as a fallback for containers
   // with no identity of their own.
-  const own = bucketKey(el);
+  const own = bucketKey(el) || (el.dataset.date ? 'date:' + el.dataset.date : null);
   if (own) return own;
   const card = el.closest('[id]');
   if (card?.id) return 'id:' + card.id;

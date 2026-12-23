@@ -1,8 +1,8 @@
 import { lucideIcon } from './icons.js';
-import state, { COMING_SOON, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY } from './state.js';
-import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll } from './utils.js';
+import state, { COMING_SOON, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, ALL_TABS } from './state.js';
+import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, applySectionGrid, onColorFor } from './utils.js';
 import { t, getLang } from './i18n.js';
-import { eventSpan, instantToDateStr, instantToTimeStr, isDateOnly, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
+import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isDueOverdue, isHabitSnoozed, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
 import { buildSectionTree, orderKeyOf } from './sections-pure.js';
 import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, privacyLabelEyeKey, PRIVACY_MASK } from './privacy.js';
@@ -63,17 +63,23 @@ function sharedIndexRow(item, todayStr, span) {
   let status = { kind: 'none' };
   let settled = false;
   let dateKey = null;
+  // The left edge's inputs, normalised with the rest: a TODO's
+  // priority and a habit's snooze live in different shapes too.
+  let priority = null;
+  let snoozedUntil = null;
   if (type === 'todo') {
     title = _sharedText(payload.text) || _sharedText(payload.title);
     const due = _sharedDue(payload.due_date);
     settled = !!item.done;
     dateKey = due;
+    priority = typeof payload.priority === 'string' ? payload.priority : null;
     status = settled ? { kind: 'done' } : due ? { kind: 'due', date: due } : { kind: 'none' };
   } else if (type === 'habit') {
     title = _sharedText(item.name);
     const nextDue = _sharedDateOnly(item.next_due);
     settled = !!item.is_finished;
     dateKey = nextDue;
+    snoozedUntil = _sharedDateOnly(item.snoozed_until);
     status = settled ? { kind: 'finished' } : nextDue ? { kind: 'next-due', date: nextDue } : { kind: 'none' };
   } else if (type === 'event') {
     title = _sharedText(payload.title);
@@ -87,7 +93,7 @@ function sharedIndexRow(item, todayStr, span) {
     settled = !!item.done;
     status = { kind: settled ? 'checked' : 'unchecked' };
   }
-  return { item, type, title, status, settled, dateKey, span: span || null };
+  return { item, type, title, status, settled, dateKey, priority, snoozedUntil, span: span || null };
 }
 
 function _sharedTitleOrder(a, b) {
@@ -244,16 +250,17 @@ function skippedGroupItemHtml(s) {
 // ── Shared-items index ──
 // Read-only on purpose: the Group tab answers "what does this group
 // hold?", and each row hands over to the surface that already owns
-// editing. Item text comes from other
-// members, so rows paint plain escaped text — never markdown, which
-// would turn another member's links into live ones here.
+// editing. Item text comes from other members, so titles paint as
+// the plain words their markdown reads as (mdPlainText, then esc) —
+// never live markup, which would turn another member's links into
+// anchors nested inside the row button.
 
-const SHARED_INDEX_SECTIONS = {
-  todo: { icon: 'list-checks', labelKey: 'nav.todos' },
-  habit: { icon: 'repeat', labelKey: 'nav.habits' },
-  event: { icon: 'calendar', labelKey: 'nav.calendar' },
-  list_item: { icon: 'list', labelKey: 'nav.lists' },
-};
+// Each type card wears its tab's own identity — icon, label and the
+// colour its Welcome bucket band carries — from ALL_TABS, never a
+// second copy of the values.
+const SHARED_INDEX_TABS = { todo: 'todos', habit: 'habits', event: 'calendar', list_item: 'lists' };
+const SHARED_INDEX_SECTIONS = Object.fromEntries(
+  Object.entries(SHARED_INDEX_TABS).map(([type, key]) => [type, ALL_TABS.find(tab => tab.key === key)]));
 
 function _todayStr() {
   const now = new Date();
@@ -401,18 +408,21 @@ function sharedStatusHtml(row) {
   const st = row.status;
   const pill = (icon, label, cls = '') =>
     `<span class="groups-shared-status${cls ? ` ${cls}` : ''}">${lucideIcon(icon, 13, 'currentColor')} ${esc(label)}</span>`;
-  if (st.kind === 'done') return pill('circle-check', t('common.done'), 'is-settled');
-  if (st.kind === 'finished') return pill('circle-check', t('habits.finished'), 'is-settled');
-  if (st.kind === 'checked') return pill('circle-check', t('groups.item_checked'), 'is-settled');
-  if (st.kind === 'unchecked') return pill('square', t('groups.item_unchecked'));
+  // No pill for a state the row already shows: open is the default,
+  // and done / checked / finished rows are dimmed and struck through.
+  // Pills are for dates — the information the title doesn't carry.
   if (st.kind === 'due') {
     const label = isDateOnly(st.date) ? formatRelativeDay(st.date) : formatRelativeDate(new Date(st.date));
-    const overdue = st.date.slice(0, 10) < _todayStr();
+    const overdue = isDueOverdue(st.date); // the tabs' own check: a timed deadline earlier today is overdue, a date-only one is due at day end
     return pill(overdue ? 'alert-triangle' : 'calendar', t('groups.item_due', label), overdue ? 'is-overdue' : '');
   }
   if (st.kind === 'next-due') {
-    const overdue = st.date < _todayStr();
-    return pill(overdue ? 'alert-triangle' : 'repeat', t('groups.item_next_due', formatRelativeDay(st.date)), overdue ? 'is-overdue' : '');
+    // A snoozed habit is not overdue while it sleeps — the tabs say
+    // so, and the muted edge beside this pill would contradict a red
+    // one. The date stays; the moon says why it is quiet.
+    const snoozed = isHabitSnoozed({ snoozed_until: row.snoozedUntil }, _todayStr());
+    const overdue = !snoozed && st.date < _todayStr();
+    return pill(snoozed ? 'moon' : overdue ? 'alert-triangle' : 'repeat', t('groups.item_next_due', formatRelativeDay(st.date)), overdue ? 'is-overdue' : '');
   }
   if (st.kind === 'event-date') {
     // A timed event crossing midnight attaches each time to its own
@@ -436,9 +446,24 @@ function sharedStatusHtml(row) {
   return '';
 }
 
+// The row's left edge, in the tabs' state language (itemEdgeColor):
+// priority over overdue for TODOs, due status for habits, the event
+// colour, muted for list items and for anything settled. Category
+// is the header above, never the edge.
+function sharedRowEdge(row) {
+  const today = _todayStr();
+  if (row.type === 'todo') {
+    return itemEdgeColor('todo', { settled: row.settled, priority: row.priority, overdue: row.status.kind === 'due' && isDueOverdue(row.status.date) });
+  }
+  if (row.type === 'habit') {
+    return itemEdgeColor('habit', { settled: row.settled, habitStatus: habitDueStatus({ next_due: row.dateKey, snoozed_until: row.snoozedUntil }, today) });
+  }
+  return itemEdgeColor(row.type, { settled: row.settled });
+}
+
 function sharedIndexRowHtml(group, row, local) {
   const { masked, key } = local;
-  const title = row.title || t('groups.untitled_item');
+  const title = mdPlainText(row.title) || t('groups.untitled_item');
   const firstLine = title.split('\n')[0];
   // One line: title, status, chevron. The category header above
   // says where the item lives, and the sharer isn't shown at all —
@@ -446,18 +471,22 @@ function sharedIndexRowHtml(group, row, local) {
   // author, and the meta line cost every row a second line on the
   // phone. Masked, the title attribute goes with the text, the
   // status stays, and the row still clicks through; the
-  // destination lands masked, never auto-revealed. The item eye
-  // sits outside the row button (a button inside a button is
-  // invalid) and reveals only this item; the header's eye, when
-  // the bucket is masked, reveals the subtree, and the two can
-  // share the screen because they're visibly attached to
-  // different things.
-  const rowBtn = `<button type="button" class="groups-shared-row${row.settled ? ' is-settled' : ''}" data-action="groups-open-shared-item" data-group-id="${esc(group.id)}" data-item-type="${esc(row.type)}" data-shared-id="${esc(row.item.id)}"${masked ? '' : ` title="${esc(title)}"`}>
-      <span class="groups-shared-title">${masked ? privacyMaskHtml() : esc(firstLine)}</span>
+  // destination lands masked, never auto-revealed. The row is a div,
+  // not a button — a button can't hold the eye, and parking the eye
+  // beside one left it floating on the card tint. The eye sits
+  // inline beside the dots, as on the tabs, and reveals only this
+  // item; the header's eye, when the bucket is masked, reveals the
+  // subtree, and the two can share the screen because they're
+  // visibly attached to different things. Delegation takes the
+  // closest data-action, so the eye never navigates, and the
+  // chevron is the row's real button — the keyboard control, as the
+  // calendar pencil is for a day row.
+  const openAttrs = `data-action="groups-open-shared-item" data-group-id="${esc(group.id)}" data-item-type="${esc(row.type)}" data-shared-id="${esc(row.item.id)}"`;
+  return `<div class="bucket-item groups-shared-row${row.settled ? ' is-settled' : ''}" style="--item-edge:${sharedRowEdge(row)}" ${openAttrs}${masked ? '' : ` title="${esc(title)}"`}>
+      <span class="groups-shared-title">${masked ? privacyMaskHtml() + (key ? privacyEyeBtn(key) : '') : esc(firstLine)}</span>
       ${sharedStatusHtml(row)}
-      <span class="groups-shared-go">${lucideIcon('chevron-right', 15, 'currentColor')}</span>
-    </button>`;
-  return masked && key ? `<div class="privacy-row-line">${rowBtn}${privacyEyeBtn(key)}</div>` : rowBtn;
+      <button type="button" class="groups-shared-go" ${openAttrs} aria-label="${esc(masked ? t('privacy.hidden_content') : title)}">${lucideIcon('chevron-right', 15, 'currentColor')}</button>
+    </div>`;
 }
 
 /** The index pane for one group, from the items already in memory.
@@ -493,11 +522,21 @@ function sharedIndexHtml(group) {
             : `<div class="welcome-todo-cat-label groups-shared-unplaced"><span class="bucket-label-name">${esc(t('groups.items_not_synced'))}</span></div>`}
           <div class="groups-shared-rows">${bucketRows.map(row => sharedIndexRowHtml(group, row, row.local)).join('')}</div>
         </div>`).join('');
-    return `<section class="groups-shared-section" data-shared-type="${type}">
-        <h5 class="groups-shared-heading">${lucideIcon(meta.icon, 15)} ${t(meta.labelKey)} <span class="groups-shared-count">(${rows.length})</span></h5>
+    return `<section class="groups-shared-section" data-shared-type="${type}" data-node-kind="bucket" data-node-id="shared-${type}" style="--cat-color:${meta.color};--cat-on-color:${onColorFor(meta.color)}">
+        <h5 class="groups-shared-heading">${lucideIcon(meta.icon, 18)} <span>${t(meta.labelKey)}</span> <span class="groups-shared-count">(${rows.length})</span></h5>
         ${body}
       </section>`;
   }).join('');
+}
+
+/** Paint the index pane and lay its type cards out with the tabs' own
+ *  grid: applySectionGrid gives every card one block (400px minimum,
+ *  700px cap, centred), wraps by the pane's real width and keeps a
+ *  ResizeObserver on it, so a poll repaint and a window resize take
+ *  the same path. One card alone still stops at the cap via CSS. */
+function paintSharedIndex(pane, group) {
+  pane.innerHTML = sharedIndexHtml(group);
+  applySectionGrid(pane);
 }
 
 function _groupMetaText(group) {
@@ -535,7 +574,7 @@ function refreshSharedIndex() {
   loadIndexPrivacy().then(() => {
     if (seq !== _indexRefreshSeq || selectedGroupId !== selected.id) return;
     const pane = document.querySelector('#groupsView .groups-layout .groups-shared-index');
-    if (pane && pane.dataset.groupId === selected.id) pane.innerHTML = sharedIndexHtml(selected);
+    if (pane && pane.dataset.groupId === selected.id) paintSharedIndex(pane, selected);
   });
 }
 
@@ -547,7 +586,7 @@ function rerenderSharedIndex() {
   const selected = selectedGroupId && state.sharing
     ? state.sharing.getAllGroups().find(g => g.id === selectedGroupId)
     : null;
-  if (pane && selected && pane.dataset.groupId === selected.id) pane.innerHTML = sharedIndexHtml(selected);
+  if (pane && selected && pane.dataset.groupId === selected.id) paintSharedIndex(pane, selected);
 }
 
 const SHARED_POINTER_TABLES = { todo: 'todos', habit: 'habits', event: 'events', list_item: 'list_items' };
@@ -633,6 +672,8 @@ export function selectGroup(groupId) {
     if (selectedGroupId !== mySelection) return; // superseded by a newer tap
     const detail = layout.querySelector('.groups-detail');
     if (detail) detail.innerHTML = html;
+    const pane = layout.querySelector('.groups-shared-index');
+    if (pane) applySectionGrid(pane);
     layout.querySelectorAll('.groups-list-item').forEach(el => {
       const on = el.dataset.groupId === mySelection;
       el.classList.toggle('selected', on);
@@ -747,6 +788,8 @@ export async function renderGroups() {
     </aside>
     <section class="groups-detail">${detailHtml}</section>
   </div>`;
+  const pane = container.querySelector('.groups-shared-index');
+  if (pane) applySectionGrid(pane);
 }
 
 /** Early-access phrase box: a match persists the unlock on this device and re-renders into the real interface. Exposed for data-action delegation. */

@@ -493,22 +493,24 @@ function openEditEventModal(id) {
   setTimeout(() => document.getElementById('editEventTitle').focus(), 100);
 }
 
+// Share / unshare / copy, by who created the shared item — one
+// builder for the edit modal's action row and the calendar day rows.
+function eventShareActionBtn(ev, { cls = '', size = 16 } = {}) {
+  if (!state.sharing) return '';
+  const btn = (action, icon, key) => `<button class="${cls}" data-action="${action}" data-id="${esc(ev.id)}" title="${t(key)}" aria-label="${t(key)}">${lucideIcon(icon, size)}</button>`;
+  if (!ev.shared_id) return btn('share-event', 'share', 'sharing.share');
+  if (isMySharedEvent(ev)) return btn('unshare-event', 'share-off', 'sharing.unshare');
+  return btn('copy-event-to-personal', 'copy', 'sharing.copy_to_personal');
+}
+
 function renderEditEventShareSlot(ev) {
   const slot = document.getElementById('editEventShareSlot');
   if (!slot) return;
-  if (!state.sharing) { slot.innerHTML = ''; return; }
-  if (!ev.shared_id) {
-    slot.innerHTML = `<button class="btn" data-action="share-event" data-id="${esc(ev.id)}" title="${t('sharing.share')}" aria-label="${t('sharing.share')}">${lucideIcon('share', 15)}</button>`;
-  } else if (isMySharedEvent(ev)) {
-    slot.innerHTML = `<button class="btn" data-action="unshare-event" data-id="${esc(ev.id)}" title="${t('sharing.unshare')}" aria-label="${t('sharing.unshare')}">${lucideIcon('share-off', 15)}</button>`;
-  } else {
-    slot.innerHTML = `<button class="btn" data-action="copy-event-to-personal" data-id="${esc(ev.id)}" title="${t('sharing.copy_to_personal')}" aria-label="${t('sharing.copy_to_personal')}">${lucideIcon('copy', 15)}</button>`;
-  }
+  slot.innerHTML = eventShareActionBtn(ev, { cls: 'btn', size: 15 });
 }
 
-/** The privacy control lives in the edit modal's action row — an
- *  event has no kebab, and ordinary calendar rows shouldn't gain an
- *  always-visible button beyond the eye a masked row carries.
+/** The privacy control in the edit modal's action row — the day
+ *  rows carry the same button in their hover cluster.
  *  Exported through main.js's re-render-all so the icon follows a
  *  change made from this very modal. */
 function renderEditEventPrivacySlot() {
@@ -541,7 +543,7 @@ function renderEditEventAttachments() {
  * the day panel's read-only chips update without waiting for a save. */
 function renderEventAttachments() {
   renderEditEventAttachments();
-  if (state.currentView === 'calendar' && typeof window.renderCalendar === 'function') window.renderCalendar();
+  window.refreshCalendarSurfaces?.(); // grid and/or the open day panel, Welcome included
 }
 
 // ===================================================================
@@ -670,7 +672,10 @@ const eventAttachments = createAttachmentQueue({
   i18nPrefix: 'events',
 });
 
-window.attachToEvent = (id, el) => eventAttachments.attach(id, el);
+function eventAttachmentPending(id) { return eventAttachments.pendingFor(id); }
+// Attaching is explicit intent, like the TODO paperclip: a masked
+// event reveals for the session, or its pending chips could not show.
+window.attachToEvent = (id, el) => { revealPrivacy(privacyKey('events', id), { rerender: false }); return eventAttachments.attach(id, el); };
 window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el);
 window.cancelEventAttachment = (id, fileId, el) => eventAttachments.cancel(id, fileId, el);
 window.retryEventAttachment = (id, fileId, el) => eventAttachments.retry(id, fileId, el);
@@ -962,7 +967,7 @@ async function _doSyncSharedEvents() {
   return needsRefresh;
 }
 
-export { refreshEvents, initEventModals, isMySharedEvent, syncSharedEvents, repairSharedEventPointers, renderEditEventPrivacySlot };
+export { refreshEvents, initEventModals, eventShareActionBtn, eventAttachmentPending, isMySharedEvent, syncSharedEvents, repairSharedEventPointers, renderEditEventPrivacySlot };
 
 window.syncSharedEvents = syncSharedEvents;
 window.openAddEventModal = openAddEventModal;

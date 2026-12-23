@@ -3,7 +3,7 @@
 // ===================================================================
 import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
-import state, { SHARED_CATEGORY, TODO_MAX_LEN } from './state.js';
+import state, { SHARED_CATEGORY, TODO_MAX_LEN, tabColor } from './state.js';
 import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, onColorFor } from './utils.js';
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
 import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml } from './habits.js';
@@ -289,8 +289,7 @@ function renderFocusTodoItem(td) {
     ${sharedHtml}
     <div class="todo-row">
       ${flagBtn}
-      <span class="todo-text">${masked ? privacyMaskHtml() : (td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text))}</span>
-      ${masked ? privacyEyeBtn(privacyKey('todos', td.id)) : ''}
+      <span class="todo-text">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('todos', td.id)) : (td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text))}</span>
       <div class="todo-actions">
         <button data-action="welcome-toggle-todo" data-todo-id="${esc(td.id)}" data-done="true" title="${t('common.done')}">${lucideIcon("circle-check", 16)}</button>
         <button data-action="welcome-snooze" data-todo-id="${esc(td.id)}" title="${t('todos.snooze')}">${lucideIcon("moon", 16)}</button>
@@ -376,10 +375,9 @@ function renderFocusHabitItem(habit) {
     ${sharedHtml}
     <div class="habit-row">
       <div class="habit-info">
-        <span class="habit-name">${masked ? privacyMaskHtml() : renderMd(habit.name)}</span>
+        <span class="habit-name">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('habits', habit.id)) : renderMd(habit.name)}</span>
         <span class="habit-frequency">${habitFrequencyHtml(habit, masked)}</span>
       </div>
-      ${masked ? privacyEyeBtn(privacyKey('habits', habit.id)) : ''}
       <div class="habit-actions">
         <button data-habit-id="${esc(habit.id)}" data-action="welcome-mark-habit-done" title="${t('habits.mark_done')}" class="habit-done-btn">${lucideIcon("circle-check", 16)}</button>
         <button data-action="open-habit-snooze-modal" data-id="${esc(habit.id)}" title="${t('habits.snooze')}">${lucideIcon("moon", 16)}</button>
@@ -558,17 +556,17 @@ function renderWelcome() {
   html += `<div class="welcome-nav-shortcuts">`;
   // TODOs bucket
   const todoPending = wTodos.filter(td => !td.done).length;
-  html += `<button class="category-nav-btn" style="--cat-color:#22c55e" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-todos" title="${esc(t('welcome.focus_todos'))}">${lucideIcon('list-checks', 12, '#22c55e')} ${esc(t('welcome.focus_todos'))}${todoPending > 0 ? ' (' + todoPending + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('todos')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-todos" title="${esc(t('welcome.focus_todos'))}">${lucideIcon('list-checks', 12, tabColor('todos'))} ${esc(t('welcome.focus_todos'))}${todoPending > 0 ? ' (' + todoPending + ')' : ''}</button>`;
   // Habits bucket
   const habitsDueNavCount = wHabits.filter(c => !c.is_draft && c.next_due && startOfDay(parseLocalDate(c.next_due)) <= todayStart).length;
-  html += `<button class="category-nav-btn" style="--cat-color:#ec4899" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-habits" title="${esc(t('welcome.habits_due'))}">${lucideIcon('repeat', 12, '#ec4899')} ${esc(t('welcome.habits_due'))}${habitsDueNavCount > 0 ? ' (' + habitsDueNavCount + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('habits')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-habits" title="${esc(t('welcome.habits_due'))}">${lucideIcon('repeat', 12, tabColor('habits'))} ${esc(t('welcome.habits_due'))}${habitsDueNavCount > 0 ? ' (' + habitsDueNavCount + ')' : ''}</button>`;
   // Flashcards bucket
   const fcDueNav = wFlashcards.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= now)).length;
   const fcNewNav = wFlashcards.filter(c => !c.last_review).length;
   const fcTotalNav = fcDueNav + fcNewNav;
-  html += `<button class="category-nav-btn" style="--cat-color:#06b6d4" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-flashcards" title="${esc(t('welcome.flashcards'))}">${lucideIcon('brain', 12, '#06b6d4')} ${esc(t('welcome.flashcards'))}${fcTotalNav > 0 ? ' (' + fcTotalNav + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('flashcards')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-flashcards" title="${esc(t('welcome.flashcards'))}">${lucideIcon('brain', 12, tabColor('flashcards'))} ${esc(t('welcome.flashcards'))}${fcTotalNav > 0 ? ' (' + fcTotalNav + ')' : ''}</button>`;
   // Birthdays bucket
-  html += `<button class="category-nav-btn" style="--cat-color:#f97316" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-birthdays" title="${esc(t('welcome.upcoming_birthdays'))}">${lucideIcon('cake', 12, '#f97316')} ${esc(t('welcome.upcoming_birthdays'))}${upcomingBDs.length > 0 ? ' (' + upcomingBDs.length + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('calendar')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-birthdays" title="${esc(t('welcome.upcoming_birthdays'))}">${lucideIcon('cake', 12, tabColor('calendar'))} ${esc(t('welcome.upcoming_birthdays'))}${upcomingBDs.length > 0 ? ' (' + upcomingBDs.length + ')' : ''}</button>`;
   // Stats bucket
   html += `<button class="category-nav-btn" style="--cat-color:var(--accent)" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-stats" title="${esc(t('welcome.stats'))}">${lucideIcon('bar-chart-3', 12, 'var(--accent)')} ${esc(t('welcome.stats'))}</button>`;
   // Calendar bucket
@@ -579,7 +577,7 @@ function renderWelcome() {
   html += `<div class="welcome-grid">`;
 
   // Focus TODOs section
-  html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:#22c55e;--cat-on-color:${onColorFor('#22c55e')}">`;
+  html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:${tabColor('todos')};--cat-on-color:${onColorFor(tabColor('todos'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('list-checks', 18)} <span>${esc(t('welcome.focus_todos'))}</span></div>`;
   // Quick-add TODO with category selector — buckets only (never
   // sections), in tree order, labelled by full path
@@ -628,7 +626,7 @@ function renderWelcome() {
   html += `</div>`;
 
   // Habits due
-  html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:#ec4899;--cat-on-color:${onColorFor('#ec4899')}">`;
+  html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:${tabColor('habits')};--cat-on-color:${onColorFor(tabColor('habits'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('repeat', 18)} <span>${esc(t('welcome.habits_due'))}</span></div>`;
   // Quick-add Habit (opens modal pre-filled with name + category)
   const habitCatIds = Array.from(getHabitCategories().values())
@@ -677,7 +675,7 @@ function renderWelcome() {
   html += `<div class="welcome-grid">`;
 
   // Flashcard reminder
-  html += `<div class="welcome-section" id="welcome-bucket-flashcards" style="--cat-color:#06b6d4;--cat-on-color:${onColorFor('#06b6d4')}">`;
+  html += `<div class="welcome-section" id="welcome-bucket-flashcards" style="--cat-color:${tabColor('flashcards')};--cat-on-color:${onColorFor(tabColor('flashcards'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('brain', 18)} <span>${esc(t('welcome.flashcards'))}</span></div>`;
   if (practicedToday) {
     // Already practiced today — show positive state
@@ -745,7 +743,7 @@ function renderWelcome() {
   html += `</div>`;
 
   // Upcoming birthdays
-  html += `<div class="welcome-section" id="welcome-bucket-birthdays" style="--cat-color:#f97316;--cat-on-color:${onColorFor('#f97316')}">`;
+  html += `<div class="welcome-section" id="welcome-bucket-birthdays" style="--cat-color:${tabColor('calendar')};--cat-on-color:${onColorFor(tabColor('calendar'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('cake', 18)} <span>${esc(t('welcome.upcoming_birthdays'))}</span><span class="welcome-cal-nav"><button data-action="open-add-birthday" title="${esc(t('birthdays.add_birthday'))}" aria-label="${esc(t('birthdays.add_birthday'))}">${lucideIcon('plus', 16)}</button></span></div>`;
   if (upcomingBDs.length > 0) {
     html += `<div class="welcome-items">`;
@@ -765,8 +763,7 @@ function renderWelcome() {
       html += `<div class="welcome-item" data-action="open-welcome-birthday" data-date="${occStr}">`;
       html += `<div class="welcome-item-main">`;
       html += `<span class="welcome-birthday-avatar${b.daysUntil === 0 ? ' birthday-today-avatar' : ''}">${avatarHtml}</span>`;
-      html += `<span class="welcome-item-text">${bMasked ? privacyMaskHtml() : esc(b.name)}</span>`;
-      if (bMasked) html += privacyEyeBtn(privacyKey('birthdays', b.id));
+      html += `<span class="welcome-item-text">${bMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('birthdays', b.id)) : esc(b.name)}</span>`;
       html += `<span class="welcome-badge birthday-badge">${esc(dayLabel)}</span>`;
       html += `</div>`;
       if (!bMasked && b.age > 0) {
@@ -792,10 +789,10 @@ function renderWelcome() {
     for (const ev of evs) if (ev.type === 'event') eventsNext7.add(ev.id);
   }
   const stats = [
-    { icon: 'list-checks', value: todosPending, label: t('welcome.todos_pending'), color: '#22c55e' },
+    { icon: 'list-checks', value: todosPending, label: t('welcome.todos_pending'), color: tabColor('todos') },
     { icon: 'circle-check', value: todosDoneWeek, label: t('welcome.todos_done_week'), color: '#10b981' },
-    { icon: 'repeat', value: wHabitCompletionsWeek, label: t('welcome.habits_done_week'), color: '#ec4899' },
-    { type: 'memory', color: '#06b6d4' },
+    { icon: 'repeat', value: wHabitCompletionsWeek, label: t('welcome.habits_done_week'), color: tabColor('habits') },
+    { type: 'memory', color: tabColor('flashcards') },
     { icon: 'calendar-days', value: eventsNext7.size, label: t('welcome.events_next_7_days'), color: 'var(--event-color)' },
   ];
   for (const s of stats) {

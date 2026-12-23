@@ -53,8 +53,10 @@ for the Google Calendar mirror.)
 - Chips in a day cell sort by type: **Birthdays, Events, TODOs, Habits**
   (`TYPE_ORDER` in calendar.js, applied to every day's list). Within a
   type the sort is stable, so items keep load order.
-- This also decides the +N overflow cutoff: chips past `MAX_CHIPS` hide
-  from the end, so Habits fall behind the counter first.
+- This also decides the +N overflow cutoff: chips hide from the end,
+  so Habits fall behind the counter first and a birthday or event
+  survives a busy day. `MAX_CHIPS` is only the Welcome strip's fixed
+  cutoff and the month grid's pre-fit state.
 - The day panel keeps its own section order (Events, Habits, TODOs,
   Birthdays) — deliberately different from the grid.
 - The day panel title (`.cal-day-title-main`, via `dayTitleParts`) capitalizes
@@ -68,6 +70,85 @@ for the Google Calendar mirror.)
   the tab's funnel filter) — the strip uses the default, so its cells
   agree with the day panel; a caller that must ignore the filter passes
   all-true explicitly.
+
+- Week view day columns never go under 160px (v2.32.314). Container
+  queries on `#calendarGrid` step the count 7 -> 4 -> 3 -> 2 -> 1 at
+  the exact widths the next count up stops fitting (1144 / 652 / 488 /
+  324px, 4px gaps included); 5 and 6 never occur, so a pane that could
+  squeeze six columns reads 4 + 3 rather than 6 + 1. Wrapped, the
+  weekday header hides and each cell names its day. Month view stays
+  seven columns at every width.
+- Week scrolls, month summarises (v2.32.316). Week days cap at
+  60vh — shorter than `--card-max-height` on purpose, so the next
+  row's headers stay in sight — and scroll their chips inside, header
+  pinned. A week cell is not a `<button>` — the cell opens the day on
+  click, the header button carries keyboard access — and it shows
+  every chip: no +N counter, and the chip fitter skips week cells.
+  The shared scroll-edge shadows apply, scroll positions survive
+  re-renders by date, and like the buckets there is no
+  `overscroll-behavior`.
+- Month rows share the available height equally above the 640px dots
+  breakpoint, five rows or six, floored at 92px; below the floor the
+  page scrolls instead of cells becoming slivers. No internal
+  scrolling: `fitCalendarChips` measures every chip at its real
+  height (`flex: none` — a shrunken chip pretends to fit, which is
+  how a busy day once set the row height) and `fitChipCount` in
+  calendar-pure.js picks the prefix, the counter counted against
+  the same area. Shown + N is the day's total always, masked and
+  continuation chips included, and the counter never hides one chip
+  that would have fitted without it. The calendar replica calls the
+  same `fitChipCount`, so its cutoff cannot drift from the app's; a
+  month that fits its canvas leaves the --scroll variant nowhere to
+  travel. Phones keep dots and 56px cells.
+
+- Colour edges, two encodings, never mixed. A **chip's** 3px left
+  edge is its category colour (type colour for events and
+  birthdays), replacing the square dot that sat there — same
+  encoding, the title 9px wider, an avatar chip's title unchanged
+  (its left padding trims instead). Overdue, on chips and day rows
+  alike, is a **solid red 3px right edge**, the left edge's mirror
+  (v2.32.322, replacing the dashed outline): reserved transparent
+  on every chip and row, its width taken from the right padding
+  (chip 3+3, row 3+10 — the totals the content always had), so
+  colouring it shifts nothing, and hover never repaints either
+  edge. Dots (phones, year) never carried an overdue signal and
+  still don't. A **day-panel row's** left edge is state, in the tabs'
+  language, through the one `itemEdgeColor` in calendar-pure.js
+  (the Group index reads it too): TODO priority over overdue over
+  grey, habit due status, event colour, birthday pink and orange
+  in its week, settled muted. A habit row reads its occurrence's
+  own distance from today, never the habit's current status, so a
+  weekly habit's occurrence next month is green while the habit is
+  due tomorrow; the collected overdue flag still wins in the
+  status, but the left edge is `itemEdgeColor` unmodified now that
+  the right carries overdue — an overdue low-priority TODO is blue
+  left and red right, saying both, while a plain overdue TODO or
+  habit is red on both, because that is what its state edge already
+  says on its own tab. Day rows and their wrapper take the tabs'
+  item radius, 8px (`.bucket-item`; bucket cards are 11-12px);
+  chips keep 2px, being ~20px labels whose edges 8px would eat.
+  The category is
+  the label above the row. An event's wrapper card carries the
+  edge, not the row inside it, so it runs the attachments' full
+  height. `habitDueStatus` lives in calendar-pure.js beside the
+  helper; the Habits tab binds it to the local today. The calendar,
+  Today and tour replicas paint the chip edge at the same geometry.
+
+- **Snoozed TODOs keep the chip, drop the nag (2026-12-23, his
+  decision).** `todoCalendarPlacement` in calendar-pure.js: the chip
+  stays on the real due date, but while the snooze is active — the
+  tabs' instant test, timed snoozes included — there is no overdue
+  flag and no mirror onto today, so no red right edge, no overdue
+  sub-line, and the day row's left edge is priority or grey. Expiry
+  restores overdue in full. Habits differ on purpose: occurrences
+  inside the window hide outright, a cadence having a next occurrence
+  to show, where a TODO has one deadline planning must not lose.
+  Welcome's strip shares `collectRangeEvents`, so it inherits this;
+  its focus list already excluded snoozed TODOs. Google Calendar sync
+  is untouched — the mirrored event sits on the due date, which is
+  the same decision. The Todos tab's own snoozed row stays red in the
+  Snoozed filter; only the calendar stops chasing. The calendar and
+  Today replica generators call the same pure helper.
 
 ## Calendar search (v2.32.42)
 
@@ -123,13 +204,40 @@ for the Google Calendar mirror.)
   state — so the user returns to the day modal, never to the tab view.
   Delete paths no longer close the day modal either.
 - **Header contrast:** day-panel group bands and coloured item modals carry `--cat-on-color` beside `--cat-color`; pale bands take near-black text, not hardcoded white
+- **Row buttons are the tabs' cluster (v2.32.322)**: every day row
+  carries one `.cal-row-actions`, the `.todo-actions` /
+  `.habit-actions` values exactly — three columns, two at exactly
+  four buttons, hidden until hover, click, tap or keyboard focus
+  (`:focus-within`, since an event row is a div and its pencil is
+  the tab stop). Done is an ordinary icon button first in the
+  cluster, no longer an always-visible circle apart from it; a
+  future habit occurrence keeps it disabled, and an automatic
+  habit's badge stays visible outside, being a state. No row is a
+  `<button>`: a button can't hold the masked eye or the cluster,
+  and the eye parked beside one broke the wrapper's transparent-row
+  selector (a grey strip on hover). Events and birthdays are divs
+  that still edit on row click — delegation takes the closest
+  `data-action`, so the eye and the cluster's buttons win. The masked eye sits inline beside the dots in the
+  title, always visible, as on the tabs — the Group index row made
+  the same move in the same commit, so `.privacy-row-line` is gone
+  entirely and Welcome's rows, whose eye sat inside the card but
+  stranded at its right end, put it in the text too. Touch: TODO/habit rows are recognised by
+  `data-cal-type`, Done + Edit primary at 40px, the privacy setting
+  and copy link behind the kebab; one-action rows need no kebab.
+  Chips carry no buttons (the cell opens the panel). The panel
+  offers no action it didn't before: TODO/habit snooze, share,
+  history, delete and priority stay on the tabs, event/birthday
+  privacy, share and delete in their modal.
 - **Panel freshness**: an open day panel re-renders after add/edit/
-  delete. On the Calendar tab `renderCalendar()` inside
-  `refreshEvents()`/`refreshBirthdays()` covers it; on other views
-  (Welcome) listeners on `events-changed`/`birthdays-changed`
-  re-render the panel (`refreshBirthdays` dispatches
-  `birthdays-changed`, mirroring `events-changed`). Same-day refreshes
-  preserve the panel's scroll position.
+  delete — and after a day row's own snooze, share, priority or
+  attachment. `refreshCalendarSurfaces()` is the one path: the grid
+  on the Calendar tab (which re-renders the panel), the open panel
+  alone elsewhere (Welcome). The `*-changed` listeners and the
+  attachment queues call it (a queue skips it while an inline edit
+  owns the row, repainting the edit's attachments box instead;
+  pending chips show in the panel with cancel/retry, saved chips
+  stay read-only there). Same-day refreshes preserve the panel's
+  scroll position.
 
 ## Attachments (v2.32.199)
 
@@ -144,19 +252,22 @@ for the Google Calendar mirror.)
   and throws when unreadable, never a stub, so saving an edit never
   wipes attachments added by another member (the v2.32.194 pattern,
   event-shaped; the attachment save uses the same helper).
-- Attach lives in the **edit modal only** (paperclip + chips in
-  `#editEventAttachments`, Drive-only gate): a new event has no row until
-  it is saved, so the add modal cannot attach. The queue's render
-  re-renders the modal section and the calendar behind it, so the day
-  panel updates without waiting for a save.
+- Attach lives in the edit modal (paperclip + chips in
+  `#editEventAttachments`, Drive-only gate) and, since v2.32.323, on
+  the day row's cluster: a new event has no row until it is saved, so
+  the add modal cannot attach. The queue's render re-renders the
+  modal section and the calendar surfaces, so the day panel updates
+  without waiting for a save.
 - The **day panel** shows read-only chips for events, TODOs and habits,
-  inside the row's card — for events the chips sit after the row's
-  `<button>` (never inside it) within the `.cal-row-wrap` card; for
+  inside the row's card — for events the chips sit after the row
+  (never inside it, so a chip click can't open the edit modal)
+  within the `.cal-row-wrap` card; for
   TODOs/habits they take a second line inside the row. The grid day
   cells and the Welcome strip show no chips. Calendar search matches
   attachment names as well as titles.
-- Attachment **management** in the day panel: events use their edit
-  modal; TODOs and habits use the panel's inline edit, whose form
+- Attachment **management** in the day panel: the cluster paperclip
+  attaches (pending chips carry cancel/retry); removal stays in the
+  event edit modal or the TODO/habit inline edit, whose form
   carries a live attachments box (Attach button + removable chips,
   re-rendered by the item's upload queue while the edit is open —
   `opts.attachments` from the calendar wrappers only; the home tabs

@@ -52,3 +52,24 @@ export const LIST_NOTE_MAX_LEN = 1000000;
 export const DEFAULT_CATEGORY_PALETTE = ['#3b82f6', '#ef4444', '#22c55e', '#eab308', '#8b5cf6', '#ec4899', '#f97316', '#14b8a6', '#6366f1', '#84cc16'];
 export const GENERAL_CATEGORY_COLOR = '#6c6f7e';
 export const SHARED_CATEGORY = '__shared__';
+
+// Every tab's identity: key, element, icon, colour and label. One
+// source for the nav (main.js paints --tab-color/--tab-color-light
+// from here, keyed by data-view), tab visibility/order, the Settings
+// tab rows, Welcome's bucket bands, the Group index's type cards and
+// the SVG replicas, so a tab cannot be green in one place and
+// something else in another. lightColor is the darker text variant
+// the light theme needs for contrast; color is the band itself.
+export const ALL_TABS = [
+  { key: 'welcome', tabId: 'tabWelcome', icon: 'home', color: '#3b82f6', lightColor: '#2563eb', labelKey: 'nav.today' },
+  { key: 'todos', tabId: 'tabTodos', icon: 'list-checks', color: '#22c55e', lightColor: '#15803d', labelKey: 'nav.todos' },
+  { key: 'habits', tabId: 'tabHabits', icon: 'repeat', color: '#ec4899', lightColor: '#db2777', labelKey: 'nav.habits' },
+  { key: 'calendar', tabId: 'tabCalendar', icon: 'calendar', color: '#f97316', lightColor: '#c2410c', labelKey: 'nav.calendar' },
+  { key: 'flashcards', tabId: 'tabFlashcards', icon: 'brain', color: '#06b6d4', lightColor: '#0e7490', labelKey: 'nav.flashcards' },
+  { key: 'lists', tabId: 'tabLists', icon: 'list', color: '#14b8a6', lightColor: '#0d9488', labelKey: 'nav.lists' },
+  { key: 'groups', tabId: 'tabGroups', icon: 'users', color: '#a855f7', lightColor: '#9333ea', labelKey: 'nav.groups' },
+];
+
+export function tabColor(key) {
+  return ALL_TABS.find(tab => tab.key === key)?.color;
+}

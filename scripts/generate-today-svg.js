@@ -57,7 +57,7 @@ const {
   escXml, hexToRgb, mixSrgb, onColorFor, oklchToHex,
   textWidth, wrapText,
   loadLucideColors, iconSvg,
-  THEME: T, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
+  THEME: T, TAB_DEFS, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
   textEl, baseline, roundRectPath, rect, pathEl,
   paintBackground, paintChromeShell, paintFooter, FOOTER_H, formatFileSize,
   stormLogoSvg, chromeHeights, footerHeight, viewOpts, scrollClipDef, scrollAnimEl,
@@ -220,6 +220,7 @@ const PINK = '#ec4899'; // --pink (birthday chips)
 const GREEN = '#22c55e';
 const YELLOW = '#eab308';
 const RED = '#ef4444';
+const tabBand = key => TAB_DEFS.find(tab => tab.view === key).bandColor;
 
 // ── Markdown (port of renderMd's visible structure, from the other
 // generators): **bold**, *italic*, [label](url) links in the accent,
@@ -487,9 +488,9 @@ function collectStrip(data, ctx) {
     if (!d) continue;
     const node = catNode(ctx.todoCats, td);
     const base = { type: 'todo', id: td.id, title: td.masked ? '' : (td.text || ''), masked: !!td.masked, catColor: node.color };
-    const overdue = d < today;
+    const { overdue, mirrorToday } = CAL.todoCalendarPlacement(d, today, td.snooze_until, REFERENCE_DATE);
     if (d >= start && d <= end) push(d, { ...base, ...(overdue ? { overdue: true } : {}) });
-    if (overdue && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
+    if (mirrorToday && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
   }
 
   for (const h of ctx.habits) {
@@ -567,7 +568,7 @@ const G = {
   metaH: 17, metaGap: 8, blockGap: 4,
   chipH: 22, chipGap: 4,
   stripMarginTop: 6, stripGap: 6, cellPad: 6, cellHeadH: 22, cellHeadGap: 3,
-  chipLine: 17.68, chipTextPad: 12 + 6 + 5, moreH: 13,
+  chipLine: 17.68, moreH: 13,
   flashCountsH: 18, flashDetailH: 17, flashBtnH: 32.4,
   birthdayMainH: 30, birthdayMetaH: 17,
   statCardPadTop: 14, statCardPadBottom: 12, statTopH: 25.6, statLabelH: 16, statGap: 10,
@@ -1082,7 +1083,7 @@ function chipParts(e) {
 // eye lives there (js/calendar.js).
 function paintStripChipText(out, chip, chipX, chipY) {
   const base = baseline(chipY + 1, G.chipLine, 13.6);
-  let mx = chipX + 17;
+  let mx = chipX + 8; // 3px edge + 5px padding
   const leadPainted = paintCalChipLead(out, chip.parts, mx, base, { size: 13.6, fill: T.text });
   const firstX = mx + (leadPainted ? leadPainted + CAL_CHIP_GAP : 0);
   let titleBoxW;
@@ -1098,8 +1099,8 @@ function paintStripChipText(out, chip, chipX, chipY) {
 function buildStripCells(ctx) {
   const cellW = PHONE ? SECTION_CONTENT_W : (SECTION_CONTENT_W - 6 * G.stripGap) / 7;
   // Available text width: cell minus its border (2) and padding,
-  // minus the chip's padding + dot + gap (23).
-  const textW = cellW - 2 - 2 * G.cellPad - 23;
+  // minus the chip's edge + padding (3+5 left, 3+3 right — the reserved overdue edge).
+  const textW = cellW - 2 - 2 * G.cellPad - 14;
   const cells = [];
   for (let i = 0; i < 7; i++) {
     const dateStr = CAL.addDays(REF_STR, i);
@@ -1165,8 +1166,10 @@ function paintStripSection(out, x, y, w, sc) {
         const chipX = cx + G.cellPad;
         const chipW = sc.cellW - 2 * G.cellPad;
         const bg = mixSrgb(chip.e.catColor, T.surface, 14);
-        out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
-        out.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
+        out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg));
+        // Category edge, not a dot (.cal-chip); overdue is the red right edge.
+        out.push(pathEl(roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2), chip.e.catColor));
+        if (chip.e.overdue) out.push(pathEl(roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED));
         paintStripChipText(out, chip, chipX, chipY);
         chipY += chip.h + 2;
       }
@@ -1208,8 +1211,10 @@ function paintStripSection(out, x, y, w, sc) {
       const chipX = cx + G.cellPad;
       const chipW = sc.cellW - 2 * G.cellPad;
       const bg = mixSrgb(chip.e.catColor, T.surface, 14);
-      out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
-      out.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
+      out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg));
+      // Category edge, not a dot (.cal-chip); overdue is the red right edge.
+      out.push(pathEl(roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2), chip.e.catColor));
+      if (chip.e.overdue) out.push(pathEl(roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED));
       paintStripChipText(out, chip, chipX, chipY);
       chipY += chip.h + 2;
     }
@@ -1272,8 +1277,8 @@ function blocksHeight(blocks) { return blocks.reduce((a, b) => a + b.mt + b.h + 
 function paintFlashSection(out, x, y, w, blocks, stretchH) {
   const headerH = G.sectionHeaderH;
   const sectionH = Math.max(headerH + G.contentMargin + blocksHeight(blocks) + G.bottomPad, stretchH || 0);
-  paintSectionFrame(out, x, y, w, sectionH, '#06b6d4', headerH);
-  paintSectionTitle(out, x, y, headerH, 'brain', S.flashcards, '#06b6d4');
+  paintSectionFrame(out, x, y, w, sectionH, tabBand('flashcards'), headerH);
+  paintSectionTitle(out, x, y, headerH, 'brain', S.flashcards, tabBand('flashcards'));
   let cy = y + headerH + G.contentMargin;
   const contentW = w - 2 * (G.sectionPadX + 1);
   for (const b of blocks) { cy += b.mt; b.paint(out, x + G.sectionPadX + 1, cy, contentW); cy += b.h + b.mb; }
@@ -1317,7 +1322,7 @@ function birthdaysSectionHeight(layouts) {
 function paintBirthdaysSection(out, x, y, w, layouts, stretchH) {
   const headerH = G.sectionHeaderNavH;
   const sectionH = Math.max(birthdaysSectionHeight(layouts), stretchH || 0);
-  const color = '#f97316';
+  const color = tabBand('calendar');
   paintSectionFrame(out, x, y, w, sectionH, color, headerH);
   paintSectionTitle(out, x, y, headerH, 'cake', S.upcomingBirthdays, color);
   paintNavButton(out, x + w - (G.sectionPadX + 1) - 32, y + (headerH - 24) / 2, 32, onColorFor(color), (bx, by) => out.push(iconSvg('plus', 14, onColorFor(color), bx + 9, by + 5)));
@@ -1349,7 +1354,7 @@ function paintSimpleStat(out, x, y, w, h, card) {
   });
 }
 function paintMemoryStat(out, x, y, w, h, f) {
-  const color = '#f97316';
+  const color = tabBand('flashcards');
   paintStatCard(out, x, y, w, h, color, (cx, cy, cw, cardBg) => {
     const rows = [
       { icon: 'brain', value: f.due + f.newCount, total: f.total },
@@ -1383,9 +1388,9 @@ function paintStatsSection(out, x, y, w, ctx) {
     const memH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
     const s = ctx.stats;
     const cards = [
-      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'list-checks', color: '#22c55e', value: s.todosPending, label: S.todosPending }) },
+      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'list-checks', color: tabBand('todos'), value: s.todosPending, label: S.todosPending }) },
       { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'circle-check', color: '#10b981', value: s.todosDoneWeek, label: S.todosDoneWeek }) },
-      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'repeat', color: PINK, value: s.habitCompletionsWeek, label: S.habitsDoneWeek }) },
+      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'repeat', color: tabBand('habits'), value: s.habitCompletionsWeek, label: S.habitsDoneWeek }) },
       { h: memH, paint: (cx, cy, ch) => paintMemoryStat(out, cx, cy, cardW, ch, ctx.flash) },
       { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'calendar-days', color: EVENT_COLOR, value: s.eventsNext7, label: S.eventsNext7 }) },
     ];
@@ -1412,9 +1417,9 @@ function paintStatsSection(out, x, y, w, ctx) {
   const gridY = y + headerH + G.contentMargin;
   const gx = x + G.sectionPadX + 1;
   const s = ctx.stats;
-  paintSimpleStat(out, gx, gridY, cardW, simpleH, { icon: 'list-checks', color: '#22c55e', value: s.todosPending, label: S.todosPending });
+  paintSimpleStat(out, gx, gridY, cardW, simpleH, { icon: 'list-checks', color: tabBand('todos'), value: s.todosPending, label: S.todosPending });
   paintSimpleStat(out, gx + cardW + G.statGap, gridY, cardW, simpleH, { icon: 'circle-check', color: '#10b981', value: s.todosDoneWeek, label: S.todosDoneWeek });
-  paintSimpleStat(out, gx + 2 * (cardW + G.statGap), gridY, cardW, simpleH, { icon: 'repeat', color: PINK, value: s.habitCompletionsWeek, label: S.habitsDoneWeek });
+  paintSimpleStat(out, gx + 2 * (cardW + G.statGap), gridY, cardW, simpleH, { icon: 'repeat', color: tabBand('habits'), value: s.habitCompletionsWeek, label: S.habitsDoneWeek });
   const row2Y = gridY + row1H + G.statGap;
   paintMemoryStat(out, gx, row2Y, cardW, memH, ctx.flash);
   paintSimpleStat(out, gx + cardW + G.statGap, row2Y, cardW, row2H, { icon: 'calendar-days', color: EVENT_COLOR, value: s.eventsNext7, label: S.eventsNext7 });
@@ -1438,10 +1443,10 @@ function paintGreeting(out, y) {
 function shortcutChips(ctx) {
   const f = ctx.flash;
   return [
-    { icon: 'list-checks', color: '#22c55e', label: S.focusTodos + (ctx.stats.todosPending ? ` (${ctx.stats.todosPending})` : '') },
-    { icon: 'repeat', color: PINK, label: S.habitsDue + (ctx.habitsDueNavCount ? ` (${ctx.habitsDueNavCount})` : '') },
-    { icon: 'brain', color: '#06b6d4', label: S.flashcards + ((f.due + f.newCount) ? ` (${f.due + f.newCount})` : '') },
-    { icon: 'cake', color: '#f97316', label: S.upcomingBirthdays + (ctx.upcomingBirthdays.length ? ` (${ctx.upcomingBirthdays.length})` : '') },
+    { icon: 'list-checks', color: tabBand('todos'), label: S.focusTodos + (ctx.stats.todosPending ? ` (${ctx.stats.todosPending})` : '') },
+    { icon: 'repeat', color: tabBand('habits'), label: S.habitsDue + (ctx.habitsDueNavCount ? ` (${ctx.habitsDueNavCount})` : '') },
+    { icon: 'brain', color: tabBand('flashcards'), label: S.flashcards + ((f.due + f.newCount) ? ` (${f.due + f.newCount})` : '') },
+    { icon: 'cake', color: tabBand('calendar'), label: S.upcomingBirthdays + (ctx.upcomingBirthdays.length ? ` (${ctx.upcomingBirthdays.length})` : '') },
     { icon: 'bar-chart-3', color: T.accent, label: S.stats },
     { icon: 'calendar-days', color: T.accent, label: S.comingUp },
   ];
@@ -1562,9 +1567,9 @@ function renderTodaySvg(rawData, opts = {}) {
   paintShortcuts(out, y, ctx);
   y += shortcutsZoneH + G.shortcutsMargin;
   if (phone) {
-    paintItemsSection(out, CONTENT_X, y, G.contentW, '#22c55e', 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), phoneStack.todoH);
+    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), phoneStack.todoH);
     y += phoneStack.todoH + G.gridGap;
-    paintItemsSection(out, CONTENT_X, y, G.contentW, PINK, 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), phoneStack.habitH);
+    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), phoneStack.habitH);
     y += phoneStack.habitH + G.gridGap;
     paintStripSection(out, CONTENT_X, y, G.contentW, sc);
     y += phoneStack.stripH + G.gridGap;
@@ -1574,8 +1579,8 @@ function renderTodaySvg(rawData, opts = {}) {
     y += phoneStack.bdH + G.gridGap;
     paintStatsSection(out, CONTENT_X, y, G.contentW, ctx);
   } else {
-    paintItemsSection(out, CONTENT_X, y, G.colW, '#22c55e', 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), grid1H);
-    paintItemsSection(out, CONTENT_X + G.colW + G.gridGap, y, G.colW, PINK, 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), grid1H);
+    paintItemsSection(out, CONTENT_X, y, G.colW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), grid1H);
+    paintItemsSection(out, CONTENT_X + G.colW + G.gridGap, y, G.colW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), grid1H);
     y += grid1H + G.gridGap;
     paintStripSection(out, CONTENT_X, y, G.contentW, sc);
     y += stripH + G.gridGap;

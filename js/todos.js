@@ -717,8 +717,48 @@ function renderCategoryCard(catId) {
   </div>`;
 }
 
-function renderTodoItem(td) {
+// The priority flag, outside the cluster beside the text on every
+// surface that offers it (the tab, the calendar day rows): always
+// visible, because it also says the priority. Welcome keeps its own
+// spelling (welcome-* actions, its own refresh).
+function todoPriorityFlagBtn(td) {
+  if (td.done) return '';
+  const prioColors = { urgent: '#ef4444', high: '#f97316', medium: '#eab308', low: '#3b82f6' };
+  const flagColor = prioColors[td.priority] || null;
+  const flagIconName = td.priority === 'urgent' ? 'alert-triangle' : 'flag';
+  const flagIcon = flagColor ? lucideIcon(flagIconName, 14, flagColor) : lucideIcon('flag', 14);
+  const isFlagged = td.priority && td.priority !== 'normal';
+  return `<button class="todo-flag-btn ${isFlagged ? 'flagged' : ''}" data-action="open-priority-picker" data-id="${esc(td.id)}" title="${t('todos.set_priority')}">${flagIcon}</button>`;
+}
+
+// The TODO actions cluster's buttons, one builder for the tab and the
+// calendar day rows, so state decides the set in exactly one place:
+// done rows lose snooze/share/attach, a snoozed row unsnoozes instead,
+// a shared pointer unshares or copies by who created it, the paperclip
+// needs the Drive adapter. A caller may hand in its own Done or Edit
+// button (the calendar's refresh the panel; its edit anchors on the
+// day row) — everything else is the tab's own handler by data-action.
+function todoActionsHtml(td, opts = {}) {
   const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
+  const isSnoozed = td.snooze_until && new Date(td.snooze_until) > new Date();
+  const isShared = td.shared_id && td.shared_group_id;
+  const doneBtn = 'doneBtn' in opts ? opts.doneBtn : !td.done ? `<button data-todo-id="${esc(td.id)}" data-action="toggle-todo" data-id="${esc(td.id)}" data-done="true" title="${t('common.done')}" class="todo-done-btn">${lucideIcon("circle-check",16)}</button>` : `<button data-todo-id="${esc(td.id)}" data-action="toggle-todo" data-id="${esc(td.id)}" data-done="false" title="${t('common.undo')}" class="todo-undo-btn">${lucideIcon("refresh-cw",16)}</button>`;
+  const editBtn = 'editBtn' in opts ? opts.editBtn : `<button data-action="edit-todo-inline" data-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>`;
+  return `
+    ${doneBtn}
+    ${!td.done ? (isSnoozed ? `<button data-action="unsnooze-todo" data-id="${esc(td.id)}" title="${t('todos.unsnooze')}">${lucideIcon("moon-off",16)}</button>` : `<button data-action="open-snooze-modal" data-id="${esc(td.id)}" title="${t('todos.snooze')}">${lucideIcon("moon",16)}</button>`) : ''}
+    ${!isShared && !td.done && state.sharing ? `<button data-action="share-existing-todo" data-id="${esc(td.id)}" title="${t('sharing.share')}">${lucideIcon("share",16)}</button>` : ''}
+    ${isShared && !td.done && _myCreatedSharedIds.has(td.shared_id) ? `<button data-action="unshare-todo" data-id="${esc(td.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
+    ${isShared && !td.done && !_myCreatedSharedIds.has(td.shared_id) ? `<button data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
+    ${canAttach && !td.done ? `<button data-action="attach-to-todo" data-id="${esc(td.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
+    <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
+    ${privacyActionBtn('todos', td)}
+    ${editBtn}
+    <button data-action="delete-todo" data-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
+  `;
+}
+
+function renderTodoItem(td) {
   // Masked means absent: no text, no attachment chips (filenames
   // leak), no group name. The structure stays — done, dates,
   // priority, drag, every action — and the eye reveals for now.
@@ -730,13 +770,7 @@ function renderTodoItem(td) {
   const isSnoozed = td.snooze_until && new Date(td.snooze_until) > now;
   const isFlagged = td.priority && td.priority !== 'normal';
 
-  // Priority button: opens picker popover
-  const prioColors = { urgent: '#ef4444', high: '#f97316', medium: '#eab308', low: '#3b82f6' };
-  const flagColor = prioColors[td.priority] || null;
-  const flagIconName = td.priority === 'urgent' ? 'alert-triangle' : 'flag';
-  const flagIcon = flagColor ? lucideIcon(flagIconName, 14, flagColor) : lucideIcon('flag', 14);
-  const flagTitle = t('todos.set_priority');
-  const flagBtn = !td.done ? `<button class="todo-flag-btn ${isFlagged ? 'flagged' : ''}" data-action="open-priority-picker" data-id="${esc(td.id)}" title="${flagTitle}">${flagIcon}</button>` : '';
+  const flagBtn = todoPriorityFlagBtn(td);
 
   let dueDateStr = '';
   if (td.due_date) {
@@ -778,18 +812,7 @@ function renderTodoItem(td) {
       ${flagBtn}
       <span class="todo-text">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('todos', td.id)) : (td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text))}</span>
       ${td.done && td.updated_at ? `<span class="todo-completed-date">${new Date(td.updated_at).toLocaleDateString(getLang(), { month: 'short', day: 'numeric' })}</span>` : ''}
-      <div class="todo-actions">
-        ${!td.done ? `<button data-todo-id="${esc(td.id)}" data-action="toggle-todo" data-id="${esc(td.id)}" data-done="true" title="${t('common.done')}" class="todo-done-btn">${lucideIcon("circle-check",16)}</button>` : `<button data-todo-id="${esc(td.id)}" data-action="toggle-todo" data-id="${esc(td.id)}" data-done="false" title="${t('common.undo')}" class="todo-undo-btn">${lucideIcon("refresh-cw",16)}</button>`}
-        ${!td.done ? (isSnoozed ? `<button data-action="unsnooze-todo" data-id="${esc(td.id)}" title="${t('todos.unsnooze')}">${lucideIcon("moon-off",16)}</button>` : `<button data-action="open-snooze-modal" data-id="${esc(td.id)}" title="${t('todos.snooze')}">${lucideIcon("moon",16)}</button>`) : ''}
-        ${!isShared && !td.done && state.sharing ? `<button data-action="share-existing-todo" data-id="${esc(td.id)}" title="${t('sharing.share')}">${lucideIcon("share",16)}</button>` : ''}
-        ${isShared && !td.done && _myCreatedSharedIds.has(td.shared_id) ? `<button data-action="unshare-todo" data-id="${esc(td.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
-        ${isShared && !td.done && !_myCreatedSharedIds.has(td.shared_id) ? `<button data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
-        ${canAttach && !td.done ? `<button data-action="attach-to-todo" data-id="${esc(td.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
-        <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
-        ${privacyActionBtn('todos', td)}
-        <button data-action="edit-todo-inline" data-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>
-        <button data-action="delete-todo" data-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
-      </div>
+      <div class="todo-actions">${todoActionsHtml(td)}</div>
     </div>
     ${attachmentsChipsHtml}
     ${dueDateStr || snoozeInfo ? `<div class="todo-meta">${dueDateStr}${snoozeInfo}</div>` : ''}
@@ -1204,7 +1227,7 @@ async function deleteTodo(id) {
       }
 
       // Animate item out before re-rendering
-      const el = document.querySelector(`[data-todo-id="${CSS.escape(id)}"]`);
+      const el = document.querySelector(`.todo-item[data-todo-id="${CSS.escape(id)}"], .cal-row[data-cal-type="todo"][data-cal-id="${CSS.escape(id)}"]`);
       await animateItemRemoval(el);
 
       // Best-effort: trash MY Drive attachments so they don't linger
@@ -1784,10 +1807,14 @@ function openSnoozeModal(todoId) {
   const hasTimedDeadline = !!(todo?.due_date && !isDateOnly(todo.due_date));
   modal.querySelectorAll('[data-action="snooze-for"][data-unit="h"]').forEach(b => { b.style.display = hasTimedDeadline ? '' : 'none'; });
   modal.classList.add('visible');
+  // Opened from a day row, the day modal stays open behind this one
+  // (it was appended later, so same z-index would paint it on top).
+  window.setCalendarDayBehind?.(true);
 }
 
 function closeSnoozeModal() {
   { const m = document.getElementById('snoozeModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // the opener rebuilds it
+  window.setCalendarDayBehind?.(false);
 }
 
 async function snoozeFor(amount, unit) {
@@ -2335,13 +2362,20 @@ const todoAttachments = createAttachmentQueue({
   getItem: (id) => allTodos.find(t => t.id === id),
   getLocalItems: () => allTodos,
   saveAttachments: saveTodoAttachments,
-  render: () => { renderTodos(); _todoInlineAttachRerender?.(); },
+  render: () => {
+    renderTodos();
+    // An open inline edit owns the day row: repaint its box only.
+    // Otherwise the calendar (grid, open panel) follows the chips.
+    if (_todoInlineAttachRerender) _todoInlineAttachRerender();
+    else window.refreshCalendarSurfaces?.();
+  },
   actions: { remove: 'remove-todo-attachment', cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' },
   i18nPrefix: 'todos',
 });
 
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
+function todoAttachmentPending(id) { return todoAttachments.pendingFor(id); }
 window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };
 window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
 window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
@@ -2566,6 +2600,9 @@ async function unshareTodo(id, el) {
           category: cat?.name ?? '',
           category_id: catIdForTodo(todo),
           sort_order: todo.sort_order || 0,
+          // The due date comes home too: without it an unshared TODO
+          // silently left the calendar (found from the day row).
+          due_date: todo.due_date || null,
           snooze_until: todo.snooze_until || null,
           attachments: serializeAttachments(todo.attachments),
           privacy: normalizePrivacy(todo.privacy),
@@ -2633,6 +2670,7 @@ async function copyTodoToPersonal(id, el) {
       category: targetCatName,
       category_id: targetCatId,
       sort_order: minOrder,
+      due_date: todo.due_date || null, // a copy keeps its deadline, like unshare
       snooze_until: todo.snooze_until || null,
       attachments: serializeAttachments(todo.attachments),
       privacy: normalizePrivacy(todo.privacy),
@@ -2655,7 +2693,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoPrivacyChain, todoNodePrivacyChain };
+export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoActionsHtml, todoPriorityFlagBtn, todoAttachmentPending, todoPrivacyChain, todoNodePrivacyChain };
 
 window.setTodoFilter = setTodoFilter;
 window.addTodoToCategory = addTodoToCategory;

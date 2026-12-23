@@ -33,6 +33,9 @@
   --fc-draft: #6b7280;
   --link: oklch(0.75 0.14 264);
   --link-hover: oklch(0.82 0.12 264);
+  /* One card cap for every capped, internally scrolling card: bucket
+     cards, Welcome sections, calendar week days. */
+  --card-max-height: min(100vh, max(750px, 50vh));
 }
 [data-theme="light"] {
   color-scheme: light;

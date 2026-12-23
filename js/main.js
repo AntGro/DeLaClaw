@@ -4,7 +4,7 @@ import { initHero, showHero, hideHero, injectGateLogo } from './hero.js';
 import { t, getLang, setLang, nextLang } from './i18n.js';
 import { renderStorm, generateStorm, LOGO_DEFAULTS, animLoading, animLock, animUnlock } from './logo.js';
 import { LOGOS, LABELS } from './backend-logos.js';
-import state, { IDEAS_KEY, THEME_KEY, CURRENT_VIEW_KEY, STAY_CONNECTED_KEY } from './state.js';
+import state, { IDEAS_KEY, THEME_KEY, CURRENT_VIEW_KEY, STAY_CONNECTED_KEY, ALL_TABS } from './state.js';
 import db from './db.js';
 import { createRestAdapter } from './adapters/rest.js';
 import { wrapWithOfflineCache, loadCacheSnapshot, driveCacheScope, showReadOnlyBanner, hideReadOnlyBanner, wrapReadOnlyAdapter, cacheSharingSnapshot } from './adapters/offline-cache.js';
@@ -36,6 +36,16 @@ import { renderAgentsPane, applyAgentsI18n } from './agents-ui.js';
 import { refreshWelcome, renderWelcome } from './welcome.js';
 import { DEFAULT_CATEGORY_PALETTE, GENERAL_CATEGORY_COLOR } from './state.js';
 import { compareVersions } from '../migrations/version-compare.js';
+
+// Nav colours from the one tab identity, keyed by data-view rather
+// than position: reordering or hiding tabs cannot repaint them.
+// #app starts display:none, so this runs long before the nav shows.
+for (const tab of ALL_TABS) {
+  for (const el of document.querySelectorAll(`.view-tab[data-view="${tab.key}"], [data-tab-color="${tab.key}"]`)) {
+    el.style.setProperty('--tab-color', tab.color);
+    el.style.setProperty('--tab-color-light', tab.lightColor || tab.color);
+  }
+}
 
 // Last-updated tracking (declared early so renderLastUpdated can be called from updateStaticLabels)
 let _lastUpdatedAt = null;
@@ -2333,15 +2343,6 @@ function toggleTheme() {
 // ===================================================================
 // TAB VISIBILITY
 // ===================================================================
-const ALL_TABS = [
-  { key: 'welcome', tabId: 'tabWelcome', icon: 'home', color: '#3b82f6', labelKey: 'nav.today' },
-  { key: 'todos', tabId: 'tabTodos', icon: 'list-checks', color: '#22c55e', labelKey: 'nav.todos' },
-  { key: 'habits', tabId: 'tabHabits', icon: 'repeat', color: '#ec4899', labelKey: 'nav.habits' },
-  { key: 'calendar', tabId: 'tabCalendar', icon: 'calendar', color: '#f97316', labelKey: 'nav.calendar' },
-  { key: 'flashcards', tabId: 'tabFlashcards', icon: 'brain', color: '#06b6d4', labelKey: 'nav.flashcards' },
-  { key: 'lists', tabId: 'tabLists', icon: 'list', color: '#14b8a6', labelKey: 'nav.lists' },
-  { key: 'groups', tabId: 'tabGroups', icon: 'users', color: '#a855f7', labelKey: 'nav.groups' },
-];
 
 function getTabVisibility() {
   return state.tabVisibility;

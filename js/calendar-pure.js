@@ -64,6 +64,96 @@ export function isHabitSnoozed(habit, todayStr) {
   return !!(habit && habit.snoozed_until && todayStr && habit.snoozed_until > todayStr);
 }
 
+/**
+ * A TODO's calendar placement (decided 2026-12-23: keep the chip,
+ * drop the nag). The chip always sits on the real due date, so the
+ * calendar stays a true record of deadlines; but while a snooze is
+ * active there is no overdue flag and no mirror onto today — snooze
+ * exists to stop the daily chase, and a red edge every morning
+ * undid it. The moment the snooze expires, overdue returns in full.
+ * Active is the tabs' exact test, an instant comparison, never a
+ * date string: TODO snoozes can be timed (1h, 3h presets), so a
+ * snooze expiring at 15:00 is active at 14:59 and over at 15:00.
+ * Habits differ on purpose — occurrences inside their window are
+ * hidden outright, because a cadence has a next occurrence to show;
+ * a TODO has one deadline, and hiding it from its own week would
+ * make planning lie.
+ */
+export function todoCalendarPlacement(dueDateStr, todayStr, snoozeUntil, now = new Date()) {
+  const snoozed = !!(snoozeUntil && new Date(snoozeUntil) > now);
+  const overdue = !!(dueDateStr && todayStr && dueDateStr < todayStr && !snoozed);
+  return { snoozed, overdue, mirrorToday: overdue };
+}
+
+/**
+ * A habit's due status against a local today ('YYYY-MM-DD'): snoozed
+ * wins (the wake date is still ahead), then the calendar distance of
+ * `next_due` — overdue, due today / tomorrow / within a week, or on
+ * track. Draft and finished are the caller's own flags, checked
+ * before this. One copy for the Habits tab, Welcome, the calendar
+ * day panel and the Group index, so the four can never disagree on
+ * what "soon" means. Passing an occurrence date as `next_due` reads
+ * that occurrence's own distance, which is what the day panel paints.
+ */
+export function habitDueStatus(habit, todayStr) {
+  if (isHabitSnoozed(habit, todayStr)) return 'snoozed';
+  if (!habit?.next_due) return 'no-date';
+  // Compare calendar dates, not timestamps: a date-only next_due is
+  // that local day, and rounding keeps a 23h/25h DST day one day.
+  const due = parseLocalDate(habit.next_due);
+  const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
+  const diffDays = Math.round((dueDay - parseLocalDate(todayStr)) / 86400000);
+  if (diffDays < 0) return 'overdue';
+  if (diffDays === 0) return 'due-today';
+  if (diffDays === 1) return 'due-tomorrow';
+  if (diffDays <= 7) return 'due-soon';
+  return 'on-track';
+}
+
+/**
+ * The colour of an item row's 3px left edge, in the tabs' own
+ * language: the edge encodes STATE, never category (the category
+ * already has its header, dot or chip tint). TODOs take their
+ * priority colour first, then overdue red, then the plain grey;
+ * habits take their due status (red / yellow within the week /
+ * green on track, muted with no date or while snoozed — the Habits
+ * tab leaves a snoozed row edgeless, but a row that is one of many
+ * types needs the edge to stay an item, so it reads muted); list
+ * items are muted, events the event colour, birthdays pink, orange
+ * in the week they fall due. A settled row — done, checked,
+ * finished, a past event — is muted whatever it was. Drafts never
+ * reach the surfaces that paint through here (the calendar skips
+ * them, a shared habit is never a draft), so there is no dashed
+ * case: every edge is solid. Priority is matched against the known
+ * levels, never interpolated, so a shared payload cannot smuggle a
+ * value into a style attribute.
+ */
+export function itemEdgeColor(type, { settled = false, priority = null, overdue = false, habitStatus = null, date = null, today = null } = {}) {
+  if (settled) return 'var(--muted)';
+  if (type === 'todo') {
+    const prio = new Map([
+      ['urgent', 'var(--priority-urgent, #ef4444)'],
+      ['high', 'var(--priority-high, #f97316)'],
+      ['medium', 'var(--priority-medium, #eab308)'],
+      ['low', 'var(--priority-low, #3b82f6)'],
+    ]).get(priority); // a Map, so 'constructor' is just an unknown level
+    if (prio) return prio;
+    return overdue ? 'var(--red)' : 'var(--fc-draft)';
+  }
+  if (type === 'habit') {
+    if (habitStatus === 'overdue') return 'var(--red)';
+    if (habitStatus === 'due-today' || habitStatus === 'due-tomorrow' || habitStatus === 'due-soon') return 'var(--yellow)';
+    if (habitStatus === 'on-track') return 'var(--green)';
+    return 'var(--muted)';
+  }
+  if (type === 'event') return 'var(--event-color)';
+  if (type === 'birthday') {
+    const diff = date && today ? Math.round((parseLocalDate(date) - parseLocalDate(today)) / 86400000) : null;
+    return diff !== null && diff >= 0 && diff <= 7 ? '#f97316' : 'var(--pink)';
+  }
+  return 'var(--muted)'; // list items, and anything unknown
+}
+
 export function parseLocalDate(value) {
   const s = String(value ?? '');
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
@@ -583,4 +673,25 @@ export function getWeekDates(dateStr) {
     const t = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
     return toDateStr(t.getFullYear(), t.getMonth(), t.getDate());
   });
+}
+
+/**
+ * How many month-cell chips fit a chips area of `available` px, the
+ * rest going behind a "+N" counter of `counterH` px (items separated
+ * by `gap`). All chips fitting without a counter always wins, so the
+ * counter never hides one chip that would have fitted in the
+ * counter's own space; otherwise the largest prefix that leaves room
+ * for the counter, possibly none. Shown + N is the day's total by
+ * construction — the caller counts the same list it measured.
+ */
+export function fitChipCount(chipHeights, available, gap, counterH) {
+  const heights = chipHeights || [];
+  const stack = (list) => (list.length ? list.reduce((a, h) => a + h, 0) + gap * (list.length - 1) : 0);
+  if (stack(heights) <= available) return heights.length;
+  let shown = 0;
+  for (let n = 1; n < heights.length; n++) {
+    if (stack(heights.slice(0, n)) + gap + counterH <= available) shown = n;
+    else break;
+  }
+  return shown;
 }

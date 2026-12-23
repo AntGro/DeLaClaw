@@ -281,7 +281,7 @@ async function saveEditHabitCategory() {
 // source of truth, re-exported below); local helpers follow.
 
 import { STRUCTURED_PREFIXES, DOW_KEYS, DOW_JS, isStructuredRule, normalizeFrequencyRule, computeNextDue, localDateStr } from './frequency-rule.js';
-import { parseLocalDate, isHabitSnoozed, toDateStr, planAutoRoll, nextSaturdayStr } from './calendar-pure.js';
+import { parseLocalDate, isHabitSnoozed, toDateStr, planAutoRoll, nextSaturdayStr, habitDueStatus as habitDueStatusFor } from './calendar-pure.js';
 // (re-exported in the export list at the bottom of this file)
 
 function formatFrequency(rule) {
@@ -1072,20 +1072,10 @@ export function isAutoHabit(habit) {
   return !!(habit && habit.is_auto && !habit.is_draft && isStructuredRule(habit.frequency_rule || ''));
 }
 
+// The thresholds live in calendar-pure.js, shared with the calendar
+// day panel and the Group index; this binds them to the local today.
 function habitDueStatus(habit) {
-  if (isHabitSnoozed(habit, habitTodayStr())) return 'snoozed';
-  if (!habit.next_due) return 'no-date';
-  const now = new Date();
-  const due = parseLocalDate(habit.next_due);
-  // Compare calendar dates, not timestamps
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
-  const diffDays = Math.round((dueDay - todayStart) / (1000 * 60 * 60 * 24));
-  if (diffDays < 0) return 'overdue';
-  if (diffDays === 0) return 'due-today';
-  if (diffDays === 1) return 'due-tomorrow';
-  if (diffDays <= 7) return 'due-soon';
-  return 'on-track';
+  return habitDueStatusFor(habit, habitTodayStr());
 }
 
 function formatHabitDue(habit) {
@@ -1487,8 +1477,45 @@ function renderHabitCategoryCard(catId) {
   </div>`;
 }
 
-function renderHabitItem(habit) {
+// The habit actions cluster's buttons, one builder for the tab and
+// the calendar day rows, so state decides the set in exactly one
+// place: a draft promotes, an automatic or snoozed habit has no Done
+// or snooze (a snoozed one unsnoozes), history always, a shared
+// pointer unshares or copies by who created it, the paperclip needs
+// the Drive adapter. A caller may hand in its own Done or Edit button
+// (the calendar disables Done on an occurrence that is not the next
+// due, and its edit anchors on the day row) — everything else is the
+// tab's own handler by data-action, habit-level like delete: snoozing
+// from a future occurrence snoozes the habit, as it does on the tab.
+function habitActionsHtml(habit, opts = {}) {
   const canAttach = typeof state.driveAdapter?.uploadAttachment === 'function';
+  const isDraft = habit.is_draft;
+  const isFinished = !isDraft && !!habit.is_finished;
+  const isSnoozed = !isDraft && !isFinished && isHabitSnoozed(habit, habitTodayStr());
+  const isAuto = isAutoHabit(habit);
+  const isShared = habit.shared_id && habit.shared_group_id;
+  const completionCount = getHabitCompletionCount(habit.id);
+  const promoteBtn = isDraft ? `<button data-action="promote-habit" data-id="${esc(habit.id)}" title="${t('habits.promote')}" class="habit-promote-btn">▶ ${t('habits.promote')}</button>` : '';
+  const doneBtn = 'doneBtn' in opts ? opts.doneBtn : !isDraft && !isFinished && !isSnoozed && !isAuto ? `<button data-habit-id="${esc(habit.id)}" data-action="mark-habit-done" data-id="${esc(habit.id)}" title="${t('habits.mark_done')}" class="habit-done-btn">${lucideIcon("circle-check",16)}</button>` : '';
+  const editBtn = 'editBtn' in opts ? opts.editBtn : `<button data-action="open-edit-habit-modal" data-id="${esc(habit.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>`;
+  return `
+    ${promoteBtn}
+    ${doneBtn}
+    ${!isDraft && !isFinished && !isSnoozed && !isAuto ? `<button data-action="open-habit-snooze-modal" data-id="${esc(habit.id)}" title="${t('habits.snooze')}">${lucideIcon("moon",16)}</button>` : ''}
+    ${isSnoozed ? `<button data-action="unsnooze-habit" data-id="${esc(habit.id)}" title="${t('habits.unsnooze')}">${lucideIcon("moon-off",16)}</button>` : ''}
+    <button data-action="open-habit-history" data-id="${esc(habit.id)}" title="${t('habits.habit_history')} (${completionCount})" class="habit-history-btn">${lucideIcon("clipboard-list",16)} ${completionCount}</button>
+    ${!isShared && !isDraft && state.sharing ? `<button data-action="share-existing-habit" data-id="${esc(habit.id)}" title="${t('sharing.share')}">${lucideIcon("share",16)}</button>` : ''}
+    ${isShared && !isDraft && _myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="unshare-habit" data-id="${esc(habit.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
+    ${isShared && !isDraft && !_myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
+    ${canAttach ? `<button data-action="attach-to-habit" data-id="${esc(habit.id)}" title="${t('habits.attach_file')}" aria-label="${t('habits.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
+    <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
+    ${privacyActionBtn('habits', habit)}
+    ${editBtn}
+    <button data-action="delete-habit" data-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
+  `;
+}
+
+function renderHabitItem(habit) {
   // Masked means absent: no name, no attachment chips (filenames
   // leak), no group name, no free-text frequency. The structure
   // stays — structured frequency, due/last-done dates, draft,
@@ -1497,7 +1524,6 @@ function renderHabitItem(habit) {
   const masked = isMasked(habitPrivacyChain(habit));
   const attachmentsChipsHtml = masked ? '' : attachmentsHtml(habit, { pending: habitAttachments.pendingFor(habit.id), actions: { remove: 'remove-habit-attachment', cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' }, i18nPrefix: 'habits' });
   const lastDone = getHabitLastDone(habit.id);
-  const completionCount = getHabitCompletionCount(habit.id);
   const isDraft = habit.is_draft;
   const isFinished = !isDraft && !!habit.is_finished;
   const isSnoozed = !isDraft && !isFinished && isHabitSnoozed(habit, habitTodayStr());
@@ -1512,7 +1538,6 @@ function renderHabitItem(habit) {
     ? `${t('habits.last_done')}: ${lastDone.toLocaleDateString(getLang(), { month: 'short', day: 'numeric' })} (${formatHabitRelative(lastDone)})`
     : t('habits.never_done');
 
-  const promoteBtn = isDraft ? `<button data-action="promote-habit" data-id="${esc(habit.id)}" title="${t('habits.promote')}" class="habit-promote-btn">▶ ${t('habits.promote')}</button>` : '';
 
   // Shared habit badge
   const isShared = habit.shared_id && habit.shared_group_id;
@@ -1529,21 +1554,7 @@ function renderHabitItem(habit) {
         <span class="habit-name">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('habits', habit.id)) : renderMd(habit.name)}</span>
         <span class="habit-frequency">${habitFrequencyHtml(habit, masked)}</span>
       </div>
-      <div class="habit-actions">
-        ${promoteBtn}
-        ${!isDraft && !isFinished && !isSnoozed && !isAuto ? `<button data-habit-id="${esc(habit.id)}" data-action="mark-habit-done" data-id="${esc(habit.id)}" title="${t('habits.mark_done')}" class="habit-done-btn">${lucideIcon("circle-check",16)}</button>` : ''}
-        ${!isDraft && !isFinished && !isSnoozed && !isAuto ? `<button data-action="open-habit-snooze-modal" data-id="${esc(habit.id)}" title="${t('habits.snooze')}">${lucideIcon("moon",16)}</button>` : ''}
-        ${isSnoozed ? `<button data-action="unsnooze-habit" data-id="${esc(habit.id)}" title="${t('habits.unsnooze')}">${lucideIcon("moon-off",16)}</button>` : ''}
-        <button data-action="open-habit-history" data-id="${esc(habit.id)}" title="${t('habits.habit_history')} (${completionCount})" class="habit-history-btn">${lucideIcon("clipboard-list",16)} ${completionCount}</button>
-        ${!isShared && !isDraft && state.sharing ? `<button data-action="share-existing-habit" data-id="${esc(habit.id)}" title="${t('sharing.share')}">${lucideIcon("share",16)}</button>` : ''}
-        ${isShared && !isDraft && _myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="unshare-habit" data-id="${esc(habit.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
-        ${isShared && !isDraft && !_myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
-        ${canAttach ? `<button data-action="attach-to-habit" data-id="${esc(habit.id)}" title="${t('habits.attach_file')}" aria-label="${t('habits.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
-        <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
-        ${privacyActionBtn('habits', habit)}
-        <button data-action="open-edit-habit-modal" data-id="${esc(habit.id)}" title="${t('common.edit')}">${lucideIcon("pencil",16)}</button>
-        <button data-action="delete-habit" data-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
-      </div>
+      <div class="habit-actions">${habitActionsHtml(habit)}</div>
     </div>
     ${attachmentsChipsHtml}
     <div class="habit-meta">
@@ -2200,7 +2211,7 @@ async function deleteHabit(habitId) {
       }
 
       // Animate item out before re-rendering
-      const el = document.querySelector(`[data-habit-id="${CSS.escape(habitId)}"]`);
+      const el = document.querySelector(`.habit-item[data-habit-id="${CSS.escape(habitId)}"], .cal-row[data-cal-type="habit"][data-cal-id="${CSS.escape(habitId)}"]`);
       await animateItemRemoval(el);
 
       // Best-effort: trash MY Drive attachments so they don't linger
@@ -2468,6 +2479,8 @@ function openHabitHistory(habitId) {
   histModal.style.setProperty('--cat-color', catColor);
   histModal.style.setProperty('--cat-on-color', onColorFor(catColor));
   histModal.classList.add('visible');
+  // Opened from a day row, the day modal stays open behind this one.
+  window.setCalendarDayBehind?.(true);
 }
 
 function renderHabitHistoryList(habitId, habit) {
@@ -2701,6 +2714,7 @@ function cancelEditCompletion() {
 
 function closeHabitHistoryModal() {
   { const m = document.getElementById('habitHistoryModal'); m.classList.remove('visible'); m.innerHTML = ''; } // no revealed name left in hidden DOM; the opener rebuilds it
+  window.setCalendarDayBehind?.(false);
 }
 
 // ===================================================================
@@ -2942,13 +2956,20 @@ const habitAttachments = createAttachmentQueue({
   getItem: (id) => (state.allHabits || []).find(h => h.id === id),
   getLocalItems: () => state.allHabits || [],
   saveAttachments: saveHabitAttachments,
-  render: () => { renderHabits(); _habitInlineAttachRerender?.(); },
+  render: () => {
+    renderHabits();
+    // An open inline edit owns the day row: repaint its box only.
+    // Otherwise the calendar (grid, open panel) follows the chips.
+    if (_habitInlineAttachRerender) _habitInlineAttachRerender();
+    else window.refreshCalendarSurfaces?.();
+  },
   actions: { remove: 'remove-habit-attachment', cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' },
   i18nPrefix: 'habits',
 });
 
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
+function habitAttachmentPending(id) { return habitAttachments.pendingFor(id); }
 window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };
 window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el);
 window.cancelHabitAttachment = (id, fileId, el) => habitAttachments.cancel(id, fileId, el);
@@ -3150,7 +3171,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshHabits, renderHabits, initHabitModals, editHabitInline, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml };
+export { refreshHabits, renderHabits, initHabitModals, editHabitInline, habitActionsHtml, habitAttachmentPending, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml };
 
 window.setHabitFilter = setHabitFilter;
 window.openAddHabitModal = openAddHabitModal;
@@ -3584,10 +3605,12 @@ function openHabitSnoozeModal(habitId) {
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
   custom.min = toDateStr(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate());
   modal.classList.add('visible');
+  window.setCalendarDayBehind?.(true); // a day row may sit behind this
 }
 
 function closeHabitSnoozeModal() {
   { const m = document.getElementById('habitSnoozeModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // the opener rebuilds it
+  window.setCalendarDayBehind?.(false);
 }
 
 async function applyHabitSnooze(habitId, snoozedUntil) {

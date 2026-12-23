@@ -1482,6 +1482,32 @@ test('Chunk bar: a scene chunk with no role lines is green hatched, never new or
     'generate-memory-svg.js: the Memory replica must hatch role-less chunks too');
 });
 
+test('Chunk counts: revisable only on both sides, role-less stats say so alone', () => {
+  const fc = jsFiles['flashcards.js'];
+  assert(fc.includes('const revisableChunks = chunks.filter(ch => chunkHasRoleLines(tx, ch.chunk_index, sceneChunks));'),
+    'flashcards.js: the text row must derive its numbers from the revisable chunks');
+  assert(fc.includes('const masteredChunks = revisableChunks.filter(')
+    && fc.includes('`${masteredChunks}/${revisableChunks.length} chunks`'),
+    'flashcards.js: M and T must both be revisable-only — a legacy mastered row on a role-less chunk counts nowhere');
+  assert(!fc.includes('${masteredChunks}/${totalChunks}'),
+    'flashcards.js: the label must never divide by every chunk again');
+  assert(fc.includes("totalChunks > 0 && revisableChunks.length === 0")
+    && fc.includes("t('text_revision.chunks_none_for_role')"),
+    'flashcards.js: an all-role-less scene must say so instead of 0/0');
+  // Positions stay positions in the whole text.
+  assert(fc.includes("t('text_revision.chunk_title', ch.chunk_index + 1, totalChunks)"),
+    'flashcards.js: Chunk K of N must stay a position in the whole text');
+  // Stats: the role-less return comes before any status is computed.
+  const stats = fc.slice(fc.indexOf('function chunkPanelStatsHtml'));
+  assert(stats.indexOf('!chunkHasRoleLines(tx, chunkIndex, chunks)') < stats.indexOf('const isNew'),
+    'flashcards.js: a role-less chunk stats view must be the note alone, no New/schedule rows');
+  assert((jsFiles['i18n.js'].match(/chunks_none_for_role:/g) || []).length === 3,
+    'i18n.js: chunks_none_for_role must exist in EN/FR/ES');
+  const gen = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+  assert(gen.includes('const mastered = revisable.filter(') && gen.includes('${mastered}/${revisable.length} chunks'),
+    'generate-memory-svg.js: the replica label must count revisable chunks only too');
+});
+
 test('Chunk scores: migration 2.32.149 adds recent_scores on both backends', async () => {  const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
   assert(local.includes("'2.32.149':") && local.includes('ALTER TABLE text_line_progress ADD COLUMN recent_scores TEXT'),
     'local-migrations.js: 2.32.149 must add the recent_scores column');

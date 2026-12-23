@@ -524,7 +524,12 @@ function measureTextItem(model, tx, itemW) {
   const titleLines = wrapSegs(segs, infoW, G.textSize, 400);
   const states = model.chunkStates(tx);
   const total = states.length;
-  const mastered = states.filter(s => s.cls === 'mastered').length;
+  // The label counts revisable chunks only, as renderTextItem does:
+  // hatched role-less chunks hold neither the total nor a legacy mastery.
+  const revisable = states.filter(s => s.revisable);
+  const mastered = revisable.filter(s => s.cls === 'mastered').length;
+  const chunksTxt = total > 0 && revisable.length === 0
+    ? 'no chunks for your role' : `${mastered}/${revisable.length} chunks`;
   const dueCount = states.filter(s => s.revisable && (s.isNew || s.isDue)).length;
   const metaH = tx.focus_role ? 19 : 16;
   const infoH = titleLines.length * LINE + 2 + metaH;
@@ -541,7 +546,7 @@ function measureTextItem(model, tx, itemW) {
     border = { mastered: FC.mastered, ok: mixSrgb(FC.ok, T.surface, 60), due: FC.due, new: FC.new }[border];
   }
   const lineCount = String(tx.content || '').split('\n').length;
-  return { kind: 'text', tx, titleLines, states, total, shown, hidden, mastered, dueCount, metaH, rowH, lineCount, border, h };
+  return { kind: 'text', tx, titleLines, states, total, shown, hidden, mastered, chunksTxt, dueCount, metaH, rowH, lineCount, border, h };
 }
 
 function measureItem(model, kind, row, itemW) {
@@ -853,7 +858,7 @@ function paintTextItem(out, m, x, y, w) {
   mx += textWidth(`${m.lineCount} lines`, 12, 400) + 4;
   out.push(iconSvg('layers', 12, LC['layers'] || T.muted, mx, metaY + (m.metaH - 12) / 2));
   mx += 12 + 4;
-  const chunksTxt = `${m.mastered}/${m.total} chunks`;
+  const chunksTxt = m.chunksTxt;
   out.push(textEl(mx, metaBase, chunksTxt, { size: 12, fill: T.muted }));
   mx += textWidth(chunksTxt, 12, 400) + 4;
   if (m.dueCount > 0) {

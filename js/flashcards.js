@@ -2106,8 +2106,18 @@ function renderTextItem(tx, color) {
     .sort((a, b) => a.chunk_index - b.chunk_index);
   const now = new Date();
   const totalChunks = chunks.length;
-  const masteredChunks = chunks.filter(ch => ch.last_review && ch.stability >= 21 && ch.next_review && new Date(ch.next_review) > now).length;
-  const dueChunks = revisableChunkProgress(tx).filter(ch => isNewOrDue(ch, now)).length;
+  // Every progress number counts revisable chunks only: a scene chunk
+  // with none of the role's lines is hatched fine on the bar, so it must
+  // not hold the label below full either — nor count as mastered on a
+  // legacy row. The bar itself still shows every chunk, and chunk
+  // positions ("Chunk K of N") stay positions in the whole text.
+  const sceneChunks = tx.focus_role ? getTextChunks(tx) : null;
+  const revisableChunks = chunks.filter(ch => chunkHasRoleLines(tx, ch.chunk_index, sceneChunks));
+  const masteredChunks = revisableChunks.filter(ch => ch.last_review && ch.stability >= 21 && ch.next_review && new Date(ch.next_review) > now).length;
+  const dueChunks = revisableChunks.filter(ch => isNewOrDue(ch, now)).length;
+  const chunksLabel = totalChunks > 0 && revisableChunks.length === 0
+    ? t('text_revision.chunks_none_for_role')
+    : `${masteredChunks}/${revisableChunks.length} chunks`;
   const lines = tx.content.split('\n');
   const lineCount = lines.length;
 
@@ -2125,7 +2135,6 @@ function renderTextItem(tx, color) {
     // they are — green hatched, never new or due, and out of the
     // majority border below. The predicate is the pickers' own
     // (chunkHasRoleLines), so bar and revision can never disagree.
-    const sceneChunks = tx.focus_role ? getTextChunks(tx) : null;
     const segments = chunks.map(ch => {
       const noRole = !chunkHasRoleLines(tx, ch.chunk_index, sceneChunks);
       const isNew = !ch.last_review;
@@ -2174,7 +2183,7 @@ function renderTextItem(tx, color) {
     <div class="todo-row">
       <div class="tr-text-info">
         <span class="todo-text"><strong>${esc(titleTrunc)}</strong><span class="tr-author">${authorStr}</span></span>
-        <span class="tr-meta">${lineCount} lines ${lucideIcon('layers', 12)} ${masteredChunks}/${totalChunks} chunks${dueChunks > 0 ? ` <span class="tr-due-badge">${dueChunks} due</span>` : ''}${tx.focus_role ? ` <span class="tr-role-badge">${t('text_revision.role_badge_prefix')}${esc(tx.focus_role)}</span>` : ''}</span>
+        <span class="tr-meta">${lineCount} lines ${lucideIcon('layers', 12)} ${chunksLabel}${dueChunks > 0 ? ` <span class="tr-due-badge">${dueChunks} due</span>` : ''}${tx.focus_role ? ` <span class="tr-role-badge">${t('text_revision.role_badge_prefix')}${esc(tx.focus_role)}</span>` : ''}</span>
       </div>
       <div class="todo-actions">
         <button data-action="copy-item-link" data-link-type="flashtext" data-id="${esc(tx.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 16)}</button>
@@ -2268,6 +2277,12 @@ function chunkRecallCurveSvg(S, lastReview, horizon, now) {
 }
 
 function chunkPanelStatsHtml(tx, chunk, chunkIndex, chunks) {
+  // A role-less chunk has no schedule to describe: the note is the
+  // whole stats view, whatever a legacy progress row holds — never
+  // "New, revise it to start scheduling" above a cannot-be-revised note.
+  if (!chunkHasRoleLines(tx, chunkIndex, chunks)) {
+    return `<p class="tr-chunk-note">${t('text_revision.chunk_no_role_lines')}</p>`;
+  }
   const now = new Date();
   const isNew = !chunk.last_review;
   const isDue = isChunkDue(chunk, now);
@@ -2322,8 +2337,7 @@ function chunkPanelStatsHtml(tx, chunk, chunkIndex, chunks) {
       <div class="tr-chunk-stat-row"><span class="tr-chunk-stat-label">${t('text_revision.chunk_last_review')}</span><strong>${isNew ? t('text_revision.chunk_never') : chunkFmtDate(chunk.last_review)}</strong></div>
       <div class="tr-chunk-stat-row"><span class="tr-chunk-stat-label">${t('text_revision.chunk_next_review')}</span><strong>${(isNew || !chunk.next_review) ? t('text_revision.chunk_never') : chunkFmtDate(chunk.next_review)}</strong></div>
     </div>
-    ${mode === 'practice' ? `<p class="tr-chunk-note">${t('text_revision.chunk_practice_note')}</p>` : ''}
-    ${!chunkHasRoleLines(tx, chunkIndex) ? `<p class="tr-chunk-note">${t('text_revision.chunk_no_role_lines')}</p>` : ''}`;
+    ${mode === 'practice' ? `<p class="tr-chunk-note">${t('text_revision.chunk_practice_note')}</p>` : ''}`;
 }
 
 function chunkPanelOptionsHtml(tx, chunkIndex, chunks) {

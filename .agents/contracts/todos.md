@@ -18,11 +18,7 @@ User jobs:
 ## Entry & Ownership
 - **Entry:** `js/todos.js`
 - **State:** see `CODEMAP.json:features[todos]` for current loc, esc_count, i18n_count, state, guards
-- **Tables:** `todos`, `todo_categories`
 
-## Dependencies
-- **Depends on:** `i18n`, `icons`, `item-utils` (drag-drop + inline edit), `sharing-ui`, `state`, `utils`
-- **Dependents (blast radius):** `main.js`, `welcome.js` → editing `todos.js` can affect Welcome aggregation
 
 ## UI / UX
 - **Reused components:** `.page-empty-state`, `.modal`, `.btn`, `.project-card`, `.category-nav-btn`, `.empty-state`, toast
@@ -31,7 +27,7 @@ User jobs:
 - **Category nav:** reorderable via long-press drag (`initNavBtnReorder`), `sort_order` persisted; displays shortname or name with `--cat-color`
 - **Cross-category drag:** `initItemDragDrop` with `crossContainerSelector` — TODOs draggable between categories, updates `category_id` FK and re-numbers `sort_order`
 - **Scroll-edge shadows (v2.32.185):** same helper as lists — see the lists contract; the TODO category lists carry the top/bottom inset shadow while there is more content in that direction.
-- **Inline edit:** note field via `inlineEditText`, preserves whitespace
+- **Inline edit:** text + deadline (date, optional time) + category; a TODO has no note and no url column (a `note` key still rides in shared payloads, always empty — leftover, never read). Links are markdown inside the text, rendered by `renderMd` with its allowlist
 - **Done section:** `toggleDoneTodos` shows/hides completed items per category; `deleteAllDoneTodos` bulk-deletes done items in a category
 - **Touch row actions (v2.32.146):** on touch-first devices (`html.touch`, set at boot from `isTouchDevice()`), a row shows Done + Edit plus a kebab menu holding attach/snooze/share/copy-link/delete. On touch-first devices, row actions must stay comfortable for touch manipulation, which may require different sizes and gaps from desktop. The menu rows are clones of the row's own buttons, so they fire the same `data-action` via delegation; the menu closes on outside tap, Escape, or scroll. **Kebab menu keyboard support (v2.32.169):** the kebab carries `aria-haspopup="menu"`, `aria-expanded` and `aria-controls` (the shared menu's id is `rowActionsMenu`, matching the groups add-menu convention); each clone carries `role="menuitem"` with roving tabindex (first item tabbable); opening the menu moves focus to its first item; Up/Down (wrap) and Home/End move focus between items; Escape, Tab, and choosing an item close the menu and return focus to the kebab (outside taps and scroll close without stealing focus). Mechanism lives in `item-utils.js` (`TOUCH_PRIMARY_ACTIONS` / `splitRowActions` / `compactRowActionsForTouch`, run inside `initItemHoverDelay`'s touch branch). Welcome focus rows use the `welcome-*` variants (Done + Edit). Desktop unchanged.
 - **Header actions:** two management actions stay in the header and extras sit behind the shared kebab (`overflowActionsHtml` in `item-utils.js`, priority order): sections add-category + edit, buckets share-all + edit (copy link takes a missing slot), with copy-link/delete normally in the menu. Management clusters reveal on hover/focus with a mouse and stay visible on touch-first devices; menu clones keep the original `data-action`/ids, and a share popover chosen from a menu anchors to the visible kebab.
@@ -45,10 +41,10 @@ User jobs:
 - **Button contract:** `data-action` routed via `delegation.js` + `data-todo-id` for queryability
 
 ## Security
-- **XSS:** see CODEMAP for current esc_count — all user fields `text`, `note`, `url` → `esc()` when interpolating
+- **XSS:** `text` via `renderMd` (escapes first) or `esc()`; attachment names `esc()`
 - `renderMd()` already escapes internally — don't double-wrap
 - `showDeleteConfirm` uses `.textContent` (safe)
-- **URLs:** safe allowlist check, not raw `innerHTML`. No `javascript:`
+- **URLs:** only as markdown links in the text; `renderMd`'s allowlist decides, never raw `innerHTML`
 
 ## i18n
 - **Prefix:** `todos.` — see CODEMAP for current key count (EN/FR/ES)
@@ -59,11 +55,11 @@ User jobs:
 
 ### TODOs
 - `priority ∈ {urgent, high, medium, low, normal}`
-- `sort_order` monotonic per category
-- `status=done` preserved on reorder
+- `sort_order` per category, renumbered by drag (both containers on a cross move); `done` (integer, there is no `status` column) is never touched by reorder
 - `due_date` — optional; either a date-only `YYYY-MM-DD` string (due at the end of that local day, no time shown) or a UTC ISO timestamp. Past due_date highlights the item as overdue (date-only: only once its day has passed). Date-only values that are not real calendar dates (e.g. `2026-02-31`) are dropped to null on read (`refreshTodos`, calendar-sync scan); batch import rejects them outright. Batch import preserves date-only `due_date` strings (end-of-day semantics); `snooze_until` still normalizes to ISO (timed). Due-soon = effective end within 24h, compared in milliseconds (never rounded hours)
 - New TODOs inserted at top of category (min `sort_order - 1`)
-- Delete → trash, not hard delete from UI (adapter handles)
+- **Delete is a hard delete.** Confirmed, then the row goes (`db.from('todos').delete()`), a shared item is deleted from the group for every member (pointer re-inserted if that upload fails), and only the deleter's own attachment files are trashed in Drive. No trash, no undo, no soft-delete flag on any backend — the confirmation says it cannot be undone because it cannot
+- **One due verdict:** `todoDueState(due, snoozeUntil, now)` in calendar-pure.js — actively snoozed is never overdue — and `todoCalendarPlacement` for calendar position (chip on the due date, no nag while sleeping; calendar.md). The Todos tab is the deliberate exception: its own row stays red in the Snoozed filter. A surface computing overdue from `due_date` alone will chase a snoozed TODO; that is the bug these helpers exist to prevent
 - Bucket headers carry a copy-link button (`todocat` deep link, same as the section header) — shown unconditionally, every bucket is linkable, including General and protected ones; the link resolves via `#todosView [data-node-id]`
 
 ### Snooze
@@ -93,7 +89,7 @@ User jobs:
 - `bulkShareTodoCategory` — share all TODOs in a category at once
 - `unshareTodo` — remove a TODO from sharing
 - `copyTodoToPersonal` — copy a shared TODO into personal collection
-- `syncSharedTodos()` merges shared items by `todo_id`
+- `syncSharedTodos()` reconciles local pointers against the group items (two-strike cleanup, calendar fingerprints); content is read from the payload at enrichment, never merged field by field
 
 ### Attachments (v2.32.193)
 - Same mechanism as list items — see the lists contract for the upload/record/delete model. The generic helpers and queue live in `js/attachments.js`; `todos.js` wires a `todoAttachments` queue instance and `saveTodoAttachments`.
@@ -101,14 +97,10 @@ User jobs:
 - Records live in the `todos.attachments` TEXT column (migration 2.32.193, both backends; JSON string, same shape as `list_items.attachments` since 2.32.122). In-memory `todo.attachments` is always the parsed, validated array.
 - Shared TODOs carry the records in the sharing payload (`payload.attachments`, real array) — the load enrichment copies `sh.payload?.attachments` into `todo.attachments`; the pointer row's column is never the source of truth. Every shared-payload write (priority, snooze, unsnooze, inline edit, attachments) merges onto the live payload via `sharedTodoPayload(todo, overrides)` (`state.sharing.getItems` + throw when unreadable — never write a stub). Building the payload from scratch drops every other field, including `attachments` (v2.32.194).
 - Sharing an existing TODO or bulk-sharing a category carries the records into the payload and grants each file reader to the group first (`shareAttachmentsWithGroup`) — a grant failure aborts the share (single) or skips the item (bulk), and any grants already issued are rolled back on a later failure. The final toast counts the skipped items in its total (shared N of M, v2.32.198) — an all-skipped run still gets a toast instead of silence. Unsharing revokes the group's access to the unsharer's own files only (`revokeFileWithGroup`); unshare, copy-to-personal and leaving/deleting a group with keep-copies (`_convertGroupItemsToPersonal`, v2.32.195) all carry the records into the personal row.
-- Deletes (single, clear-done, category, section subtree) trash only the deleter's own files with the batch reference check (`trashOwnItemAttachments`, `batchExcludeKeys` — raw ids + shared ids, never prefixed). Search matches attachment names. Welcome focus rows show read-only chips (`attachmentsHtml` with `removable: false`) — attach and remove happen only on the TODOs page.
-
-## Adapter & Backend
-- Only via `db.from('todos')`, `db.from('todo_categories')` — never backend-specific branches in views
-- Offline-cache wraps transparently
+- Deletes (single, clear-done, category, section subtree) trash only the deleter's own files with the batch reference check (`trashOwnItemAttachments`, `batchExcludeKeys` — raw ids + shared ids, never prefixed). Search matches attachment names. Welcome focus rows show read-only chips and no paperclip. Attach is not tab-only: the calendar day row carries the same cluster paperclip, pending chips cancel/retry there, removal via that row's inline-edit attachments box (calendar.md parity)
 
 ## Cross-Feature Edges
-- `welcome.js` → `renderWelcome()` reads focus TODOs (urgent/high + due today)
+- `welcome.js` focus TODOs: undone, not actively snoozed, and (**any** non-normal priority — low included — or due today/overdue). A low flag is a focus claim, not a demotion
 - Any change to filter/sort/priority → verify Welcome still shows expected set
 - Sharing: uses `sharing-ui` + the group's shared files (type=todo)
 - **Calendar sync**: category rename/shortname change calls `markCategoryRenamed('todo_categories')` → full calendar resync of all TODO events in that type
@@ -140,6 +132,36 @@ User jobs:
 - `sort_order` is per sibling group; chip drag reorders within a group, and dragging a chip onto another section's chips row (insert at the drop position) moves the node — a section's whole subtree follows. All drops happen at chips-row level: the chips row of a section with at most one child is hidden in normal rendering but revealed while any chip drag is in progress (`body.chip-drag-active`), or manually by clicking the section header itself (not its title or buttons — `toggle-section-chips`, one row open at a time, cleared when a chip drag finishes). Sections carry a `shortname` like buckets (editable in the same modal field, kept on convert) and section chips prefer it, exactly like bucket chips. Bucket → section conversion is check-every-write with the kind flip last: `runBucketToSectionMigration` (sections-pure) bulk-moves the items in one update, aborts before the flip on any failure, and rolls back if the flip itself fails — the items are moved back first and the `*` bucket is deleted only after that move-back succeeds (deleting it while items still point at it would orphan them on Drive and cascade-delete them on Local, whose item FKs are ON DELETE CASCADE); a failed rollback is reported alongside the original error instead of being swallowed, since the adapter reports failures as `{ error }`, never by throwing. An unchecked failure could otherwise leave items pointing at a section row, which renders nowhere. Moves are planned by `planNodeMove` in `js/sections-pure.js`, which enforces the cycle ban (never into itself or a descendant) and the per-parent unique-name rule. Section delete asks: move children up (inserted at the section's position) or delete the subtree (per-bucket sharing cleanup + explicit item deletion, as category delete).
 - Sections are purely local: never shared, no bulk-share on sections, and a section rename/move never calls `markCategoryRenamed` (Google Calendar titles are bucket-only).
 - **Renames are checked writes (2.32.39):** the category update error is checked before reload, calendar resync, modal close or success toast — a failed rename reports failure with the modal left open (same rule as `saveEditList`, and as the deck rename in flashcards).
+
+### Nested-section grid (all sectioned pages)
+
+- One mechanism for TODOs, Habits, Lists and Memory decks:
+  `layoutLevel` in `js/sections-pure.js` decides spans from the tree
+  alone, `applySectionGrid` in `js/utils.js` paints them and re-runs
+  on resize. No page computes its own packing, and layout never reads
+  pixel widths below the level it is laying out, so it cannot be
+  circular.
+- **Reading order is the order.** Nodes place in tree order, row by
+  row; a node that does not fit the open row closes it. Nothing is
+  packed into an earlier gap and nothing reorders for density —
+  masonry packing was rejected for exactly that, and a denser layout
+  that moves a bucket is a design change, not an optimisation.
+- A section is a true rectangle of its level's cells: it spans whole
+  columns, never splits across rows, and its own level is laid out
+  capped at the span it was given. Its column count is the one that
+  gives fewest rows, then fewest empty cells; a bucket is always one
+  cell. Blocks at a level share one width (container over the widest
+  row actually used, capped), so a lone card stops at the cap instead
+  of stretching, and a narrow container degrades to one column rather
+  than slivers.
+- The DOM contract the layout reads: direct children carry
+  `data-node-kind` and `data-node-id`, a section contains exactly one
+  `.section-level` of its own. A renderer that breaks that shape gets
+  no layout, silently.
+- Corrupt trees degrade, never crash: a missing parent, a bucket
+  parent, a self-parent or a cycle puts the row at the top level
+  (`effectiveParentId`), and `parent_id` stays a plain column so bad
+  links are renderable data, not FK failures.
 
 ## Privacy masking (v2.32.305)
 

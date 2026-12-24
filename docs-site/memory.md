@@ -1,6 +1,6 @@
 # Memory — PAO grids
 
-The Memory tab holds three kinds of deck, chosen when the deck is created: spaced-repetition flashcards, texts revised chunk by chunk, and PAO grids. All three live in the same sections, nav and search; this page covers the PAO grid.
+The Memory tab holds three kinds of deck, chosen when the deck is created: spaced-repetition flashcards, [texts and theatre scenes revised chunk by chunk](texts.md), and PAO grids. All three live in the same sections, nav and search; this page covers the PAO grid.
 
 ## What a PAO grid is
 

@@ -5,7 +5,7 @@ Lists are general-purpose checklists — anything that doesn't fit TODOs, habits
 ## Lists and sections
 
 - A list has a name (100 characters, shortname 20), a colour and an icon.
-- Lists can be organised into nested sections: a section is a list row (`kind='section'`) containing other lists. A list can be turned into a section, and a new list can be added inside a section. Deleting a section deletes its whole subtree. See [ADR 0010](adrs/0010-nested-sections.md).
+- Lists can be organised into nested sections: a section is a list row (`kind='section'`) containing other lists. A list can be turned into a section, and a new list can be added inside a section. Deleting an empty section deletes it; a non-empty one asks first — move its children up one level, or delete the whole subtree. See [ADR 0010](adrs/0010-nested-sections.md).
 - Lists reorder by long-press drag (150ms) on the nav buttons, the same uniform system as the rest of the app.
 
 ## Items

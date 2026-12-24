@@ -6,11 +6,13 @@ DeLaClaw supports three backend adapters. This document is the single source of 
 
 ## 1. Overview
 
-| Backend | Storage | Auth | Sync | Offline | Agent support |
-|---------|---------|------|------|---------|---------------|
-| **Google Drive** | Per-table JSON files | OAuth 2.0 | 30s polling (single-user) | In-memory only | ✅ Via per-table JSON (see §8) |
-| **Local** | SQLite (Bun server) | None | None (single-device) | N/A (is local) | ⚠️ Possible via REST |
-| **Demo** | In-memory | None | None | N/A | ❌ |
+| Backend | Storage | Auth | Sync | Offline | Availability |
+|---------|---------|------|------|---------|--------------|
+| **Google Drive** | Per-table JSON files | OAuth 2.0 | 30s polling (single-user) | Read-only IndexedDB snapshot (§6) | The hosted app's persistent backend |
+| **Local** | SQLite (Bun server) | None | None (single-device) | N/A (is local) | In the code, hidden on the login screen — not selectable in the hosted app |
+| **Demo** | In-memory | None | None | N/A | Try-it mode |
+
+Delegated agent access is a coming-soon placeholder on every backend (§8); no agent connection exists.
 
 ---
 
@@ -85,16 +87,16 @@ These **must stay in sync**. The `draft` status bug (v1.105) was caused by the d
 
 |  | **Google Drive** | **Local (Bun + SQLite)** | **Demo** |
 |---|---|---|---|
-| **Adapter** | `drive.js` — wraps the demo adapter with per-table Drive persistence, ETag-based conflict resolution, and polling for external changes | `rest.js` — plain HTTP client with chainable PostgREST-like API | `demo.js` — full in-memory query builder with CHECK constraints |
+| **Adapter** | `drive.js` — wraps the demo adapter with per-table Drive persistence, intent-aware poll reconciliation, and polling for external changes. There is no optimistic locking: Drive returns no ETag, so the `If-Match`/412 code path never fires (§7) | `rest.js` — plain HTTP client with chainable PostgREST-like API | `demo.js` — full in-memory query builder with CHECK constraints |
 | **Architecture** | Stores one JSON file per table in a `DeLaClaw/` Drive folder (`DeLaClawDev/` on dev and preview builds). Reads/writes hit in-memory store (instant). Debounced per-table write-back flushes to Drive after 2s of inactivity. Polls Drive every 30s for external changes | `server/server.js` — Bun REST server + static file server. SQLite schema applied on startup via `CREATE TABLE IF NOT EXISTS` | Seeded with localized sample data from `demo-data.js` (EN/FR/ES). All operations run against in-memory JS objects. Nothing persists across refresh |
 | **Auth** | Google OAuth 2.0 via Google Identity Services. Scope: `drive.file` (only files created by the app) + optional `calendar.app.created` (only calendars created by the app, for [Calendar sync](sync-architecture.md)). "Stay connected" triggers silent re-auth on reload (`prompt: ''`); clears credentials on failure | None. ⚠️ Server binds to `0.0.0.0` by default, exposing the API to the local network | None |
-| **Session** | Token in memory. "Stay connected" saves client ID to localStorage | N/A | N/A |
+| **Session** | OAuth access token in memory and in `sessionStorage` (with expiry and scopes, so a refresh inside its ~1h life skips re-auth); the signed-in Google email in localStorage (`claw_drive_email`) so re-auth can skip the account chooser; "stay connected" saves the backend choice | N/A | N/A |
 | **Sync** | Polls Drive every 30s via `files.list` — re-fetches only tables whose `modifiedTime` changed. Skips locally-dirty tables. External change callback available for UI refresh. Immediate poll also fires on window focus | None. Single-server, single-device | N/A |
 | **Offline** | Read-only fallback: every table confirmed on Drive is mirrored to an IndexedDB snapshot. If Google auth is unobtainable at startup, the app boots read-only from the snapshot (the latest online version); if the token dies mid-session, the app switches to read-only in place. Editing, moving and deleting are blocked until sign-in succeeds | N/A — data is local. Server process dying → connection errors | N/A |
-| **Agent support** | ✅ Agent reads/writes individual per-table JSON files via Drive API. Concurrent edits on different tables can't conflict. Same-table conflicts resolved via ETag optimistic locking (412 → merge by id, newer `updated_at` wins) | ⚠️ Possible in theory — REST API matches PostgREST shape. Not currently wired | ❌ N/A |
+| **Agent support** | Coming soon — the Agents pane is gated (`COMING_SOON.agents`) and no agent connection exists. The per-table JSON layout is what would make one possible (§8) | None | N/A |
 | **Storage limits** | Free tier: 15 GB shared across Gmail/Drive/Photos. DeLaClaw JSON typically < 1 MB | SQLite limit: ~281 TB. Effectively unlimited | N/A |
 | **Security** | Inherits Google account security. `drive.file` scope → no access to user's other Drive files. `calendar.app.created` scope → no access to user's other calendars | No auth, no encryption at rest. Trusted local networks only. **TODO:** bind to `127.0.0.1`; add optional auth token | N/A |
-| **Setup** | Click "Connect with Google" → authorize → folder and data file created automatically | `cd server && bun run server.js`. Enter `http://localhost:3737` in login form | Click "Demo" on login screen, choose a sample dataset or start empty |
+| **Setup** | Click "Connect with Google" → authorize → folder and data file created automatically | `cd server && bun run server.js` — but the hosted login screen does not offer Local, so this is for running your own copy. The server is unauthenticated and binds every interface (Bun's default), not just localhost | Click "Demo" on login screen, choose a sample dataset or start empty |
 | **Purpose** | Primary persistent backend — no database, no API keys, just a Google account. Optional Calendar sync sends habits, TODOs, birthdays, and events to a dedicated Google Calendar | Self-hosted option for privacy-conscious users on trusted networks | Try DeLaClaw without any backend. Also serves as the Drive adapter's query engine |
 
 ### Drive folder naming — production vs preview builds
@@ -130,7 +132,7 @@ flowchart TD
 
     subgraph poll["External change (polling)"]
         direction TB
-        F["Drive polling (30s)"] --> G["ETag check"]
+        F["Drive polling (30s)"] --> G["modifiedTime changed?"]
         G --> H["re-fetch changed tables"]
         H --> I["merge into memory"]
         I --> J["render"]
@@ -139,8 +141,9 @@ flowchart TD
 
 All reads and writes hit the in-memory store immediately. The Drive adapter delegates to the
 demo engine for query execution. Mutations mark the table dirty; a 2-second debounce per table
-uploads the JSON file to Drive. Conflict resolution uses ETags (412 → re-read, merge by
-`updated_at`, retry). `forceSave()` flushes on `beforeunload` / `visibilitychange`.
+uploads the JSON file to Drive, unconditionally — Drive returns no ETag, so there is
+no `If-Match` precondition to fail and no 412 to retry (§7). Reconciliation happens on
+the poll, not on the flush. `forceSave()` flushes on `beforeunload` / `visibilitychange`.
 
 After a successful Drive flush, the Calendar sync module writes dirty items (habits, TODOs, birthdays, events) to the dedicated Google Calendar. For the full Drive + Calendar sync flow including dirty tracking and debounce, see [Sync Architecture](sync-architecture.md).
 
@@ -230,10 +233,10 @@ Multi-device sync is supported on the **Drive** backend. The per-table JSON file
 
 When multiple devices are active at the same time:
 
-- **Poll path** — an idle device re-fetches tables whose `modifiedTime` changed on Drive and replaces the whole in-memory table with the remote version (last write wins per table). Locally-dirty tables are skipped until they flush.
-- **Flush path** — if an upload hits an ETag conflict (412), the adapter re-reads the remote table, merges record-by-record with newer `updated_at` winning, and retries the upload.
+- **Poll path** — an idle device re-fetches tables whose `modifiedTime` changed on Drive and reconciles them against memory with the sync-intent engine (`sharing-file-reconcile.js`), not by wholesale replacement: a row absent remotely is a remote deletion unless this tab created it and has not uploaded it yet, a row this tab deleted but has not uploaded suppresses the stale remote copy, and rows present on both sides resolve by newer `updated_at`. Key-value tables (`settings`, `prompts`) are the exception — the poll takes the remote version. Locally-dirty or flushing tables are skipped until they flush.
+- **Flush path** — unconditional. The adapter carries `If-Match`/412 handling, but **Google Drive returns no ETag on these requests** (verified by spike; the same finding is recorded in the code), so no precondition is ever sent and no 412 ever comes back. That code is dead, and no document should present it as protection. A flush uploads the whole table as this tab holds it.
 
-This is same-account multi-device sync, not a multi-user model: there is no collaboration or per-user attribution. Two devices editing the same table inside the same poll window converge to last-write-wins (per table on poll, per record on flush conflict).
+The honest consequence: the poll narrows the window, it does not close it. Two devices editing the same table inside one poll window — each dirty, so each skipping the other's change — end with the later flush overwriting the earlier one's table wholesale, including edits to unrelated rows. Different tables never conflict. This is same-account multi-device sync, not a multi-user model: there is no collaboration or per-user attribution.
 
 **Local** (Bun server bound to one machine) and **Demo** (ephemeral in-memory) are single-device.
 
@@ -241,25 +244,9 @@ This is same-account multi-device sync, not a multi-user model: there is no coll
 
 ## 8. Agent Integration
 
-The agent interacts with DeLaClaw via the Google Drive API, reading and writing individual per-table JSON files in the `DeLaClaw/` Drive folder (`DeLaClawDev/` on dev and preview builds).
+**Not shipped.** Delegated agent access is gated behind `COMING_SOON.agents`: the Agents pane renders a coming-soon placeholder, no grants can be created through the UI, and no agent reads or writes a user's data today. Earlier drafts of this page described a working agent with task pickup, flashcard proposals and habit `next_due` computation; none of that runs — the task queue's table was removed with the Projects tab, and the rest was never wired to a live connection. It is removed here rather than left as a capability claim.
 
-### Current capabilities
-
-- **Task pickup (dormant):** the Heartbeat used to fetch `status=todo` and `status=revision` tasks from the agent task queue, work on them, and set `status=review` with `hatch_response`. The `tasks` table was removed with the Projects tab in v2.32.190, so the queue cannot be refilled; the pickup is paused until the workflow is revived in a more general form.
-- **Flashcard proposals:** Heartbeat fetches `proposal_status=pending` drafts, generates Q/A pairs, sets `proposal_status=ready`.
-- **Habit `next_due`:** Heartbeat computes `next_due` for free-text frequency rules.
-
-### Conflict handling
-
-- **Per-table granularity** — the agent reads/writes only the table it needs (e.g., `lists.json`), without touching others.
-- **ETag-based conflict resolution** — writes include an `If-Match` header. If the app flushed the same table since the agent's read, the write fails with 412 and the agent re-reads, merges (newer `updated_at` wins per record), and retries.
-- **Polling for changes** — the app polls Drive every 30s and re-fetches tables whose `modifiedTime` changed, so agent edits show up without a full reload.
-
-### Other backends
-
-**Local:** The agent could in theory hit the REST API (same shape as PostgREST), but has no way to reach the user's local server unless it's exposed via a tunnel.
-
-**Demo:** N/A — ephemeral in-memory data.
+What the architecture would give such a feature, if it ships: the Drive backend's per-table JSON files mean an agent could read and write only the table it needs, and the app's 30-second `modifiedTime` poll would surface those edits without a reload. The conflict caveat of §7 would apply unchanged — Drive returns no ETag, so an agent write and an app flush to the same table inside one poll window are last-flush-wins, with no precondition to catch it. Local would need the user's server reachable, which its unauthenticated all-interfaces bind makes a bad idea as it stands; Demo is ephemeral.
 
 ---
 
@@ -267,12 +254,7 @@ The agent interacts with DeLaClaw via the Google Drive API, reading and writing 
 
 ### Reporting
 
-**Current:** No storage reporting in the app.
-
-**Planned:** A "Storage" section in Settings showing:
-- Row count per table
-- Estimated total size
-- Backend-specific limits and usage percentage
+**Current:** Settings shows the real stored byte total for the Drive backend — the personal folder's files plus owned group folders, from Drive's own file listings (`drivePersonalBytes` and the sharing adapter's owned-groups total), refreshed at startup, on each poll and after every upload. Joined groups are excluded: they live on their creator's Drive. There is no per-table breakdown, no quota percentage, and no equivalent figure for Local or Demo.
 
 ### Limits by backend
 
@@ -305,7 +287,7 @@ If a table fails to export, it is retried once after a short delay; if it still 
 
 ### Import
 
-`importBackupJSON()` reads a backup file and upserts all rows into the current backend. Import order follows `BACKUP_TABLES` (parent tables first for FK integrity).
+`importBackup()` / `performImportFromText()` in `js/main.js` restore a backup by **deleting the current rows first, then inserting the backup's** — it is a replace, not an upsert or a merge, and the confirm dialog says so. Calendar events for the wiped items are cleared before the delete loop, protected category rows survive the delete, legacy sharing table names in old backups are ignored, and inserts run in `BACKUP_TABLES` order (parent tables first for FK integrity), in batches. There is no rollback if an insert fails partway: export first.
 
 ### Backend migration (data portability)
 
@@ -348,13 +330,13 @@ Options:
 
 ## 12. Testing Strategy
 
-### Static tests (every commit)
+### The suite (every commit)
 
-- **CHECK constraint parity test.** Verifies `demo.js CHECK_CONSTRAINTS` match the SQL CHECK constraints. Catches drift between adapters.
+`node tests/tests.js` (or `bun tests/tests.js`). Its own header still calls it static analysis, and much of it is — grep/regex guards over source, including the CHECK-constraint parity test (`demo.js CHECK_CONSTRAINTS` against the SQL CHECK constraints), i18n gaps, XSS escaping, CODEMAP freshness and module-chain checks. But it is not only that: it dynamically imports real modules and runs them (pure logic, migrations, the demo adapter), and under Bun it exercises SQLite schema and local migrations against real databases. What it does not do is drive a browser.
 
 ### Removed (2026-09-12)
 
-The Playwright integration tests (archive + delete flow, TODO priority flow, flashcard import flow, browser smoke test) were removed: the browser-automation tests were never run reliably, so the suite is static analysis only.
+The Playwright integration tests (archive + delete flow, TODO priority flow, flashcard import flow, browser smoke test) were removed: the browser-automation tests were never run reliably. Browser behaviour is verified by hand, in demo mode and on the dev preview, which is why phone and Safari checks are often still owed after a change ships to `dev`.
 
 ### Missing test coverage
 

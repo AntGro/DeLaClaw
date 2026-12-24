@@ -5,7 +5,7 @@
 // Drive payload: { v:1, b:'googledrive', f }
 //   f = shared Drive folderId
 // This is an opaque access code, not encryption. For Drive, access control is
-// enforced by Drive folder permissions plus the trusted-contacts allowlist.
+// enforced by Drive folder permissions plus the pending-invite row.
 
 const INVITE_CODE_PREFIX = 'DLC1.';
 const INVITE_CODE_RE = /^DLC1\.([A-Za-z0-9_-]+)$/;

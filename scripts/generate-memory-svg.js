@@ -1184,7 +1184,7 @@ function paintPaoGrid(out, meas, color, x, y, w) {
     out.push(textEl(cx + 7, baseline(cy + 6, 15, 12.48), PAO.paoNumberLabel(n),
       { size: 12.48, weight: 700, fill: entry ? T.text : T.muted }));
     out.push(textEl(cx + cellW - 7, baseline(cy + 6, 15, 11.2), PAO.paoInitials(n, code),
-      { size: 11.2, weight: 700, anchor: 'end', fill: entry ? mixSrgb(color, T.text, 75) : T.muted }));
+      { size: 11.2, weight: 700, anchor: 'end', fill: entry ? mixSrgb(color, T.text, 65) : T.muted })); // .pao-cell-filled .pao-cell-initials: cat colour 65% + text
     if (entry) {
       const maxW = cellW - 14;
       let lines = wrapSegs([{ text: entry.person }], maxW, 12.48, 400)

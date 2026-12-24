@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * DeLaClaw CODEMAP generator — T2 enriched (~10KB)
+ * DeLaClaw CODEMAP generator — T2 enriched
  * Scans js/*.js + js/adapters/*.js, builds dependency graph for AI agents.
  * Output: .agents/CODEMAP.json + .agents/CODEMAP.md
  * Run: bun scripts/generate-codemap.js or node scripts/generate-codemap.js
@@ -19,22 +19,36 @@ const VERSION_FILE = path.join(ROOT, 'VERSION');
 
 const EXCLUDE = new Set(['version.js', 'demo-data.js','demo-chooser.js']); // demo-chooser is core but keep; demo-data excluded from size
 
-// Known shared components from AGENTS.md 1.1
+// Shared components that actually exist in style.css. Check a class
+// against the stylesheet before adding it here: this registry once
+// listed .bucket-card, .card-header, .pill and others no rule defined,
+// so agents were sent to reuse components that render unstyled.
 const SHARED_CSS = [
-  'view-tab','page-empty-state','modal','settings-data-btn','bucket-card',
-  'usage-stats-container','app-header','search-wrap','btn','project-card',
-  'card-header','card-body','empty-state','toast','pill'
+  'view-tab','page-empty-state','modal','settings-data-btn',
+  'usage-stats-container','app-header','search-wrapper','page-search',
+  'btn','project-card','project-card-header','category-nav-btn','toast'
 ];
 
-// Known tables (16 core + sharing + visits)
+// Tables the app queries through .from() in js/. The top-level index is
+// this list unioned with whatever the scan actually finds, and only
+// tables with a caller are emitted, so a new table appears even if this
+// list lags and a dead one drops out on its own. Storage-only legacy
+// tables no module queries (projects, tasks, prompts — still in
+// server/schema.sql and the Drive file list) are deliberately absent:
+// this is a usage index, not the schema.
 const KNOWN_TABLES = [
-  'projects','tasks','todos','habits','habit_completions','flashcards',
-  'flashcard_notes','texts','text_line_progress','pao_entries','pao_stats','birthdays',
-  'lists','list_items','settings','prompts','nvidia_usage',
-  'groups','daily_visits'
+  'todos','todo_categories','habits','habit_categories','habit_completions',
+  'flashcards','flashcard_decks','flashcard_notes','texts','text_line_progress',
+  'pao_entries','pao_stats','birthdays','events','lists','list_items',
+  'settings','gcal_sync','agent_grants','groups','daily_visits'
 ];
 
-const FEATURE_NAMES = ['todos','habits','projects','birthdays','flashcards','lists','welcome'];
+// User-facing surfaces: the ALL_TABS tabs (js/state.js) plus the domain
+// modules with no tab of their own. Everything else is core. AGENTS.md
+// 1.5 tells agents to read features[feature] before editing, so a
+// surface missing here is a surface that rule cannot be followed for.
+const FEATURE_NAMES = ['welcome','todos','habits','calendar','flashcards',
+  'lists','groups','birthdays','events','privacy'];
 
 function read(p){ try { return fs.readFileSync(p,'utf-8'); } catch { return ''; } }
 
@@ -43,21 +57,25 @@ function parseFile(filePath) {
   const name = path.basename(filePath);
   if (!txt) return null;
 
+  // Static and dynamic imports, resolved against this file's own
+  // directory so '../state.js' from an adapter and './state.js' from a
+  // view name the same module. Names are basenames (unique across js/),
+  // except migrations/, which keeps its prefix. The old regexes captured
+  // each specifier twice in different spellings ('./i18n', 'i18n.js') and
+  // missed dynamic import() entirely.
   const imports = [];
-  const importRe = /from\s+['"]\.(?:\/)?(?:adapters\/)?([^'"]+)\.js['"]/g;
+  const importRe = /(?:from\s+|import\s*\(\s*)['"](\.[^'"]+)['"]/g;
   let m;
   while ((m = importRe.exec(txt)) !== null) {
-    // normalize: remove .js if present, keep full path
-    let imp = m[1].replace(/\.js$/,'');
-    if (imp.startsWith('adapters/')) imp = imp.replace('adapters/','');
-    imports.push(imp);
+    const resolved = path.relative(ROOT, path.resolve(path.dirname(filePath), m[1]));
+    const bare = resolved.replace(/\.js$/, '');
+    imports.push(bare.startsWith('migrations/') ? bare : path.basename(bare));
   }
-  // also catch '../migrations/...'
-  const import2 = /from\s+['"]\.\.\/([^'"]+)['"]/g;
-  while ((m = import2.exec(txt)) !== null) imports.push(m[1]);
 
-  const tables = [...new Set([...txt.matchAll(/from\(['"]([a-z_]+)['"]\)/g)].map(x=>x[1]))].filter(t=>KNOWN_TABLES.includes(t) || /^[a-z_]+$/.test(t));
-  const stateKeys = [...new Set([...txt.matchAll(/state\.([A-Za-z0-9_]+)/g)].map(x=>x[1]))];
+  // Length > 1 drops the from('x') placeholder in adapter comments.
+  const tables = [...new Set([...txt.matchAll(/from\(['"]([a-z_]+)['"]\)/g)].map(x=>x[1]))].filter(t=>t.length>1);
+  // 'js' is the filename in prose (state.js), never a key.
+  const stateKeys = [...new Set([...txt.matchAll(/state\.([A-Za-z0-9_]+)/g)].map(x=>x[1]))].filter(k=>k!=='js');
   const guards = [];
   if (/\bguard\s*\(/.test(txt)) guards.push('guard');
   if (/_pending[A-Za-z0-9_]*|pendingSet|_pendingTodo|_pendingHabit|_pendingTask/.test(txt)) guards.push('pendingSet');
@@ -76,7 +94,9 @@ function parseFile(filePath) {
 
   const windowExposed = [...new Set([...txt.matchAll(/window\.([A-Za-z0-9_]+)\s*=/g)].map(x=>x[1]))];
 
-  const usedCss = SHARED_CSS.filter(c => txt.includes(c));
+  // Whole class tokens only: substring matching credited 'btn' and
+  // 'modal' to any file naming a -btn or a modal- variant.
+  const usedCss = SHARED_CSS.filter(c => new RegExp(`(?<![-\\w])${c}(?![-\\w])`).test(txt));
 
   const loc = txt.split('\n').length;
 
@@ -86,19 +106,19 @@ function parseFile(filePath) {
     loc,
     imports: [...new Set(imports)].sort(),
     tables: [...new Set(tables)].sort(),
-    state: stateKeys.sort().slice(0,20),
+    state: stateKeys.sort(),
     guards: [...new Set(guards)],
     escCount,
     i18nCount,
     i18nPrefix,
-    windowExposed: windowExposed.slice(0,15),
+    windowExposed,
     sharedCss: usedCss
   };
 }
 
 // Scan
 const allFiles = [];
-for (const f of fs.readdirSync(JS_DIR).filter(f=>f.endsWith('.js'))) {
+for (const f of fs.readdirSync(JS_DIR).filter(f=>f.endsWith('.js')).sort()) {
   if (EXCLUDE.has(f) && f !== 'demo-chooser.js') {
     if (f === 'demo-data.js') continue;
   }
@@ -106,7 +126,7 @@ for (const f of fs.readdirSync(JS_DIR).filter(f=>f.endsWith('.js'))) {
   const parsed = parseFile(p);
   if (parsed) allFiles.push(parsed);
 }
-for (const f of fs.readdirSync(ADAPTER_DIR).filter(f=>f.endsWith('.js'))) {
+for (const f of fs.readdirSync(ADAPTER_DIR).filter(f=>f.endsWith('.js')).sort()) {
   const p = path.join(ADAPTER_DIR, f);
   const parsed = parseFile(p);
   if (parsed) {
@@ -116,26 +136,18 @@ for (const f of fs.readdirSync(ADAPTER_DIR).filter(f=>f.endsWith('.js'))) {
   }
 }
 
-// Build lookup for reverse deps
-const byImportName = {};
-allFiles.forEach(f=>{
-  const base = f.name.replace('.js','');
-  byImportName[base]=f;
-  // also adapters/<name> -> <name>
-  byImportName[f.file.replace('.js','').replace('js/','')]=f;
-});
-
+// Reverse deps, keyed by exact basename. Matching by endsWith once put
+// every 'utils' importer on item-utils.js and left utils.js with no
+// dependents at all — a blast radius that reads as "safe to change".
+const byBase = {};
+allFiles.forEach(f=>{ byBase[f.name.replace(/\.js$/,'')]=f; });
 const dependentsMap = {};
 allFiles.forEach(f=>{ dependentsMap[f.name]=[]; });
 allFiles.forEach(f=>{
   f.imports.forEach(imp=>{
-    // imp could be 'state', 'utils', or an adapter name normalized from 'adapters/<name>'
-    const key = imp.split('/').pop().replace('.js','');
-    // find file matching key
-    const target = allFiles.find(t=> t.name.replace('.js','')===key || t.file.endsWith(`${key}.js`));
-    if (target) {
-      if (!dependentsMap[target.name]) dependentsMap[target.name]=[];
-      if (!dependentsMap[target.name].includes(f.name)) dependentsMap[target.name].push(f.name);
+    const target = byBase[imp];
+    if (target && target.name !== f.name && !dependentsMap[target.name].includes(f.name)) {
+      dependentsMap[target.name].push(f.name);
     }
   });
 });
@@ -149,7 +161,7 @@ allFiles.forEach(f=>{
     entry: f.file,
     loc: f.loc,
     tables: f.tables,
-    state: f.state.slice(0,8),
+    state: f.state,
     depends_on: f.imports,
     dependents: (dependentsMap[f.name]||[]).sort(),
     ui_components: f.sharedCss,
@@ -157,7 +169,7 @@ allFiles.forEach(f=>{
     guards: f.guards,
     esc_count: f.escCount,
     i18n_count: f.i18nCount,
-    window_exposed: f.windowExposed.slice(0,8)
+    window_exposed: f.windowExposed
   };
   if (FEATURE_NAMES.includes(base)) {
     features[base]=entry;
@@ -166,13 +178,11 @@ allFiles.forEach(f=>{
   }
 });
 
-// Tables usage
+// Tables usage: known list unioned with what the scan found, callers only.
 const tables = {};
-KNOWN_TABLES.forEach(t=>{
-  const usedBy = allFiles.filter(f=>f.tables.includes(t)).map(f=>f.name.replace('.js','')).sort();
-  if (usedBy.length || ['projects','tasks','todos','habits','habit_completions','flashcards','flashcard_notes','texts','text_line_progress','birthdays','lists','list_items','settings','prompts'].includes(t)) {
-    tables[t]= { used_by: usedBy };
-  }
+[...new Set([...KNOWN_TABLES, ...allFiles.flatMap(f=>f.tables)])].sort().forEach(t=>{
+  const usedBy = allFiles.filter(f=>f.tables.includes(t)).map(f=>f.name.replace(/\.js$/,'')).sort();
+  if (usedBy.length) tables[t] = { used_by: usedBy };
 });
 
 // Version
@@ -186,7 +196,9 @@ try {
 const out = {
   meta: {
     version,
-    generated_at: new Date().toISOString(),
+    // No timestamp: the output is a pure function of the source, so a
+    // regeneration with no code change is a no-op diff and the freshness
+    // test compares the whole file.
     loc_total: allFiles.reduce((a,b)=>a+b.loc,0),
     files_scanned: allFiles.length,
     tier: 'T2-enriched',
@@ -206,7 +218,7 @@ console.log(`✅ ${path.relative(ROOT, OUT_JSON)} — ${(fs.statSync(OUT_JSON).s
  // Markdown
 let md = `# DeLaClaw CODEMAP — T2 enriched
 
-> Generated ${out.meta.generated_at} from ${out.meta.files_scanned} modules (v${version}). Total LOC ${out.meta.loc_total}. Do not hand-edit.
+> Generated from ${out.meta.files_scanned} modules (v${version}). Total LOC ${out.meta.loc_total}. Do not hand-edit.
 > Source: \`scripts/generate-codemap.js\`
 
 ## How to use (AI agents)
@@ -216,7 +228,7 @@ let md = `# DeLaClaw CODEMAP — T2 enriched
 3. \`welcome.js\` aggregates all others — changes to any feature likely need welcome check.
 4. Guards: if modifying interactive element, ensure \`guard()\` or \`pendingSet\` pattern per AGENTS.md 1.2.
 
-## Features (8)
+## Features (${Object.keys(features).length})
 
 | Feature | LOC | Tables | State | Depends | Dependents | UI | Guards | esc | i18n |
 |---------|-----|--------|-------|---------|------------|----|--------|-----|------|
@@ -236,7 +248,7 @@ Object.entries(core).sort((a,b)=>b[1].loc-a[1].loc).forEach(([k,v])=>{
   if (v.esc_count>0) risks.push(`esc:${v.esc_count}`);
   if (v.guards.length) risks.push(v.guards.join('+'));
   if (v.window_exposed.length) risks.push(`window:${v.window_exposed.length}`);
-  md+=`| ${k} | ${v.loc} | ${v.tables.join(',')||'-'} | ${v.depends_on.slice(0,4).join(',')} | ${v.dependents.slice(0,4).join(',')||'-'} | ${risks.join(',')||'-'} |\n`;
+  md+=`| ${k} | ${v.loc} | ${v.tables.join(',')||'-'} | ${v.depends_on.join(',')} | ${v.dependents.join(',')||'-'} | ${risks.join(',')||'-'} |\n`;
 });
 
 md+=`\n## Tables → used by
@@ -256,6 +268,7 @@ All business logic talks to \`db.js\` proxy. Implementations in \`js/adapters/\`
 - demo.js: in-memory (seeded)
 - drive.js: in-memory + Drive JSON persistence
 - offline-cache.js: wraps any adapter, IndexedDB
+- drive-backup-policy.js: pure backup/restore policy for the Drive adapter
 
 ## CSS registry (reusable)
 
@@ -263,8 +276,8 @@ All business logic talks to \`db.js\` proxy. Implementations in \`js/adapters/\`
 
 ## Freshness
 
-- Pre-commit: regenerates JSON+MD, fails if not staged
-- Test: \`bun tests/tests.js\` asserts JSON is up-to-date (soon)
+- Pre-commit: regenerates and stages JSON+MD, best-effort (a generator failure does not block the commit)
+- Test: \`node tests/tests.js\` regenerates and asserts the committed JSON matches; that suite is the gate. CI runs it only on main push/PR, so on dev the local run is the only one
 `;
 
 fs.writeFileSync(OUT_MD, md);

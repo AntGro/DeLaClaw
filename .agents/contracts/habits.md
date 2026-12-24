@@ -1,46 +1,39 @@
 # Habits — Feature Contract
 
 ## Purpose
-Recurring habits with completions, draft workflow, calendar/heatmap view, categories with cross-category drag, inline editing, frequency picker, and structured + free-text `frequency_rule`.
+Recurring habits with completions, draft workflow, categories with cross-category drag, inline editing, frequency picker, and structured + free-text `frequency_rule`.
 
 User jobs:
-- create habit with structured rule (e.g. `daily`, `weekly:Mon,Fri`) or free-text ("every other weekend")
+- create habit with structured rule (e.g. `every_N_days:1`, `every_N_weeks:1:Mon,Fri`) or free-text ("every other weekend")
 - save as draft (no due date) → promote to active later
 - mark DONE today → creates `habit_completions` row
 - see due-today in Welcome / Today
 - view history, edit completions, edit last-done date
-- calendar/heatmap view of completion history
 - manage categories: create, rename, recolor, reorder, delete
 - drag habits between categories
 - search by name
 
 ## Entry & Ownership
-- **Entry:** `js/habits.js`
-- **State:** see `CODEMAP.json:features[habits]` for current loc, esc_count, i18n_count, state, guards
-- **Tables:** `habits`, `habit_completions`, `habit_categories`
-
-## Dependencies
-- **Depends on:** `i18n`, `icons`, `item-utils`, `sharing-ui`, `state`, `utils`
-- **Dependents (blast radius):** `main.js`, `welcome.js` → Welcome shows due-today; change to `frequency_rule` → check Welcome aggregation
+- Entry, tables, dependencies, dependents, guards: `.agents/CODEMAP.json` (`features[habits]`). A `frequency_rule` change reaches every dependent there — Welcome and Calendar included.
 
 ## UI / UX
 - **Reused components:** `.page-empty-state`, `.modal`, `.project-card`, `.view-tab`, `.category-nav-btn`, bucket layout, toast
 - **Header contrast:** category-coloured habit modals set `--cat-on-color` from the category colour beside `--cat-color`
 - **Empty state:** shared `.page-empty-state` with Lucide icon + CTA
-- **View modes:** list vs calendar/heatmap via `setHabitViewMode`; calendar has month navigation and scale toggle
+- **No habit calendar/heatmap view:** occurrences surface on the Calendar tab; completion history is the history modal's list.
 - **Frequency picker:** rich structured-rule builder (`buildFrequencyPicker` / `readFrequencyPicker` / `prefillFrequencyPicker`) with type selectors, day pickers, interval inputs — used in add, edit, and inline edit
 - **Inline edit:** `inlineEditText` for habit names with frequency picker integration in inline mode
-- **Category nav:** reorderable via long-press drag (`initNavBtnReorder`), `sort_order` persisted
+- **Category nav:** reorderable via long-press drag (`initNavBtnReorder`), category `sort_order` persisted (habits themselves have no `sort_order`)
 - **Cross-category drag:** `initItemDragDrop` with `crossOnly: true` — habits can be dragged between categories but not reordered within a category
 - **Search:** text filter by name, category name and attachment names across all categories
 - **Touch row actions (v2.32.146):** on touch-first devices (`html.touch`, set at boot from `isTouchDevice()`), a row shows Done + Edit plus a kebab menu holding attach/snooze/history/share/copy-link/delete (see todos.md for the shared mechanism in `item-utils.js`). Welcome focus rows use the `welcome-*` variants (`welcome-mark-habit-done` + `edit-habit-inline`). Desktop unchanged.
 - **Header actions:** sections keep add-category + edit and buckets share-all + edit, with extras behind the shared kebab in todos.md; hover/focus on desktop and visible controls on touch.
 
 ## Interaction Guards
-- **Pending set:** `window._pendingHabitDones = Set<habitId>`
+- **Pending set:** module-level `_pendingHabitDones` in `js/habits.js` (not on `window`)
   - allow concurrent DONE on different habits
   - block same habit double DONE → prevents duplicate `habit_completions`
-  - pattern: pass `this` from `onclick="markHabitDone(id,this)"` + `data-habit-id`
+  - delegation only: `data-action` + `data-habit-id`/`data-id`; no inline `onclick` anywhere. `markHabitDone` re-checks the set, and `markHabitDoneNow` disables every matching Done button across views until settlement
 - **Modal saves:** `guard()` wrapper (disabled + saving)
 
 ## Security
@@ -55,10 +48,10 @@ User jobs:
 ## Business Invariants — Critical
 
 ### Frequency Rules
-- `isStructuredRule()` in `js/habits.js` is **SINGLE SOURCE OF TRUTH** (const `STRUCTURED_PREFIXES`: `daily`, `every_N_days:`, `weekly:`, `every_N_weeks:`, `monthly:`, `monthly_weekday:`, `every_N_months:`, `yearly:`)
-- `computeNextDue()` deterministic client-side for structured rules — must not be duplicated elsewhere
-- For free-text / custom rules (`isStructuredRule()==false`), `updateHabitNextDue()` sets `next_due = null` to indicate that due date is not client-deterministic and will be resolved externally
-- Bug history: duplicated prefix list once computed `weekly:Fri` as lastDone+5 days (confused day index with offset) → produced Wednesday. Fixed by exporting single source `isStructuredRule()` from `js/habits.js`.
+- `isStructuredRule()` in `js/frequency-rule.js` is **SINGLE SOURCE OF TRUTH** (`STRUCTURED_PREFIXES`: `every_N_days:`, `every_N_weeks:`, `every_N_months:`, `yearly:` — the consolidated forms only). `js/habits.js` imports and re-exports it; Node contexts (tests, import validator) use the pure module directly. Legacy `daily` / `weekly:` / `monthly:` / `monthly_weekday:` are NOT structured as stored: `normalizeFrequencyRule()` rewrites them to the consolidated forms at load, import, picker prefill and calendar expansion, and every structured test must run on a normalized rule
+- `computeNextDue()` (also `js/frequency-rule.js`) deterministic client-side for structured rules — must not be duplicated elsewhere
+- For free-text / custom rules (`isStructuredRule()==false`), `updateHabitNextDue()` sets `next_due = null`: the due date is not client-deterministic and no in-app resolver fills it in (code comments naming an external heartbeat describe no shipped mechanism)
+- Bug history: duplicated prefix list once computed a weekly-Friday rule as lastDone+5 days (confused day index with offset) → produced Wednesday. Fixed by the single source `isStructuredRule()`, now in `js/frequency-rule.js`.
 
 ### Initial Next-Due (No Completions)
 - **Pure interval rules** (`every_N_days`, `every_N_weeks` without specific days): `next_due = today` — habit starts immediately
@@ -68,7 +61,7 @@ User jobs:
 
 ### Early Completion & Next-Due
 - **`updateHabitNextDue` two-mode behavior:**
-  - **Completion path** (`earlyGuard: true`, default): if the computed next-due ≤ current due date, recompute from the current due date — early-completion guard (e.g. `weekly:Fri` done on Wednesday → next Friday, not same Friday)
+  - **Completion path** (`earlyGuard: true`, default): if the computed next-due ≤ current due date, recompute from the current due date — early-completion guard (e.g. `every_N_weeks:1:Fri` done on Wednesday → next Friday, not same Friday)
   - **No success-path re-render on shared chains**: the optimistic refresh already shows the published values (`_pendingSharedNextDue` makes `refreshHabits` trust the local recompute), so a second full re-render when the background chain settles would tear down in-flight inline edits and drags. Success handlers only release the pending id; failure handlers still re-render to roll the optimistic staging back.
 - **Immediate next_due on all shared mutation paths**: `_pendingSharedNextDue` (from `js/pending-next-due.js`) tracks shared habits with a next_due publish in flight; while present, `refreshHabits` trusts the locally recomputed value over (stale) shared storage, so the new due date renders immediately — not only once the debounced uploads land. All six chains (Done, inline last-done, edit modal, inline frequency edit, completion delete, completion date edit) register the id BEFORE the local recompute and release it on settlement; the whole pre-upload section (recompute AND actor lookup) is under the cleanup guarantee so the marker is never stranded. Reference-counted per habit id: overlapping mutations on the same habit cannot release each other's marker. The Done/inline-last-done/modal paths recompute from a `previewLastDoneLatest` preview of the staging result (pure mirror of `planLastDoneEdit`, handles the clear-date case) so the optimistic refresh shows the right date. The recomputed next_due is folded into the same staged shared mutation as the completion/content change (one debounced upload, not two): Done via `addSharedHabitCompletion`'s `next_due` opt, last-done via `setSharedHabitLastDone`'s `next_due` opt, inline freq via `sharedUpdates`, delete/date-edit via the combined `updateSharedHabit`, edit modal via a single `updateSharedHabit` carrying name/frequency/completions/next_due (completions computed by `computeSharedLastDoneCompletions`).
 - **No stale closure on the next_due publish**: ALL six background chains (Done, inline last-done, edit modal, inline frequency edit, completion delete, completion date edit) must publish `updateHabitNextDue`'s return value, never `habit.next_due` — the captured `habit` object goes stale when a refresh replaces `state.allHabits` mid-chain or races an edit session, which would publish the pre-edit due date.
@@ -96,7 +89,7 @@ User jobs:
 - The end date is editable in the add modal, the edit modal, and the inline editor (a date row alongside frequency/category; clearing the input removes it). Inline saves recompute whenever frequency or end date changes — personal habits included (the v2.10.49–66 shared-immediacy refactor had narrowed the inline recompute to shared only, silently dropping it for personal frequency edits; restored with the end-date wiring)
 - Backup save/load carry the fields by construction: export is whole-row (`select('*')`), restore inserts rows wholesale (only `owner_id` stripped), and pre-feature backups get the fields defaulted by migration 2.18.0 on reseed
 - A habit whose final occurrence is never marked done stays overdue past its end date — finishing is triggered by recompute, not by the calendar
-- Free-text rules never auto-finish: their `next_due` is externally resolved, so the recompute preserves their previous finished state
+- Free-text rules never auto-finish: their `next_due` is null and not client-deterministic, so the recompute preserves their previous finished state
 - Shared habits: `end_date` / `is_finished` are shared-canonical fields on the shared item, exactly like `frequency_rule` — all six mutation chains publish them in the same staged mutation as `next_due`, pointers mirror them from shared storage, and share/unshare/copy carry them across
 - Finished habits are excluded wherever drafts are (Welcome, Calendar, counts); since their `next_due` is null, due counts and calendar-sync exclude them by construction. Calendar expansion additionally caps occurrences at `end_date` for still-active habits (`expandHabitOccurrences`)
 
@@ -119,18 +112,15 @@ User jobs:
 - Shared habits carry the records **top-level** on the shared habit object (`sh.attachments`, not `payload.attachments`) — the load enrichment reads them from there, and shared writes go through `state.sharing.updateSharedHabit(groupId, sharedId, { attachments })`. The join-backfill sweep reads both shapes (`ownAttachmentFileIds` checks `payload?.attachments ?? attachments`) and scans lists, todos and habits.
 - Attachments live on the habit itself, never on its completions: deleting a habit trashes only the deleter's own files and leaves the completions path untouched. Category and section-subtree deletes trash the deleted habits' own files with the batch reference check.
 - Sharing an existing habit or bulk-sharing a category sets `attachments` on the shared habit object and grants each file reader to the group first (`shareAttachmentsWithGroup`) — a grant failure aborts the share (single) or skips the item (bulk), and any grants already issued are rolled back on a later failure. The final toast counts the skipped items in its total (shared N of M, v2.32.198) — an all-skipped run still gets a toast instead of silence. Unsharing revokes the group's access to the unsharer's own files only (`revokeFileWithGroup`); unshare, copy-to-personal and leaving/deleting a group with keep-copies (`_convertGroupItemsToPersonal`, v2.32.195) all carry the records into the personal row.
-- Search matches attachment names. Welcome focus rows show read-only chips (`attachmentsHtml` with `removable: false`) — attach and remove happen only on the Habits page.
+- Search matches attachment names. Welcome focus rows show read-only chips and no paperclip. Attach is not tab-only: the calendar day row carries the same cluster paperclip (pending chips cancel/retry there; removal via the day row's inline-edit attachments box) — see calendar.md parity. The Habits card remains the only surface with removable saved chips outside an editor.
 
-## Adapter & Backend
-- `db.from('habits')`, `db.from('habit_completions')`, `db.from('habit_categories')`
-- Offline-cache stores completions
 
 ## Sharing
 - Sharing via the Drive adapter (shared folder JSON, type=habits)
-- `syncSharedHabits()` merges completions by habit_id + date
+- `syncSharedHabits()` reconciles local pointers against the group habits (two-strike cleanup above); completions are the embedded array on the shared habit, read at enrichment — there is no per-completion merge
 - Shared habit IDs are canonical: the shared record id is the value stored in every local pointer's `shared_id`
 - `creator_category` is origin metadata only. Local category placement remains personal and must not rewrite `creator_category`
-- Leaving group → local completions stay
+- Leaving/deleting a group with keep-copies: completions are re-inserted locally from the shared habit's embedded array (they were deleted locally at share time), attachment records kept as-is
 - Share buttons shown whenever sharing is enabled/initialized, even if no group exists yet
 
 ## Cross-Feature Edges
@@ -141,19 +131,19 @@ User jobs:
 
 ## Risks / Gotchas
 - Double DONE → duplicate completion row → must guard with pendingSet
-- Free-text rules (e.g. "every other weekend", "biweekly" → +14d, "Le premier week-end" → first Saturday next month) are not deterministic in client — `next_due` stays null until externally resolved
-- Changing `STRUCTURED_PREFIXES` → update only in `js/habits.js`, single source
-- Cross-category drag updates FK — must re-number `sort_order` in target category
+- Free-text rules (e.g. "every other weekend") are not deterministic in client — `next_due` stays null; nothing parses them into an interval
+- Changing `STRUCTURED_PREFIXES` → update only in `js/frequency-rule.js`, single source
+- Cross-category drag updates `category_id` + the cached `category` name only. Habits have no `sort_order`: within a bucket they order by the chosen sort (due / name / last-done), so there is nothing to re-number and no within-category reorder to persist
 
 ## Test Hooks
 - `bun tests/tests.js`: esc usage, pendingSet existence, CODEMAP freshness
-- Manual: create habit `weekly:Fri`, mark done Wed, verify next_due = Friday (not Wed+5)
+- Manual: create a weekly-Friday habit, mark done Wed (early-done confirm), verify next_due = the Friday after the imminent one (early-completion guard), not Wed+5
 - Manual: create habit `every_N_months:1:first:Mon` with no last-done, verify next_due = next first Monday (not today)
 - Manual: create habit `every_N_days:3` with no last-done, verify next_due = today
-- Manual: edit `weekly:Fri` habit's last-done to Monday → next_due stays at current Friday (min keeps the earlier)
-- Manual: change frequency from `weekly:Fri` to `daily` → next_due moves earlier (min picks closer date)
+- Manual: edit a weekly-Friday habit's last-done to Monday → next_due is recomputed honestly from Monday (`earlyGuard: false`, no `min()`): that week's Friday, even if the stored date was later
+- Manual: change frequency from weekly-Friday to daily → next_due = last-done + 1 day, past or not (no min, no today-clamp)
 - Manual: save habit as draft, verify no next_due, promote, verify next_due computed
-- Manual: drag habit between categories, verify FK updated and sort_order re-numbered
+- Manual: drag habit between categories, verify `category_id` updated and the row re-sorts by the active sort, nothing renumbered
 - Manual: reorder category nav buttons, reload, verify order persists
 
 ## References
@@ -186,7 +176,7 @@ User jobs:
 
 ## Privacy masking (v2.32.305)
 
-- Chains come only from `habitPrivacyChain` / `habitNodePrivacyChain` over `js/privacy-pure.js`; Welcome, Calendar and the extension ask the same rules rather than re-deriving them. The flag lives on the personal row, so a shared habit's pointer carries it and the group habit never does.
+- Chains come only from `habitPrivacyChain` / `habitNodePrivacyChain` over `js/privacy-pure.js`; Welcome, Calendar asks the same rules rather than re-deriving them. The flag lives on the personal row, so a shared habit's pointer carries it and the group habit never does.
 - Masked content never reaches the DOM — name, attachment chips, group name, completion notes in history, tooltips, labels. A structured frequency is schedule and stays; a free-text one is the user's own words and masks with the name (`habitFrequencyHtml`). Due and last-done dates, draft state, status and counts stay.
 - Search and sort use the masked verdict, not the name: a masked habit answers nothing about itself, a masked bucket's name matches nothing, and name sort keys on `PRIVACY_MASK` so alphabetical position can't leak where the name sits. A visible bucket name still brings masked habits along as placeholders.
 - Protected rows get no privacy setting (Local triggers, backup restore); their habits still do. Path labels mask per segment, and batch import doesn't offer a bucket with a masked path segment.

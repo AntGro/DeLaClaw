@@ -51,3 +51,12 @@ Consequence: future file-based adapters get correct create/delete propagation fo
 - Sharing as separate service operated by author — rejected: scaling cost, central infra, violates BYOB
 - Drive-only sharing — rejected: not usable for Local users, no server-side enforcement
 - Sharing via public links with no groups — rejected: no revocation, no owner isolation, poor UX for ongoing collaboration
+
+## Amendment (2026-12-24)
+
+The interface decision stands. What it covers, and what has actually been built behind it, has changed.
+
+- **Events share too.** The context above lists todos, habits and lists; calendar events joined them on the same generic item path, attachments included, and birthdays deliberately did not. Sharing is per item throughout — a bucket, list or section is never a shared object, and a bulk share is a batch of item shares.
+- **Drive is the only real implementation.** "Same sharing behavior across backends (Drive, Local)" was a requirement, not an outcome: `createSharing` knows Drive, a read-only demo stub, and a read-only cache adapter built from the offline snapshot. Local has no sharing, and is not selectable in the UI in any case (ADR 0002's amendment). The alternative rejected above as "Drive-only sharing" is, in effect, where the app is — the interface is what keeps that from leaking into the views, and it is validated at init, so a second implementation still has a contract to meet rather than a codebase to imitate.
+- **Not generally live.** Group management is behind a coming-soon gate: the Group tab shows a placeholder, with early access for people who already belong to a group. The logic and existing groups are unaffected.
+- **Any member can update or delete any group item**, not only its creator; unshare is the creator's, and other members get copy-to-personal. Member identity stays a stable hashed id with a timestamped log, as decided here.

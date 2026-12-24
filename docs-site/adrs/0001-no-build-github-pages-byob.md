@@ -33,3 +33,7 @@ Framework + bundler would add build complexity, supply-chain risk, and break the
 - Vite + React — rejected: build step breaks zero-cost Pages model, bundle churn
 - Svelte / Next — rejected: compiler/framework lock-in, server cost
 - All-CDN vendor — rejected: CSP sec-004 requires self-host, except GSI exception documented
+
+## Amendment (2026-12-24)
+
+The hosting supersession in the status line is the whole story there. Two smaller corrections: "clone → open" needs a static server, since ES modules are blocked over `file://`; and Google Identity is not the only third-party script the page loads — the Google API client (for the Drive file picker), Google Fonts and the Cloudflare Web Analytics beacon are also in `index.html`, each allowed explicitly by the CSP. No app code comes from a CDN, which was the decision; "the only CDN exception" overstates it.

@@ -25,7 +25,7 @@ All data loads into memory on connect and writes back to Drive with a 2-second d
 
 ## Local mode (Bun + SQLite)
 
-> **Note:** the Local backend is fully implemented, but the **Local** option is currently hidden on the login screen of the hosted app, so this mode cannot be selected there for now. The steps below describe how it works when enabled.
+> **Note:** the Local backend is implemented and maintained, but the **Local** option is currently hidden everywhere — on the login screen and in the setup guide, in the hosted app and in a copy you serve yourself, since both are the same `index.html`. There is no supported way to select it in the current UI, so the steps below describe the server and how the mode works when enabled, not a path you can complete today.
 
 ### 1. Install Bun
 
@@ -58,7 +58,7 @@ The SQLite database is created automatically at `server/last.db`. The schema (`s
 
 - The REST server exposes a PostgREST-compatible API, so the app code works identically with both backends.
 - Data is stored in a single SQLite file. Back it up by copying `server/last.db`.
-- The server has no authentication. Run it on localhost or behind a reverse proxy if exposing to a network.
+- **The server has no authentication, and it does not bind to localhost only.** `Bun.serve` is called with a port and no hostname, so it listens on all network interfaces: anyone who can reach the port — anyone on the same network, for example — can read and write the whole database through the REST API, with no credentials. The `http://localhost:3737` in its startup message is only the address it prints. Do not run it on an untrusted network, and do not expose the port to the internet; a firewall or an authenticating reverse proxy in front of it is the minimum if it must be reachable from another machine.
 
 ## Install on your phone
 
@@ -91,4 +91,4 @@ Regardless of the backend mode:
 - **Theme**: defaults to your OS preference. Toggle in Settings (gear icon in the header).
 - **Language**: defaults to English. Change in Settings (English, French, Spanish).
 - **PWA install**: add DeLaClaw to your home screen to run it fullscreen like a native app — see [Install on your phone](setup.md?id=install-on-your-phone).
-- **Offline mode**: after the first load, data is cached in IndexedDB. If the network drops, the app serves cached data in read-only mode with an amber banner. Full functionality resumes automatically when connectivity returns.
+- **Offline mode** (Google Drive): data is snapshotted to IndexedDB as you work. A plain network drop with a still-valid token changes little — the app keeps its in-memory state and retries the Drive flushes until they succeed, so it does resume on its own when connectivity returns. Losing authorisation is different and does not self-heal: if no token can be obtained at boot, the app opens the last snapshot in read-only mode under a banner, and getting back to full use takes the banner's sign-in, which then reloads the page into a normal boot; if the token dies mid-session, the same read-only banner appears and its sign-in re-authorises in place. Mutations stay blocked until then. Full model: [Backends](backends.md?id=_6-offline-behavior).

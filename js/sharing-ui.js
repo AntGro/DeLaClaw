@@ -2,8 +2,7 @@
 // SHARING UI — Group tab card, share popovers, completion modal
 // ===================================================================
 //
-// Renders the Group tab (groups, invite codes, trusted
-// contacts) and provides helpers for share badges, share-to-group
+// Renders the Group tab (groups, invite codes) and provides helpers for share badges, share-to-group
 // popovers, and multi-assignee completion modals used by
 // todos.js, habits.js, lists.js.
 //
@@ -13,7 +12,7 @@
 // HYBRID MODEL:
 //   - Sharing is always available with Drive backend (no scope gate)
 //   - Groups + invite codes work with drive.file scope
-//   - Auto-discovery (trusted contacts) is optional (full drive scope)
+//   - No auto-discovery and no trusted-contacts allowlist exist
 //   - Join via invite code uses Google Picker for drive.file access
 // ===================================================================
 

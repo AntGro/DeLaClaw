@@ -2,7 +2,7 @@
 
 DeLaClaw lets you share TODOs, habits, list items, and events with other people through sharing groups. This page explains the architecture, data flow, and security model.
 
-This page describes the sharing implementation — built from the 14 design decisions made on 2026-09-07 (recorded in the "DeLaClaw design decisions" space, "Drive sharing" tab). Assumption: sharing is not yet exposed, no groups exist in the wild, so there are no backward-compatibility constraints (greenfield).
+This page describes the sharing implementation — built from the 14 design decisions made on 2026-09-07 (recorded in the "DeLaClaw design decisions" space, "Drive sharing" tab). Group management is in gated early access (`COMING_SOON.groups`): the Group tab shows a coming-soon placeholder with an early-access phrase box, and anyone who already belongs to a group gets in automatically. Groups therefore do exist, if few, and the file formats below are not free to break at will. Nothing here should be read as generally live.
 
 ## Overview
 
@@ -37,13 +37,13 @@ You can also choose a group while creating a calendar event. When sharing is rea
 
 **Group** — a named container that the creator creates. Each group has its own members, items, and invite codes.
 
-**Invite code** — an opaque `DLC1.` prefixed string that encodes everything a joiner needs: the backend type, the shared folder ID, the group ID, and an optional expiry. Access control comes from Google Drive folder permissions plus a local trusted-contacts allowlist.
+**Invite code** — an opaque `DLC1.` prefixed string encoding exactly `{v, b, f}`: format version, backend type and the shared folder ID. No group ID, no expiry, no secret — base64url, not encryption. It is a pointer; access control is the Drive folder permission plus a matching pending invite. (Older drafts mentioned a local trusted-contacts allowlist. No such allowlist exists in the code; only stale comments remember it.)
 
 **Local pointer** — when a shared item is displayed on a member's device, a minimal row exists in their local database (e.g. a `todos` row with `shared_id` + `shared_group_id` but empty `text`). The real content comes from the creator's item files at sync time.
 
 **Shared category (`__shared__`)** — items received from others always land in a protected `__shared__` category/list on the receiver's side. Items you share yourself stay in their current category.
 
-**Nested sections** — TODO, Habit and List categories can be organised into nested sections, but sections themselves are never shared: sharing is granted per bucket. A bucket inside a section can be shared like any other bucket; the section structure around it stays local to each member's device.
+**Nested sections** — TODO, Habit and List categories can be organised into nested sections, but sections themselves are never shared, and neither are buckets: sharing is per item. A bulk action can share a bucket's current items in one go, but the bucket does not become shared, items added later are not shared automatically, and each member files received items in their own tree. The section structure stays local to each member.
 
 **Snooze** — snoozing a shared TODO or habit applies group-wide: every member sees it snoozed until the chosen date, and it wakes for everyone on that date.
 
@@ -67,7 +67,7 @@ The adapter is validated at init time against the interface contract — a missi
 
 ## Drive ↔ Drive
 
-The Google Drive sharing adapter is the only sharing path. Drive sharing has no server: the shared state is a folder in the **creator's** Google Drive, and every member reads and writes the same files through the Drive API. The joiner's own Drive only ever holds pointers (the `groups` personal table) with the shared folders' file IDs, plus one name-only record per group the joiner created themselves. Access control is enforced by Drive folder permissions plus a local trusted-contacts allowlist.
+The Google Drive sharing adapter is the only sharing path. Drive sharing has no server: the shared state is a folder in the **creator's** Google Drive, and every member reads and writes the same files through the Drive API. The joiner's own Drive only ever holds pointers (the `groups` personal table) with the shared folders' file IDs, plus one name-only record per group the joiner created themselves. Access control is the Drive folder permission (writer, on the whole folder) plus a matching pending invite in `group.json`. There is no allowlist and no server to consult one.
 
 ### Storage layout
 
@@ -93,10 +93,10 @@ _Folder names shown for production (`delaclaw.com`); dev and preview builds use 
 - `messages.json` / `games.json` — empty named placeholders, reserved for future features (group messages, games); no sync logic yet
 
 - **Invite code**: `DLC1.<base64url({v:1, b:'googledrive', f:<folderId>})>` — one group-level code, no per-member tokens.
-- **Access control**: Drive folder permissions (writer) plus the trusted-contacts allowlist; `group.json` holds the member list. No RPC layer, no token hashing.
+- **Access control**: Drive folder permission (writer on the whole folder, so every member can read, change and delete every item and reach the files directly in Drive) plus a pending invite matched by member ID; `group.json` holds the member list. Drive's permission list names every member's email to every other member, whatever `group.json` hashes. No RPC layer, no token hashing.
 - **Member identity**: the member ID is the SHA-256 hash of the member's *normalized* email (never the raw email) — stable per user across invites. Normalization lowercases, and for Gmail only (`gmail.com`/`googlemail.com`) strips dots and `+tags`, mirroring Google's semantics; other providers treat dots as significant, so they are left untouched.
-- **Sync**: every member polls every 15 s, keyed on each file's `modifiedTime`. Concurrent writes use ETags with up to two conflict retries; the merge is intent-aware (`reconcileItems` in `sharing-file-reconcile.js`) — pending local creates are retained, pending local deletes suppress stale remote copies, and only deletions acknowledged by a successful upload propagate. The member roster poll is likewise intent-aware (`reconcileMembers`): rows this tab created but hasn't flushed yet are kept, everything else takes the remote version. Item-file downloads skip types with unflushed staged changes or an upload in flight — their own intents protect the staged work, and the next flush reconciles.
-- **Drive scopes**: with `drive.file` scope the joiner grants access through the Google Picker (only the selected files); with full `drive` scope the folder is listed directly.
+- **Sync**: every member polls every 15 s, keyed on each file's `modifiedTime`. There is **no optimistic locking**: the upload code carries `If-Match`/412 handling, but Drive returns no ETag, so no precondition is sent and uploads are unconditional whole-file writes. Reconciliation is the poll's job and is intent-aware (`reconcileItems` in `sharing-file-reconcile.js`) — pending local creates are retained, pending local deletes suppress stale remote copies, and only deletions acknowledged by a successful upload propagate. Two members writing the same item file inside one poll window still end last-flush-wins for that file; the 15-second poll narrows the window, it does not close it. The member roster poll is likewise intent-aware (`reconcileMembers`): rows this tab created but hasn't flushed yet are kept, everything else takes the remote version. Item-file downloads skip types with unflushed staged changes or an upload in flight — their own intents protect the staged work on later polls; the flush itself reconciles nothing, it overwrites.
+- **Drive scopes**: `drive.file` only — the full `drive` scope is never requested. A joiner who already holds the folder permission may be able to list the folder directly; otherwise they grant access file by file through the Google Picker, which is why every placeholder file is created up front.
 
 ### Local pointers and per-member buckets
 
@@ -106,7 +106,7 @@ Shared items do **not** force the same buckets on every member. Each member's pe
 - Items **received** from others always land in the protected `__shared__` category — and like any other row, the pointer can then be moved into one of your own categories.
 - Ordering (`sort_order`) is per-member and never synced.
 - [Privacy masking](privacy-masking.md) rides on the pointer the same way: the `privacy` flag is a personal-row column, so hiding a shared item masks it on your own devices only. The group file never changes, other members can't tell the flag exists, and the Group tab index reads your pointer before it paints a row.
-- A group item and its personal pointer travel in different files, so another tab or device can see one before the other. New group items carry `shared_at`: for one minute, a client that created the item but has not seen its pointer yet waits and retries instead of planting a second pointer in `__shared__`. Repair is the convergence rule behind the grace period — at startup, after sharing changes, and after personal-table polls or flush merges, duplicate pointers for one group + `shared_id` collapse to one, preferring a personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted; the group item is untouched.
+- A group item and its personal pointer travel in different files, so another tab or device can see one before the other. New group items carry `shared_at`: for one minute, a client that created the item but has not seen its pointer yet waits and retries instead of planting a second pointer in `__shared__`. Repair is the convergence rule behind the grace period — at startup, after sharing changes, and after personal-table polls, duplicate pointers for one group + `shared_id` collapse to one, preferring a personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted; the group item is untouched.
 - When a shared item disappears remotely, the next sync deletes the local pointer; when a whole group becomes unreachable (member removed, or the group deleted), the pointers are purged and a toast says access was lost — no dialog, no unlink choice.
 
 ```mermaid
@@ -151,7 +151,7 @@ sequenceDiagram
         CA->>CP: error toast, create modal unlocked
     end
     end
-    CA->>SF: upload item files<br/>(todos/habits/lists.json)<br/>+ 10 empty extra_N.json placeholders<br/>+ empty messages.json / games.json<br/>then group.json LAST (its presence marks creation complete)
+    CA->>SF: upload item files<br/>(todos/habits/lists/events.json)<br/>+ 10 empty extra_N.json placeholders<br/>+ empty messages.json / games.json<br/>then group.json LAST (its presence marks creation complete)
     rect rgb(253, 237, 236)
     opt Item-file or group.json upload fails
         SF-->>CA: Error
@@ -166,7 +166,7 @@ sequenceDiagram
         CA->>CP: error toast, create modal unlocked
     end
     end
-    CA->>CP: toast "group created"<br/>sharing pane re-renders
+    CA->>CP: toast "group created"<br/>Group tab re-renders
     Note over CA,SF: creator-only: inviteUser throws<br/>unless the caller is the creator
     CP->>CA: invite B@email
     rect rgb(253, 237, 236)
@@ -189,9 +189,7 @@ sequenceDiagram
         CA->>CP: error toast
     end
     end
-    opt 412 conflict on upload (≤2 retries)
-        CA->>CA: _groups: merge with downloaded copy —<br/>only rows this tab changed win locally.<br/>concurrent join (pending → joined) is kept<br/>pending↔joined with no intent: joined wins<br/>iff its invited_at ≥ the pending row's
-    end
+    Note over CA,SF: no optimistic locking — Drive returns no ETag,<br/>so the upload is unconditional. A roster change<br/>another member flushed inside this poll window<br/>can be overwritten — the next poll reconciles<br/>what is actually on Drive
     CA->>CP: invite-code modal<br/>(DLC1 code + copy button)
     CA-->>JA: DLC1 invite code {b:'googledrive', f:folderId}
     Note over CA,JA: sent out of band — chat, email, …
@@ -224,12 +222,12 @@ sequenceDiagram
         end
         end
     else Picker path — explicit file grants
-        JA->>JP: picker modal<br/>expects the full 16-file set
+        JA->>JP: picker modal<br/>expects the full required file set (group + item files + placeholders)
         JP->>JA: open Picker, select files
         JA->>SF: Google Picker → select shared files
         Note over JA,SF: Picker grants drive.file access<br/>to only the selected files —<br/>placeholders pre-authorize future item types
         rect rgb(253, 237, 236)
-        opt Selection misses files (not the full 16-file set)
+        opt Selection misses files (not the full required file set (group + item files + placeholders))
             JA->>JP: inline error in picker modal<br/>re-pick to retry
         end
         end
@@ -259,8 +257,8 @@ sequenceDiagram
         JA->>JP: inline error in code modal (direct)<br/>or confirm modal (picker)<br/>pointer kept — the pending→joined flip self-heals at next startup
     end
     end
-    JA->>JP: toast "joined"<br/>sharing pane re-renders
-    JA->>JA: sharing-changed → syncSharedTodos/Habits<br/>pointers created for the group's items
+    JA->>JP: toast "joined"<br/>Group tab re-renders
+    JA->>JA: sharing-changed → syncShared* (TODOs, habits, list items, events)<br/>pointers created for the group's items
     Note over JA: dated shared items → calendar events<br/>titled [TODO][category][group]
     JA->>JA: startPolling (15s)
     CA->>SF: next poll (≤15s): group.json modified?
@@ -310,7 +308,7 @@ sequenceDiagram
         end
     end
     end
-    MA->>SF: addItem / addSharedHabit → stamp shared_at<br/>+ markCreated(id) intent + stage item in memory<br/>(onStaged hook fires) → debounced flush<br/>(2s per group+type, ETag-guarded write)
+    MA->>SF: addItem / addSharedHabit → stamp shared_at<br/>+ markCreated(id) intent + stage item in memory<br/>(onStaged hook fires) → debounced flush<br/>(2s per group+type, unconditional whole-file write)
     Note over MA,SF: intent cleared only after<br/>a successful upload —<br/>an id created mid-upload stays pending
     rect rgb(253, 237, 236)
     opt staging throws or upload fails
@@ -369,8 +367,8 @@ sequenceDiagram
         MA->>MA: throw — nothing staged,<br/>error toast
     end
     end
-    MA->>SF: upload in background — serialized per item<br/>by the in-memory mutation queue<br/>(ETag-guarded whole-file write)
-    Note over MA,SF: 412 → re-download + intent-aware merge,<br/>retry (max 2)
+    MA->>SF: upload in background — serialized per item<br/>by the in-memory mutation queue<br/>(unconditional whole-file write — Drive returns no ETag)
+    Note over MA,SF: no precondition to fail: a concurrent flush<br/>to the same file inside this poll window<br/>is overwritten, not merged
     rect rgb(253, 237, 236)
     opt upload fails
         SF-->>MA: throw
@@ -420,7 +418,7 @@ sequenceDiagram
         MA->>MA: error toast — shared delete<br/>never attempted
     end
     end
-    MA->>SF: deleteItem — splice from in-memory items<br/>+ markDeleted(id) intent (onStaged fires) →<br/>upload in background, direct write<br/>(not via the mutation queue, ETag-guarded)
+    MA->>SF: deleteItem — splice from in-memory items<br/>+ markDeleted(id) intent (onStaged fires) →<br/>upload in background, direct write<br/>(not via the mutation queue, unconditional write)
     rect rgb(253, 237, 236)
     opt staging throws or upload fails
         SF-->>MA: throw
@@ -444,13 +442,13 @@ sequenceDiagram
     OA->>OA: reconcileItems: item missing remotely,<br/>no pending create intent →<br/>drop as remote deletion
     OA->>OD: syncShared*: shared_id gone remotely →<br/>delete local pointer
     OA->>OA: refresh → item disappears<br/>(calendar event deleted as orphaned<br/>sync entry on next full sync)
-    Note over MA,OA: intent-aware merge —<br/>a conflicting concurrent edit<br/>cannot resurrect the deleted item:<br/>the deleter's pending delete suppresses<br/>the stale copy on the 412-conflict merge
+    Note over MA,OA: intent-aware merge —<br/>a conflicting concurrent edit<br/>cannot resurrect the deleted item:<br/>the deleter's pending delete suppresses<br/>the stale copy when the poll reconciles
     Note over MA,OA: intents are in-memory only<br/>(per tab, per item file) —<br/>nothing is written to Drive,<br/>nothing to prune
 ```
 
 #### Member unjoins
 
-`leaveGroup` is removed — `unjoinGroup` is the only leave path. Leaving flips the member row to `status: 'left'` (kept, not deleted) so the creator's next poll can revoke the Drive permission — only the folder owner can revoke it — before clearing the row. `status: 'left'` rows are never displayed, so the member list always reflects who actually has access. Caveat: if the creator never opens the app again, the Drive permission lingers until they do. Attachment file grants are not affected: they are per-file grants in each uploader's Drive, not folder grants, so the leaver keeps reader access to files they were granted, and their own files stay shared with the group. If the local groups-row delete never reaches Drive, the next load repairs it: a joined group whose own member row is already `'left'` in `group.json` is dropped without surfacing it, and the row delete is retried.
+`leaveGroup` is removed — `unjoinGroup` is the only leave path. Leaving flips the member row to `status: 'left'` (kept, not deleted) so the creator's next poll can revoke the Drive permission — only the folder owner can revoke it — before clearing the row. `status: 'left'` rows are never displayed — which means **the member list can understate who has access**: the leaver disappears from it while still holding the Drive writer permission. If the creator never opens the app again, that permission lingers indefinitely; if the `'left'` write itself failed, the creator never sees the marker at all and only the load-time permission audit can catch the orphan grant. Attachment file grants are not affected: they are per-file grants in each uploader's Drive, not folder grants, so the leaver keeps reader access to files they were granted, and their own files stay shared with the group. If the local groups-row delete never reaches Drive, the next load repairs it: a joined group whose own member row is already `'left'` in `group.json` is dropped without surfacing it, and the row delete is retried.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'actorBkg': '#ffffff', 'actorBorder': '#cbd5e1', 'actorTextColor': '#0f172a', 'actorLineColor': '#cbd5e1', 'signalColor': '#334155', 'signalTextColor': '#1e293b', 'noteBkgColor': '#fffbeb', 'noteBorderColor': '#f59e0b', 'noteTextColor': '#78350f', 'labelBoxBkgColor': '#0f172a', 'labelBoxBorderColor': '#0f172a', 'labelTextColor': '#ffffff'}}}%%
@@ -551,7 +549,7 @@ sequenceDiagram
         CA->>CP: "Error toast — the member row stays<br/>The permission is already revoked,<br/>so the member's next poll hits definite access loss and purges the group<br/>The row is cleared when the removal is retried"
     end
     end
-    CA->>CP: "emit member-removed → success toast,<br/>re-render the sharing pane"
+    CA->>CP: "emit member-removed → success toast,<br/>re-render the Group tab"
     Note over CA,SF: "the member detects this asynchronously<br/>on their next 15s poll — see Member loses access"
     Note over CA,SF: attachment file grants survive —<br/>they are per-file grants in each uploader's Drive,<br/>not folder grants, so the removed member keeps<br/>reader access to files they were granted and<br/>their own files stay shared with the group
 ```
@@ -640,7 +638,7 @@ sequenceDiagram
     CA->>CA: _groups: drop group<br/>delete created-group row
     Note over CA: row-delete failure only warns —<br/>group already dropped from memory
     CA->>CA: emit group-deleted → sharing-changed<br/>(via main.js onUpdate)
-    CA->>CA: info toast, re-render pane<br/>sharing-changed → refresh all pages
+    CA->>CA: info toast, re-render the Group tab<br/>sharing-changed → refresh all pages
     alt keep items
     CA->>CAL: debounced flush → PATCH events<br/>personal titles, no [Group]
     else delete items
@@ -676,7 +674,7 @@ sequenceDiagram
     CA->>CA: verify caller is the creator (else throw)
     Note over CA: same name → no-op<br/>empty name → throw
     CA->>CA: capture previous name,<br/>stage new name in memory<br/>(upload serializes e.group)
-    CA->>SF: upload group.json (new name, ETag-guarded)
+    CA->>SF: upload group.json (new name, unconditional write)
     rect rgb(253, 237, 236)
     opt upload fails
         CA->>CA: restore previous in-memory name
@@ -684,11 +682,11 @@ sequenceDiagram
     end
     end
     CA->>CA: update local groups row → emit group-changed
-    CA->>CP: success toast, re-render pane
+    CA->>CP: success toast, re-render the Group tab
     MA->>SF: next 15s poll: group.json changed
     MA->>MA: update in-memory name + local groups row
     MA->>MA: emit group-changed (adapter-internal)
-    MA->>MP: main.js onUpdate → sharing-changed<br/>→ re-render pane
+    MA->>MP: main.js onUpdate → sharing-changed<br/>→ re-render the Group tab
     Note over CA,MA: calendar fingerprint includes the group name —<br/>pointers in this group are marked dirty and the calendar<br/>sync is driven directly (no local row is written,<br/>so no flush would consume the dirty marks) —<br/>existing events are re-titled
 ```
 
@@ -761,7 +759,7 @@ If a member deletes their Google account outside DeLaClaw, their Drive permissio
 
 ### Design decisions (decided 2026-09-07)
 
-The flows above surfaced 14 design questions, all decided on 2026-09-07 and recorded in the **DeLaClaw design decisions** space ("Drive sharing" tab). Assumption: sharing is not yet exposed — no groups exist in the wild, so there are no backward-compatibility constraints (greenfield). Twelve more were decided with the attachments work in November 2026 (items 15–26).
+The flows above surfaced 14 design questions, all decided on 2026-09-07 and recorded in the **DeLaClaw design decisions** space ("Drive sharing" tab). That was decided under a greenfield assumption — sharing unexposed, no groups in the wild — which no longer holds: groups exist behind the early-access gate, so formats are not free to break. Twelve more were decided with the attachments work in November 2026 (items 15–26).
 
 1. **Join notification** — the creator's poll shows a toast when a pending invitee flips to joined.
 2. **Deletion sync intents** — each group entry keeps per-item-file in-memory `createdIds`/`deletedIds` intent sets; reconciliation retains pending creates, drops remotely-deleted items, and suppresses remotely-stale copies of pending deletes. Each upload acknowledges only the intents its payload represented, so an ID created mid-upload stays pending. The logic is backend-agnostic (`sharing-file-reconcile.js`), shared by all file-based adapters.
@@ -772,7 +770,7 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 7. **Creator-only enforcement** — `inviteUser`/`removeUser` throw unless the caller is the creator; the invite/remove UI is hidden from non-creators.
 8. **Account deletion** — superseded 2026-09-29: the wipe now runs in gated order — created groups deleted (for all members), joined groups left, synced calendar deleted, personal Drive folder permanently deleted; any step failing aborts the flow and the connection stays intact. (Was: joined groups left alone, created groups left in place, calendar deleted, personal folder trashed.)
 9. **Externally deleted accounts** — no detection; ghost rows linger until the creator removes them.
-10. **Placeholder exhaustion** — `extra_N.json` raised from 10 to 12 now; behavior at exhaustion deferred.
+10. **Placeholder exhaustion** — decided as `extra_N.json` raised from 10 to 12; the code never followed: `EXTRA_COUNT` is 10, so a group folder holds `extra_1..10.json`. Behaviour at exhaustion deferred.
 11. **Received-item placement** — always `__shared__`.
 12. **Access loss** — a joined group whose folder becomes unreachable (member removed, or the group deleted) is purged: pointers deleted outright, no dialog; a toast says access was lost.
 13. **No removal notice file** — removal is detected as definite access loss on the next poll (404, or 403 with a known access-loss reason). Throttled or unknown-reason 403s never purge.
@@ -797,8 +795,8 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 |---|---|
 | `sharing-interface.js` | Canonical method contract; validated at init |
 | `sharing-envelope.js` | Invite code encode/decode (`DLC1.<base64url>`) |
-| `sharing-drive.js` | Drive adapter (implements the target design) |
-| `sharing-ui.js` | Settings pane, share popovers, badges, join flow |
+| `sharing-drive.js` | Drive adapter |
+| `sharing-ui.js` | Share popovers, badges, join flow (group management itself is the Group tab, `groups.js`) |
 | `sharing-file-reconcile.js` | Intent-aware item-file reconciliation |
 | `sharing-mutation-queue.js` | Per-item queued update mutations |
 | `shared-pointers.js` | Creator grace period and duplicate personal-pointer repair |

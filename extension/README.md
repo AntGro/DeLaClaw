@@ -26,6 +26,7 @@ node extension/package.mjs
 Stamps the repo `VERSION` into both manifests, the known schema
 version (latest `DRIVE_MIGRATIONS` key) into `variant.js`, copies the
 app's pure modules (`js/frequency-rule.js`, `js/calendar-pure.js`,
+`js/privacy-pure.js`, `js/sections-pure.js`,
 `migrations/version-compare.js`) and the theme variables from
 `style.css`, and downscales the icons. It fails loudly if a pinned key
 does not derive its registered extension ID.
@@ -36,8 +37,8 @@ does not derive its registered extension ID.
 2. Load unpacked → `extension/dist/prod` (and `dist/dev` for the Dev
    variant). The two install side by side.
 3. Click the toolbar icon → Sign in with Google
-   (`antoine.grosnit70@gmail.com`), confirm the account shown, then
-   quick-add and mark habits done.
+   with the account that holds your DeLaClaw data, confirm the account
+   shown, then quick-add and mark habits done.
 4. Verify the shortcut registered: `chrome://extensions/shortcuts`
    (Ctrl+Shift+Y Prod / Ctrl+Shift+U Dev; Command+Shift on Mac).
 
@@ -81,3 +82,17 @@ the app's algorithm, schema-version guard, capture escaping).
   resolved as: General is the preselected default, not a listed user
   category — flag it if that reading is wrong).
 - Snoozed habits are hidden from the due list (decided 15 Nov 2026).
+- On-screen privacy masking reaches the popup (v2.32.305): a due
+  habit hidden by itself, its bucket or a section above it shows the
+  fixed placeholder with an eye beside it, and hidden TODO categories
+  and sections are masked in the picker while staying selectable. The
+  worker decides, using the app's own inheritance over the app's own
+  section tree, and it needs `habit_categories.json` to do that — a
+  folder missing that file fails the load rather than guessing that a
+  habit is visible. A category's real name never leaves the worker; a
+  masked habit's name does, in popup memory only, so the eye can reveal
+  it without going back to Drive. The reveal lives in the popup
+  document, so closing the popup re-hides it; there's no idle timer as
+  in the app, since a popup that loses focus is already gone. Each eye
+  opens one habit — the popup shows no buckets, so there's no subtree
+  to open.

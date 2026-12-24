@@ -92,3 +92,9 @@ Contracts describe **what must stay true** (business invariants), not how the UI
 - **Hand-maintained dependency docs** — rejected: proven to drift within days. Every contract audited in this session had stale counts and missing features.
 - **Inline code comments only** — rejected: scattered across files, no single queryable index, no blast-radius graph, no automated freshness enforcement.
 - **Richer CODEMAP schema (merge contracts into JSON)** — rejected: business invariants are contextual and narrative ("this guard prevents a race when..."); they don't reduce well to JSON fields. The two-layer approach (structural facts in CODEMAP, invariants in contracts) plays to each format's strengths.
+
+## Amendment (2026-12-24)
+
+- **Agents do not arrive through ADR 0004.** The context above has AI agents editing the codebase "via delegated access per ADR 0004"; that verification contract was never implemented, the Agents pane is behind a coming-soon gate, and no connection method validates a token yet. The agents CODEMAP serves are ordinary coding agents working in a checkout. The argument for the index never depended on the delegation story, but the sentence should not be quoted as a capability.
+- **The index grew.** Per module it also carries `entry` and `i18n_count`, and the file has top-level `tables` (which modules use each) and `css_registry` sections beside `features` and `core`. CODEMAP itself is the inventory — including how many contracts exist, which this ADR's "all 11" happened to get right at the time and should not be trusted for.
+- **Blast radius example.** Changing `todos.js` now surfaces calendar-sync, calendar, main, sharing-ui and welcome as dependents, not the two named above. That is the point of generating it.

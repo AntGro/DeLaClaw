@@ -5,7 +5,7 @@ Lists are general-purpose checklists — anything that doesn't fit TODOs, habits
 ## Lists and sections
 
 - A list has a name (100 characters, shortname 20), a colour and an icon.
-- Lists can be organised into nested sections: a section is a list row (`kind='section'`) containing other lists. A list can be turned into a section, and a new list can be added inside a section. Deleting a section deletes its whole subtree. See [ADR 0010](adrs/0010-nested-sections.md).
+- Lists can be organised into nested sections: a section is a list row (`kind='section'`) containing other lists. A list can be turned into a section, and a new list can be added inside a section. Deleting an empty section deletes it; a non-empty one asks first — move its children up one level, or delete the whole subtree. See [ADR 0010](adrs/0010-nested-sections.md).
 - Lists reorder by long-press drag (150ms) on the nav buttons, the same uniform system as the rest of the app.
 
 ## Items
@@ -15,11 +15,12 @@ Lists are general-purpose checklists — anything that doesn't fit TODOs, habits
 - Item text shows truncated at 120 characters with a show-more; notes at 500 with a show-more.
 - Quick-add from the list; inline edit saves only on Enter or the confirm button — clicking away cancels, never saves.
 - Items reorder by long-press drag (150ms), within a list or across lists: moving an item to another list updates its `list_id` and re-numbers `sort_order` on both lists. A shared item keeps its sharing data when moved — only the list is local.
-- A list taller than its 400px height shows a subtle shadow at the top edge while there is more content above, and at the bottom edge while there is more below.
+- A card grows to fit its list up to the card's own height cap; only past that does the list scroll, with a subtle shadow at the top edge while there is more content above, and at the bottom edge while there is more below.
+- Everything in a row shares the row's height, at the top level and inside sections alike, so short or empty buckets expand to match their tallest neighbour instead of leaving dead space beneath them. A bucket beside a section taller than the card cap stops at the cap.
 
 ## Search
 
-The Lists filter matches item text, note, and attachment file names, case-insensitively.
+The Lists filter matches item text, note, and attachment file names, case-insensitively. Masked content is the exception: a hidden item, list or section doesn't match at all until you reveal it, so the search box can't be used to probe for what's hidden — see [Privacy Masking](privacy-masking.md).
 
 ## Attachments
 
@@ -39,18 +40,22 @@ Deleting an item trashes only the deleter's own recorded files and their own per
 
 The group rules — grants, join-backfill, revoke on unshare, keep-copies — live in [Sharing](sharing.md#attachments).
 
-TODOs and Habits support the same mechanism (v2.32.193): the paperclip sits on the TODO/habit row, chips render under it, and the upload, record and delete rules above apply unchanged. Two differences: a TODO's records travel in the sharing payload like a list item's, while a habit's travel top-level on the shared habit; and on the Welcome page both show read-only chips — attach and remove happen only on their own pages. On touch devices Attach is in the kebab menu for TODOs and Habits (Done + Edit stay the primaries), while list items keep Attach as a primary. Events support the same mechanism (v2.32.199): the paperclip and chips live in the edit modal (a new event has no row to attach to yet), the day panel shows read-only chips under the event row, and a shared event's records travel in the payload like a TODO's — the edit merge carries them, so saving an edit never wipes them.
+TODOs and Habits support the same mechanism (v2.32.193): the paperclip sits on the TODO/habit row, chips render under it, and the upload, record and delete rules above apply unchanged. Two differences: a TODO's records travel in the sharing payload like a list item's, while a habit's travel top-level on the shared habit; and on the Welcome page both show read-only chips — attach and remove happen only on their own pages. On touch devices Attach is in the kebab menu for TODOs and Habits (Done + Edit stay the primaries), while list items keep Attach as a primary. Events support the same mechanism (v2.32.199): the paperclip lives in the edit modal (a new event has no row to attach to yet) and, since v2.32.323, on the calendar day row alongside the TODO/habit paperclip; the day panel shows the chips under the row (saved chips read-only there, pending uploads with cancel/retry), and a shared event's records travel in the payload like a TODO's — the edit merge carries them, so saving an edit never wipes them.
 
 ## Sharing
 
 Share a single item, share from the add row, or bulk-share a whole list. Unshare is offered on shared items you created; other members' shared items offer copy-to-personal instead. Group management is currently behind a release gate — the Group tab shows a coming-soon placeholder; the sharing logic and any existing groups are unaffected. Full model: [Sharing](sharing.md).
 
+## Privacy masking
+
+A list, a section or a single item can be hidden on screen — the name, text, notes and attachment names show as a fixed `••••••••`, while checkboxes, counts and drag keep working. The setting is three-state (inherit / hidden / visible) with the nearest explicit one winning, so a hidden gift list can still hold one item you chose to leave visible. Full model, including the limits: [Privacy Masking](privacy-masking.md).
+
 ## Data model
 
 | Table | Contents |
 |---|---|
-| `lists` | id, name, shortname, color, icon, sort_order, archived, kind (`'bucket'` / `'section'`), parent_id, owner_id |
-| `list_items` | id, list_id (FK, CASCADE on delete), text, checked, note, attachments (JSON string), sort_order, shared_id, shared_group_id, owner_id |
+| `lists` | id, name, shortname, color, icon, sort_order, archived, kind (`'bucket'` / `'section'`), parent_id, privacy, owner_id |
+| `list_items` | id, list_id (FK, CASCADE on delete), text, checked, note, attachments (JSON string), sort_order, privacy, shared_id, shared_group_id, owner_id |
 
 The `archived` column exists in the schema but list archival is not exposed in the UI.
 
@@ -59,5 +64,6 @@ Character limits: [Character Limits](char-limits.md) (list name 100 / shortname 
 ## Related
 
 - [Sharing](sharing.md) — group model, attachment group rules, design decisions 15–26
+- [Privacy Masking](privacy-masking.md) — hiding items, lists and sections on screen
 - [ADR 0010 — Nested sections](adrs/0010-nested-sections.md)
 - [Character Limits](char-limits.md)

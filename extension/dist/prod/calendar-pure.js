@@ -64,6 +64,115 @@ export function isHabitSnoozed(habit, todayStr) {
   return !!(habit && habit.snoozed_until && todayStr && habit.snoozed_until > todayStr);
 }
 
+// Active TODO snooze, the tabs' exact instant test: timed snoozes
+// included, so a snooze expiring at 15:00 is active at 14:59.
+export function isTodoSnoozed(snoozeUntil, now = new Date()) {
+  return !!(snoozeUntil && new Date(snoozeUntil) > now);
+}
+
+/**
+ * A TODO's due state for a surface that keeps the row in sight (the
+ * Group index): snoozed wins over overdue, so the pill and the edge
+ * go quiet together while the due date stays shown. Overdue here is
+ * the tabs' instant check — a timed deadline earlier today counts —
+ * where the calendar's placement compares date strings, a chip being
+ * a day's thing; only the snooze test is shared.
+ */
+export function todoDueState(due, snoozeUntil, now = new Date()) {
+  const snoozed = isTodoSnoozed(snoozeUntil, now);
+  return { snoozed, overdue: !snoozed && isDueOverdue(due, now) };
+}
+
+/**
+ * A TODO's calendar placement (decided 2026-12-23: keep the chip,
+ * drop the nag). The chip always sits on the real due date, so the
+ * calendar stays a true record of deadlines; but while a snooze is
+ * active there is no overdue flag and no mirror onto today — snooze
+ * exists to stop the daily chase, and a red edge every morning
+ * undid it. The moment the snooze expires, overdue returns in full.
+ * Active is the tabs' exact test, an instant comparison, never a
+ * date string: TODO snoozes can be timed (1h, 3h presets), so a
+ * snooze expiring at 15:00 is active at 14:59 and over at 15:00.
+ * Habits differ on purpose — occurrences inside their window are
+ * hidden outright, because a cadence has a next occurrence to show;
+ * a TODO has one deadline, and hiding it from its own week would
+ * make planning lie.
+ */
+export function todoCalendarPlacement(dueDateStr, todayStr, snoozeUntil, now = new Date()) {
+  const snoozed = isTodoSnoozed(snoozeUntil, now);
+  const overdue = !!(dueDateStr && todayStr && dueDateStr < todayStr && !snoozed);
+  return { snoozed, overdue, mirrorToday: overdue };
+}
+
+/**
+ * A habit's due status against a local today ('YYYY-MM-DD'): snoozed
+ * wins (the wake date is still ahead), then the calendar distance of
+ * `next_due` — overdue, due today / tomorrow / within a week, or on
+ * track. Draft and finished are the caller's own flags, checked
+ * before this. One copy for the Habits tab, Welcome, the calendar
+ * day panel and the Group index, so the four can never disagree on
+ * what "soon" means. Passing an occurrence date as `next_due` reads
+ * that occurrence's own distance, which is what the day panel paints.
+ */
+export function habitDueStatus(habit, todayStr) {
+  if (isHabitSnoozed(habit, todayStr)) return 'snoozed';
+  if (!habit?.next_due) return 'no-date';
+  // Compare calendar dates, not timestamps: a date-only next_due is
+  // that local day, and rounding keeps a 23h/25h DST day one day.
+  const due = parseLocalDate(habit.next_due);
+  const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
+  const diffDays = Math.round((dueDay - parseLocalDate(todayStr)) / 86400000);
+  if (diffDays < 0) return 'overdue';
+  if (diffDays === 0) return 'due-today';
+  if (diffDays === 1) return 'due-tomorrow';
+  if (diffDays <= 7) return 'due-soon';
+  return 'on-track';
+}
+
+/**
+ * The colour of an item row's 3px left edge, in the tabs' own
+ * language: the edge encodes STATE, never category (the category
+ * already has its header, dot or chip tint). TODOs take their
+ * priority colour first, then overdue red, then the plain grey;
+ * habits take their due status (red / yellow within the week /
+ * green on track, muted with no date or while snoozed — the Habits
+ * tab leaves a snoozed row edgeless, but a row that is one of many
+ * types needs the edge to stay an item, so it reads muted); list
+ * items are muted, events the event colour, birthdays pink, orange
+ * in the week they fall due. A settled row — done, checked,
+ * finished, a past event — is muted whatever it was. Drafts never
+ * reach the surfaces that paint through here (the calendar skips
+ * them, a shared habit is never a draft), so there is no dashed
+ * case: every edge is solid. Priority is matched against the known
+ * levels, never interpolated, so a shared payload cannot smuggle a
+ * value into a style attribute.
+ */
+export function itemEdgeColor(type, { settled = false, priority = null, overdue = false, habitStatus = null, date = null, today = null } = {}) {
+  if (settled) return 'var(--muted)';
+  if (type === 'todo') {
+    const prio = new Map([
+      ['urgent', 'var(--priority-urgent, #ef4444)'],
+      ['high', 'var(--priority-high, #f97316)'],
+      ['medium', 'var(--priority-medium, #eab308)'],
+      ['low', 'var(--priority-low, #3b82f6)'],
+    ]).get(priority); // a Map, so 'constructor' is just an unknown level
+    if (prio) return prio;
+    return overdue ? 'var(--red)' : 'var(--fc-draft)';
+  }
+  if (type === 'habit') {
+    if (habitStatus === 'overdue') return 'var(--red)';
+    if (habitStatus === 'due-today' || habitStatus === 'due-tomorrow' || habitStatus === 'due-soon') return 'var(--yellow)';
+    if (habitStatus === 'on-track') return 'var(--green)';
+    return 'var(--muted)';
+  }
+  if (type === 'event') return 'var(--event-color)';
+  if (type === 'birthday') {
+    const diff = date && today ? Math.round((parseLocalDate(date) - parseLocalDate(today)) / 86400000) : null;
+    return diff !== null && diff >= 0 && diff <= 7 ? '#f97316' : 'var(--pink)';
+  }
+  return 'var(--muted)'; // list items, and anything unknown
+}
+
 export function parseLocalDate(value) {
   const s = String(value ?? '');
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
@@ -234,6 +343,65 @@ export function wallTimeToInstant(dateStr, timeStr, timeZone) {
 }
 
 /**
+ * Timed-event form rules, on real datetimes now the form carries an
+ * end date of its own (an event can run 22:00 to 02:00 next day).
+ *
+ * Moving the start TIME: a still-valid end stays exactly where it is,
+ * so moving 09:00-12:00 to a 10:00 start keeps the 12:00 end. Only an
+ * end at or before the new start moves, to one hour later, crossing
+ * midnight naturally — the old 23:59 clamp is gone. That hour is an
+ * INSTANT hour, computed through wallTimeToInstant in the form's
+ * timezone: across a spring-forward night a 01:30 start ends at wall
+ * 03:30, because 02:30 doesn't exist and the event really lasts an
+ * hour. Nonexistent and ambiguous wall times keep whatever policy
+ * wallTimeToInstant already has; these rules never invent a second one.
+ */
+const _validTime = (v) => typeof v === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+function _timedFieldsValid(f) {
+  return f && isValidDateOnly(f.startDate) && isValidDateOnly(f.endDate)
+    && _validTime(f.startTime) && _validTime(f.endTime);
+}
+export function timedEventEndAfterStartTimeChange(fields) {
+  const { startDate, startTime, endDate, endTime, timeZone } = fields || {};
+  if (!_timedFieldsValid(fields)) return { endDate, endTime };
+  const tz = timeZone || 'UTC';
+  let startMs, endMs;
+  try {
+    startMs = Date.parse(wallTimeToInstant(startDate, startTime, tz));
+    endMs = Date.parse(wallTimeToInstant(endDate, endTime, tz));
+  } catch { return { endDate, endTime }; }
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs > startMs) return { endDate, endTime };
+  const endIso = new Date(startMs + 3600000).toISOString();
+  return { endDate: instantToDateStr(endIso, tz), endTime: instantToTimeStr(endIso, tz) };
+}
+
+/**
+ * Moving the start DATE shifts the end date by the same number of
+ * days, preserving the duration: a three-hour event moved a week
+ * later stays three hours, and an overnight event stays overnight.
+ * This one is calendar arithmetic on purpose — wall times don't
+ * change, so 22:00-02:00 is still 22:00-02:00 after the move, even
+ * when a DST transition in between makes the instant duration an
+ * hour longer or shorter. Malformed dates change nothing.
+ */
+export function timedEventEndDateAfterStartDateChange(prevStartDate, startDate, endDate) {
+  if (!isValidDateOnly(prevStartDate) || !isValidDateOnly(startDate) || !isValidDateOnly(endDate)) return endDate;
+  const delta = Math.round((parseLocalDate(startDate) - parseLocalDate(prevStartDate)) / 86400000);
+  return delta ? addDays(endDate, delta) : endDate;
+}
+
+/**
+ * The all-day end date after the user changes the start date. Equal
+ * dates are a valid one-day event, so this fires only when the end
+ * has fallen before the start, and then the end comes with the start
+ * (a one-day event again, rather than an error on save).
+ */
+export function allDayEventEndAfterStartChange(startDate, endDate) {
+  if (!isValidDateOnly(startDate) || !isValidDateOnly(endDate)) return endDate;
+  return endDate < startDate ? startDate : endDate;
+}
+
+/**
  * The full day span an event occupies for a viewer in viewerTz:
  * { startDate, endDate } ('YYYY-MM-DD', inclusive) or null when the
  * event carries no usable dates. Timed events: the days overlapped
@@ -273,6 +441,34 @@ export function eventDatesInRange(ev, rangeStart, rangeEnd, viewerTz) {
     if (d === end) break;
   }
   return out;
+}
+
+/**
+ * What a calendar chip says around an event's title on one occupied
+ * day: { leadingArrow, time, trailingArrow }. The scheme is
+ * symmetric, so every chip says where the reader is in the event
+ * without opening the day: a 22:00-02:00 party reads "22:00 Party ->"
+ * then "-> 02:00 Party", a day in the middle carries an arrow on
+ * each side and no time (neither end is that day), and a single-day
+ * event keeps just its start time. Full-day events get the same
+ * arrows minus the times.
+ *
+ * Placement already decided the hard cases, and this only reads its
+ * flags: an end exactly at midnight claims no part of the next day,
+ * so such an event ends where it is painted and never grows a
+ * trailing arrow promising a chip that doesn't exist. Times arrive
+ * pre-formatted in the viewer's timezone, like the placement itself.
+ * The SVG generators call this too, so a replica can't drift from
+ * the app's chips.
+ */
+export function eventChipParts({ allDay, startsHere, endsHere, startTimeLabel, endTimeLabel } = {}) {
+  return {
+    leadingArrow: startsHere === false,
+    time: allDay ? ''
+      : startsHere ? (startTimeLabel || '')
+      : endsHere ? (endTimeLabel || '') : '',
+    trailingArrow: endsHere === false,
+  };
 }
 
 /**
@@ -496,4 +692,25 @@ export function getWeekDates(dateStr) {
     const t = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
     return toDateStr(t.getFullYear(), t.getMonth(), t.getDate());
   });
+}
+
+/**
+ * How many month-cell chips fit a chips area of `available` px, the
+ * rest going behind a "+N" counter of `counterH` px (items separated
+ * by `gap`). All chips fitting without a counter always wins, so the
+ * counter never hides one chip that would have fitted in the
+ * counter's own space; otherwise the largest prefix that leaves room
+ * for the counter, possibly none. Shown + N is the day's total by
+ * construction — the caller counts the same list it measured.
+ */
+export function fitChipCount(chipHeights, available, gap, counterH) {
+  const heights = chipHeights || [];
+  const stack = (list) => (list.length ? list.reduce((a, h) => a + h, 0) + gap * (list.length - 1) : 0);
+  if (stack(heights) <= available) return heights.length;
+  let shown = 0;
+  for (let n = 1; n < heights.length; n++) {
+    if (stack(heights.slice(0, n)) + gap + counterH <= available) shown = n;
+    else break;
+  }
+  return shown;
 }

@@ -16,9 +16,12 @@
 //                   icons/icon-512-dev.png (Dev)
 //   popup.css     — theme variables copied from the app's style.css
 //                   (:root + [data-theme="light"]); no second copy
-//   *.js copies  — js/frequency-rule.js, js/calendar-pure.js and
+//   *.js copies  — js/frequency-rule.js, js/calendar-pure.js,
+//                   js/privacy-pure.js, js/sections-pure.js and
 //                   migrations/version-compare.js are copied verbatim
-//                   (the app's pure modules; reused, never reimplemented)
+//                   (the app's pure modules; reused, never reimplemented).
+//                   sections-pure qualifies: it imports nothing, and the
+//                   db its migration runners use is an argument.
 //
 // Run from the repo root:  node extension/package.mjs
 // Then load extension/dist/prod (or dev) unpacked in Chrome.
@@ -117,6 +120,8 @@ function main() {
   const copiedModules = [
     ['js/frequency-rule.js', 'frequency-rule.js'],
     ['js/calendar-pure.js', 'calendar-pure.js'],
+    ['js/privacy-pure.js', 'privacy-pure.js'],
+    ['js/sections-pure.js', 'sections-pure.js'],
     ['migrations/version-compare.js', 'version-compare.js'],
   ];
 

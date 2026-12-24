@@ -11,10 +11,11 @@
 // ===================================================================
 
 import state, { SHARED_CATEGORY } from './state.js';
-import { esc, nextPaletteColor, showToast, isMobileUA } from './utils.js';
+import { esc, nextPaletteColor, showToast } from './utils.js';
 import { lucideIcon } from './icons.js';
 import { parseImportArray } from './import-pure.js';
 import { isDateOnly } from './calendar-pure.js';
+import { shareGroupSelectOptionsHtml } from './sharing-ui.js';
 
 // -------------------------------------------------------------------
 // Creation helpers
@@ -125,13 +126,9 @@ function isoToLocalInput(iso) {
 //
 export async function openBatchImportModal(cfg) {
   const parse = cfg.parse || parseImportArray;
-  const { LLM_SERVICES } = await import('./demo-chooser.js');
+  const { llmServiceButtons } = await import('./llm-services.js');
 
-  const isMobile = isMobileUA();
-  const serviceButtons = LLM_SERVICES.map(s => {
-    const href = isMobile && s.appUrl ? s.appUrl : s.url;
-    return `<a href="${href}" target="_blank" rel="noopener" class="dc-llm-btn">${s.svg}<span>${s.name}</span></a>`;
-  }).join('');
+  const serviceButtons = llmServiceButtons();
 
   const catChecks = cfg.categories
     .map(c => `<label class="import-cat-check"><input type="checkbox" data-cat-name="${esc(c.name === '' ? cfg.promptDefaultCategory : c.name)}" checked> ${esc(c.display)}</label>`)
@@ -388,13 +385,20 @@ export async function openBatchImportModal(cfg) {
     if (el) el.textContent = cfg.selectedCount(validSelectedCount(), parsedItems.length);
   }
 
-  function groupOptionsHtml(item) {
-    let opts = '<option value="">—</option>' + cfg.groups.map(g =>
-      `<option value="${esc(g.id)}"${g.id === item.group_id ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
-    if (item.group_id && !item.groupName) {
-      opts += `<option value="${esc(item.group_id)}" selected>${esc(item.group_id)}</option>`;
-    }
-    return opts;
+  function groupOptionsHtml(item, i) {
+    // The same modal select options as everywhere else, wording
+    // included. An unknown group id survives as its own selected
+    // option, read from the RAW row: validation nulls group_id on
+    // every error path, so the validated item can't name it, and
+    // without the option the review card showed the error beside a
+    // select already sitting on Personal — picking Personal fired no
+    // event, and the item stayed excluded with no way to clear it.
+    const raw = parsedRaw[i]?.group_id;
+    const rawId = (typeof raw === 'string' && raw.trim()) ? raw.trim() : '';
+    return shareGroupSelectOptionsHtml(cfg.groups, {
+      selectedId: item.group_id || '',
+      unknownId: (rawId && !cfg.groups.some(g => g.id === rawId)) ? rawId : '',
+    });
   }
 
   function renderFieldInput(field, item, i) {
@@ -413,7 +417,7 @@ export async function openBatchImportModal(cfg) {
       case 'datalist':
         return `<input ${attrs} list="${cfg.modalId}Data-${field.key}" value="${esc(val)}">`;
       case 'grouplist':
-        return `<select ${attrs}>${groupOptionsHtml(item)}</select>`;
+        return `<select ${attrs}>${groupOptionsHtml(item, i)}</select>`;
       default:
         return `<input type="text" ${attrs} value="${esc(val)}">`;
     }

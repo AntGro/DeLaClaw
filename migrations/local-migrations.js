@@ -856,4 +856,86 @@ export const LOCAL_MIGRATIONS = {
   '2.32.199': `
     ALTER TABLE events ADD COLUMN attachments TEXT;
   `,
+
+  // 2.32.305: on-screen privacy masking. Every maskable personal row
+  // gains a nullable `privacy` column: NULL means inherit from whatever
+  // contains it, and the only explicit values are 'hidden' and
+  // 'visible' (js/privacy-pure.js, where normalizePrivacy treats
+  // anything else as inherit). No CHECK constraint on purpose — the
+  // Demo adapter's validateRow would reject the NULL that inherit
+  // depends on. Nothing is hidden yet, so existing rows start NULL and
+  // every chain resolves to visible. Flashcards and their decks are
+  // not maskable, so they get no column.
+  '2.32.305': `
+    ALTER TABLE todo_categories ADD COLUMN privacy TEXT;
+    ALTER TABLE habit_categories ADD COLUMN privacy TEXT;
+    ALTER TABLE todos ADD COLUMN privacy TEXT;
+    ALTER TABLE habits ADD COLUMN privacy TEXT;
+    ALTER TABLE birthdays ADD COLUMN privacy TEXT;
+    ALTER TABLE events ADD COLUMN privacy TEXT;
+    ALTER TABLE lists ADD COLUMN privacy TEXT;
+    ALTER TABLE list_items ADD COLUMN privacy TEXT;
+  `,
+
+  // 2.32.328: PAO decks — a third deck_type ('pao') on flashcard_decks,
+  // its per-deck letter code (nullable: null reads as the default in
+  // js/pao-pure.js, so an untouched deck stores nothing), and the
+  // pao_entries grid table. One row per filled number, UNIQUE per deck;
+  // the CHECK mirrors the parser's 0-99. No stats columns: per-direction
+  // revision state gets its own table when practice lands.
+  '2.32.328': `
+    ALTER TABLE flashcard_decks ADD COLUMN pao_code TEXT;
+    CREATE TABLE IF NOT EXISTS pao_entries (
+      id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+      deck_id TEXT NOT NULL REFERENCES flashcard_decks(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 99),
+      person TEXT NOT NULL,
+      action TEXT,
+      object TEXT,
+      owner_id TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE (deck_id, number)
+    );
+  `,
+
+  // 2.32.329: PAO training — per-direction reflex state gets the table
+  // 2.32.328 promised: one row per entry + direction (six directions,
+  // js/pao-pure.js), the shared FSRS fields, and recall latency (last
+  // plus a last-twenty JSON list). FK cascade with the entry on Local;
+  // the app also deletes stats explicitly, cross-backend. Scenes and
+  // long numbers store no rows of their own: a missed long-number cell
+  // only pulls its reflex rows due.
+  '2.32.329': `
+    CREATE TABLE IF NOT EXISTS pao_stats (
+      id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+      entry_id TEXT NOT NULL REFERENCES pao_entries(id) ON DELETE CASCADE,
+      direction TEXT NOT NULL,
+      stability REAL NOT NULL DEFAULT 0,
+      difficulty REAL NOT NULL DEFAULT 5,
+      last_review TEXT,
+      next_review TEXT,
+      review_count INTEGER NOT NULL DEFAULT 0,
+      relearning INTEGER NOT NULL DEFAULT 0,
+      last_latency_ms INTEGER,
+      recent_latencies TEXT,
+      owner_id TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE (entry_id, direction)
+    );
+  `,
+
+  // 2.32.338: the PAO wording fingerprint — pao_stats says which role
+  // text it was trained on, and a row whose wording no longer matches
+  // the cell is ignored on every read (js/pao-pure.js), so a rewording
+  // deletes nothing and a refused delete can no longer strand stale
+  // reflexes. Nullable with no backfill on purpose: NULL is a row
+  // written before the column, which matches whatever the cell says
+  // and is stamped on its next write — backfilling today's wording
+  // would claim the same thing less honestly, and a grid reworded
+  // since its last review would keep stats either way.
+  '2.32.338': `
+    ALTER TABLE pao_stats ADD COLUMN wording TEXT;
+  `,
 };

@@ -4,36 +4,48 @@ import { initHero, showHero, hideHero, injectGateLogo } from './hero.js';
 import { t, getLang, setLang, nextLang } from './i18n.js';
 import { renderStorm, generateStorm, LOGO_DEFAULTS, animLoading, animLock, animUnlock } from './logo.js';
 import { LOGOS, LABELS } from './backend-logos.js';
-import state, { IDEAS_KEY, THEME_KEY, CURRENT_VIEW_KEY, STAY_CONNECTED_KEY } from './state.js';
+import state, { IDEAS_KEY, THEME_KEY, CURRENT_VIEW_KEY, STAY_CONNECTED_KEY, ALL_TABS } from './state.js';
 import db from './db.js';
 import { createRestAdapter } from './adapters/rest.js';
 import { wrapWithOfflineCache, loadCacheSnapshot, driveCacheScope, showReadOnlyBanner, hideReadOnlyBanner, wrapReadOnlyAdapter, cacheSharingSnapshot } from './adapters/offline-cache.js';
 import { DRIVE_SCOPE_FILE, clearStoredDriveEmail, getStoredDriveEmail } from './adapters/drive.js';
 import { initCalSync, enableCalSync, disableCalSync, getCalSyncPrefs, reconcileAll as reconcileCalendar, reconcileLedger as reconcileCalendarLedger, syncTable as syncCalendarTable, markDirty as markCalDirty, markCategoryRenamed, deleteTypeEvents, pushType as pushCalType, resetCalendar as resetCalendarForImport, CAT_TABLE_TO_ITEM_TABLE } from './calendar-sync.js';
 
-import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, updateTaskListMaxHeight, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection } from './utils.js';
-import { initScrollEdgeShadows } from './item-utils.js';
+import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection } from './utils.js';
+import { initScrollEdgeShadows, suppressContextMenuWhileDragging } from './item-utils.js';
 
 const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'account'];
 // Every tab the app can show. Boot, switchView and refreshCurrentView all
 // consult this list so a stale saved view (e.g. a removed tab) falls back
 // to Welcome instead of showing a blank page.
 const VALID_VIEWS = ['welcome', 'todos', 'habits', 'calendar', 'flashcards', 'lists', 'groups'];
-import { refreshTodos, renderTodos, getTodoCounts, initTodoModals, syncSharedTodos } from './todos.js';
-import { refreshHabits, renderHabits, initHabitModals, syncSharedHabits } from './habits.js';
-import { refreshBirthdays, initBirthdayModals } from './birthdays.js';
-import { refreshEvents, initEventModals, syncSharedEvents } from './events.js';
-import { renderCalendar } from './calendar.js';
+import { refreshTodos, renderTodos, getTodoCounts, initTodoModals, syncSharedTodos, repairSharedTodoPointers } from './todos.js';
+import { refreshHabits, renderHabits, initHabitModals, syncSharedHabits, repairSharedHabitPointers } from './habits.js';
+import { refreshBirthdays, initBirthdayModals, renderEditBirthdayPrivacySlot } from './birthdays.js';
+import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPointers, renderEditEventPrivacySlot } from './events.js';
+import { renderCalendar, rerenderOpenCalendarDayPanel } from './calendar.js';
 import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts } from './flashcards.js';
-import { refreshLists, renderLists, initListModals, syncSharedListItems } from './lists.js';
-import { renderGroups } from './groups.js';
+import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
+import { renderGroups, rerenderSharedIndex, refreshSharedIndex } from './groups.js';
+import { setPrivacyHooks, clearReveals, hasPrivacyReveals } from './privacy.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
 import { isHabitSnoozed } from './calendar-pure.js';
 import './sharing-ui.js'; // side effects: window.* sharing actions
+import { SHARING_POINTER_TABLES, buildSharingCacheBlob } from './sharing-interface.js';
 import { renderAgentsPane, applyAgentsI18n } from './agents-ui.js';
 import { refreshWelcome, renderWelcome } from './welcome.js';
 import { DEFAULT_CATEGORY_PALETTE, GENERAL_CATEGORY_COLOR } from './state.js';
 import { compareVersions } from '../migrations/version-compare.js';
+
+// Nav colours from the one tab identity, keyed by data-view rather
+// than position: reordering or hiding tabs cannot repaint them.
+// #app starts display:none, so this runs long before the nav shows.
+for (const tab of ALL_TABS) {
+  for (const el of document.querySelectorAll(`.view-tab[data-view="${tab.key}"], [data-tab-color="${tab.key}"]`)) {
+    el.style.setProperty('--tab-color', tab.color);
+    el.style.setProperty('--tab-color-light', tab.lightColor || tab.color);
+  }
+}
 
 // Last-updated tracking (declared early so renderLastUpdated can be called from updateStaticLabels)
 let _lastUpdatedAt = null;
@@ -174,6 +186,12 @@ function setDemoCategoriesFromData(data) {
   for (const h of (store.habits || [])) { h.category_id = habitLookup.get(h.category) || habitLookup.get('') || null; h.category = leafName(h.category); }
   for (const f of (store.flashcards || [])) f.deck_id = deckLookup.get(f.deck) || deckLookup.get('') || null;
   for (const tx of (store.texts || [])) tx.deck_id = deckLookup.get(tx.deck) || deckLookup.get('') || null;
+  // Explicit demo deck rows survive the derivation: a PAO grid carries
+  // its type and letter code on the row, and its entries point at the
+  // row by id — there is no item deck string to build it from.
+  for (const row of (data.flashcard_decks || [])) {
+    if (!store.flashcard_decks.some(r => r.id === row.id)) store.flashcard_decks.push({ ...row });
+  }
 }
 
 // ===================================================================
@@ -434,30 +452,20 @@ function initGate() {
     autoConnect(saved.url, saved.key, saved.mode);
     return;
   }
-  // Check if returning from signup overlay with a pre-selected backend
-  const signupMode = localStorage.getItem('claw_signup_mode');
-  localStorage.removeItem('claw_signup_mode');
   // Set login hash (user is on the login page) — preserve #setup if present,
   // and preserve a deep-link hash (#type/id): it must survive the gate so
   // handleStartupDeepLink can still navigate to the linked item after
   // login/demo entry (a cold-pasted link otherwise dies here).
-  if (window.location.hash !== '#setup' && !signupMode && !parseDeepLink(window.location.hash)) {
+  if (window.location.hash !== '#setup' && !parseDeepLink(window.location.hash)) {
     history.replaceState(null, '', '#login');
     showHero();
   }
-  switchBackendMode(signupMode || 'googledrive');
+  switchBackendMode('googledrive');
   // First visit: show welcome panel instead of login form
-  // Skip welcome and go straight to login form if coming from signup
   const gateWelcome = document.getElementById('gateWelcome');
-  if (signupMode) {
-    gateWelcome.style.display = 'none';
-    document.getElementById('loginForm').style.display = 'flex';
-    document.getElementById('gateGuideLink').style.display = 'none';
-  } else {
-    gateWelcome.style.display = 'block';
-    document.getElementById('loginForm').style.display = 'none';
-    document.getElementById('gateGuideLink').style.display = 'none';
-  }
+  gateWelcome.style.display = 'block';
+  document.getElementById('loginForm').style.display = 'none';
+  document.getElementById('gateGuideLink').style.display = 'none';
   // "Try the demo" button
   document.getElementById('gateWelcomeDemo').addEventListener('click', () => {
     switchBackendMode('demo');
@@ -726,7 +734,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'saveNewEvent', 'saveEditEvent',
     'saveNewDraft', 'saveEditedProposal', 'saveNewFlashcard', 'saveEditFlashcard',
     'saveNewText', 'saveEditText', 'saveEditChunk', 'submitFeedback', 'submitTextReview',
-    'saveEditDeck',
+    'saveNewFlashDeck', 'saveEditDeck', 'savePaoEntry', 'applyPaoImport',
     'saveNewHabit', 'saveEditHabit', 'saveHabitCompletion', 'addHabitFromInput',
     'saveNewHabitCategory', 'saveEditHabitCategory',
     'promoteHabit',
@@ -925,31 +933,11 @@ window.notifyReadOnly = () => showToast(t('toast.readonly_blocked'), 'info');
 // the initial load, after sharing uploads land, and after remote /
 // structural sharing changes — i.e. it always mirrors what the live
 // adapter currently shows, the latest online version.
-async function buildSharingCacheBlob() {
-  const s = state.sharing;
-  if (!s?.getAllGroups) return null;
-  const groups = s.getAllGroups();
-  const itemsByGroup = {};
-  const currentMemberIds = {};
-  for (const g of groups) {
-    itemsByGroup[g.id] = {
-      todos: s.getItems(g.id, 'todo'),
-      habits: s.getItems(g.id, 'habit'),
-      lists: s.getItems(g.id, 'list_item'),
-    };
-    try { currentMemberIds[g.id] = await s.getCurrentMemberId(g.id); }
-    catch { currentMemberIds[g.id] = null; }
-  }
-  let currentUser = null;
-  try { currentUser = await s.getCurrentUser(); } catch { /* identity is optional in the blob */ }
-  return { v: 1, groups, itemsByGroup, currentUser, currentMemberIds };
-}
-
 async function snapshotSharingCache() {
   try {
     const email = getStoredDriveEmail();
     if (!email || !state.driveMode) return;
-    const blob = await buildSharingCacheBlob();
+    const blob = await buildSharingCacheBlob(state.sharing);
     if (blob) await cacheSharingSnapshot(driveCacheScope(email), blob);
   } catch (e) { console.warn('sharing cache snapshot:', e); }
 }
@@ -1059,7 +1047,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
       readOnlySharingBlob = snap.tables.__sharing__?.[0] || null;
       delete snap.tables.__sharing__;
       if (!readOnlySharingBlob) {
-        for (const tbl of ['todos', 'habits', 'list_items']) {
+        for (const tbl of SHARING_POINTER_TABLES) {
           if (Array.isArray(snap.tables[tbl])) snap.tables[tbl] = snap.tables[tbl].filter(r => !r.shared_id);
         }
       }
@@ -1247,10 +1235,23 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
       state.markCalDirty = markCalDirty; // shared-sync fingerprint diff marks pointers dirty directly
       state.syncCalendarTable = syncCalendarTable; // shared-sync drives the calendar directly: renames/remote edits touch no local row, so no flush would consume the dirty marks
       adapter._onTableFlushed = (table) => {
-        // Category table flush → sync the corresponding item table
-        const itemTable = CAT_TABLE_TO_ITEM_TABLE[table];
-        const syncTarget = itemTable || table;
-        syncCalendarTable(syncTarget).catch(e => console.warn('Calendar table sync:', e));
+        (async () => {
+          // A 412 merge can bring in a second pointer planted by another
+          // device. Repair before the calendar mirror reads the table.
+          const repair = {
+            todos: [repairSharedTodoPointers, refreshTodos],
+            habits: [repairSharedHabitPointers, refreshHabits],
+            list_items: [repairSharedListItemPointers, refreshLists],
+            events: [repairSharedEventPointers, refreshEvents],
+          }[table];
+          if (repair && state.sharing) {
+            const { changed } = await repair[0]();
+            if (changed && !isEditing()) await repair[1]();
+          }
+          // Category table flush → sync the corresponding item table
+          const itemTable = CAT_TABLE_TO_ITEM_TABLE[table];
+          await syncCalendarTable(itemTable || table);
+        })().catch(e => console.warn('Table flush follow-up:', e));
       };
     }
     // No full sync on page load — trust calendar is already synced.
@@ -1380,16 +1381,18 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
 
   // Drive: wire poll-based change detection to the same refresh functions
   if (mode === 'googledrive' && state.driveAdapter) {
+    // Personal polls are where a pointer planted by another device first
+    // becomes visible beside this device's — repair before rendering.
     const driveRefreshMap = {
-      todos: () => refreshTodos(),
-      habits: () => refreshHabits(),
+      todos: async () => { if (state.sharing) await repairSharedTodoPointers(); await refreshTodos(); },
+      habits: async () => { if (state.sharing) await repairSharedHabitPointers(); await refreshHabits(); },
       habit_completions: () => refreshHabits(),
       birthdays: () => refreshBirthdays(),
-      events: () => refreshEvents(),
+      events: async () => { if (state.sharing) await repairSharedEventPointers(); await refreshEvents(); },
       flashcards: () => refreshFlashcards(),
       flashcard_notes: () => refreshFlashcards(),
-      lists: () => refreshLists(),
-      list_items: () => refreshLists(),
+      lists: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(); },
+      list_items: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(); },
       settings: () => loadSettings(),
     };
     state.driveAdapter._onExternalChange = (table) => {
@@ -1602,7 +1605,7 @@ function initDemoBanner() {
     refreshWelcome();
   });
 
-  // Start my own space — opens login overlay on top of demo
+  // Start my own space — leave demo for the setup guide
   const startOwnBtn = document.createElement('button');
   startOwnBtn.className = 'demo-banner-start';
   startOwnBtn.textContent = t('demo.start_own');
@@ -1647,7 +1650,7 @@ document.addEventListener('sharing-group-purge-items', async (e) => {
   const groupId = e.detail?.groupId;
   if (!groupId || !state.db) return;
   try {
-    for (const table of ['habits', 'todos', 'list_items']) {
+    for (const table of SHARING_POINTER_TABLES) {
       await state.db.from(table).delete().eq('shared_group_id', groupId);
     }
   } catch (err) { console.warn('sharing purge items:', err); return; }
@@ -1657,6 +1660,7 @@ document.addEventListener('sharing-group-purge-items', async (e) => {
   await refreshTodos();
   await refreshHabits();
   await refreshLists();
+  await refreshEvents();
   document.dispatchEvent(new CustomEvent('sharing-changed'));
 });
 
@@ -1987,12 +1991,6 @@ function updateStaticLabels() {
     habitSort.options[0].text = t('habits.sort_due');
     habitSort.options[1].text = t('habits.sort_name');
     habitSort.options[2].text = t('habits.sort_last_done');
-  }
-  // Lists sort
-  const listsSort = document.getElementById('listsSortBy');
-  if (listsSort) {
-    listsSort.options[0].text = t('lists.sort_manual');
-    listsSort.options[1].text = t('lists.sort_name');
   }
   // Setup Guide
   const guideEl = document.getElementById('gateGuideLink');
@@ -2335,15 +2333,6 @@ function toggleTheme() {
 // ===================================================================
 // TAB VISIBILITY
 // ===================================================================
-const ALL_TABS = [
-  { key: 'welcome', tabId: 'tabWelcome', icon: 'home', color: '#3b82f6', labelKey: 'nav.today' },
-  { key: 'todos', tabId: 'tabTodos', icon: 'list-checks', color: '#22c55e', labelKey: 'nav.todos' },
-  { key: 'habits', tabId: 'tabHabits', icon: 'repeat', color: '#ec4899', labelKey: 'nav.habits' },
-  { key: 'calendar', tabId: 'tabCalendar', icon: 'calendar', color: '#f97316', labelKey: 'nav.calendar' },
-  { key: 'flashcards', tabId: 'tabFlashcards', icon: 'brain', color: '#06b6d4', labelKey: 'nav.flashcards' },
-  { key: 'lists', tabId: 'tabLists', icon: 'list', color: '#14b8a6', labelKey: 'nav.lists' },
-  { key: 'groups', tabId: 'tabGroups', icon: 'users', color: '#a855f7', labelKey: 'nav.groups' },
-];
 
 function getTabVisibility() {
   return state.tabVisibility;
@@ -2491,6 +2480,7 @@ function initTabConfigToggle(list) {
 function initTabConfigDrag(list) {
   let dragState = null;
   list.querySelectorAll('.tab-config-item').forEach(item => {
+    suppressContextMenuWhileDragging(item, () => dragState?.el === item);
     item.addEventListener('pointerdown', e => {
       // Only initiate drag from the drag handle
       if (!e.target.closest('.tab-config-drag')) return;
@@ -2699,186 +2689,6 @@ function closeCompareModal() {
   document.getElementById('compareModal')?.remove();
 }
 
-/** Login overlay shown from demo "Start my own" button */
-function showSignupOverlay() {
-  document.getElementById('signupOverlay')?.remove();
-  const overlay = document.createElement('div');
-  overlay.id = 'signupOverlay';
-  overlay.className = 'signup-overlay';
-  overlay.addEventListener('click', e => { if (e.target === overlay) closeSignupOverlay(); });
-
-  const box = document.createElement('div');
-  box.className = 'gate-box';
-
-  const title = document.createElement('h1');
-  title.textContent = 'DeLaClaw';
-
-  const hint = document.createElement('p');
-  hint.className = 'gate-storage-hint';
-  hint.textContent = t('login.storage_hint');
-
-  const compareLink = document.createElement('a');
-  compareLink.className = 'backend-compare-link';
-  compareLink.href = '#';;
-  compareLink.textContent = t('compare.link');
-  compareLink.addEventListener('click', showCompareModal);
-
-  // Build a clean form (not a clone) with only what's needed
-  const form = document.createElement('form');
-  form.id = 'signupForm';
-  form.style.display = 'flex';
-  form.style.flexDirection = 'column';
-  form.style.alignItems = 'center';
-  form.style.width = '100%';
-
-  // Backend picker
-  const picker = document.createElement('div');
-  picker.className = 'backend-picker';
-  const modes = [
-    { mode: 'googledrive', label: t('login.mode_drive'), title: 'Google Drive' },
-    { mode: 'local', label: t('login.mode_local'), title: 'Local' },
-  ];
-  let activeMode = 'googledrive';
-  const fieldsDiv = document.createElement('div');
-  fieldsDiv.className = 'gate-fields';
-  fieldsDiv.style.display = 'none';
-  fieldsDiv.style.alignSelf = 'stretch';
-
-  const hintP = document.createElement('p');
-  hintP.className = 'hint';
-
-  const urlLabel = document.createElement('label');
-  urlLabel.className = 'gate-label';
-  const urlLabelLink = document.createElement('a');
-  urlLabelLink.target = '_blank';
-  urlLabelLink.rel = 'noopener';
-  urlLabelLink.textContent = t('login.url_label');
-  urlLabelLink.dataset.tooltip = t('toast.url_tooltip');
-  urlLabel.appendChild(urlLabelLink);
-  const urlInput = document.createElement('input');
-  urlInput.type = 'text';
-  urlInput.placeholder = 'http://localhost:3737';
-
-  const keyDiv = document.createElement('div');
-  const keyLabel = document.createElement('label');
-  keyLabel.className = 'gate-label';
-  const keyLabelLink = document.createElement('a');
-  keyLabelLink.target = '_blank';
-  keyLabelLink.rel = 'noopener';
-  keyLabelLink.textContent = t('login.key_label');
-  keyLabel.appendChild(keyLabelLink);
-  const keyInput = document.createElement('input');
-  keyInput.type = 'password';
-  keyInput.placeholder = 'eyJhbG...';
-  keyDiv.appendChild(keyLabel);
-  keyDiv.appendChild(keyInput);
-
-  fieldsDiv.appendChild(hintP);
-  fieldsDiv.appendChild(urlLabel);
-  fieldsDiv.appendChild(urlInput);
-  fieldsDiv.appendChild(keyDiv);
-
-  const submitBtn = document.createElement('button');
-  submitBtn.type = 'submit';
-  submitBtn.className = 'btn-primary';
-  submitBtn.style.alignSelf = 'stretch';
-  submitBtn.textContent = t('login.btn_googledrive');
-
-  function updateSignupFields() {
-    if (activeMode === 'googledrive') {
-      fieldsDiv.style.display = 'none';
-      submitBtn.textContent = t('login.btn_googledrive');
-    } else {
-      fieldsDiv.style.display = '';
-      hintP.textContent = t('login.hint_local');
-      keyDiv.style.display = 'none';
-      submitBtn.textContent = t('login.connect');
-      // Match the gate's label behaviour for local mode
-      urlLabelLink.textContent = t('login.url_label_local');
-      urlLabelLink.removeAttribute('href');
-      urlInput.placeholder = 'http://localhost:3737';
-    }
-  }
-
-  modes.forEach(m => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'backend-option' + (m.mode === 'googledrive' ? ' active' : '');
-    btn.dataset.mode = m.mode;
-    btn.title = m.title;
-    // Icon from the real picker
-    const realBtn = document.querySelector(`.backend-option[data-mode="${m.mode}"]`);
-    const iconEl = realBtn?.querySelector('svg, img, .backend-icon-img');
-    if (iconEl) btn.appendChild(iconEl.cloneNode(true));
-    const labelSpan = document.createElement('span');
-    labelSpan.className = 'backend-option-label';
-    labelSpan.textContent = m.label;
-    btn.appendChild(labelSpan);
-    btn.addEventListener('click', () => {
-      picker.querySelectorAll('.backend-option').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      activeMode = m.mode;
-      updateSignupFields();
-    });
-    picker.appendChild(btn);
-  });
-
-  form.appendChild(picker);
-  form.appendChild(fieldsDiv);
-  form.appendChild(submitBtn);
-
-  // Handle form submit — exit demo and reload to the gate with the chosen backend
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    clearStayConnectedCreds();
-    // For Local, pre-fill creds so the gate auto-connects on reload
-    if (activeMode === 'local') {
-      const url = urlInput.value.trim();
-      const key = keyInput.value.trim();
-      if (url) saveStayConnectedCreds(url, key, activeMode);
-    }
-    // Store chosen mode so the gate can pre-select it
-    localStorage.setItem('claw_signup_mode', activeMode);
-    closeSignupOverlay();
-    location.hash = '#login';
-    location.reload();
-  });
-
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'compare-close-btn';
-  cancelBtn.style.marginTop = '8px';
-  cancelBtn.textContent = t('schema.close');
-  cancelBtn.addEventListener('click', closeSignupOverlay);
-
-  const guideLink = document.createElement('a');
-  guideLink.className = 'gate-guide-link';
-  guideLink.href = '#';
-  guideLink.style.display = 'none';
-  guideLink.textContent = t('setup.guide_link');
-  guideLink.addEventListener('click', (e) => {
-    e.preventDefault();
-    closeSignupOverlay();
-    clearStayConnectedCreds();
-    location.hash = '#setup';
-    location.reload();
-  });
-
-  box.appendChild(title);
-  box.appendChild(hint);
-  box.appendChild(compareLink);
-  box.appendChild(form);
-  box.appendChild(cancelBtn);
-  box.appendChild(guideLink);
-  overlay.appendChild(box);
-  document.body.appendChild(overlay);
-}
-
-function closeSignupOverlay() {
-  document.getElementById('signupOverlay')?.remove();
-}
-
-
 function dismissSchemaBanner() {
   const banner = document.getElementById('schema-banner');
   if (banner) {
@@ -2902,7 +2712,7 @@ const BACKUP_TABLES = [
   'habits', 'texts', 'lists',
   // child / independent tables
   'todos', 'habit_completions', 'flashcards', 'flashcard_notes',
-  'text_line_progress', 'birthdays', 'events', 'list_items',
+  'text_line_progress', 'pao_entries', 'pao_stats', 'birthdays', 'events', 'list_items',
   'settings', 'daily_visits',
   // sharing: the Drive file-backed groups table (created + joined
   // group rows: metadata and file ids — shared item payloads live in
@@ -3288,8 +3098,7 @@ async function performImportFromText(text) {
     if (state.sharing?.isReady?.() === true) {
       showProgress(t('menu.settings_restore_sharing'), step, totalSteps);
       const validGroupIds = new Set(state.sharing.getAllGroups().map(g => g.id));
-      const sharedTables = ['todos', 'habits', 'list_items'];
-      for (const table of sharedTables) {
+      for (const table of SHARING_POINTER_TABLES) {
         try {
           const { data: rows } = await state.db.from(table).select('id,shared_group_id');
           if (!rows) continue;
@@ -3416,6 +3225,76 @@ window.confirmPasteBackup = confirmPasteBackup;
 // ===================================================================
 // currentView is in state
 
+// ── Privacy masking routes ──
+// privacy.js can't import a view (every view imports it), so main.js
+// hands it the render and refresh routes. Flashcards aren't maskable
+// and don't appear here at all.
+//
+// The Group tab gets pane-level treatment rather than a full render:
+// renderGroups() rebuilds the management card, which would wipe an
+// invite being typed just because someone clicked an eye. A reveal
+// repaints the index from the flags already loaded; a flag change
+// reloads the pointers first, since the cached copy is exactly what's
+// stale. An index that was never rendered holds nothing to leak, and
+// its first render loads the flags before it paints.
+function renderGroupsPrivacy(reloadFlags) {
+  if (!document.querySelector('#groupsView .groups-shared-index')) {
+    if (!reloadFlags) renderGroups();
+    return;
+  }
+  if (reloadFlags) refreshSharedIndex();
+  else rerenderSharedIndex();
+}
+
+const _privacyRenders = {
+  welcome: () => renderWelcome(),
+  todos: () => renderTodos(),
+  habits: () => renderHabits(),
+  calendar: () => renderCalendar(),
+  lists: () => renderLists(),
+  groups: () => renderGroupsPrivacy(false),
+};
+
+function rerenderPrivacyView(view) {
+  _privacyRenders[view]?.();
+  // A day panel can sit over Welcome, whose render doesn't touch the
+  // modal. renderCalendar() already repaints it on the Calendar tab,
+  // and repainting it twice would only cost its scroll position.
+  if (view !== 'calendar') rerenderOpenCalendarDayPanel();
+}
+
+setPrivacyHooks({
+  // An eye click, or the idle minute running out.
+  rerenderCurrent: () => rerenderPrivacyView(state.currentView),
+  // A flag changed. Every view repaints, not just the visible one:
+  // a hidden tab keeps its old DOM, and hiding something here must
+  // not leave its text sitting in Welcome's markup. Each render is
+  // guarded on its own, because a view whose data hasn't loaded yet
+  // shouldn't stop the others from masking.
+  rerenderAll: () => {
+    for (const view of Object.keys(_privacyRenders)) {
+      try {
+        if (view === 'groups') renderGroupsPrivacy(true);
+        else _privacyRenders[view]();
+      } catch (e) { console.warn(`privacy rerender ${view}:`, e); }
+    }
+    try { rerenderOpenCalendarDayPanel(); } catch (e) { console.warn('privacy rerender day panel:', e); }
+    // The edit modal the change may have come from stays open on
+    // purpose — the user is editing that event or birthday — but its
+    // privacy icon should say what the setting now is.
+    try { renderEditEventPrivacySlot(); renderEditBirthdayPrivacySlot(); } catch {}
+  },
+  // Forced where the refresh has a cooldown: the flag was just
+  // written, and a skipped reload would repaint the old setting.
+  refreshTable: async (table) => {
+    if (table === 'todos' || table === 'todo_categories') await refreshTodos(true);
+    else if (table === 'habits' || table === 'habit_categories') await refreshHabits(true);
+    else if (table === 'lists' || table === 'list_items') await refreshLists(true);
+    else if (table === 'events') await refreshEvents();
+    else if (table === 'birthdays') await refreshBirthdays();
+  },
+});
+
 function switchView(view, skipHash) {
   // Unknown views (a stale saved view from a removed tab, a stale hash)
   // fall back to Welcome instead of showing a blank page.
@@ -3424,6 +3303,18 @@ function switchView(view, skipHash) {
   // below, since Habits/Memory restore the page scroll position while
   // rendering — scrolling first would be undone).
   const sameTab = view === state.currentView;
+  // Reveals don't travel. Leaving a tab drops every reveal and
+  // repaints the tab being left BEFORE the switch, because a hidden
+  // tab keeps its old DOM — without the repaint, revealed text would
+  // sit there waiting for whoever comes back. Re-clicking the same
+  // tab only scrolls to the top, so its reveals stay; the idle minute
+  // still closes them. This is also what keeps a deep link honest:
+  // navigation through here lands on a masked row, highlighted, and
+  // never auto-reveals it.
+  if (!sameTab && hasPrivacyReveals()) {
+    clearReveals();
+    try { rerenderPrivacyView(state.currentView); } catch (e) { console.warn('privacy rerender on switch:', e); }
+  }
   // Animate header logo on page transition
   const headerLogo = document.querySelector('.header-logo');
   if (headerLogo && view !== state.currentView) {
@@ -3492,7 +3383,7 @@ function switchView(view, skipHash) {
   } else if (view === 'flashcards') {
     if (flashcardsView) flashcardsView.style.display = '';
     if (tabFlashcards) tabFlashcards.classList.add('active');
-    renderFlashcards(); if (window._pendingPracticeStart) { delete window._pendingPracticeStart; if (typeof window.startPractice === 'function') window.startPractice('__all'); } if (window._pendingTextPracticeStart) { delete window._pendingTextPracticeStart; if (typeof window.startTextPractice === 'function') window.startTextPractice('__all'); }
+    renderFlashcards(); if (window._pendingPracticeStart) { delete window._pendingPracticeStart; if (typeof window.startPractice === 'function') window.startPractice('__all'); } if (window._pendingTextPracticeStart) { delete window._pendingTextPracticeStart; if (typeof window.startTextPractice === 'function') window.startTextPractice('__all'); } if (window._pendingPaoTrainingStart) { delete window._pendingPaoTrainingStart; if (typeof window.openPaoTrainingEntry === 'function') window.openPaoTrainingEntry('__all'); }
   } else if (view === 'lists') {
     if (listsView) listsView.style.display = '';
     if (tabLists) tabLists.classList.add('active');
@@ -3634,8 +3525,15 @@ function toggleSearch(btn) {
     input.addEventListener('blur', function() {
       if (!input.value.trim()) {
         wrapper.classList.remove('expanded');
-        input.value = '';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        // Only a whitespace-only query needs clearing through the
+        // filter. An already-empty one was applied when it was typed,
+        // and re-dispatching here re-renders the grid mid-click — blur
+        // lands between mousedown and mouseup, so the row the user
+        // just pressed gets replaced and the click is lost.
+        if (input.value) {
+          input.value = '';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
       }
     });
   }
@@ -3724,20 +3622,103 @@ if (isTouchDevice()) {
 // ===================================================================
 // DEEP-LINK NAVIGATION
 // ===================================================================
+/**
+ * A click that names an item outranks a leftover search that would hide
+ * it (the rule navigateToCalendarEvent already applies to events), so
+ * navigation clears the destination view's search first. Emptying the
+ * input and dispatching `input` reuses the delegated search route:
+ * delegation cancels any pending debounce for that view and calls its
+ * own filter handler immediately, which clears the module's query state
+ * and re-renders — no per-view clear exports, and main.js never reaches
+ * into module internals. The re-render matters most when the user is
+ * already on the destination view, since navigateToItem doesn't
+ * re-render in that case. Only the destination view is touched, and
+ * only when its box actually holds something; the query state is set
+ * exclusively from these static inputs, so an empty box means no filter.
+ * Views without a search box (welcome, groups, and the removed
+ * birthdays view that DEEP_LINK_TYPE_MAP still names) are a no-op here.
+ */
+function clearDestinationSearch(view) {
+  const input = document.querySelector(`#${view}View .page-search`);
+  if (!input || !input.value) return;
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/**
+ * The filter buttons give way for the same reason the search does: each
+ * set removes items from the DOM outright (a snoozed TODO renders
+ * nowhere on Pending, Memory decks with nothing left under Mastered
+ * disappear entirely, so deck links fail too), and navigation ended in
+ * "item not found" for items that exist. Clicking the view's own default
+ * button goes through delegation to its set*Filter, which moves the
+ * module state, the buttons' active class and the render together.
+ * Nothing here persists — the three filters are module vars that start
+ * at these defaults on every load — so there's no stored copy to write
+ * through. Only the destination view, and only when its default button
+ * isn't already active, so an unfiltered landing renders exactly as
+ * before. The Lists name sort isn't a filter and stays untouched, even
+ * though it flattens sections away.
+ */
+const DESTINATION_FILTER_DEFAULTS = {
+  todos: ['todoFilters', 'pending'],
+  habits: ['habitFilters', 'all'],
+  flashcards: ['flashcardFilters', 'all'],
+};
+
+function resetDestinationFilter(view) {
+  const spec = DESTINATION_FILTER_DEFAULTS[view];
+  if (!spec) return;
+  const btn = document.querySelector(`#${spec[0]} .filter-btn[data-filter="${spec[1]}"]`);
+  if (btn && !btn.classList.contains('active')) btn.click();
+}
+
+/**
+ * TODOs are the one set with no unfiltered state to reset to: Pending
+ * and Snoozed partition the undone items, so whichever side navigation
+ * picks hides the other. The reset above lands on Pending, and a TODO
+ * that isn't there gets one look on the other side, kept only when the
+ * item actually turns up. Done TODOs never need this — the Done list
+ * ignores the filter. The flip, the lookup and the flip back for a dead
+ * link all run synchronously, so the browser never paints the
+ * intermediate state and a link to a deleted TODO leaves the filter
+ * where the reset put it.
+ */
+function findTodoInOtherFilter(id, view) {
+  const buttons = [...document.querySelectorAll('#todoFilters .filter-btn')];
+  const current = buttons.find(b => b.classList.contains('active'));
+  const other = buttons.find(b => b !== current && ['pending', 'snoozed'].includes(b.dataset.filter));
+  if (!current || !other) return null;
+  other.click();
+  const el = findItemElement('todo', id, view);
+  if (!el) current.click();
+  return el;
+}
+
 function navigateToItem(type, id) {
   const view = DEEP_LINK_TYPE_MAP[type];
   if (!view) { showToast(t('common.item_not_found'), 'error'); return; }
 
+  clearDestinationSearch(view);
+  resetDestinationFilter(view);
   if (state.currentView !== view) {
     // Keep the deep-link hash: the URL must go on pointing at the item
     // (a refresh re-lands on it) instead of being replaced by #<view>.
     switchView(view, true);
   }
+  // Settle a snoozed TODO's filter in this same task, before the browser
+  // paints: waiting for the first retry would show Pending for 150ms and
+  // then jump. The retries below repeat the look for data that arrives
+  // late, when a jump is unavoidable anyway.
+  if (type === 'todo' && !findItemElement(type, id, view)) findTodoInOtherFilter(id, view);
   let attempts = 0;
   const maxAttempts = 3;
   const tryFind = () => {
     attempts++;
-    const el = findItemElement(type, id);
+    // The other-filter look runs per attempt rather than once up front,
+    // so a TODO whose data arrives during the retries still lands.
+    const el = findItemElement(type, id, view)
+      || (type === 'todo' ? findTodoInOtherFilter(id, view) : null);
     if (el) {
       expandParentIfNeeded(type, id, el);
       highlightItem(el);
@@ -3750,7 +3731,7 @@ function navigateToItem(type, id) {
   requestAnimationFrame(() => setTimeout(tryFind, 150));
 }
 
-function findItemElement(type, id) {
+function findItemElement(type, id, view) {
   const eid = CSS.escape(id);
   const selectors = {
     todo: `[data-todo-id="${eid}"]`,
@@ -3758,20 +3739,39 @@ function findItemElement(type, id) {
     birthday: `.birthday-card[data-id="${eid}"]`,
     vest: `[data-vest-id="${eid}"]`,
     flashcard: `[data-card-id="${eid}"]`,
-    flashsection: `#flashcardsView [data-node-id="${eid}"]`,
-    flashdeck: `#flashcardsView [data-node-id="${eid}"]`,
+    flashsection: `[data-node-id="${eid}"]`,
+    flashdeck: `[data-node-id="${eid}"]`,
     flashtext: `[data-text-id="${eid}"]`,
     flashdraft: `[data-draft-id="${eid}"]`,
     list: `[data-list-id="${eid}"]`,
     listitem: `[data-item-id="${eid}"]`,
-    todocat: `#todosView [data-node-id="${eid}"]`,
-    habitcat: `#habitsView [data-node-id="${eid}"]`,
+    todocat: `[data-node-id="${eid}"]`,
+    habitcat: `[data-node-id="${eid}"]`,
   };
   const sel = selectors[type];
-  return sel ? document.querySelector(sel) : null;
+  // Scope to the destination view. Welcome renders focus TODOs and due
+  // habits with the same data-*-id attributes and sits earlier in the
+  // page, so a document-wide query matched that hidden copy first:
+  // navigation switched tabs, then scrolled and highlighted an element
+  // nobody could see. Only the bucket selectors were scoped before.
+  const root = document.getElementById(`${view}View`);
+  return sel && root ? root.querySelector(sel) : null;
 }
 
 function expandParentIfNeeded(type, id, el) {
+  // A done TODO is always in the DOM, but inside its bucket's collapsed
+  // Done list (.archived-tasks is display:none until opened), so
+  // highlighting it as-is showed the user nothing at all — no scroll, no
+  // highlight, no toast. Open that list through its own toggle, which
+  // also flips the arrow. Buckets and sections themselves don't collapse
+  // in the current renderers (only their chips rows do), so this is the
+  // one collapsed container a named item can hide inside.
+  const doneList = el.closest('.archived-tasks:not(.visible)');
+  if (doneList) {
+    const toggle = doneList.previousElementSibling;
+    if (toggle?.dataset.action === 'toggle-done-todos') toggle.click();
+    else doneList.classList.add('visible');
+  }
   const bucket = el.closest('.bucket-collapsed');
   if (bucket) {
     const header = bucket.querySelector('.bucket-header, .project-card-header');

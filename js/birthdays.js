@@ -3,6 +3,7 @@ import state from './state.js';
 import { esc, showToast, showConfirmAction, fetchAll } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { toDateStr, parseLocalDate, nextBirthdayOccurrence } from './calendar-pure.js';
+import { privacyActionBtn, privacyChainForItem, isChainHidden, privacyKey, revealPrivacy } from './privacy.js';
 
 // ===================================================================
 // BIRTHDAYS — DATA & CRUD (no page: birthdays surface on the Calendar page)
@@ -87,6 +88,7 @@ function editBirthdayModalHTML() {
     <textarea id="editBirthdayNote" maxlength="500" rows="3"></textarea>
     <div class="modal-actions">
       <button class="modal-delete" data-action="delete-birthday" id="editBirthdayDeleteBtn" data-id="">${lucideIcon('trash-2', 14)} ${t('common.delete')}</button>
+      <span id="editBirthdayPrivacySlot"></span>
       <button class="modal-cancel" data-action="close-edit-birthday">${t('common.cancel')}</button>
       <button class="modal-save" data-action="save-edit-birthday">${t('common.save')}</button>
     </div>
@@ -264,6 +266,7 @@ function openAddBirthdayModal(presetDate) {
   const modal = document.getElementById('addBirthdayModal');
   modal.innerHTML = addBirthdayModalHTML();
   modal.style.setProperty('--cat-color', 'var(--pink)');
+  modal.style.setProperty('--cat-on-color', '#fff');
   document.getElementById('newBirthdayName').value = '';
   document.getElementById('newBirthdayDate').value = presetDate || '';
   document.getElementById('newBirthdayNote').value = '';
@@ -275,7 +278,7 @@ function openAddBirthdayModal(presetDate) {
 }
 
 function closeAddBirthdayModal() {
-  document.getElementById('addBirthdayModal').classList.remove('visible');
+  { const m = document.getElementById('addBirthdayModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // nothing typed left in hidden DOM; the opener rebuilds it
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(false);
 }
 
@@ -302,9 +305,14 @@ async function saveNewBirthday() {
 function openEditBirthdayModal(id) {
   const b = state.allBirthdays.find(x => x.id === id);
   if (!b) return;
+  // Editing reveals for the session (the avatar preview hangs off
+  // this modal too); no re-render, so the calendar behind stays
+  // masked until something else repaints it.
+  revealPrivacy(privacyKey('birthdays', b.id), { rerender: false });
   const modal = document.getElementById('editBirthdayModal');
   modal.innerHTML = editBirthdayModalHTML();
   modal.style.setProperty('--cat-color', 'var(--pink)');
+  modal.style.setProperty('--cat-on-color', '#fff');
   document.getElementById('editBirthdayId').value = id;
   document.getElementById('editBirthdayName').value = b.name;
   document.getElementById('editBirthdayDate').value = b.birthday;
@@ -313,9 +321,22 @@ function openEditBirthdayModal(id) {
   setEditBirthdayAvatarPreview(b.avatar_url);
   document.getElementById('editBirthdayAvatarPreview').dataset.id = id;
   document.getElementById('editBirthdayDeleteBtn').dataset.id = id;
+  renderEditBirthdayPrivacySlot();
   modal.classList.add('visible');
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(true);
   setTimeout(() => document.getElementById('editBirthdayName').focus(), 100);
+}
+
+/** The privacy control in the edit modal's action row — a birthday
+ *  has no kebab, and calendar rows carry only the eye when masked.
+ *  Main.js re-runs this on re-render-all so the icon follows a
+ *  change made from this very modal. */
+function renderEditBirthdayPrivacySlot() {
+  const slot = document.getElementById('editBirthdayPrivacySlot');
+  const id = document.getElementById('editBirthdayId')?.value;
+  if (!slot || !id) return;
+  const b = (state.allBirthdays || []).find(x => x.id === id);
+  slot.innerHTML = b ? privacyActionBtn('birthdays', b, 'btn') : '';
 }
 
 function setEditBirthdayAvatarPreview(avatarUrl) {
@@ -333,7 +354,7 @@ function setEditBirthdayAvatarPreview(avatarUrl) {
 }
 
 function closeEditBirthdayModal() {
-  document.getElementById('editBirthdayModal').classList.remove('visible');
+  { const m = document.getElementById('editBirthdayModal'); m?.classList.remove('visible'); if (m) m.innerHTML = ''; } // no revealed name, note or avatar left in hidden DOM; the opener rebuilds it
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(false);
 }
 
@@ -361,7 +382,9 @@ async function deleteBirthday(id) {
   if (!b) return;
   showConfirmAction(
     t('birthdays.delete_title'),
-    t('birthdays.delete_confirm', b.name),
+    // The edit modal revealed the birthday for the session, but a
+    // confirmation shouldn't repeat a name kept off screen.
+    t('birthdays.delete_confirm', isChainHidden(privacyChainForItem({ table: 'birthdays', row: b })) ? t('privacy.hidden_item') : b.name),
     async () => {
       const { error } = await state.db.from('birthdays').delete().eq('id', id);
       if (error) { showToast(t('toast.delete_failed'), 'error'); return; }
@@ -585,7 +608,7 @@ async function removeAvatar(id) {
   showToast(t('birthdays.photo_removed'), 'success');
 }
 
-export { refreshBirthdays, initBirthdayModals };
+export { refreshBirthdays, initBirthdayModals, renderEditBirthdayPrivacySlot };
 
 // Window bindings for inline onclick handlers
 window.openAddBirthdayModal = openAddBirthdayModal;

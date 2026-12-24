@@ -538,6 +538,10 @@ export async function disableCalSync({ deleteCalendar = false, onProgress } = {}
 // ── Table-name → item-type mapping for Drive flush hook ─────────
 
 const TABLE_TO_TYPE = { todos: 'todo', habits: 'habit', birthdays: 'birthday', events: 'event' };
+// The inverse, derived so a type can never exist in one direction only
+// (hand-written copies once omitted 'event': toggling events on pushed
+// nothing, and failed toggle-off deletes were never requeued).
+const TYPE_TO_TABLE = Object.fromEntries(Object.entries(TABLE_TO_TYPE).map(([table, type]) => [type, table]));
 // Category tables → corresponding item table (shortname rename triggers full scan)
 export const CAT_TABLE_TO_ITEM_TABLE = { todo_categories: 'todos', habit_categories: 'habits' };
 const BATCH_ENDPOINT = 'https://www.googleapis.com/batch/calendar/v3';
@@ -1041,7 +1045,7 @@ export async function reconcileLedger() {
  * Called when a type toggle is turned off.
  */
 export function deleteTypeEvents(itemType) {
-  const tableName = { habit: 'habits', todo: 'todos', birthday: 'birthdays' }[itemType];
+  const tableName = TYPE_TO_TABLE[itemType];
   return _withTableLock(tableName, () => _deleteTypeEventsInner(itemType));
 }
 
@@ -1070,7 +1074,7 @@ async function _deleteTypeEventsInner(itemType) {
     });
   }
 
-  const tableName = { habit: 'habits', todo: 'todos', birthday: 'birthdays' }[itemType];
+  const tableName = TYPE_TO_TABLE[itemType];
   let results;
   try {
     results = await sendBatch(token, ops);
@@ -1099,7 +1103,7 @@ async function _deleteTypeEventsInner(itemType) {
  * Full push for one item type. Called when a type toggle is re-enabled.
  */
 export async function pushType(itemType) {
-  const tableName = { habit: 'habits', todo: 'todos', birthday: 'birthdays' }[itemType];
+  const tableName = TYPE_TO_TABLE[itemType];
   if (!tableName) return;
   markDirty(tableName, null);
   await syncTable(tableName);

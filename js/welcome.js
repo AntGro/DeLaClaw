@@ -3,14 +3,15 @@
 // ===================================================================
 import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
-import state, { SHARED_CATEGORY, TODO_MAX_LEN } from './state.js';
-import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore } from './utils.js';
+import state, { SHARED_CATEGORY, TODO_MAX_LEN, tabColor } from './state.js';
+import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, onColorFor } from './utils.js';
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
-import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit } from './habits.js';
-import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories } from './todos.js';
+import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml } from './habits.js';
+import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories, todoPrivacyChain, todoNodePrivacyChain } from './todos.js';
+import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml, privacyLabelEyeKey } from './privacy.js';
 import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
-import { getFlashcards, getTexts, getTextProgress } from './flashcards.js';
+import { getFlashcards, getTexts, getRevisableTextProgress, getPaoTrainingDecks, retrievability } from './flashcards.js';
 import { sharedBadge } from './sharing-ui.js';
 import { parseLocalDate, isHabitSnoozed, toDateStr, isDateOnly, isDueOverdue, isDueSoon, compareDueDates, addDays } from './calendar-pure.js';
 import { collectRangeEvents, dayCellHTML } from './calendar.js';
@@ -22,6 +23,7 @@ let wHabitCompletionsWeek = 0;
 let wFlashcards = [];
 let wTexts = [];
 let wTextProgress = [];
+let wPaoDecks = [];
 let wBirthdays = [];
 // Weeks from the current week shown in the Welcome calendar strip.
 // Welcome-owned: navigating here never moves the Calendar tab's anchor.
@@ -40,12 +42,6 @@ function flashcardDayStart(d) {
 }
 
 const FLASHCARD_PRACTICE_THRESHOLD = 10;
-
-function retrievability(S, lastReview, nowStr) {
-  if (!S || !lastReview) return 0;
-  const elapsed = (new Date(nowStr) - new Date(lastReview)) / 86400000;
-  return Math.pow(0.9, elapsed / S);
-}
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -91,6 +87,17 @@ async function refreshWelcome() {
   if (!state.db.connected) return;
   // Welcome is a today page: any data refresh re-anchors the strip.
   wCalWeekOffset = 0;
+  syncWelcomeCaches();
+}
+
+// The caches are plain references into state, and a refresh elsewhere
+// replaces those arrays wholesale — so a render that follows one
+// (a privacy change repaints every view, for instance) would paint
+// the stale rows it captured earlier, privacy flags included.
+// Rendering re-syncs first; only refreshWelcome re-anchors the strip,
+// because an eye click shouldn't jump the week the user is looking at.
+function syncWelcomeCaches() {
+  if (!state.db.connected) return;
   const now = new Date();
   const weekAgo = new Date(now.getTime() - 7 * 86400000);
 
@@ -99,7 +106,8 @@ async function refreshWelcome() {
   wHabitCompletionsWeek = state.allHabitCompletions.filter(c => new Date(c.completed_at) >= weekAgo).length;
   wFlashcards = getFlashcards();
   wTexts = getTexts();
-  wTextProgress = getTextProgress();
+  wTextProgress = getRevisableTextProgress();
+  wPaoDecks = getPaoTrainingDecks();
   wBirthdays = state.allBirthdays;
 }
 
@@ -213,6 +221,14 @@ window.welcomeSetPriority = welcomeSetPriority;
 window.welcomeClosePriorityPicker = welcomeClosePriorityPicker;
 window.welcomeSnooze = welcomeSnooze;
 
+// Double-clicking a masked row to edit it is an explicit ask to see
+// the text. No re-render — that would destroy the row the inline
+// editor is about to anchor on.
+function revealRowForEdit(item) {
+  const key = item?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
+  if (key) revealPrivacy(key, { rerender: false });
+}
+
 // ── Render a focus TODO item (same structure as todos.js) ──
 function renderFocusTodoItem(td) {
   const now = new Date();
@@ -252,28 +268,34 @@ function renderFocusTodoItem(td) {
     isFlagged ? `todo-priority-${td.priority}` : ''
   ].filter(Boolean).join(' ');
 
-  // Shared TODO badge (match TODO page rendering)
+  // Masked, the text and the attachment chips never reach the DOM;
+  // due date and priority stay, because they're scheduling, not
+  // content. The eye is the one always-visible extra.
+  const masked = isMasked(todoPrivacyChain(td));
+
+  // Shared TODO badge (match TODO page rendering, group name and id
+  // included: masked, both go — the badge tooltip would list the members)
   const isShared = td.shared_id && td.shared_group_id;
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === td.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', td.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : td.shared_group_id);
   }
-
   return `<div class="${classes}" data-todo-id="${td.id}">
     ${sharedHtml}
     <div class="todo-row">
       ${flagBtn}
-      <span class="todo-text">${td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text)}</span>
+      <span class="todo-text">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('todos', td.id)) : (td.text.length > 150 ? truncateWithShowMore(td.text, 150, td.id, 'todo') : renderMd(td.text))}</span>
       <div class="todo-actions">
         <button data-action="welcome-toggle-todo" data-todo-id="${esc(td.id)}" data-done="true" title="${t('common.done')}">${lucideIcon("circle-check", 16)}</button>
         <button data-action="welcome-snooze" data-todo-id="${esc(td.id)}" title="${t('todos.snooze')}">${lucideIcon("moon", 16)}</button>
         <button data-action="edit-todo-inline" data-todo-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil", 16)}</button>
+        ${privacyActionBtn('todos', td)}
         <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link", 16)}</button>
         <button data-action="welcome-delete-todo" data-todo-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
-    ${attachmentsHtml(td, { removable: false, i18nPrefix: 'todos' })}
+    ${masked ? '' : attachmentsHtml(td, { removable: false, i18nPrefix: 'todos' })}
     ${dueDateStr || snoozeInfo ? `<div class="todo-meta">${dueDateStr}${snoozeInfo}</div>` : ''}
   </div>`;
 }
@@ -289,6 +311,7 @@ function initWelcomeFocusHover() {
     textSelector: '.todo-text',
     editingSelector: '.task-edit-input, .todo-edit-wrapper',
     onDblClick: (item) => {
+      revealRowForEdit(item);
       const id = item.dataset.todoId;
       if (id && typeof window.editTodoInline === 'function') {
         window.editTodoInline(id, item);
@@ -334,19 +357,22 @@ function renderFocusHabitItem(habit) {
     ? `${t('habits.last_done')}: ${lastDone.toLocaleDateString(getLang(), { month: 'short', day: 'numeric' })} (${formatHabitRelative(lastDone)})`
     : t('habits.never_done');
 
+  // Same frequency rule as the Habits tab (habitFrequencyHtml): a
+  // structured cadence is schedule and stays, free text masks.
+  const masked = isMasked(habitPrivacyChain(habit));
+
   const isShared = habit.shared_id && habit.shared_group_id;
   let sharedHtml = '';
   if (isShared && state.sharing) {
     const group = state.sharing.getAllGroups().find(g => g.id === habit.shared_group_id);
-    sharedHtml = sharedBadge(group?.name || '', habit.shared_group_id);
+    sharedHtml = sharedBadge(masked ? '' : (group?.name || ''), masked ? null : habit.shared_group_id); // no group id either: the badge tooltip would list the members
   }
-
   return `<div class="bucket-item habit-item habit-status-${status}" data-habit-id="${habit.id}">
     ${sharedHtml}
     <div class="habit-row">
       <div class="habit-info">
-        <span class="habit-name">${renderMd(habit.name)}</span>
-        <span class="habit-frequency">${esc(formatFrequency(habit.frequency_rule))}</span>
+        <span class="habit-name">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('habits', habit.id)) : renderMd(habit.name)}</span>
+        <span class="habit-frequency">${habitFrequencyHtml(habit, masked)}</span>
       </div>
       <div class="habit-actions">
         <button data-habit-id="${esc(habit.id)}" data-action="welcome-mark-habit-done" title="${t('habits.mark_done')}" class="habit-done-btn">${lucideIcon("circle-check", 16)}</button>
@@ -356,11 +382,12 @@ function renderFocusHabitItem(habit) {
         ${isShared && isMyCreatedSharedHabit(habit.shared_id) ? `<button data-action="unshare-habit" data-id="${esc(habit.id)}" title="${t('sharing.unshare')}">${lucideIcon("share-off",16)}</button>` : ''}
         ${isShared && !isMyCreatedSharedHabit(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
         <button data-action="edit-habit-inline" data-habit-id="${esc(habit.id)}" title="${t('common.edit')}">${lucideIcon("pencil", 16)}</button>
+        ${privacyActionBtn('habits', habit)}
         <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link", 16)}</button>
         <button data-action="welcome-delete-habit" data-habit-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
-    ${attachmentsHtml(habit, { removable: false, i18nPrefix: 'habits' })}
+    ${masked ? '' : attachmentsHtml(habit, { removable: false, i18nPrefix: 'habits' })}
     <div class="habit-meta">
       ${dueHtml}
       ${!habit.is_draft ? `<span class="habit-last-done habit-last-done-editable" data-action="edit-habit-last-done" data-id="${esc(habit.id)}" title="${t('habits.click_to_edit_last_done')}">${lastDoneStr}</span>` : ''}
@@ -378,6 +405,7 @@ function initWelcomeFocusHabitHover() {
     rowSelector: '.habit-row',
     textSelector: '.habit-name',
     onDblClick: (item) => {
+      revealRowForEdit(item);
       const id = item.dataset.habitId;
       if (id && typeof window.editHabitInline === 'function') {
         window.editHabitInline(id, item);
@@ -412,7 +440,7 @@ function renderWelcomeCalendar() {
   const monthLabel = firstMonth === lastMonth ? firstMonth : `${firstMonth} – ${lastMonth}`;
   const yearLabel = parseLocalDate(dates[0]).getFullYear();
 
-  let html = `<div class="welcome-section" id="welcome-bucket-calendar" style="--cat-color:var(--accent)">`;
+  let html = `<div class="welcome-section" id="welcome-bucket-calendar" style="--cat-color:var(--accent);--cat-on-color:#fff">`;
   html += `<div class="welcome-section-header">${lucideIcon('calendar-days', 18)} <span>${esc(t('welcome.coming_up'))}</span><span class="welcome-cal-month-ctx">${esc(monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1))} ${yearLabel}</span>`;
   html += `<span class="welcome-cal-nav"><button data-action="welcome-cal-nav" data-delta="-1" title="${esc(t('calendar.prev_week'))}">${lucideIcon('chevron-left', 16)}</button><button data-action="welcome-cal-today">${esc(t('calendar.today'))}</button><button data-action="welcome-cal-nav" data-delta="1" title="${esc(t('calendar.next_week'))}">${lucideIcon('chevron-right', 16)}</button></span></div>`;
   html += `<div class="welcome-calendar-strip">`;
@@ -440,6 +468,7 @@ function welcomeCalToday() {
 function renderWelcome() {
   const container = document.getElementById('welcomeView');
   if (!container) return;
+  syncWelcomeCaches();
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -523,17 +552,17 @@ function renderWelcome() {
   html += `<div class="welcome-nav-shortcuts">`;
   // TODOs bucket
   const todoPending = wTodos.filter(td => !td.done).length;
-  html += `<button class="category-nav-btn" style="--cat-color:#22c55e" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-todos" title="${esc(t('welcome.focus_todos'))}">${lucideIcon('list-checks', 12, '#22c55e')} ${esc(t('welcome.focus_todos'))}${todoPending > 0 ? ' (' + todoPending + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('todos')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-todos" title="${esc(t('welcome.focus_todos'))}">${lucideIcon('list-checks', 12, tabColor('todos'))} ${esc(t('welcome.focus_todos'))}${todoPending > 0 ? ' (' + todoPending + ')' : ''}</button>`;
   // Habits bucket
   const habitsDueNavCount = wHabits.filter(c => !c.is_draft && c.next_due && startOfDay(parseLocalDate(c.next_due)) <= todayStart).length;
-  html += `<button class="category-nav-btn" style="--cat-color:#ec4899" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-habits" title="${esc(t('welcome.habits_due'))}">${lucideIcon('repeat', 12, '#ec4899')} ${esc(t('welcome.habits_due'))}${habitsDueNavCount > 0 ? ' (' + habitsDueNavCount + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('habits')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-habits" title="${esc(t('welcome.habits_due'))}">${lucideIcon('repeat', 12, tabColor('habits'))} ${esc(t('welcome.habits_due'))}${habitsDueNavCount > 0 ? ' (' + habitsDueNavCount + ')' : ''}</button>`;
   // Flashcards bucket
   const fcDueNav = wFlashcards.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= now)).length;
   const fcNewNav = wFlashcards.filter(c => !c.last_review).length;
   const fcTotalNav = fcDueNav + fcNewNav;
-  html += `<button class="category-nav-btn" style="--cat-color:#06b6d4" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-flashcards" title="${esc(t('welcome.flashcards'))}">${lucideIcon('brain', 12, '#06b6d4')} ${esc(t('welcome.flashcards'))}${fcTotalNav > 0 ? ' (' + fcTotalNav + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('flashcards')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-flashcards" title="${esc(t('welcome.flashcards'))}">${lucideIcon('brain', 12, tabColor('flashcards'))} ${esc(t('welcome.flashcards'))}${fcTotalNav > 0 ? ' (' + fcTotalNav + ')' : ''}</button>`;
   // Birthdays bucket
-  html += `<button class="category-nav-btn" style="--cat-color:#f97316" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-birthdays" title="${esc(t('welcome.upcoming_birthdays'))}">${lucideIcon('cake', 12, '#f97316')} ${esc(t('welcome.upcoming_birthdays'))}${upcomingBDs.length > 0 ? ' (' + upcomingBDs.length + ')' : ''}</button>`;
+  html += `<button class="category-nav-btn" style="--cat-color:${tabColor('calendar')}" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-birthdays" title="${esc(t('welcome.upcoming_birthdays'))}">${lucideIcon('cake', 12, tabColor('calendar'))} ${esc(t('welcome.upcoming_birthdays'))}${upcomingBDs.length > 0 ? ' (' + upcomingBDs.length + ')' : ''}</button>`;
   // Stats bucket
   html += `<button class="category-nav-btn" style="--cat-color:var(--accent)" data-action="scroll-to-welcome-bucket" data-bucket-id="welcome-bucket-stats" title="${esc(t('welcome.stats'))}">${lucideIcon('bar-chart-3', 12, 'var(--accent)')} ${esc(t('welcome.stats'))}</button>`;
   // Calendar bucket
@@ -544,7 +573,7 @@ function renderWelcome() {
   html += `<div class="welcome-grid">`;
 
   // Focus TODOs section
-  html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:#22c55e">`;
+  html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:${tabColor('todos')};--cat-on-color:${onColorFor(tabColor('todos'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('list-checks', 18)} <span>${esc(t('welcome.focus_todos'))}</span></div>`;
   // Quick-add TODO with category selector — buckets only (never
   // sections), in tree order, labelled by full path
@@ -555,7 +584,9 @@ function renderWelcome() {
   html += `<div class="welcome-quick-add">`;
   html += `<select class="welcome-quick-cat-select" data-action="update-next-sibling-category">`;
   for (const catId of todoCatIds) {
-    const label = getTodoCatPath(catId);
+    // A closed dropdown still holds its options in the DOM, so a
+    // masked bucket is masked here too — it stays selectable.
+    const label = getTodoCatPath(catId); // segment-masked
     html += `<option value="${esc(catId)}">${esc(label)}</option>`;
   }
   html += `</select>`;
@@ -580,7 +611,7 @@ function renderWelcome() {
       const catColor = getCategoryColor(catId);
       const catName = getTodoCatPath(catId);
       if (catKeys.length > 1 || catName) {
-        html += `<div class="welcome-todo-cat-label" style="--cat-color:${catColor}"><span class="welcome-todo-cat-dot"></span>${esc(catName)}</div>`;
+        html += bucketLabelHtml(catColor, catName, privacyLabelEyeKey(todoNodePrivacyChain(catId)));
       }
       for (const td of todosByCategory[catId]) {
         html += renderFocusTodoItem(td);
@@ -591,7 +622,7 @@ function renderWelcome() {
   html += `</div>`;
 
   // Habits due
-  html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:#ec4899">`;
+  html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:${tabColor('habits')};--cat-on-color:${onColorFor(tabColor('habits'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('repeat', 18)} <span>${esc(t('welcome.habits_due'))}</span></div>`;
   // Quick-add Habit (opens modal pre-filled with name + category)
   const habitCatIds = Array.from(getHabitCategories().values())
@@ -601,7 +632,7 @@ function renderWelcome() {
   html += `<div class="welcome-quick-add">`;
   html += `<select class="welcome-quick-cat-select" data-action="update-next-sibling-category">`;
   for (const catId of habitCatIds) {
-    const label = getHabitCatPath(catId);
+    const label = getHabitCatPath(catId); // segment-masked
     html += `<option value="${esc(catId)}">${esc(label)}</option>`;
   }
   html += `</select>`;
@@ -623,7 +654,7 @@ function renderWelcome() {
     for (const catId of habitCatKeys) {
       const catColor = getHabitCategoryColor(catId);
       const catLabel = getHabitCatPath(catId);
-      html += `<div class="welcome-todo-cat-label" style="--cat-color:${catColor}"><span class="welcome-todo-cat-dot"></span>${esc(catLabel)}</div>`;
+      html += bucketLabelHtml(catColor, catLabel, privacyLabelEyeKey(habitNodePrivacyChain(catId)));
       for (const ch of habitsByCategory[catId]) {
         html += renderFocusHabitItem(ch);
       }
@@ -640,7 +671,7 @@ function renderWelcome() {
   html += `<div class="welcome-grid">`;
 
   // Flashcard reminder
-  html += `<div class="welcome-section" id="welcome-bucket-flashcards" style="--cat-color:#06b6d4">`;
+  html += `<div class="welcome-section" id="welcome-bucket-flashcards" style="--cat-color:${tabColor('flashcards')};--cat-on-color:${onColorFor(tabColor('flashcards'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('brain', 18)} <span>${esc(t('welcome.flashcards'))}</span></div>`;
   if (practicedToday) {
     // Already practiced today — show positive state
@@ -705,10 +736,34 @@ function renderWelcome() {
       html += `<div class="welcome-flash-done">${lucideIcon('circle-check', 16, '#22c55e')} ${esc(t('welcome.texts_up_to_date'))}</div>`;
     }
   }
+  // PAO training, in the same bucket and the same shape as texts: a
+  // separator, the reflex counts, one button. Only grids with cells
+  // in them appear — an empty grid is a project, not a review, and
+  // Today never nags about a deck that was only just created. The
+  // counts are the training menu's own (due and new reflexes, summed
+  // over the grids); the button stays even caught up, because scenes
+  // and long numbers train whatever the reflex schedule says. No
+  // practiced-today state: reflexes are one layer of three, and a
+  // long number at breakfast would still read as nothing done.
+  const paoDecks = wPaoDecks.filter(d => d.filled > 0);
+  const paoDue = paoDecks.reduce((a, d) => a + d.due, 0);
+  const paoNew = paoDecks.reduce((a, d) => a + d.fresh, 0);
+  if (paoDecks.length > 0) {
+    html += `<div class="welcome-flash-separator"></div>`;
+    if (paoDue + paoNew > 0) {
+      html += `<div class="welcome-flash-counts">`;
+      if (paoDue > 0) html += `<span class="welcome-flash-due">${esc(t('welcome.pao_reflexes_due', paoDue))}</span>`;
+      if (paoNew > 0) html += `<span class="welcome-flash-new">${esc(t('welcome.pao_new_reflexes', paoNew))}</span>`;
+      html += `</div>`;
+    } else {
+      html += `<div class="welcome-flash-done">${lucideIcon('circle-check', 16, '#22c55e')} ${esc(t('welcome.pao_up_to_date'))}</div>`;
+    }
+    html += `<button class="welcome-flash-btn welcome-flash-btn--${paoDue + paoNew > 0 ? 'primary' : 'secondary'}" data-action="go-to-pao-training">${lucideIcon('layout-grid', 14, 'currentColor')} ${esc(t('welcome.train_pao'))}</button>`;
+  }
   html += `</div>`;
 
   // Upcoming birthdays
-  html += `<div class="welcome-section" id="welcome-bucket-birthdays" style="--cat-color:#f97316">`;
+  html += `<div class="welcome-section" id="welcome-bucket-birthdays" style="--cat-color:${tabColor('calendar')};--cat-on-color:${onColorFor(tabColor('calendar'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('cake', 18)} <span>${esc(t('welcome.upcoming_birthdays'))}</span><span class="welcome-cal-nav"><button data-action="open-add-birthday" title="${esc(t('birthdays.add_birthday'))}" aria-label="${esc(t('birthdays.add_birthday'))}">${lucideIcon('plus', 16)}</button></span></div>`;
   if (upcomingBDs.length > 0) {
     html += `<div class="welcome-items">`;
@@ -716,8 +771,11 @@ function renderWelcome() {
       const dayLabel = b.daysUntil === 0 ? t('welcome.today_birthday')
         : b.daysUntil === 1 ? t('welcome.tomorrow_birthday')
         : t('welcome.in_days', b.daysUntil);
-      const avatarHtml = b.avatar_url
-        ? `<img src="${b.avatar_url}" alt="${esc(b.name)}" class="welcome-birthday-avatar-img">`
+      // Masked, the face and the turning age go with the name; the
+      // day label stays, since that's the whole point of the card.
+      const bMasked = isMasked(privacyChainForItem({ table: 'birthdays', row: b }));
+      const avatarHtml = !bMasked && b.avatar_url
+        ? `<img src="${esc(b.avatar_url)}" alt="" class="welcome-birthday-avatar-img">`
         : lucideIcon('user', 16);
       const occDate = new Date(todayStart);
       occDate.setDate(occDate.getDate() + b.daysUntil);
@@ -725,10 +783,10 @@ function renderWelcome() {
       html += `<div class="welcome-item" data-action="open-welcome-birthday" data-date="${occStr}">`;
       html += `<div class="welcome-item-main">`;
       html += `<span class="welcome-birthday-avatar${b.daysUntil === 0 ? ' birthday-today-avatar' : ''}">${avatarHtml}</span>`;
-      html += `<span class="welcome-item-text">${esc(b.name)}</span>`;
+      html += `<span class="welcome-item-text">${bMasked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('birthdays', b.id)) : esc(b.name)}</span>`;
       html += `<span class="welcome-badge birthday-badge">${esc(dayLabel)}</span>`;
       html += `</div>`;
-      if (b.age > 0) {
+      if (!bMasked && b.age > 0) {
         html += `<div class="welcome-item-meta">${esc(t('welcome.turning', b.age + (b.daysUntil === 0 ? 0 : 1)))}</div>`;
       }
       html += `</div>`;
@@ -741,7 +799,7 @@ function renderWelcome() {
   html += `</div>`; // close second welcome-grid
 
   // Stats overview
-  html += `<div class="welcome-section" id="welcome-bucket-stats" style="--cat-color:var(--accent)">`;
+  html += `<div class="welcome-section" id="welcome-bucket-stats" style="--cat-color:var(--accent);--cat-on-color:#fff">`;
   html += `<div class="welcome-section-header">${lucideIcon('bar-chart-3', 18)} <span>${esc(t('welcome.stats'))}</span></div>`;
   html += `<div class="welcome-stats-grid">`;
   // Events in the next 7 days (today + 6, the strip's window at offset 0) —
@@ -751,17 +809,21 @@ function renderWelcome() {
     for (const ev of evs) if (ev.type === 'event') eventsNext7.add(ev.id);
   }
   const stats = [
-    { icon: 'list-checks', value: todosPending, label: t('welcome.todos_pending'), color: '#22c55e' },
+    { icon: 'list-checks', value: todosPending, label: t('welcome.todos_pending'), color: tabColor('todos') },
     { icon: 'circle-check', value: todosDoneWeek, label: t('welcome.todos_done_week'), color: '#10b981' },
-    { icon: 'repeat', value: wHabitCompletionsWeek, label: t('welcome.habits_done_week'), color: '#ec4899' },
-    { type: 'memory', color: '#06b6d4' },
+    { icon: 'repeat', value: wHabitCompletionsWeek, label: t('welcome.habits_done_week'), color: tabColor('habits') },
+    { type: 'memory', color: tabColor('flashcards') },
     { icon: 'calendar-days', value: eventsNext7.size, label: t('welcome.events_next_7_days'), color: 'var(--event-color)' },
   ];
   for (const s of stats) {
     html += `<div class="welcome-stat-card" style="--stat-color:${s.color}">`;
     if (s.type === 'memory') {
-      const fcDue = dueCards.length + newCards.length;
-      const textDue = textDueChunks.length + textNewChunks.length;
+      // Due means due: new material is not a review that has come
+      // round, and a fresh 100-cell grid read as "600 due / 600"
+      // before this. The new counts keep their own line in Memory
+      // Review above; this card only says what is owed.
+      const fcDue = dueCards.length;
+      const textDue = textDueChunks.length;
       html += `<div class="welcome-stat-memory">`;
       html += `<div class="welcome-stat-memory-row">`;
       html += `<span class="welcome-stat-icon">${lucideIcon('brain', 18, s.color)}</span>`;
@@ -775,6 +837,14 @@ function renderWelcome() {
         html += `<span class="welcome-stat-value">${textDue}</span>`;
         html += `<span class="welcome-stat-sub-label">${esc(t('welcome.due'))}</span>`;
         html += `<span class="welcome-stat-total">/ ${wTextProgress.length}</span>`;
+        html += `</div>`;
+      }
+      if (paoDecks.length > 0) {
+        html += `<div class="welcome-stat-memory-row">`;
+        html += `<span class="welcome-stat-icon">${lucideIcon('layout-grid', 18, s.color)}</span>`;
+        html += `<span class="welcome-stat-value">${paoDue}</span>`;
+        html += `<span class="welcome-stat-sub-label">${esc(t('welcome.due'))}</span>`;
+        html += `<span class="welcome-stat-total">/ ${paoDecks.reduce((a, d) => a + d.total, 0)}</span>`;
         html += `</div>`;
       }
       html += `</div>`;
@@ -820,6 +890,13 @@ function goToRevise() {
   else window.switchView('flashcards');
 }
 window.goToRevise = goToRevise;
+
+function goToPaoTraining() {
+  window['_pendingPaoTrainingStart'] = 1;
+  if (typeof switchView === 'function') switchView('flashcards');
+  else window.switchView('flashcards');
+}
+window.goToPaoTraining = goToPaoTraining;
 
 // ── Header-offset-aware scroll for Welcome nav buttons ──
 function scrollToWelcomeBucket(id) {

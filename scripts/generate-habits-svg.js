@@ -24,6 +24,13 @@
 // replica version (scripts/data/replica-version.txt), so a version
 // bump alone does not churn the replicas.
 //
+// A habit the data marks hidden paints the app's privacy placeholder
+// and its eye: name, free-text frequency, attachment chips and group
+// name go, while a structured schedule, the status bar and the meta
+// dates stay. Categories here are derived from category strings, so
+// they carry no stored flag to mask — Lists is where a masked bucket
+// paints.
+//
 // Usage: node scripts/generate-habits-svg.js [--dataset generic|showcase] [--out path]
 //   [--mode demo|gdrive|local] [--width N] [--height N]
 // Defaults: gdrive mode on a 1440×900 canvas (a 15-inch screen); the
@@ -36,7 +43,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, makeFrozenDate, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, makeFrozenDate, phoneFrame, makePrivacy, paintMaskedLabel, paintPrivacyMask, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 const LC = loadLucideColors();
 const T = THEME;
@@ -85,7 +92,7 @@ const G = {
   gridGap: 14,            // .project-grid gap
   gridMin: 400,           // applySectionGrid min block width
   gridMax: 700,           // applySectionGrid max block width
-  cardRadius: 11,         // .project-card[style*="--cat-color"] radius
+  cardRadius: 11, cardCap: 750, // .project-card radius; max-height at replica viewports
   cardHeaderH: 57,        // .todo-cat-header (measured with DM Sans: name line 20 + stats 16)
   quickAddH: 56.8,        // .todo-cat-add (measured)
   quickInputH: 36.8,      // .todo-cat-input (measured)
@@ -107,7 +114,8 @@ const G = {
   badgeH: 21.2,           // .shared-badge (as in the Lists/TODOs replicas)
   badgeGap: 4,            // .shared-badge margin-bottom
   sectionBorder: 5,       // .section-block border
-  sectionPad: 10,         // .section-block padding
+  sectionPad: 10,         // .section-block vertical padding
+  sectionPadX: 10,        // .section-block side padding (4 on phone)
   sectionHeaderH: 42.5,   // .section-header (measured with DM Sans)
   sectionGap: 10,         // .section-block flex gap
   filterH: 29,            // .filter-btn / .page-sort (measured with DM Sans)
@@ -119,8 +127,8 @@ const G = {
 // and main padding shrink, quick-add buttons are 32px, and the
 // habit row's height is set by a 44px row (the hover actions grid
 // contributes nothing taller on touch layouts).
-const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, quickBtn: 32, quickPadX: 12 };
-const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, quickBtn: 34, quickPadX: 16 };
+const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, sectionPadX: 4, quickBtn: 32, quickPadX: 12 };
+const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, sectionPadX: 10, quickBtn: 34, quickPadX: 16 };
 let PHONE = false;
 
 // ── The app's own level-layout engine + category palette, sliced
@@ -277,11 +285,14 @@ function normalizeData(data) {
       snoozed_until: isDateOnly(row.snoozed_until) ? row.snoozed_until : null,
       attachments: normalizeAttachments(row.attachments),
       shared_group: row.shared_group ? String(row.shared_group) : null,
+      privacy: row.privacy ?? null,
       completionCount: stamps.length,
       lastDone,
       next_due: isDateOnly(next_due) ? next_due : null,
     });
   }
+  const privacy = makePrivacy('habit_categories', []);
+  for (const h of habits) h.masked = privacy.rowMasked('habits', h);
   const extraCategories = Array.isArray(data.extra_categories)
     ? data.extra_categories.filter(c => typeof c === 'string')
     : [];
@@ -574,7 +585,7 @@ function chipWidth(a) {
 }
 
 function chipRowsFor(habit, contentW) {
-  if (!habit.attachments.length) return 0;
+  if (habit.masked || !habit.attachments.length) return 0; // filenames leak
   let rows = 1, rowW = 0;
   for (const a of habit.attachments) {
     const w = chipWidth(a);
@@ -631,9 +642,12 @@ function itemBlock(h, itemW) {
   const borderLeft = bar ? 3 : 1;
   const contentW = itemW - borderLeft - 1 - G.itemPadX * 2;
   const infoW = contentW - 10; // .habit-row gap; the actions grid is 0 wide at rest
-  const names = nameLines(h.name, infoW);
+  const names = h.masked ? [null] : nameLines(h.name, infoW);
+  // A structured rule is schedule and stays; a free-text one is the
+  // user's own words, so it masks with the name (habitFrequencyHtml).
+  const freqMasked = !!(h.masked && h.frequency_rule && !FREQ.isStructuredRule(h.frequency_rule));
   const freqText = formatFrequency(h.frequency_rule);
-  const freqs = freqText ? wrapPlain(freqText, infoW, G.freqSize, 400) : [];
+  const freqs = freqMasked ? [null] : (freqText ? wrapPlain(freqText, infoW, G.freqSize, 400) : []);
   const infoH = names.length * G.nameLine + 2 + freqs.length * G.freqLine;
   const rowH = Math.max(infoH, actionsHeight(h, status));
   const chipRows = chipRowsFor(h, contentW);
@@ -666,7 +680,7 @@ function paintItem(out, h, x, y, w) {
   const contentX = x + b.borderLeft + G.itemPadX;
   let cy = y + 1 + G.itemPadY;
   if (h.shared_group) {
-    const label = h.shared_group;
+    const label = h.masked ? '' : h.shared_group; // badge stays, group name goes
     const bw = 8 + 12 + 4 + textWidth(label, 10.88, 400) + 8;
     g.push(pathEl(roundRectPath(contentX, cy, bw, G.badgeH, 4, 4, 4, 4), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
     g.push(iconSvg('users', 12, LC['users'], contentX + 8, cy + (G.badgeH - 12) / 2));
@@ -677,11 +691,13 @@ function paintItem(out, h, x, y, w) {
   // grid usually sets the row height).
   const infoTop = cy + (b.rowH - b.infoH) / 2;
   b.names.forEach((line, li) => {
-    paintSegmentsLine(g, contentX, baseline(infoTop + li * G.nameLine, G.nameLine, G.nameSize), line, { size: G.nameSize, weight: 600 });
+    if (line === null) paintMaskedLabel(g, contentX, infoTop, G.nameLine, { size: G.nameSize, weight: 600, fill: T.text });
+    else paintSegmentsLine(g, contentX, baseline(infoTop + li * G.nameLine, G.nameLine, G.nameSize), line, { size: G.nameSize, weight: 600 });
   });
   const freqTop = infoTop + b.names.length * G.nameLine + 2;
   b.freqs.forEach((line, li) => {
-    g.push(textEl(contentX, baseline(freqTop + li * G.freqLine, G.freqLine, G.freqSize), line, { size: G.freqSize, fill: T.muted, italic: true }));
+    if (line === null) paintPrivacyMask(g, contentX, baseline(freqTop, G.freqLine, G.freqSize), { size: G.freqSize, fill: T.muted });
+    else g.push(textEl(contentX, baseline(freqTop + li * G.freqLine, G.freqLine, G.freqSize), line, { size: G.freqSize, fill: T.muted, italic: true }));
   });
   let below = cy + b.rowH;
   if (b.chipRows) {
@@ -769,7 +785,7 @@ function measureBucket(node, w) {
 function paintBucket(out, node, x, y, w, stretchH) {
   const color = nodeColor(node);
   const on = onColorFor(color);
-  const h = stretchH || measureBucket(node, w);
+  const h = Math.min(stretchH || measureBucket(node, w), G.cardCap); // stretch stops at the card cap
   const name = nodeDisplayName(node);
   const isShared = node.name === SHARED_CATEGORY;
   out.push(pathEl(roundRectPath(x, y, w, h, G.cardRadius, G.cardRadius, G.cardRadius, G.cardRadius), mixSrgb(color, T.surface, 6), `stroke="${T.border}"`));
@@ -792,14 +808,12 @@ function paintBucket(out, node, x, y, w, stretchH) {
   }
   // Quick-add row: input + add / share buttons (no share on the
   // shared deck itself — the app omits the whole row there).
-  if (PHONE && !isShared) {
-    // Touch layouts always show the card-header actions.
-    const acts = [['share', 14], ['link', 14]];
-    let ax = x + w - 12 - acts.length * 28 + 6;
-    for (const [a, sz] of acts) {
-      out.push(iconSvg(a, sz, on, ax + (28 - sz) / 2, y + (G.cardHeaderH - sz) / 2));
-      ax += 28;
-    }
+  if (PHONE) {
+    // Touch shows two management actions plus the kebab for extras.
+    const acts = isShared || (node.name === '' && node.total === 0) ? [['link', 14]]
+      : node.name === '' ? [['share', 14], ['link', 14]]
+        : [['share', 14], ['pencil', 14], ['more-vertical', 16]];
+    paintHeaderActions(out, acts, x + w - 17, y + 24.5, on);
   }
   if (!isShared) {
     const inputX = x + 1 + G.quickPadX, inputW = w - 2 - G.quickPadX * 2 - G.quickBtn * 2 - 6 * 2;
@@ -833,7 +847,7 @@ function sectionChromeH(node) {
 }
 
 function measureSection(node, w, engine) {
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   let levelH;
   if (node.children.length === 0) {
     levelH = 8 + 18.4 + 8; // .empty-msg
@@ -857,9 +871,10 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.name, { size: 16, weight: 700, fill: on }));
   const stats = `${node.total} habit${node.total !== 1 ? 's' : ''}`;
   out.push(textEl(nameX + textWidth(node.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
-  const innerX = x + G.sectionBorder + G.sectionPad;
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerX = x + G.sectionBorder + G.sectionPadX;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   if (node.children.length > 1) {
     paintChipRow(out, node.children.map(c => ({ label: nodeDisplayName(c), count: c.total, color: nodeColor(c) })), innerX, cy, innerW);
     cy += G.chipH + G.sectionGap;
@@ -869,7 +884,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   } else {
     layoutLevelPx(node.children, innerW, node.spanCols || 1, engine, (child, cx, cyy, cw, stretch) => {
       paintNode(out, child, cx, cyy, cw, stretch, engine);
-    }, innerX, cy);
+    }, innerX, cy, true);
   }
   return h;
 }
@@ -887,7 +902,7 @@ function layoutLevelPx(nodes, W, cap, engine, paint, ox = 0, oy = 0, stretchRows
   const abstract = nodes.map(n => ({ id: n.id, kind: n.kind, children: n.children }));
   const lay = engine.layoutLevel(abstract, Math.max(1, cap));
   const m = Math.max(1, lay.maxBlocks);
-  const gap = isRoot ? G.gridGap : 14;
+  const gap = G.gridGap;
   let colW, gridW;
   if (m <= 1 && isRoot) { colW = W; gridW = W; }
   else { colW = Math.min(G.gridMax, (W - (m - 1) * gap) / m); gridW = m * colW + (m - 1) * gap; }

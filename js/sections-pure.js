@@ -158,6 +158,16 @@ export function descendantBucketIds(node) {
   return ids;
 }
 
+/** Bucket ids covered by a scope: the whole tree for the root scope
+ *  ('__all' or no scope), otherwise the named node's subtree — a
+ *  bucket covers itself, a section every bucket below it. An unknown
+ *  scope covers nothing. */
+export function bucketIdsInScope(tree, scope) {
+  if (!tree) return [];
+  if (!scope || scope === '__all') return tree.roots.flatMap(node => descendantBucketIds(node));
+  return descendantBucketIds(tree.byId.get(scope));
+}
+
 /** Every node in display order (pre-order DFS from the roots). */
 export function flattenTree(roots) {
   const out = [];
@@ -380,6 +390,28 @@ export function footprintCols(node, maxCols) {
 }
 
 /**
+ * The fields a '*' bucket must carry over from the bucket being
+ * converted. A conversion splits one row in two: the original row
+ * keeps the name and becomes the section, the '*' bucket receives
+ * the items. Anything that describes the items rather than the
+ * container must therefore follow them — a deck's type and PAO
+ * letter code (without the code a converted grid silently reverts
+ * to the default letters while its cells were chosen under the
+ * custom ones), a list's icon. Fields the section retains and the
+ * star inherits or does not need stay off the list: colour is copied
+ * by the caller, shortname belongs to the section's name, and a
+ * privacy setting stays on the section, which the star inherits
+ * from. Absent values become explicit nulls, so the same object can
+ * repair a leftover '*' bucket from an earlier attempt as well as
+ * seed a fresh one.
+ */
+export function starBucketCarriedFields(row, fields) {
+  const out = {};
+  for (const field of fields || []) out[field] = row?.[field] ?? null;
+  return out;
+}
+
+/**
  * The write sequence of a bucket → section conversion, after the '*'
  * bucket has been inserted: move every item to the '*' bucket in ONE
  * bulk update, then flip the original row to kind 'section'.
@@ -439,7 +471,9 @@ function combineMigrationErrors(originalError, rollbackError) {
   return err;
 }
 
-// Whether a dragged flashcard/text item may land in the target deck:
+// Whether a dragged flashcard/text item may land in the target deck
+// (PAO cells are never drag sources, and a PAO deck refuses both types
+// here, since its type matches neither):
 // same-type buckets only, never the shared deck. The source deck does
 // not matter — the edit-modal picker allows moving out of the shared
 // deck, so drag mirrors it. targetKind/targetType come from the target
@@ -460,8 +494,19 @@ export function flashcardDragAllowed({ itemType, targetKind, targetType, isShare
 // throw, so the result is checked. There is no try/catch here —
 // abortMigration wraps each step, and only there — like the main
 // moves, which rely on the same contract.
-async function rollbackStarItems(db, table, starId, deckId, deckName) {
-  const r = await db.from(table).update({ deck_id: deckId, deck: deckName }).eq('deck_id', starId);
+// Every table whose rows point at a deck bucket. Cards and texts also
+// carry the legacy deck-name cache; PAO entries are FK-only, so their
+// moves patch deck_id alone (a 'deck' field would fail on Local SQLite,
+// where the column does not exist).
+const DECK_ITEM_TABLES = [
+  { table: 'flashcards', named: true },
+  { table: 'texts', named: true },
+  { table: 'pao_entries', named: false },
+];
+const deckItemPatch = (named, deckId, deckName) => named ? { deck_id: deckId, deck: deckName } : { deck_id: deckId };
+
+async function rollbackStarItems(db, { table, named }, starId, deckId, deckName) {
+  const r = await db.from(table).update(deckItemPatch(named, deckId, deckName)).eq('deck_id', starId);
   return r?.error || null;
 }
 
@@ -475,7 +520,7 @@ async function deleteStarBucket(db, starId) {
 }
 
 // Abort a deck→section conversion: move everything back from the '*'
-// bucket, then delete the bucket only if both move-backs succeeded.
+// bucket, then delete the bucket only if every move-back succeeded.
 // A failed move is ambiguous — the PATCH may have committed while its
 // response was lost — so never assume nothing moved; the rollback is
 // idempotent and moves nothing when the star is empty. Returns the
@@ -484,15 +529,17 @@ async function deleteStarBucket(db, starId) {
 //
 // The adapter contract is { error }, never a throw, and the main
 // moves rely on it. This is the one place where partial completion
-// matters — a throw from the first rollback must not skip the second
-// table or replace the original error — so each step is wrapped
+// matters — a throw from the first rollback must not skip the other
+// tables or replace the original error — so each step is wrapped
 // here, and only here.
 async function abortMigration(db, starId, deckId, deckName, originalError) {
-  let e1 = null;
-  try { e1 = await rollbackStarItems(db, 'flashcards', starId, deckId, deckName); } catch (e) { e1 = e; }
-  let e2 = null;
-  try { e2 = await rollbackStarItems(db, 'texts', starId, deckId, deckName); } catch (e) { e2 = e; }
-  const rollbackError = e1 || e2;
+  let rollbackError = null;
+  for (const itemTable of DECK_ITEM_TABLES) {
+    try {
+      const e = await rollbackStarItems(db, itemTable, starId, deckId, deckName);
+      if (e && !rollbackError) rollbackError = e;
+    } catch (e) { if (!rollbackError) rollbackError = e; }
+  }
   if (!rollbackError) {
     try { await deleteStarBucket(db, starId); } catch (_) { /* best-effort — a failed delete only leaves an empty star behind */ }
   }
@@ -501,21 +548,21 @@ async function abortMigration(db, starId, deckId, deckName, originalError) {
 
 /**
  * The write sequence of a flashcard deck → section conversion: the
- * deck's cards and texts move into a fresh '*' bucket inside it first
+ * deck's cards, texts and PAO entries move into a fresh '*' bucket inside it first
  * (created by the caller, like runBucketToSectionMigration), then the
  * row flips to kind='section'.
  *
- * Same shape as runBucketToSectionMigration: two bulk moves, then the
- * flip. Every result is checked and the kind flip runs only after
- * both moves succeed, so a failed move can never strand items inside
+ * Same shape as runBucketToSectionMigration: one bulk move per item
+ * table, then the flip. Every result is checked and the kind flip runs
+ * only after every move succeeds, so a failed move can never strand items inside
  * a section row. The rollback is by destination, not by id: the '*'
  * bucket holds only rows from this conversion — or from an earlier
  * attempt at the same one, when it is a reused leftover — so every
  * row in it belongs to this deck, including one added concurrently
  * between the bulk moves, and a bulk move-back catches it. Every
- * failure routes through one abort path (see abortMigration): both
- * tables are rolled back and the '*' bucket is deleted only if both
- * move-backs succeed. A failed conversion never deletes a bucket
+ * failure routes through one abort path (see abortMigration): every
+ * table is rolled back and the '*' bucket is deleted only if every
+ * move-back succeeds. A failed conversion never deletes a bucket
  * items point at: the '*' bucket is kept — visible, with the items
  * in it — when a rollback fails or a delete fails, and a failed
  * rollback is reported alongside the original error. The flip is
@@ -532,10 +579,10 @@ async function abortMigration(db, starId, deckId, deckName, originalError) {
  */
 export async function runDeckToSectionMigration(db, spec) {
   const { deckId, deckName, starId } = spec;
-  const moveCards = await db.from('flashcards').update({ deck_id: starId, deck: '*' }).eq('deck_id', deckId);
-  if (moveCards.error) throw await abortMigration(db, starId, deckId, deckName, moveCards.error);
-  const moveTexts = await db.from('texts').update({ deck_id: starId, deck: '*' }).eq('deck_id', deckId);
-  if (moveTexts.error) throw await abortMigration(db, starId, deckId, deckName, moveTexts.error);
+  for (const { table, named } of DECK_ITEM_TABLES) {
+    const move = await db.from(table).update(deckItemPatch(named, starId, '*')).eq('deck_id', deckId);
+    if (move.error) throw await abortMigration(db, starId, deckId, deckName, move.error);
+  }
   const flip = await db.from('flashcard_decks').update({ kind: 'section', updated_at: new Date().toISOString() }).eq('id', deckId);
   if (flip.error) {
     // The flip is ambiguous too: its PATCH may have committed while

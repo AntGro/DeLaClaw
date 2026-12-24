@@ -2,8 +2,7 @@
 // SHARING UI — Group tab card, share popovers, completion modal
 // ===================================================================
 //
-// Renders the Group tab (groups, invite codes, trusted
-// contacts) and provides helpers for share badges, share-to-group
+// Renders the Group tab (groups, invite codes) and provides helpers for share badges, share-to-group
 // popovers, and multi-assignee completion modals used by
 // todos.js, habits.js, lists.js.
 //
@@ -13,7 +12,7 @@
 // HYBRID MODEL:
 //   - Sharing is always available with Drive backend (no scope gate)
 //   - Groups + invite codes work with drive.file scope
-//   - Auto-discovery (trusted contacts) is optional (full drive scope)
+//   - No auto-discovery and no trusted-contacts allowlist exist
 //   - Join via invite code uses Google Picker for drive.file access
 // ===================================================================
 
@@ -24,18 +23,21 @@ import { lucideIcon } from './icons.js';
 import { LOGOS } from './backend-logos.js';
 import { decodeInviteEnvelope } from './sharing-envelope.js';
 import { serializeAttachments } from './attachments.js';
+import { normalizePrivacy } from './privacy-pure.js';
+import { SHARING_POINTER_TABLES } from './sharing-interface.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
 
 /**
- * Standard busy styling for async buttons: disable + shimmer sweep via the
- * shared `saving`/`is-pending` classes + aria-busy. Same visual language as
- * guard() in main.js — use for every mutating action instead of ad-hoc
- * opacity/text swaps.
+ * Standard busy styling for async buttons: disable + spinner + shimmer
+ * sweep via the shared `loading`/`saving`/`is-pending` classes + aria-busy.
+ * The spinner is the unambiguous signal; the pale shimmer alone can be
+ * nearly invisible on light sharing buttons.
  */
 function setBtnBusy(btn, busy) {
   if (!btn) return;
   btn.disabled = busy;
+  btn.classList.toggle('loading', busy);
   btn.classList.toggle('saving', busy);
   btn.classList.toggle('is-pending', busy);
   if (busy) btn.setAttribute('aria-busy', 'true');
@@ -61,7 +63,7 @@ function initials(name, fallback = '?') {
   return String(fallback || '?')[0].toUpperCase();
 }
 
-function memberLabel(member) {
+export function memberLabel(member) {
   return member?.display_name || member?.invited_label || member?.name || member?.member_id || 'Member';
 }
 
@@ -76,7 +78,7 @@ export function visibleMembers(group) {
 }
 
 /** Small avatar circle HTML. */
-function avatarDot(member, size = 24) {
+export function avatarDot(member, size = 24) {
   const label = memberLabel(member);
   const color = memberColor(member?.member_id || label);
   const ini = initials(label, member?.member_id);
@@ -296,6 +298,8 @@ async function sharingInvite(groupId, btnEl, inputEl) {
       || (result?.token && state.sharing.getMemberInviteLink ? state.sharing.getMemberInviteLink(groupId, result.token, result.expiresAt) : null)
       || state.sharing.getInviteLink?.(groupId)
       || null;
+    // The render is not awaited: the invite has succeeded, so a slow or
+    // failed re-render must neither delay feedback nor turn it into an error.
     window.renderGroups?.();
     if (inviteCode) {
       showInviteCodeModal(name, inviteCode);
@@ -304,7 +308,8 @@ async function sharingInvite(groupId, btnEl, inputEl) {
     }
   } catch (e) {
     showToast(e.message, 'error');
-    setBtnBusy(btn, false);
+  } finally {
+    if (btn && document.body.contains(btn)) setBtnBusy(btn, false);
   }
 }
 
@@ -471,6 +476,12 @@ async function sharingRenameGroup(groupId, el) {
 /**
  * Convert all items belonging to a group into personal items.
  * Nulls shared_id and shared_group_id; moves items in __shared__ category to General.
+ * Each update carries the pointer's own privacy setting explicitly
+ * (normalizePrivacy), like the copy-to-personal inserts do: the flag
+ * lives on the personal row, and keeping an item must never unmask it.
+ * Inherited masking needs no carry — an item in a user bucket stays in
+ * that bucket, and the only move (__shared__ to General) runs between
+ * two protected rows, which carry no privacy setting of their own.
  * Every DB call is throw-on-error: a silent conversion failure would let the
  * leave proceed (flush + 'left' flip) while pointers still reference the group.
  */
@@ -509,7 +520,7 @@ async function _convertGroupItemsToPersonal(groupId) {
     const defaultCat = cats?.find(c => c.is_protected && c.name !== '__shared__');
 
     const rows = await dbThrow(
-      state.db.from('todos').select('id, text, shared_id, category_id').eq('shared_group_id', groupId),
+      state.db.from('todos').select('id, text, shared_id, category_id, privacy').eq('shared_group_id', groupId),
       'load shared todos');
     for (const row of (rows || [])) {
       const sh = row.shared_id ? sharedLookup.get(row.shared_id) : null;
@@ -531,7 +542,7 @@ async function _convertGroupItemsToPersonal(groupId) {
         enriched.category_id = defaultCat.id;
       }
       await dbThrow(
-        state.db.from('todos').update({ ...nullShared, ...enriched }).eq('id', row.id),
+        state.db.from('todos').update({ ...nullShared, ...enriched, privacy: normalizePrivacy(row.privacy) }).eq('id', row.id),
         `convert todo ${row.id}`);
     }
   }
@@ -545,7 +556,7 @@ async function _convertGroupItemsToPersonal(groupId) {
     const defaultCat = cats?.find(c => c.is_protected && c.name !== '__shared__');
 
     const rows = await dbThrow(
-      state.db.from('habits').select('id, name, shared_id, category_id, frequency_rule').eq('shared_group_id', groupId),
+      state.db.from('habits').select('id, name, shared_id, category_id, frequency_rule, privacy').eq('shared_group_id', groupId),
       'load shared habits');
     for (const row of (rows || [])) {
       const sh = row.shared_id ? sharedHabitLookup.get(row.shared_id) : null;
@@ -563,7 +574,7 @@ async function _convertGroupItemsToPersonal(groupId) {
         enriched.category_id = defaultCat.id;
       }
       await dbThrow(
-        state.db.from('habits').update({ ...nullShared, ...enriched }).eq('id', row.id),
+        state.db.from('habits').update({ ...nullShared, ...enriched, privacy: normalizePrivacy(row.privacy) }).eq('id', row.id),
         `convert habit ${row.id}`);
 
       // Restore completions from the shared layer — they were deleted locally
@@ -585,7 +596,7 @@ async function _convertGroupItemsToPersonal(groupId) {
   // ── List items ──
   {
     const rows = await dbThrow(
-      state.db.from('list_items').select('id, text, note, shared_id').eq('shared_group_id', groupId),
+      state.db.from('list_items').select('id, text, note, shared_id, privacy').eq('shared_group_id', groupId),
       'load shared list items');
     for (const row of (rows || [])) {
       const sh = row.shared_id ? sharedLookup.get(row.shared_id) : null;
@@ -602,7 +613,7 @@ async function _convertGroupItemsToPersonal(groupId) {
         }
       }
       await dbThrow(
-        state.db.from('list_items').update({ ...nullShared, ...enriched }).eq('id', row.id),
+        state.db.from('list_items').update({ ...nullShared, ...enriched, privacy: normalizePrivacy(row.privacy) }).eq('id', row.id),
         `convert list item ${row.id}`);
     }
   }
@@ -610,7 +621,7 @@ async function _convertGroupItemsToPersonal(groupId) {
   // ── Events ──
   {
     const rows = await dbThrow(
-      state.db.from('events').select('id, title, shared_id').eq('shared_group_id', groupId),
+      state.db.from('events').select('id, title, shared_id, privacy').eq('shared_group_id', groupId),
       'load shared events');
     for (const row of (rows || [])) {
       const sh = row.shared_id ? sharedLookup.get(row.shared_id) : null;
@@ -634,7 +645,7 @@ async function _convertGroupItemsToPersonal(groupId) {
         if (atts) enriched.attachments = atts;
       }
       await dbThrow(
-        state.db.from('events').update({ ...nullShared, ...enriched }).eq('id', row.id),
+        state.db.from('events').update({ ...nullShared, ...enriched, privacy: normalizePrivacy(row.privacy) }).eq('id', row.id),
         `convert event ${row.id}`);
     }
   }
@@ -661,10 +672,9 @@ async function _refreshViewsAfterItemsChanged() {
  * Delete all local items belonging to a group.
  */
 async function _deleteGroupItems(groupId) {
-  await state.db.from('todos').delete().eq('shared_group_id', groupId);
-  await state.db.from('habits').delete().eq('shared_group_id', groupId);
-  await state.db.from('list_items').delete().eq('shared_group_id', groupId);
-  await state.db.from('events').delete().eq('shared_group_id', groupId);
+  for (const table of SHARING_POINTER_TABLES) {
+    await state.db.from(table).delete().eq('shared_group_id', groupId);
+  }
 }
 
 async function sharingDeleteGroup(groupId) {
@@ -817,7 +827,7 @@ async function sharingJoinCodeSubmit() {
     showJoinCodeError(e.message || t('sharing.join_failed'), errEl);
   } finally {
     if (btn && document.body.contains(btn)) {
-      btn.disabled = false;
+      setBtnBusy(btn, false);
       btn.innerHTML = `${lucideIcon('log-in', 16)} ${t('sharing.join_confirm_btn')}`;
     }
   }
@@ -1097,8 +1107,60 @@ function positionSharePopover(popover, anchorEl) {
   popover.style.left = `${left}px`;
 }
 
+/**
+ * The "Share to" radio list for the share popover, where the choice
+ * is the whole interaction. Modals use the select below instead — a
+ * radio per group takes a line each in a form that's already a stack
+ * of fields. Group names come from remote folders, so they stay escaped.
+ */
+export function shareGroupOptionsHtml(groups, { name = 'shareGroup', selectedId = '' } = {}) {
+  const radio = (value, label) => `
+              <label class="share-popover-radio">
+                <input type="radio" name="${esc(name)}" value="${esc(value)}" ${value === selectedId ? 'checked' : ''}>
+                ${esc(label)}
+              </label>`;
+  return `<div class="share-popover-section">
+          <div class="share-popover-label">${t('sharing.share_to')}</div>
+          <div class="share-popover-option-list share-popover-group-list">
+            ${(groups || []).map(g => radio(g.id, g.name || '')).join('')}
+          </div>
+        </div>`;
+}
+
+/**
+ * Options for a modal group select: "Personal (not shared)" first
+ * (sharing.no_group, the one wording every modal uses), then the
+ * groups. An unknownId the user no longer belongs to — a batch-import
+ * row can carry one — stays as its own selected option rather than
+ * silently becoming personal.
+ */
+export function shareGroupSelectOptionsHtml(groups, { selectedId = '', unknownId = '' } = {}) {
+  const list = groups || [];
+  let html = `<option value=""${(selectedId || unknownId) ? '' : ' selected'}>${t('sharing.no_group')}</option>`
+    + list.map(g => `<option value="${esc(g.id)}"${g.id === selectedId ? ' selected' : ''}>${esc(g.name || '')}</option>`).join('');
+  if (unknownId && !list.some(g => g.id === unknownId)) {
+    html += `<option value="${esc(unknownId)}" selected>${esc(unknownId)}</option>`;
+  }
+  return html;
+}
+
+/**
+ * Fill a modal's Group row — label plus plain select, the habit
+ * modal's original shape — or hide it entirely when there are no
+ * groups to offer. Callers gate on sharing readiness and pass [] when
+ * it isn't ready, so hidden-when-unavailable lives in one place.
+ */
+export function renderShareGroupSelectRow(rowEl, groups, { id, selectedId = '' } = {}) {
+  if (!rowEl) return false;
+  if (!(groups || []).length) { rowEl.innerHTML = ''; rowEl.style.display = 'none'; return false; }
+  rowEl.innerHTML = `<label>${t('sharing.group')}</label><select id="${esc(id)}">${shareGroupSelectOptionsHtml(groups, { selectedId })}</select>`;
+  rowEl.style.display = '';
+  return true;
+}
+
 /** Open a share-to-group popover near the given button element. */
 export function openSharePopover(anchorEl, onShare, opts = {}) {
+  anchorEl = anchorEl?._actionsAnchor || anchorEl;
   closeSharePopover();
   if (!state.sharing) return;
   const groups = state.sharing.getAllGroups();
@@ -1140,17 +1202,7 @@ export function openSharePopover(anchorEl, onShare, opts = {}) {
 
     popover.innerHTML = `
       <div class="share-popover-body">
-        <div class="share-popover-section">
-          <div class="share-popover-label">${t('sharing.share_to')}</div>
-          <div class="share-popover-option-list share-popover-group-list">
-            ${groups.map(g => `
-              <label class="share-popover-radio">
-                <input type="radio" name="shareGroup" value="${esc(g.id)}" ${g.id === selectedGroupId ? 'checked' : ''}>
-                ${esc(g.name)}
-              </label>
-            `).join('')}
-          </div>
-        </div>
+        ${shareGroupOptionsHtml(groups, { selectedId: selectedGroupId })}
         ${showAssignees ? `<div class="share-popover-section">
           <div class="share-popover-label">${t('sharing.assign_to')}</div>
           <div class="share-popover-option-list share-popover-member-list">

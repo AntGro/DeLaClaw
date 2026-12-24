@@ -7,18 +7,18 @@
 </defs>
 <clipPath id="scrollClip"><rect x="0" y="0" width="1440" height="900"/></clipPath>
 <g clip-path="url(#scrollClip)"><g>
-<animateTransform attributeName="transform" type="translate" calcMode="spline" keySplines="0.42 0 0.58 1; 0.42 0 0.58 1; 0.42 0 0.58 1; 0.42 0 0.58 1" keyTimes="0; 0.1116; 0.5; 0.6116; 1" values="0 0; 0 0; 0 -919.2; 0 -919.2; 0 0" dur="16.13s" repeatCount="indefinite"/>
-<rect x="0" y="0" width="1440" height="1819.2" fill="#edeeed" />
-<radialGradient id="bg0" gradientUnits="userSpaceOnUse" cx="288" cy="309.3" r="2390.9"><stop offset="0" stop-color="rgb(57,167,68)" stop-opacity="0.054"/><stop offset="0.53" stop-color="rgb(57,167,68)" stop-opacity="0"/></radialGradient>
-<ellipse cx="288" cy="309.3" rx="1267.2" ry="1291.6" fill="url(#bg0)"/>
-<radialGradient id="bg1" gradientUnits="userSpaceOnUse" cx="345.6" cy="654.9" r="1170"><stop offset="0" stop-color="rgb(76,228,73)" stop-opacity="0.073"/><stop offset="0.64" stop-color="rgb(76,228,73)" stop-opacity="0"/></radialGradient>
-<ellipse cx="345.6" cy="654.9" rx="748.8" ry="1091.5" fill="url(#bg1)"/>
-<radialGradient id="bg2" gradientUnits="userSpaceOnUse" cx="936" cy="1455.3" r="2413"><stop offset="0" stop-color="rgb(27,21,193)" stop-opacity="0.097"/><stop offset="0.37" stop-color="rgb(27,21,193)" stop-opacity="0"/></radialGradient>
-<ellipse cx="936" cy="1455.3" rx="892.8" ry="1218.9" fill="url(#bg2)"/>
-<radialGradient id="bg3" gradientUnits="userSpaceOnUse" cx="115.2" cy="946" r="960"><stop offset="0" stop-color="rgb(84,105,227)" stop-opacity="0.096"/><stop offset="0.75" stop-color="rgb(84,105,227)" stop-opacity="0"/></radialGradient>
-<ellipse cx="115.2" cy="946" rx="720" ry="909.6" fill="url(#bg3)"/>
-<radialGradient id="bg4" gradientUnits="userSpaceOnUse" cx="648" cy="855" r="1008"><stop offset="0" stop-color="rgb(219,225,222)" stop-opacity="0.35"/><stop offset="1" stop-color="rgb(219,225,222)" stop-opacity="0"/></radialGradient>
-<ellipse cx="648" cy="855" rx="1008" ry="1273.4" fill="url(#bg4)"/>
+<animateTransform attributeName="transform" type="translate" calcMode="spline" keySplines="0.42 0 0.58 1; 0.42 0 0.58 1; 0.42 0 0.58 1; 0.42 0 0.58 1" keyTimes="0; 0.104; 0.5; 0.604; 1" values="0 0; 0 0; 0 -1005.7; 0 -1005.7; 0 0" dur="17.31s" repeatCount="indefinite"/>
+<rect x="0" y="0" width="1440" height="1905.7" fill="#edeeed" />
+<radialGradient id="bg0" gradientUnits="userSpaceOnUse" cx="288" cy="324" r="2390.9"><stop offset="0" stop-color="rgb(57,167,68)" stop-opacity="0.054"/><stop offset="0.53" stop-color="rgb(57,167,68)" stop-opacity="0"/></radialGradient>
+<ellipse cx="288" cy="324" rx="1267.2" ry="1353" fill="url(#bg0)"/>
+<radialGradient id="bg1" gradientUnits="userSpaceOnUse" cx="345.6" cy="686.1" r="1170"><stop offset="0" stop-color="rgb(76,228,73)" stop-opacity="0.073"/><stop offset="0.64" stop-color="rgb(76,228,73)" stop-opacity="0"/></radialGradient>
+<ellipse cx="345.6" cy="686.1" rx="748.8" ry="1143.4" fill="url(#bg1)"/>
+<radialGradient id="bg2" gradientUnits="userSpaceOnUse" cx="936" cy="1524.6" r="2413"><stop offset="0" stop-color="rgb(27,21,193)" stop-opacity="0.097"/><stop offset="0.37" stop-color="rgb(27,21,193)" stop-opacity="0"/></radialGradient>
+<ellipse cx="936" cy="1524.6" rx="892.8" ry="1276.8" fill="url(#bg2)"/>
+<radialGradient id="bg3" gradientUnits="userSpaceOnUse" cx="115.2" cy="991" r="960"><stop offset="0" stop-color="rgb(84,105,227)" stop-opacity="0.096"/><stop offset="0.75" stop-color="rgb(84,105,227)" stop-opacity="0"/></radialGradient>
+<ellipse cx="115.2" cy="991" rx="720" ry="952.9" fill="url(#bg3)"/>
+<radialGradient id="bg4" gradientUnits="userSpaceOnUse" cx="648" cy="895.7" r="1008"><stop offset="0" stop-color="rgb(219,225,222)" stop-opacity="0.35"/><stop offset="1" stop-color="rgb(219,225,222)" stop-opacity="0"/></radialGradient>
+<ellipse cx="648" cy="895.7" rx="1008" ry="1334" fill="url(#bg4)"/>
 <text x="535.8" y="86.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="24" font-weight="600" fill="#18181b" text-anchor="start" letter-spacing="-0.3">Good afternoon</text>
 <text x="727.3" y="86.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="400" fill="#71717a" text-anchor="start">Monday, 7 December 2026</text>
 <path d="M 335.8 111.1 H 417.4 Q 428.9 111.1 428.9 122.6 V 122.6 Q 428.9 134.1 417.4 134.1 H 335.8 Q 324.3 134.1 324.3 122.6 V 122.6 Q 324.3 111.1 335.8 111.1 Z" fill="#d5e9dc" stroke="#b0e2c2"/>
@@ -41,8 +41,8 @@
 <text x="1035.8" y="126.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#3969d9" text-anchor="start">Coming Up</text>
 <path d="M 147 154.1 H 702 Q 713 154.1 713 165.1 V 893.1 Q 713 904.1 702 904.1 H 147 Q 136 904.1 136 893.1 V 165.1 Q 136 154.1 147 154.1 Z" fill="#f0faf3" stroke="#dcdcde"/>
 <path d="M 147 154.1 H 702 Q 713 154.1 713 165.1 V 200.1  H 136  V 165.1 Q 136 154.1 147 154.1 Z" fill="#22c55e" />
-<svg x="157" y="168.1" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
-<text x="183" y="181.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#ffffff" text-anchor="start">TODOs</text>
+<svg x="157" y="168.1" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
+<text x="183" y="181.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#111" text-anchor="start">TODOs</text>
 <path d="M 163 210.8 H 271 Q 277 210.8 277 216.8 V 235.8 Q 277 241.8 271 241.8 H 163 Q 157 241.8 157 235.8 V 216.8 Q 157 210.8 163 210.8 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="165" y="230.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="400" fill="#18181b" text-anchor="start">General</text>
 <svg x="255" y="220.3" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
@@ -145,8 +145,8 @@
 </g>
 <path d="M 738 154.1 H 1293 Q 1304 154.1 1304 165.1 V 893.1 Q 1304 904.1 1293 904.1 H 738 Q 727 904.1 727 893.1 V 165.1 Q 727 154.1 738 154.1 Z" fill="#fcf2f7" stroke="#dcdcde"/>
 <path d="M 738 154.1 H 1293 Q 1304 154.1 1304 165.1 V 200.1  H 727  V 165.1 Q 727 154.1 738 154.1 Z" fill="#ec4899" />
-<svg x="748" y="168.1" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-<text x="774" y="181.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#ffffff" text-anchor="start">Habits Due</text>
+<svg x="748" y="168.1" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+<text x="774" y="181.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#fff" text-anchor="start">Habits Due</text>
 <path d="M 754 210.8 H 862 Q 868 210.8 868 216.8 V 235.8 Q 868 241.8 862 241.8 H 754 Q 748 241.8 748 235.8 V 216.8 Q 748 210.8 754 210.8 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="756" y="230.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="400" fill="#18181b" text-anchor="start">General</text>
 <svg x="846" y="220.3" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
@@ -248,10 +248,10 @@
 <text x="855.1" y="1121.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="400" fill="#71717a" text-anchor="start">Last Done: Dec 4 (3d ago)</text>
 </g>
 <rect x="748" y="871.1" width="535" height="14" fill="url(#wedge)" />
-<path d="M 147 918.1 H 1293 Q 1304 918.1 1304 929.1 V 1164.2 Q 1304 1175.2 1293 1175.2 H 147 Q 136 1175.2 136 1164.2 V 929.1 Q 136 918.1 147 918.1 Z" fill="#f1f4fb" stroke="#dcdcde"/>
+<path d="M 147 918.1 H 1293 Q 1304 918.1 1304 929.1 V 1146.5 Q 1304 1157.5 1293 1157.5 H 147 Q 136 1157.5 136 1146.5 V 929.1 Q 136 918.1 147 918.1 Z" fill="#f1f4fb" stroke="#dcdcde"/>
 <path d="M 147 918.1 H 1293 Q 1304 918.1 1304 929.1 V 968.1  H 136  V 929.1 Q 136 918.1 147 918.1 Z" fill="#3969d9" />
-<svg x="157" y="934.1" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
-<text x="183" y="947.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#ffffff" text-anchor="start">Coming Up</text>
+<svg x="157" y="934.1" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+<text x="183" y="947.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#fff" text-anchor="start">Coming Up</text>
 <text x="712.8" y="947.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="400" fill="#ffffff" text-anchor="middle">December 2026</text>
 <path d="M 1170.4 931.1 H 1182.4 Q 1190.4 931.1 1190.4 939.1 V 947.1 Q 1190.4 955.1 1182.4 955.1 H 1170.4 Q 1162.4 955.1 1162.4 947.1 V 939.1 Q 1162.4 931.1 1170.4 931.1 Z" fill="none" stroke="rgba(255,255,255,0.45)"/>
 <svg x="1169.4" y="936.1" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
@@ -259,261 +259,276 @@
 <text x="1222.7" y="946.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#ffffff" text-anchor="middle">Today</text>
 <path d="M 1263 931.1 H 1275 Q 1283 931.1 1283 939.1 V 947.1 Q 1283 955.1 1275 955.1 H 1263 Q 1255 955.1 1255 947.1 V 939.1 Q 1255 931.1 1263 931.1 Z" fill="none" stroke="rgba(255,255,255,0.45)"/>
 <svg x="1262" y="936.1" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
-<path d="M 167 986.1 H 302.7 Q 312.7 986.1 312.7 996.1 V 1146.2 Q 312.7 1156.2 302.7 1156.2 H 167 Q 157 1156.2 157 1146.2 V 996.1 Q 157 986.1 167 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 167 986.1 H 302.7 Q 312.7 986.1 312.7 996.1 V 1128.5 Q 312.7 1138.5 302.7 1138.5 H 167 Q 157 1138.5 157 1128.5 V 996.1 Q 157 986.1 167 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <circle cx="174" cy="1004.1" r="11" fill="#3969d9"/>
 <text x="174" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#ffffff" text-anchor="middle">7</text>
 <text x="191" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">MON</text>
 <path d="M 165 1018.1 H 304.7 Q 306.7 1018.1 306.7 1020.1 V 1053.5 Q 306.7 1055.5 304.7 1055.5 H 165 Q 163 1055.5 163 1053.5 V 1020.1 Q 163 1018.1 165 1018.1 Z" fill="#daf0f0" />
-<path d="M 170 1023.1 H 174 Q 175 1023.1 175 1024.1 V 1028.1 Q 175 1029.1 174 1029.1 H 170 Q 169 1029.1 169 1028.1 V 1024.1 Q 169 1023.1 170 1023.1 Z" fill="#009d9e" />
-<text x="180" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">19:00</text>
-<text x="217.8" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Dinner</text>
-<text x="262.4" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">with</text>
-<text x="180" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Alex</text>
+<path d="M 165 1018.1 H 166  V 1055.5  H 165 Q 163 1055.5 163 1053.5 V 1020.1 Q 163 1018.1 165 1018.1 Z" fill="#009d9e" />
+<text x="171" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">19:00</text>
+<text x="209.1" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Dinner</text>
+<text x="253.7" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">with</text>
+<text x="171" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Alex</text>
 <path d="M 165 1057.5 H 304.7 Q 306.7 1057.5 306.7 1059.5 V 1075.1 Q 306.7 1077.1 304.7 1077.1 H 165 Q 163 1077.1 163 1075.1 V 1059.5 Q 163 1057.5 165 1057.5 Z" fill="#e9e9eb" />
-<path d="M 170 1062.5 H 174 Q 175 1062.5 175 1063.5 V 1067.5 Q 175 1068.5 174 1068.5 H 170 Q 169 1068.5 169 1067.5 V 1063.5 Q 169 1062.5 170 1062.5 Z" fill="#6c6f7e" />
-<text x="180" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
-<path d="M 165 1079.1 H 304.7 Q 306.7 1079.1 306.7 1081.1 V 1114.5 Q 306.7 1116.5 304.7 1116.5 H 165 Q 163 1116.5 163 1114.5 V 1081.1 Q 163 1079.1 165 1079.1 Z" fill="#e2ecfc" />
-<path d="M 170 1084.1 H 174 Q 175 1084.1 175 1085.1 V 1089.1 Q 175 1090.1 174 1090.1 H 170 Q 169 1090.1 169 1089.1 V 1085.1 Q 169 1084.1 170 1084.1 Z" fill="#3b82f6" />
-<text x="180" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
-<text x="234.6" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
-<text x="258.9" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
-<text x="180" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
-<text x="169" y="1128.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+4</text>
-<path d="M 328.7 986.1 H 464.4 Q 474.4 986.1 474.4 996.1 V 1146.2 Q 474.4 1156.2 464.4 1156.2 H 328.7 Q 318.7 1156.2 318.7 1146.2 V 996.1 Q 318.7 986.1 328.7 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 165 1057.5 H 166  V 1077.1  H 165 Q 163 1077.1 163 1075.1 V 1059.5 Q 163 1057.5 165 1057.5 Z" fill="#6c6f7e" />
+<text x="171" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
+<path d="M 165 1079.1 H 304.7 Q 306.7 1079.1 306.7 1081.1 V 1096.8 Q 306.7 1098.8 304.7 1098.8 H 165 Q 163 1098.8 163 1096.8 V 1081.1 Q 163 1079.1 165 1079.1 Z" fill="#e2ecfc" />
+<path d="M 165 1079.1 H 166  V 1098.8  H 165 Q 163 1098.8 163 1096.8 V 1081.1 Q 163 1079.1 165 1079.1 Z" fill="#3b82f6" />
+<text x="171" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
+<text x="225.6" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
+<text x="249.9" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
+<text x="266.9" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
+<text x="169" y="1110.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+4</text>
+<path d="M 328.7 986.1 H 464.4 Q 474.4 986.1 474.4 996.1 V 1128.5 Q 474.4 1138.5 464.4 1138.5 H 328.7 Q 318.7 1138.5 318.7 1128.5 V 996.1 Q 318.7 986.1 328.7 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="335.7" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#71717a" text-anchor="middle">8</text>
 <text x="352.7" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">TUE</text>
 <path d="M 326.7 1018.1 H 466.4 Q 468.4 1018.1 468.4 1020.1 V 1053.5 Q 468.4 1055.5 466.4 1055.5 H 326.7 Q 324.7 1055.5 324.7 1053.5 V 1020.1 Q 324.7 1018.1 326.7 1018.1 Z" fill="#daf0f0" />
-<path d="M 331.7 1023.1 H 335.7 Q 336.7 1023.1 336.7 1024.1 V 1028.1 Q 336.7 1029.1 335.7 1029.1 H 331.7 Q 330.7 1029.1 330.7 1028.1 V 1024.1 Q 330.7 1023.1 331.7 1023.1 Z" fill="#009d9e" />
-<text x="341.7" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">18:30</text>
-<text x="377.9" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Book</text>
-<text x="412.7" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">club</text>
-<text x="341.7" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">meeting</text>
+<path d="M 326.7 1018.1 H 327.7  V 1055.5  H 326.7 Q 324.7 1055.5 324.7 1053.5 V 1020.1 Q 324.7 1018.1 326.7 1018.1 Z" fill="#009d9e" />
+<text x="332.7" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">18:30</text>
+<text x="369.3" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Book</text>
+<text x="404.1" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">club</text>
+<text x="332.7" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">meeting</text>
 <path d="M 326.7 1057.5 H 466.4 Q 468.4 1057.5 468.4 1059.5 V 1092.8 Q 468.4 1094.8 466.4 1094.8 H 326.7 Q 324.7 1094.8 324.7 1092.8 V 1059.5 Q 324.7 1057.5 326.7 1057.5 Z" fill="#e2ecfc" />
-<path d="M 331.7 1062.5 H 335.7 Q 336.7 1062.5 336.7 1063.5 V 1067.5 Q 336.7 1068.5 335.7 1068.5 H 331.7 Q 330.7 1068.5 330.7 1067.5 V 1063.5 Q 330.7 1062.5 331.7 1062.5 Z" fill="#3b82f6" />
-<text x="341.7" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Buy</text>
-<text x="368.9" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">groceries</text>
-<text x="341.7" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(avocados,</text>
-<text x="414.1" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">oat</text>
-<path d="M 326.7 1096.8 H 466.4 Q 468.4 1096.8 468.4 1098.8 V 1132.2 Q 468.4 1134.2 466.4 1134.2 H 326.7 Q 324.7 1134.2 324.7 1132.2 V 1098.8 Q 324.7 1096.8 326.7 1096.8 Z" fill="#e2ecfc" />
-<path d="M 331.7 1101.8 H 335.7 Q 336.7 1101.8 336.7 1102.8 V 1106.8 Q 336.7 1107.8 335.7 1107.8 H 331.7 Q 330.7 1107.8 330.7 1106.8 V 1102.8 Q 330.7 1101.8 331.7 1101.8 Z" fill="#3b82f6" />
-<text x="341.7" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
-<text x="396.3" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
-<text x="420.6" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
-<text x="341.7" y="1128.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
-<text x="330.7" y="1145.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+2</text>
-<path d="M 490.4 986.1 H 626.1 Q 636.1 986.1 636.1 996.1 V 1146.2 Q 636.1 1156.2 626.1 1156.2 H 490.4 Q 480.4 1156.2 480.4 1146.2 V 996.1 Q 480.4 986.1 490.4 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 326.7 1057.5 H 327.7  V 1094.8  H 326.7 Q 324.7 1094.8 324.7 1092.8 V 1059.5 Q 324.7 1057.5 326.7 1057.5 Z" fill="#3b82f6" />
+<text x="332.7" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Buy</text>
+<text x="359.9" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">groceries</text>
+<text x="332.7" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(avocados,</text>
+<text x="405.1" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">oat</text>
+<text x="429.5" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">milk,</text>
+<path d="M 326.7 1096.8 H 466.4 Q 468.4 1096.8 468.4 1098.8 V 1114.5 Q 468.4 1116.5 466.4 1116.5 H 326.7 Q 324.7 1116.5 324.7 1114.5 V 1098.8 Q 324.7 1096.8 326.7 1096.8 Z" fill="#e2ecfc" />
+<path d="M 326.7 1096.8 H 327.7  V 1116.5  H 326.7 Q 324.7 1116.5 324.7 1114.5 V 1098.8 Q 324.7 1096.8 326.7 1096.8 Z" fill="#3b82f6" />
+<text x="332.7" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
+<text x="387.3" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
+<text x="411.6" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
+<text x="428.6" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
+<text x="330.7" y="1128.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+2</text>
+<path d="M 490.4 986.1 H 626.1 Q 636.1 986.1 636.1 996.1 V 1128.5 Q 636.1 1138.5 626.1 1138.5 H 490.4 Q 480.4 1138.5 480.4 1128.5 V 996.1 Q 480.4 986.1 490.4 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="497.4" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#71717a" text-anchor="middle">9</text>
 <text x="514.4" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">WED</text>
 <path d="M 488.4 1018.1 H 628.1 Q 630.1 1018.1 630.1 1020.1 V 1053.5 Q 630.1 1055.5 628.1 1055.5 H 488.4 Q 486.4 1055.5 486.4 1053.5 V 1020.1 Q 486.4 1018.1 488.4 1018.1 Z" fill="#faf3db" />
-<path d="M 493.4 1023.1 H 497.4 Q 498.4 1023.1 498.4 1024.1 V 1028.1 Q 498.4 1029.1 497.4 1029.1 H 493.4 Q 492.4 1029.1 492.4 1028.1 V 1024.1 Q 492.4 1023.1 493.4 1023.1 Z" fill="#eab308" />
-<text x="503.4" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Prepare</text>
-<text x="556.4" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">slides</text>
-<text x="596.2" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">for</text>
-<text x="503.4" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Monday</text>
-<text x="557.8" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">standup</text>
+<path d="M 488.4 1018.1 H 489.4  V 1055.5  H 488.4 Q 486.4 1055.5 486.4 1053.5 V 1020.1 Q 486.4 1018.1 488.4 1018.1 Z" fill="#eab308" />
+<text x="494.4" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Prepare</text>
+<text x="547.4" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">slides</text>
+<text x="587.2" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">for</text>
+<text x="494.4" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Monday</text>
+<text x="548.8" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">standup</text>
 <path d="M 488.4 1057.5 H 628.1 Q 630.1 1057.5 630.1 1059.5 V 1075.1 Q 630.1 1077.1 628.1 1077.1 H 488.4 Q 486.4 1077.1 486.4 1075.1 V 1059.5 Q 486.4 1057.5 488.4 1057.5 Z" fill="#e9e9eb" />
-<path d="M 493.4 1062.5 H 497.4 Q 498.4 1062.5 498.4 1063.5 V 1067.5 Q 498.4 1068.5 497.4 1068.5 H 493.4 Q 492.4 1068.5 492.4 1067.5 V 1063.5 Q 492.4 1062.5 493.4 1062.5 Z" fill="#6c6f7e" />
-<text x="503.4" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
-<path d="M 488.4 1079.1 H 628.1 Q 630.1 1079.1 630.1 1081.1 V 1114.5 Q 630.1 1116.5 628.1 1116.5 H 488.4 Q 486.4 1116.5 486.4 1114.5 V 1081.1 Q 486.4 1079.1 488.4 1079.1 Z" fill="#e2ecfc" />
-<path d="M 493.4 1084.1 H 497.4 Q 498.4 1084.1 498.4 1085.1 V 1089.1 Q 498.4 1090.1 497.4 1090.1 H 493.4 Q 492.4 1090.1 492.4 1089.1 V 1085.1 Q 492.4 1084.1 493.4 1084.1 Z" fill="#3b82f6" />
-<text x="503.4" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
-<text x="558" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
-<text x="582.3" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
-<text x="503.4" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
-<text x="492.4" y="1128.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+3</text>
-<path d="M 652.1 986.1 H 787.9 Q 797.9 986.1 797.9 996.1 V 1146.2 Q 797.9 1156.2 787.9 1156.2 H 652.1 Q 642.1 1156.2 642.1 1146.2 V 996.1 Q 642.1 986.1 652.1 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 488.4 1057.5 H 489.4  V 1077.1  H 488.4 Q 486.4 1077.1 486.4 1075.1 V 1059.5 Q 486.4 1057.5 488.4 1057.5 Z" fill="#6c6f7e" />
+<text x="494.4" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
+<path d="M 488.4 1079.1 H 628.1 Q 630.1 1079.1 630.1 1081.1 V 1096.8 Q 630.1 1098.8 628.1 1098.8 H 488.4 Q 486.4 1098.8 486.4 1096.8 V 1081.1 Q 486.4 1079.1 488.4 1079.1 Z" fill="#e2ecfc" />
+<path d="M 488.4 1079.1 H 489.4  V 1098.8  H 488.4 Q 486.4 1098.8 486.4 1096.8 V 1081.1 Q 486.4 1079.1 488.4 1079.1 Z" fill="#3b82f6" />
+<text x="494.4" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
+<text x="549" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
+<text x="573.3" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
+<text x="590.3" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
+<text x="492.4" y="1110.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+3</text>
+<path d="M 652.1 986.1 H 787.9 Q 797.9 986.1 797.9 996.1 V 1128.5 Q 797.9 1138.5 787.9 1138.5 H 652.1 Q 642.1 1138.5 642.1 1128.5 V 996.1 Q 642.1 986.1 652.1 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="659.1" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#71717a" text-anchor="middle">10</text>
 <text x="676.1" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">THU</text>
 <path d="M 650.1 1018.1 H 789.9 Q 791.9 1018.1 791.9 1020.1 V 1035.8 Q 791.9 1037.8 789.9 1037.8 H 650.1 Q 648.1 1037.8 648.1 1035.8 V 1020.1 Q 648.1 1018.1 650.1 1018.1 Z" fill="#fbe4ef" />
-<path d="M 655.1 1023.1 H 659.1 Q 660.1 1023.1 660.1 1024.1 V 1028.1 Q 660.1 1029.1 659.1 1029.1 H 655.1 Q 654.1 1029.1 654.1 1028.1 V 1024.1 Q 654.1 1023.1 655.1 1023.1 Z" fill="#ec4899" />
-<text x="665.1" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Sophie</text>
-<text x="712" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Müller</text>
+<path d="M 650.1 1018.1 H 651.1  V 1037.8  H 650.1 Q 648.1 1037.8 648.1 1035.8 V 1020.1 Q 648.1 1018.1 650.1 1018.1 Z" fill="#ec4899" />
+<text x="656.1" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Sophie</text>
+<text x="703" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Müller</text>
 <path d="M 650.1 1039.8 H 789.9 Q 791.9 1039.8 791.9 1041.8 V 1075.1 Q 791.9 1077.1 789.9 1077.1 H 650.1 Q 648.1 1077.1 648.1 1075.1 V 1041.8 Q 648.1 1039.8 650.1 1039.8 Z" fill="#daf0f0" />
-<path d="M 655.1 1044.8 H 659.1 Q 660.1 1044.8 660.1 1045.8 V 1049.8 Q 660.1 1050.8 659.1 1050.8 H 655.1 Q 654.1 1050.8 654.1 1049.8 V 1045.8 Q 654.1 1044.8 655.1 1044.8 Z" fill="#009d9e" />
-<text x="665.1" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Weekend</text>
-<text x="728.3" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">trip</text>
-<text x="754" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
-<text x="665.1" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
-<text x="689.6" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">coast</text>
+<path d="M 650.1 1039.8 H 651.1  V 1077.1  H 650.1 Q 648.1 1077.1 648.1 1075.1 V 1041.8 Q 648.1 1039.8 650.1 1039.8 Z" fill="#009d9e" />
+<text x="656.1" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Weekend</text>
+<text x="719.3" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">trip</text>
+<text x="745" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
+<text x="656.1" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
+<text x="680.6" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">coast</text>
+<path d="M 772.9 1049.3 H 783.9 M 780.3 1045.7 L 783.9 1049.3 L 780.3 1052.9" stroke="#18181b" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M 650.1 1079.1 H 789.9 Q 791.9 1079.1 791.9 1081.1 V 1114.5 Q 791.9 1116.5 789.9 1116.5 H 650.1 Q 648.1 1116.5 648.1 1114.5 V 1081.1 Q 648.1 1079.1 650.1 1079.1 Z" fill="#def5e7" />
-<path d="M 655.1 1084.1 H 659.1 Q 660.1 1084.1 660.1 1085.1 V 1089.1 Q 660.1 1090.1 659.1 1090.1 H 655.1 Q 654.1 1090.1 654.1 1089.1 V 1085.1 Q 654.1 1084.1 655.1 1084.1 Z" fill="#22c55e" />
-<text x="665.1" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Send</text>
-<text x="700.7" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">birthday</text>
-<text x="665.1" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">card</text>
-<text x="697.5" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
-<text x="714.5" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Mum</text>
+<path d="M 650.1 1079.1 H 651.1  V 1116.5  H 650.1 Q 648.1 1116.5 648.1 1114.5 V 1081.1 Q 648.1 1079.1 650.1 1079.1 Z" fill="#22c55e" />
+<text x="656.1" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Send</text>
+<text x="691.7" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">birthday</text>
+<text x="748.8" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">card</text>
+<text x="656.1" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
+<text x="673.2" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Mum</text>
 <text x="654.1" y="1128.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+3</text>
-<path d="M 813.9 986.1 H 949.6 Q 959.6 986.1 959.6 996.1 V 1146.2 Q 959.6 1156.2 949.6 1156.2 H 813.9 Q 803.9 1156.2 803.9 1146.2 V 996.1 Q 803.9 986.1 813.9 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 813.9 986.1 H 949.6 Q 959.6 986.1 959.6 996.1 V 1128.5 Q 959.6 1138.5 949.6 1138.5 H 813.9 Q 803.9 1138.5 803.9 1128.5 V 996.1 Q 803.9 986.1 813.9 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="820.9" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#71717a" text-anchor="middle">11</text>
 <text x="837.9" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">FRI</text>
 <path d="M 811.9 1018.1 H 951.6 Q 953.6 1018.1 953.6 1020.1 V 1053.5 Q 953.6 1055.5 951.6 1055.5 H 811.9 Q 809.9 1055.5 809.9 1053.5 V 1020.1 Q 809.9 1018.1 811.9 1018.1 Z" fill="#daf0f0" />
-<path d="M 816.9 1023.1 H 820.9 Q 821.9 1023.1 821.9 1024.1 V 1028.1 Q 821.9 1029.1 820.9 1029.1 H 816.9 Q 815.9 1029.1 815.9 1028.1 V 1024.1 Q 815.9 1023.1 816.9 1023.1 Z" fill="#009d9e" />
-<text x="826.9" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Weekend</text>
-<text x="890" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">trip</text>
-<text x="915.8" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
-<text x="826.9" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
-<text x="851.4" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">coast</text>
+<path d="M 811.9 1018.1 H 812.9  V 1055.5  H 811.9 Q 809.9 1055.5 809.9 1053.5 V 1020.1 Q 809.9 1018.1 811.9 1018.1 Z" fill="#009d9e" />
+<path d="M 817.9 1027.7 H 828.9 M 825.3 1024.1 L 828.9 1027.7 L 825.3 1031.3" stroke="#18181b" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="832.9" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Weekend</text>
+<text x="896" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">trip</text>
+<text x="817.9" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
+<text x="834.9" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
+<text x="859.4" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">coast</text>
+<path d="M 934.6 1027.7 H 945.6 M 942 1024.1 L 945.6 1027.7 L 942 1031.3" stroke="#18181b" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M 811.9 1057.5 H 951.6 Q 953.6 1057.5 953.6 1059.5 V 1092.8 Q 953.6 1094.8 951.6 1094.8 H 811.9 Q 809.9 1094.8 809.9 1092.8 V 1059.5 Q 809.9 1057.5 811.9 1057.5 Z" fill="#fbe4ef" />
-<path d="M 816.9 1062.5 H 820.9 Q 821.9 1062.5 821.9 1063.5 V 1067.5 Q 821.9 1068.5 820.9 1068.5 H 816.9 Q 815.9 1068.5 815.9 1067.5 V 1063.5 Q 815.9 1062.5 816.9 1062.5 Z" fill="#ec4899" />
-<text x="826.9" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Pick</text>
-<text x="856.3" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">a</text>
-<text x="867.3" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">novel</text>
-<text x="904.7" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">for</text>
-<text x="826.9" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
-<text x="851.4" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">train</text>
+<path d="M 811.9 1057.5 H 812.9  V 1094.8  H 811.9 Q 809.9 1094.8 809.9 1092.8 V 1059.5 Q 809.9 1057.5 811.9 1057.5 Z" fill="#ec4899" />
+<text x="817.9" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Pick</text>
+<text x="847.3" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">a</text>
+<text x="858.3" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">novel</text>
+<text x="895.7" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">for</text>
+<text x="917" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
+<text x="817.9" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">train</text>
 <path d="M 811.9 1096.8 H 951.6 Q 953.6 1096.8 953.6 1098.8 V 1114.5 Q 953.6 1116.5 951.6 1116.5 H 811.9 Q 809.9 1116.5 809.9 1114.5 V 1098.8 Q 809.9 1096.8 811.9 1096.8 Z" fill="#e9e9eb" />
-<path d="M 816.9 1101.8 H 820.9 Q 821.9 1101.8 821.9 1102.8 V 1106.8 Q 821.9 1107.8 820.9 1107.8 H 816.9 Q 815.9 1107.8 815.9 1106.8 V 1102.8 Q 815.9 1101.8 816.9 1101.8 Z" fill="#6c6f7e" />
-<text x="826.9" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
+<path d="M 811.9 1096.8 H 812.9  V 1116.5  H 811.9 Q 809.9 1116.5 809.9 1114.5 V 1098.8 Q 809.9 1096.8 811.9 1096.8 Z" fill="#6c6f7e" />
+<text x="817.9" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
 <text x="815.9" y="1128.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+4</text>
-<path d="M 975.6 986.1 H 1111.3 Q 1121.3 986.1 1121.3 996.1 V 1146.2 Q 1121.3 1156.2 1111.3 1156.2 H 975.6 Q 965.6 1156.2 965.6 1146.2 V 996.1 Q 965.6 986.1 975.6 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 975.6 986.1 H 1111.3 Q 1121.3 986.1 1121.3 996.1 V 1128.5 Q 1121.3 1138.5 1111.3 1138.5 H 975.6 Q 965.6 1138.5 965.6 1128.5 V 996.1 Q 965.6 986.1 975.6 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="982.6" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#71717a" text-anchor="middle">12</text>
 <text x="999.6" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">SAT</text>
 <path d="M 973.6 1018.1 H 1113.3 Q 1115.3 1018.1 1115.3 1020.1 V 1053.5 Q 1115.3 1055.5 1113.3 1055.5 H 973.6 Q 971.6 1055.5 971.6 1053.5 V 1020.1 Q 971.6 1018.1 973.6 1018.1 Z" fill="#daf0f0" />
-<path d="M 978.6 1023.1 H 982.6 Q 983.6 1023.1 983.6 1024.1 V 1028.1 Q 983.6 1029.1 982.6 1029.1 H 978.6 Q 977.6 1029.1 977.6 1028.1 V 1024.1 Q 977.6 1023.1 978.6 1023.1 Z" fill="#009d9e" />
-<text x="988.6" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Weekend</text>
-<text x="1051.7" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">trip</text>
-<text x="1077.5" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
-<text x="988.6" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
-<text x="1013.1" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">coast</text>
-<path d="M 973.6 1057.5 H 1113.3 Q 1115.3 1057.5 1115.3 1059.5 V 1092.8 Q 1115.3 1094.8 1113.3 1094.8 H 973.6 Q 971.6 1094.8 971.6 1092.8 V 1059.5 Q 971.6 1057.5 973.6 1057.5 Z" fill="#e2ecfc" />
-<path d="M 978.6 1062.5 H 982.6 Q 983.6 1062.5 983.6 1063.5 V 1067.5 Q 983.6 1068.5 982.6 1068.5 H 978.6 Q 977.6 1068.5 977.6 1067.5 V 1063.5 Q 977.6 1062.5 978.6 1062.5 Z" fill="#3b82f6" />
-<text x="988.6" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
-<text x="1043.2" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
-<text x="1067.4" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
-<text x="988.6" y="1089.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
-<path d="M 973.6 1096.8 H 1113.3 Q 1115.3 1096.8 1115.3 1098.8 V 1132.2 Q 1115.3 1134.2 1113.3 1134.2 H 973.6 Q 971.6 1134.2 971.6 1132.2 V 1098.8 Q 971.6 1096.8 973.6 1096.8 Z" fill="#ede6fc" />
-<path d="M 978.6 1101.8 H 982.6 Q 983.6 1101.8 983.6 1102.8 V 1106.8 Q 983.6 1107.8 982.6 1107.8 H 978.6 Q 977.6 1107.8 977.6 1106.8 V 1102.8 Q 977.6 1101.8 978.6 1101.8 Z" fill="#8b5cf6" />
-<text x="988.6" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Deep</text>
-<text x="1025.5" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">clean</text>
-<text x="988.6" y="1128.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">bathroom</text>
-<text x="977.6" y="1145.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+2</text>
-<path d="M 1137.3 986.1 H 1273 Q 1283 986.1 1283 996.1 V 1146.2 Q 1283 1156.2 1273 1156.2 H 1137.3 Q 1127.3 1156.2 1127.3 1146.2 V 996.1 Q 1127.3 986.1 1137.3 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
+<path d="M 973.6 1018.1 H 974.6  V 1055.5  H 973.6 Q 971.6 1055.5 971.6 1053.5 V 1020.1 Q 971.6 1018.1 973.6 1018.1 Z" fill="#009d9e" />
+<path d="M 979.6 1027.7 H 990.6 M 987 1024.1 L 990.6 1027.7 L 987 1031.3" stroke="#18181b" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="994.6" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Weekend</text>
+<text x="1057.7" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">trip</text>
+<text x="1083.5" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">to</text>
+<text x="979.6" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">the</text>
+<text x="1004.1" y="1049.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">coast</text>
+<path d="M 973.6 1057.5 H 1113.3 Q 1115.3 1057.5 1115.3 1059.5 V 1075.1 Q 1115.3 1077.1 1113.3 1077.1 H 973.6 Q 971.6 1077.1 971.6 1075.1 V 1059.5 Q 971.6 1057.5 973.6 1057.5 Z" fill="#e2ecfc" />
+<path d="M 973.6 1057.5 H 974.6  V 1077.1  H 973.6 Q 971.6 1077.1 971.6 1075.1 V 1059.5 Q 971.6 1057.5 973.6 1057.5 Z" fill="#3b82f6" />
+<text x="979.6" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
+<text x="1034.2" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
+<text x="1058.4" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
+<text x="1075.4" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
+<path d="M 973.6 1079.1 H 1113.3 Q 1115.3 1079.1 1115.3 1081.1 V 1114.5 Q 1115.3 1116.5 1113.3 1116.5 H 973.6 Q 971.6 1116.5 971.6 1114.5 V 1081.1 Q 971.6 1079.1 973.6 1079.1 Z" fill="#ede6fc" />
+<path d="M 973.6 1079.1 H 974.6  V 1116.5  H 973.6 Q 971.6 1116.5 971.6 1114.5 V 1081.1 Q 971.6 1079.1 973.6 1079.1 Z" fill="#8b5cf6" />
+<text x="979.6" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Deep</text>
+<text x="1016.5" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">clean</text>
+<text x="979.6" y="1110.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">bathroom</text>
+<text x="977.6" y="1128.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+2</text>
+<path d="M 1137.3 986.1 H 1273 Q 1283 986.1 1283 996.1 V 1128.5 Q 1283 1138.5 1273 1138.5 H 1137.3 Q 1127.3 1138.5 1127.3 1128.5 V 996.1 Q 1127.3 986.1 1137.3 986.1 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="1144.3" y="1008.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#71717a" text-anchor="middle">13</text>
 <text x="1161.3" y="1007.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.88" font-weight="600" fill="#71717a" text-anchor="start" letter-spacing="0.4">SUN</text>
 <path d="M 1135.3 1018.1 H 1275 Q 1277 1018.1 1277 1020.1 V 1035.8 Q 1277 1037.8 1275 1037.8 H 1135.3 Q 1133.3 1037.8 1133.3 1035.8 V 1020.1 Q 1133.3 1018.1 1135.3 1018.1 Z" fill="#e9e9eb" />
-<path d="M 1140.3 1023.1 H 1144.3 Q 1145.3 1023.1 1145.3 1024.1 V 1028.1 Q 1145.3 1029.1 1144.3 1029.1 H 1140.3 Q 1139.3 1029.1 1139.3 1028.1 V 1024.1 Q 1139.3 1023.1 1140.3 1023.1 Z" fill="#6c6f7e" />
-<text x="1150.3" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
-<path d="M 1135.3 1039.8 H 1275 Q 1277 1039.8 1277 1041.8 V 1075.1 Q 1277 1077.1 1275 1077.1 H 1135.3 Q 1133.3 1077.1 1133.3 1075.1 V 1041.8 Q 1133.3 1039.8 1135.3 1039.8 Z" fill="#e2ecfc" />
-<path d="M 1140.3 1044.8 H 1144.3 Q 1145.3 1044.8 1145.3 1045.8 V 1049.8 Q 1145.3 1050.8 1144.3 1050.8 H 1140.3 Q 1139.3 1050.8 1139.3 1049.8 V 1045.8 Q 1139.3 1044.8 1140.3 1044.8 Z" fill="#3b82f6" />
-<text x="1150.3" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
-<text x="1204.9" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
-<text x="1229.2" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
-<text x="1150.3" y="1071.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
-<path d="M 1135.3 1079.1 H 1275 Q 1277 1079.1 1277 1081.1 V 1096.8 Q 1277 1098.8 1275 1098.8 H 1135.3 Q 1133.3 1098.8 1133.3 1096.8 V 1081.1 Q 1133.3 1079.1 1135.3 1079.1 Z" fill="#fbe3e3" />
-<path d="M 1140.3 1084.1 H 1144.3 Q 1145.3 1084.1 1145.3 1085.1 V 1089.1 Q 1145.3 1090.1 1144.3 1090.1 H 1140.3 Q 1139.3 1090.1 1139.3 1089.1 V 1085.1 Q 1139.3 1084.1 1140.3 1084.1 Z" fill="#ef4444" />
-<text x="1150.3" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Read</text>
-<text x="1185.6" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">30</text>
-<text x="1206.6" y="1093.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">minutes</text>
-<text x="1139.3" y="1110.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+2</text>
-<path d="M 147 1189.2 H 702 Q 713 1189.2 713 1200.2 V 1418 Q 713 1429 702 1429 H 147 Q 136 1429 136 1418 V 1200.2 Q 136 1189.2 147 1189.2 Z" fill="#eef9fb" stroke="#dcdcde"/>
-<path d="M 147 1189.2 H 702 Q 713 1189.2 713 1200.2 V 1235.2  H 136  V 1200.2 Q 136 1189.2 147 1189.2 Z" fill="#06b6d4" />
-<svg x="157" y="1203.2" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
-<text x="183" y="1216.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#ffffff" text-anchor="start">Memory Review</text>
-<text x="157" y="1260.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="500" fill="#eab308" text-anchor="start">3 cards due for review</text>
-<text x="318.6" y="1260.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#71717a" text-anchor="start">3 new cards</text>
-<text x="157" y="1285.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.8" font-weight="400" fill="#71717a" text-anchor="start">Avg. retrievability: 84%</text>
-<path d="M 165 1298.2 H 684 Q 692 1298.2 692 1306.2 V 1322.6 Q 692 1330.6 684 1330.6 H 165 Q 157 1330.6 157 1322.6 V 1306.2 Q 157 1298.2 165 1298.2 Z" fill="#3969d9" />
-<svg x="173" y="1307.4" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-<text x="193" y="1318.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="600" fill="#ffffff" text-anchor="start">Practice now</text>
-<rect x="157" y="1338.6" width="535" height="1" fill="#dcdcde" />
-<text x="157" y="1360.9" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="500" fill="#eab308" text-anchor="start">1 chunks due</text>
-<text x="253.8" y="1360.9" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#71717a" text-anchor="start">2 new chunks</text>
-<path d="M 165 1377.6 H 684 Q 692 1377.6 692 1385.6 V 1402 Q 692 1410 684 1410 H 165 Q 157 1410 157 1402 V 1385.6 Q 157 1377.6 165 1377.6 Z" fill="#3969d9" />
-<svg x="173" y="1386.8" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-<text x="193" y="1397.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="600" fill="#ffffff" text-anchor="start">Revise</text>
-<path d="M 738 1189.2 H 1293 Q 1304 1189.2 1304 1200.2 V 1418 Q 1304 1429 1293 1429 H 738 Q 727 1429 727 1418 V 1200.2 Q 727 1189.2 738 1189.2 Z" fill="#fdf5ef" stroke="#dcdcde"/>
-<path d="M 738 1189.2 H 1293 Q 1304 1189.2 1304 1200.2 V 1239.2  H 727  V 1200.2 Q 727 1189.2 738 1189.2 Z" fill="#f97316" />
-<svg x="748" y="1205.2" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"/><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"/><path d="M2 21h20"/><path d="M7 8v3"/><path d="M12 8v3"/><path d="M17 8v3"/><path d="M7 4h.01"/><path d="M12 4h.01"/><path d="M17 4h.01"/></svg>
-<text x="774" y="1218.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#ffffff" text-anchor="start">Upcoming Birthdays</text>
-<path d="M 1259 1202.2 H 1275 Q 1283 1202.2 1283 1210.2 V 1218.2 Q 1283 1226.2 1275 1226.2 H 1259 Q 1251 1226.2 1251 1218.2 V 1210.2 Q 1251 1202.2 1259 1202.2 Z" fill="none" stroke="rgba(255,255,255,0.45)"/>
-<svg x="1260" y="1207.2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
-<clipPath id="wclip14"><rect x="748" y="1251.2" width="535" height="158.8"/></clipPath>
+<path d="M 1135.3 1018.1 H 1136.3  V 1037.8  H 1135.3 Q 1133.3 1037.8 1133.3 1035.8 V 1020.1 Q 1133.3 1018.1 1135.3 1018.1 Z" fill="#6c6f7e" />
+<text x="1141.3" y="1032" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Journal</text>
+<path d="M 1135.3 1039.8 H 1275 Q 1277 1039.8 1277 1041.8 V 1057.5 Q 1277 1059.5 1275 1059.5 H 1135.3 Q 1133.3 1059.5 1133.3 1057.5 V 1041.8 Q 1133.3 1039.8 1135.3 1039.8 Z" fill="#e2ecfc" />
+<path d="M 1135.3 1039.8 H 1136.3  V 1059.5  H 1135.3 Q 1133.3 1059.5 1133.3 1057.5 V 1041.8 Q 1133.3 1039.8 1135.3 1039.8 Z" fill="#3b82f6" />
+<text x="1141.3" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Morning</text>
+<text x="1195.9" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">run</text>
+<text x="1220.2" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">(5</text>
+<text x="1237.1" y="1053.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">km)</text>
+<path d="M 1135.3 1061.5 H 1275 Q 1277 1061.5 1277 1063.5 V 1079.1 Q 1277 1081.1 1275 1081.1 H 1135.3 Q 1133.3 1081.1 1133.3 1079.1 V 1063.5 Q 1133.3 1061.5 1135.3 1061.5 Z" fill="#fbe3e3" />
+<path d="M 1135.3 1061.5 H 1136.3  V 1081.1  H 1135.3 Q 1133.3 1081.1 1133.3 1079.1 V 1063.5 Q 1133.3 1061.5 1135.3 1061.5 Z" fill="#ef4444" />
+<text x="1141.3" y="1075.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">Read</text>
+<text x="1176.6" y="1075.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">30</text>
+<text x="1197.6" y="1075.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#18181b" text-anchor="start">minutes</text>
+<text x="1139.3" y="1092.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="10.56" font-weight="400" fill="#71717a" text-anchor="start">+2</text>
+<path d="M 147 1171.5 H 702 Q 713 1171.5 713 1182.5 V 1479.7 Q 713 1490.7 702 1490.7 H 147 Q 136 1490.7 136 1479.7 V 1182.5 Q 136 1171.5 147 1171.5 Z" fill="#eef9fb" stroke="#dcdcde"/>
+<path d="M 147 1171.5 H 702 Q 713 1171.5 713 1182.5 V 1217.5  H 136  V 1182.5 Q 136 1171.5 147 1171.5 Z" fill="#06b6d4" />
+<svg x="157" y="1185.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
+<text x="183" y="1199.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#111" text-anchor="start">Memory Review</text>
+<text x="157" y="1242.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="500" fill="#eab308" text-anchor="start">3 cards due for review</text>
+<text x="318.6" y="1242.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#71717a" text-anchor="start">3 new cards</text>
+<text x="157" y="1267.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.8" font-weight="400" fill="#71717a" text-anchor="start">Avg. retrievability: 86%</text>
+<path d="M 165 1280.5 H 684 Q 692 1280.5 692 1288.5 V 1304.9 Q 692 1312.9 684 1312.9 H 165 Q 157 1312.9 157 1304.9 V 1288.5 Q 157 1280.5 165 1280.5 Z" fill="#3969d9" />
+<svg x="173" y="1289.7" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+<text x="193" y="1300.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="600" fill="#ffffff" text-anchor="start">Practice now</text>
+<rect x="157" y="1320.9" width="535" height="1" fill="#dcdcde" />
+<text x="157" y="1343.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="500" fill="#eab308" text-anchor="start">1 chunks due</text>
+<text x="253.8" y="1343.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#71717a" text-anchor="start">2 new chunks</text>
+<path d="M 165 1359.9 H 684 Q 692 1359.9 692 1367.9 V 1384.3 Q 692 1392.3 684 1392.3 H 165 Q 157 1392.3 157 1384.3 V 1367.9 Q 157 1359.9 165 1359.9 Z" fill="#3969d9" />
+<svg x="173" y="1369.1" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+<text x="193" y="1380" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="600" fill="#ffffff" text-anchor="start">Revise</text>
+<rect x="157" y="1400.3" width="535" height="1" fill="#dcdcde" />
+<text x="157" y="1422.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="500" fill="#eab308" text-anchor="start">3 PAO reflexes due</text>
+<text x="295.9" y="1422.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#71717a" text-anchor="start">23 new reflexes</text>
+<path d="M 165 1439.3 H 684 Q 692 1439.3 692 1447.3 V 1463.7 Q 692 1471.7 684 1471.7 H 165 Q 157 1471.7 157 1463.7 V 1447.3 Q 157 1439.3 165 1439.3 Z" fill="#3969d9" />
+<svg x="173" y="1448.5" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+<text x="193" y="1459.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="600" fill="#ffffff" text-anchor="start">Train PAO</text>
+<path d="M 738 1171.5 H 1293 Q 1304 1171.5 1304 1182.5 V 1479.7 Q 1304 1490.7 1293 1490.7 H 738 Q 727 1490.7 727 1479.7 V 1182.5 Q 727 1171.5 738 1171.5 Z" fill="#fdf5ef" stroke="#dcdcde"/>
+<path d="M 738 1171.5 H 1293 Q 1304 1171.5 1304 1182.5 V 1221.5  H 727  V 1182.5 Q 727 1171.5 738 1171.5 Z" fill="#f97316" />
+<svg x="748" y="1187.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"/><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"/><path d="M2 21h20"/><path d="M7 8v3"/><path d="M12 8v3"/><path d="M17 8v3"/><path d="M7 4h.01"/><path d="M12 4h.01"/><path d="M17 4h.01"/></svg>
+<text x="774" y="1201.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#111" text-anchor="start">Upcoming Birthdays</text>
+<path d="M 1259 1184.5 H 1275 Q 1283 1184.5 1283 1192.5 V 1200.5 Q 1283 1208.5 1275 1208.5 H 1259 Q 1251 1208.5 1251 1200.5 V 1192.5 Q 1251 1184.5 1259 1184.5 Z" fill="none" stroke="rgba(17,17,17,0.45)"/>
+<svg x="1260" y="1189.5" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+<clipPath id="wclip14"><rect x="748" y="1233.5" width="535" height="238.2"/></clipPath>
 <g clip-path="url(#wclip14)">
-<circle cx="773" cy="1276.2" r="15" fill="url(#bdGrad)"/>
-<svg x="765" y="1268.2" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-<text x="796" y="1280.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#18181b" text-anchor="start">Sophie Müller</text>
-<path d="M 897.9 1267.4 H 953.9 Q 957.9 1267.4 957.9 1271.4 V 1281 Q 957.9 1285 953.9 1285 H 897.9 Q 893.9 1285 893.9 1281 V 1271.4 Q 893.9 1267.4 897.9 1267.4 Z" fill="#e5e4ec" />
-<text x="925.9" y="1279.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="middle">in 3 days</text>
-<text x="796" y="1305.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">Turning 38</text>
+<circle cx="773" cy="1258.5" r="15" fill="url(#bdGrad)"/>
+<svg x="765" y="1250.5" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+<text x="796" y="1262.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.4" font-weight="400" fill="#18181b" text-anchor="start">Sophie Müller</text>
+<path d="M 897.9 1249.7 H 953.9 Q 957.9 1249.7 957.9 1253.7 V 1263.3 Q 957.9 1267.3 953.9 1267.3 H 897.9 Q 893.9 1267.3 893.9 1263.3 V 1253.7 Q 893.9 1249.7 897.9 1249.7 Z" fill="#e5e4ec" />
+<text x="925.9" y="1262.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="middle">in 3 days</text>
+<text x="796" y="1287.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">Turning 38</text>
 </g>
-<path d="M 147 1443 H 1293 Q 1304 1443 1304 1454 V 1690.2 Q 1304 1701.2 1293 1701.2 H 147 Q 136 1701.2 136 1690.2 V 1454 Q 136 1443 147 1443 Z" fill="#f1f4fb" stroke="#dcdcde"/>
-<path d="M 147 1443 H 1293 Q 1304 1443 1304 1454 V 1489  H 136  V 1454 Q 136 1443 147 1443 Z" fill="#3969d9" />
-<svg x="157" y="1457" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
-<text x="183" y="1470.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#ffffff" text-anchor="start">Overview</text>
-<path d="M 167 1501 H 515.7 Q 525.7 1501 525.7 1511 V 1566.6 Q 525.7 1576.6 515.7 1576.6 H 167 Q 157 1576.6 157 1566.6 V 1511 Q 157 1501 167 1501 Z" fill="#e9f2f5" stroke="#bbd8c7"/>
-<svg x="314.3" y="1517.8" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
-<text x="344.3" y="1536.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">12</text>
-<text x="341.3" y="1559.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4f52" text-anchor="middle">TODOs pending</text>
-<path d="M 545.7 1501 H 894.3 Q 904.3 1501 904.3 1511 V 1566.6 Q 904.3 1576.6 894.3 1576.6 H 545.7 Q 535.7 1576.6 535.7 1566.6 V 1511 Q 535.7 1501 545.7 1501 Z" fill="#e8f2f6" stroke="#b7d6cd"/>
-<svg x="696" y="1517.8" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-<text x="726" y="1536.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">0</text>
-<text x="720" y="1559.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4f52" text-anchor="middle">Done this week</text>
-<path d="M 924.3 1501 H 1273 Q 1283 1501 1283 1511 V 1566.6 Q 1283 1576.6 1273 1576.6 H 924.3 Q 914.3 1576.6 914.3 1566.6 V 1511 Q 914.3 1501 924.3 1501 Z" fill="#f1edf7" stroke="#dfc1d2"/>
-<svg x="1071.6" y="1517.8" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-<text x="1101.6" y="1536.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">21</text>
-<text x="1098.7" y="1559.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4e4d52" text-anchor="middle">Habits this week</text>
-<path d="M 167 1586.6 H 515.7 Q 525.7 1586.6 525.7 1596.6 V 1672.2 Q 525.7 1682.2 515.7 1682.2 H 167 Q 157 1682.2 157 1672.2 V 1596.6 Q 157 1586.6 167 1586.6 Z" fill="#f1eff2" stroke="#e1c9ba"/>
-<svg x="296.1" y="1603" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
-<text x="320.1" y="1618.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20.8" font-weight="800" fill="#18181b" text-anchor="start">6</text>
-<text x="339.2" y="1615.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#18181b" text-anchor="start">due</text>
-<text x="367.3" y="1615.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">/ 12</text>
-<svg x="298.6" y="1627.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-<text x="322.6" y="1643" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20.8" font-weight="800" fill="#18181b" text-anchor="start">3</text>
-<text x="341.1" y="1640.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#18181b" text-anchor="start">due</text>
-<text x="369.2" y="1640.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">/ 7</text>
-<text x="341.3" y="1664.9" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4e4e51" text-anchor="middle">Memory</text>
-<path d="M 545.7 1586.6 H 894.3 Q 904.3 1586.6 904.3 1596.6 V 1672.2 Q 904.3 1682.2 894.3 1682.2 H 545.7 Q 535.7 1682.2 535.7 1672.2 V 1596.6 Q 535.7 1586.6 545.7 1586.6 Z" fill="#e7f1f7" stroke="#b4d1d2"/>
-<svg x="697.3" y="1603.4" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#009d9e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
-<text x="727.3" y="1622.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">3</text>
-<text x="720" y="1644.9" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4e52" text-anchor="middle">Events (next 7 days)</text>
-<rect x="0" y="1757.2" width="1440" height="62" fill="#fdfdfd" />
-<rect x="0" y="1757.2" width="1440" height="1" fill="#dcdcde" />
-<rect x="0" y="1790.2" width="1440" height="1" fill="#efeff0" />
-<svg x="14" y="1767.2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-<text x="35.3" y="1777.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Today</text>
-<svg x="85.9" y="1767.2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
-<text x="107.2" y="1777.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Google Drive · —</text>
-<svg x="213.8" y="1767.2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-<text x="235.1" y="1777.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">0 groups</text>
-<svg x="301.2" y="1767.2" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
-<text x="322.5" y="1777.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">v2.32.261 · DB v2.32.199</text>
-<text x="840.3" y="1777.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Updated just now</text>
-<g transform="translate(1328.1 1767.2) scale(0.0729)"><mask id="dlcDrv-a" width="168" height="154" x="12" y="18" maskUnits="userSpaceOnUse" style="mask-type:alpha"><path fill="#b43333" d="M63.09 37c14.626-25.333 51.193-25.334 65.819 0l45.033 78c14.626 25.334-3.657 57.001-32.91 57.001H50.967c-29.253 0-47.536-31.667-32.91-57.001z"/></mask><g mask="url(#dlcDrv-a)"><path fill="url(#dlcDrv-b)" d="M206.905 172.02h-91.888l-19.015-32.934 45.944-79.578z"/><path fill="url(#dlcDrv-c)" d="M-14.919 172.006 50.04 59.494v.002L31.032 92.422h38.02L115 172.004l-129.918.001z"/><path fill="url(#dlcDrv-d)" d="M96.007-20.085 141.954 59.5l-19.011 32.928H31.048z"/></g><defs><linearGradient id="dlcDrv-b" x1="193.6" x2="103.09" y1="165.6" y2="111.21" gradientUnits="userSpaceOnUse"><stop offset=".09" stop-color="#ffe921"/><stop offset="1" stop-color="#fec700"/></linearGradient><linearGradient id="dlcDrv-c" x1="114.4" x2="15.53" y1="181.61" y2="121.8" gradientUnits="userSpaceOnUse"><stop offset=".15" stop-color="#a9a8ff"/><stop offset=".33" stop-color="#6d97ff"/><stop offset=".48" stop-color="#3186ff"/></linearGradient><linearGradient id="dlcDrv-d" x1="128.88" x2="28.7" y1="37.88" y2="84.64" gradientUnits="userSpaceOnUse"><stop offset=".55" stop-color="#0ebc5f"/><stop offset=".85" stop-color="#78c9ff"/></linearGradient></defs></g>
-<text x="1347.1" y="1777.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" letter-spacing="0.2">Google Drive</text>
-<path d="M 1419 1776.7 L 1425 1770.7 M 1420.8 1770.7 H 1425 V 1774.9" stroke="#71717a" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-<svg x="14" y="1798.7" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-<text x="30.2" y="1808.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Docs</text>
-<text x="66.5" y="1808.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" opacity="0.4">·</text>
-<svg x="76.7" y="1798.7" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
-<text x="92.9" y="1808.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">GitHub</text>
-<text x="140.1" y="1808.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" opacity="0.4">·</text>
-<svg x="150.3" y="1798.7" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>
-<text x="166.5" y="1808.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">License</text>
-<text x="217.1" y="1808.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" opacity="0.4">·</text>
-<svg x="227.3" y="1798.7" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
-<text x="243.5" y="1808.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Privacy</text>
-<text x="1426" y="1808.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="end">© 2026 DeLaClaw</text>
+<path d="M 147 1504.7 H 1293 Q 1304 1504.7 1304 1515.7 V 1776.7 Q 1304 1787.7 1293 1787.7 H 147 Q 136 1787.7 136 1776.7 V 1515.7 Q 136 1504.7 147 1504.7 Z" fill="#f1f4fb" stroke="#dcdcde"/>
+<path d="M 147 1504.7 H 1293 Q 1304 1504.7 1304 1515.7 V 1550.7  H 136  V 1515.7 Q 136 1504.7 147 1504.7 Z" fill="#3969d9" />
+<svg x="157" y="1518.7" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+<text x="183" y="1532.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.2" font-weight="600" fill="#fff" text-anchor="start">Overview</text>
+<path d="M 167 1562.7 H 515.7 Q 525.7 1562.7 525.7 1572.7 V 1628.3 Q 525.7 1638.3 515.7 1638.3 H 167 Q 157 1638.3 157 1628.3 V 1572.7 Q 157 1562.7 167 1562.7 Z" fill="#e9f2f5" stroke="#bbd8c7"/>
+<svg x="314.3" y="1579.5" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
+<text x="344.3" y="1598.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">12</text>
+<text x="341.3" y="1621" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4f52" text-anchor="middle">TODOs pending</text>
+<path d="M 545.7 1562.7 H 894.3 Q 904.3 1562.7 904.3 1572.7 V 1628.3 Q 904.3 1638.3 894.3 1638.3 H 545.7 Q 535.7 1638.3 535.7 1628.3 V 1572.7 Q 535.7 1562.7 545.7 1562.7 Z" fill="#e8f2f6" stroke="#b7d6cd"/>
+<svg x="696" y="1579.5" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+<text x="726" y="1598.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">0</text>
+<text x="720" y="1621" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4f52" text-anchor="middle">Done this week</text>
+<path d="M 924.3 1562.7 H 1273 Q 1283 1562.7 1283 1572.7 V 1628.3 Q 1283 1638.3 1273 1638.3 H 924.3 Q 914.3 1638.3 914.3 1628.3 V 1572.7 Q 914.3 1562.7 924.3 1562.7 Z" fill="#f1edf7" stroke="#dfc1d2"/>
+<svg x="1071.6" y="1579.5" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+<text x="1101.6" y="1598.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">21</text>
+<text x="1098.7" y="1621" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4e4d52" text-anchor="middle">Habits this week</text>
+<path d="M 167 1648.3 H 515.7 Q 525.7 1648.3 525.7 1658.3 V 1758.7 Q 525.7 1768.7 515.7 1768.7 H 167 Q 157 1768.7 157 1758.7 V 1658.3 Q 157 1648.3 167 1648.3 Z" fill="#e8f2f9" stroke="#b5d5dc"/>
+<svg x="296.4" y="1664.7" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
+<text x="320.4" y="1679.9" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20.8" font-weight="800" fill="#18181b" text-anchor="start">3</text>
+<text x="338.9" y="1677.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#18181b" text-anchor="start">due</text>
+<text x="367" y="1677.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">/ 12</text>
+<svg x="301.1" y="1689.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+<text x="325.1" y="1704.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20.8" font-weight="800" fill="#18181b" text-anchor="start">1</text>
+<text x="338.6" y="1702.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#18181b" text-anchor="start">due</text>
+<text x="366.7" y="1702.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">/ 7</text>
+<svg x="294.3" y="1714.3" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+<text x="318.3" y="1729.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20.8" font-weight="800" fill="#18181b" text-anchor="start">3</text>
+<text x="336.9" y="1727" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#18181b" text-anchor="start">due</text>
+<text x="364.9" y="1727" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="400" fill="#71717a" text-anchor="start">/ 48</text>
+<text x="341.3" y="1751.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4f53" text-anchor="middle">Memory</text>
+<path d="M 545.7 1648.3 H 894.3 Q 904.3 1648.3 904.3 1658.3 V 1758.7 Q 904.3 1768.7 894.3 1768.7 H 545.7 Q 535.7 1768.7 535.7 1758.7 V 1658.3 Q 535.7 1648.3 545.7 1648.3 Z" fill="#e7f1f7" stroke="#b4d1d2"/>
+<svg x="697.3" y="1665.1" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#009d9e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></svg>
+<text x="727.3" y="1683.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="25.6" font-weight="800" fill="#18181b" text-anchor="start">3</text>
+<text x="720" y="1706.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.48" font-weight="500" fill="#4c4e52" text-anchor="middle">Events (next 7 days)</text>
+<rect x="0" y="1843.7" width="1440" height="62" fill="#fdfdfd" />
+<rect x="0" y="1843.7" width="1440" height="1" fill="#dcdcde" />
+<rect x="0" y="1876.7" width="1440" height="1" fill="#efeff0" />
+<svg x="14" y="1853.7" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+<text x="35.3" y="1864.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Today</text>
+<svg x="85.9" y="1853.7" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></svg>
+<text x="107.2" y="1864.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Google Drive · —</text>
+<svg x="213.8" y="1853.7" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+<text x="235.1" y="1864.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">0 groups</text>
+<svg x="301.2" y="1853.7" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+<text x="322.5" y="1864.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">v2.32.340 · DB v2.32.338</text>
+<text x="843.8" y="1864.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Updated just now</text>
+<g transform="translate(1328.1 1853.7) scale(0.0729)"><mask id="dlcDrv-a" width="168" height="154" x="12" y="18" maskUnits="userSpaceOnUse" style="mask-type:alpha"><path fill="#b43333" d="M63.09 37c14.626-25.333 51.193-25.334 65.819 0l45.033 78c14.626 25.334-3.657 57.001-32.91 57.001H50.967c-29.253 0-47.536-31.667-32.91-57.001z"/></mask><g mask="url(#dlcDrv-a)"><path fill="url(#dlcDrv-b)" d="M206.905 172.02h-91.888l-19.015-32.934 45.944-79.578z"/><path fill="url(#dlcDrv-c)" d="M-14.919 172.006 50.04 59.494v.002L31.032 92.422h38.02L115 172.004l-129.918.001z"/><path fill="url(#dlcDrv-d)" d="M96.007-20.085 141.954 59.5l-19.011 32.928H31.048z"/></g><defs><linearGradient id="dlcDrv-b" x1="193.6" x2="103.09" y1="165.6" y2="111.21" gradientUnits="userSpaceOnUse"><stop offset=".09" stop-color="#ffe921"/><stop offset="1" stop-color="#fec700"/></linearGradient><linearGradient id="dlcDrv-c" x1="114.4" x2="15.53" y1="181.61" y2="121.8" gradientUnits="userSpaceOnUse"><stop offset=".15" stop-color="#a9a8ff"/><stop offset=".33" stop-color="#6d97ff"/><stop offset=".48" stop-color="#3186ff"/></linearGradient><linearGradient id="dlcDrv-d" x1="128.88" x2="28.7" y1="37.88" y2="84.64" gradientUnits="userSpaceOnUse"><stop offset=".55" stop-color="#0ebc5f"/><stop offset=".85" stop-color="#78c9ff"/></linearGradient></defs></g>
+<text x="1347.1" y="1864.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" letter-spacing="0.2">Google Drive</text>
+<path d="M 1419 1863.2 L 1425 1857.2 M 1420.8 1857.2 H 1425 V 1861.4" stroke="#71717a" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<svg x="14" y="1885.2" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+<text x="30.2" y="1895.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Docs</text>
+<text x="66.5" y="1895.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" opacity="0.4">·</text>
+<svg x="76.7" y="1885.2" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+<text x="92.9" y="1895.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">GitHub</text>
+<text x="140.1" y="1895.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" opacity="0.4">·</text>
+<svg x="150.3" y="1885.2" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>
+<text x="166.5" y="1895.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">License</text>
+<text x="217.1" y="1895.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" opacity="0.4">·</text>
+<svg x="227.3" y="1885.2" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
+<text x="243.5" y="1895.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Privacy</text>
+<text x="1426" y="1895.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="end">© 2026 DeLaClaw</text>
 </g></g>
 <rect x="0" y="0" width="1440" height="48.1" fill="#fdfdfd" />
 <rect x="0" y="47.1" width="1440" height="1" fill="#dcdcde" />
 <svg x="14" y="10.1" width="28" height="28" viewBox="0 0 400 400" color="#454dc6"><circle cx="200" cy="200" r="180.00" fill="none" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="380.00" y1="200.00" x2="159.95" y2="24.51" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="312.23" y1="59.27" x2="37.83" y2="121.90" stroke="currentColor" stroke-opacity="0.9999999999999998" stroke-width="10"/><line x1="159.95" y1="24.51" x2="37.83" y2="278.10" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="37.83" y1="121.90" x2="159.95" y2="375.49" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="37.83" y1="278.10" x2="312.23" y2="340.73" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="159.95" y1="375.49" x2="380.00" y2="200.00" stroke="currentColor" stroke-opacity="0.9999999999999998" stroke-width="10"/><line x1="312.23" y1="340.73" x2="312.23" y2="59.27" stroke="currentColor" stroke-opacity="0.9999999999999998" stroke-width="10"/></svg>
 <text x="47" y="29.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="19.2" font-weight="700" fill="#18181b" text-anchor="start" letter-spacing="-0.4">DeLaClaw</text>
 <rect x="145.6" y="13.1" width="1" height="22" fill="#dcdcde" />
-<path d="M 182.3 6 H 333.8 Q 341.8 6 341.8 14 V 41.5  H 174.3  V 14 Q 174.3 6 182.3 6 Z" fill="#edf3fc" />
-<svg x="219" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-<text x="241" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="700" fill="#3b82f6" text-anchor="start" letter-spacing="1.9">TODAY</text>
-<path d="M 209.8 45.6 H 306.3 Q 308.3 45.6 308.3 47.6 V 48.1  H 207.8  V 47.6 Q 207.8 45.6 209.8 45.6 Z" fill="#3b82f6" />
-<svg x="386.5" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
-<text x="408.5" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#6366f1" text-anchor="start" letter-spacing="1.9">TODOS</text>
-<svg x="554.3" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-<text x="576.3" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#22c55e" text-anchor="start" letter-spacing="1.9">HABITS</text>
-<svg x="724.3" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-<text x="746.3" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#ec4899" text-anchor="start" letter-spacing="1.9">CALENDAR</text>
-<svg x="922.9" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
-<text x="944.9" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#f97316" text-anchor="start" letter-spacing="1.9">MEMORY</text>
-<svg x="1104.7" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M3 18h18"/><path d="M3 6h18"/></svg>
-<text x="1126.7" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#8b5cf6" text-anchor="start" letter-spacing="1.9">LISTS</text>
-<svg x="1260.8" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-<text x="1282.8" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#06b6d4" text-anchor="start" letter-spacing="1.9">GROUP</text>
+<path d="M 182.3 6 H 333.8 Q 341.8 6 341.8 14 V 41.5  H 174.3  V 14 Q 174.3 6 182.3 6 Z" fill="#ecf1fc" />
+<svg x="219" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+<text x="241" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="700" fill="#2563eb" text-anchor="start" letter-spacing="1.9">TODAY</text>
+<path d="M 209.8 45.6 H 306.3 Q 308.3 45.6 308.3 47.6 V 48.1  H 207.8  V 47.6 Q 207.8 45.6 209.8 45.6 Z" fill="#2563eb" />
+<svg x="386.5" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
+<text x="408.5" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#15803d" text-anchor="start" letter-spacing="1.9">TODOS</text>
+<svg x="554.3" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#db2777" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+<text x="576.3" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#db2777" text-anchor="start" letter-spacing="1.9">HABITS</text>
+<svg x="724.3" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c2410c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+<text x="746.3" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#c2410c" text-anchor="start" letter-spacing="1.9">CALENDAR</text>
+<svg x="922.9" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0e7490" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
+<text x="944.9" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#0e7490" text-anchor="start" letter-spacing="1.9">MEMORY</text>
+<svg x="1104.7" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M3 18h18"/><path d="M3 6h18"/></svg>
+<text x="1126.7" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#0d9488" text-anchor="start" letter-spacing="1.9">LISTS</text>
+<svg x="1260.8" y="14.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9333ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+<text x="1282.8" y="27.8" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="600" fill="#9333ea" text-anchor="start" letter-spacing="1.9">GROUP</text>
 <svg x="1401" y="16.1" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
 </svg>

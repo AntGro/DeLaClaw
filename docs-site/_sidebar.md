@@ -6,13 +6,17 @@
 - **Reference**
   - [Architecture](architecture.md)
   - [Sharing](sharing.md)
+  - [Calendar](calendar.md)
   - [Lists](lists.md)
+  - [Memory — Texts and Theatre](texts.md)
+  - [Memory — PAO Grids](memory.md)
+  - [Privacy Masking](privacy-masking.md)
   - [Backends](backends.md)
   - [Sync Architecture](sync-architecture.md)
   - [Browser Support](browser-support.md)
   - [Performance](performance.md)
   - [Accessibility](accessibility.md)
-  - [Offline Support](backends.md?id=6-offline-behavior)
+  - [Offline Support](backends.md?id=_6-offline-behavior)
   - [Character Limits](char-limits.md)
 - **Decisions**
   - [ADR 0001 — No build step](adrs/0001-no-build-github-pages-byob.md)

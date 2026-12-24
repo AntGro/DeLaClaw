@@ -25,19 +25,26 @@
 // overdue items mirror onto it), and habit expansion anchors there.
 // The viewer timezone for event placement is Europe/London.
 //
-// Chip fitting: the app's fitCalendarChips locks each week row's
-// height on the row container, but the row is a grid whose single
-// track is content-sized, so growing one cell grows the track and
-// every chip ends up shown (verified live: all 35 demo cells show
-// every chip, every "+N" counter ends display:none). The replica
-// paints that converged state directly: all chips, no counter, row
-// height = the tallest cell's full content (min 92). The Welcome
-// strip is different — nothing un-hides its chips there, so it keeps
-// the 3 + counter state (see generate-today-svg.js).
+// Chip fitting: month rows share the available height equally
+// (floored at 92px, below which the page scrolls), and the app's
+// fitCalendarChips turns what does not fit into a "+N" counter via
+// fitChipCount in calendar-pure.js — evaluated here from source, so
+// the replica's cutoff is the app's, counter included, and shown + N
+// is the day's total. A month at an ordinary height therefore fits
+// its canvas and the --scroll variant has nowhere to travel. The
+// Welcome strip is different — nothing un-hides its chips there, so
+// it keeps the 3 + counter state (see generate-today-svg.js).
 //
 // A birthday with an avatar_url shows a round photo in the app; a
 // static SVG cannot embed it, so the chip paints a pink disc with
 // the initial instead (the demo birthdays have no avatars).
+//
+// Privacy masking follows collectRangeEvents: a hidden row's title
+// is emptied at collection, so no paint site can leak it, and a
+// masked birthday loses its avatar with its name. A masked chip
+// keeps its colour and a timed event's start time, but carries no
+// eye — in the app the whole cell opens the day panel, and the eye
+// lives there.
 //
 // Layout constants were measured on the live demo page with the real
 // DM Sans (see the other generators for the injection recipe).
@@ -57,7 +64,8 @@ const {
   textWidth,
   loadLucideColors, iconSvg,
   THEME: T, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
-  textEl, baseline, roundRectPath, pathEl,
+  textEl, baseline, roundRectPath, pathEl, makePrivacy, paintPrivacyMask,
+  CAL_CHIP_GAP, calChipLeadReservedWidth, calChipTrailingReservedWidth, paintCalChipArrow, paintCalChipLead, calChipTitleBoxWidth,
   paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts,
   chromeHeights, footerHeight, scrollClipDef, scrollAnimEl,
   evalModule, makeFrozenDate, parseCli, phoneFrame,
@@ -159,7 +167,7 @@ function catNode(index, item) {
 const LC = loadLucideColors();
 const EVENT_COLOR = oklchToHex(0.62, 0.13, 195); // --event-color
 const PINK = '#ec4899'; // --pink
-const GREEN = '#22c55e'; // --green (filter disc)
+const GREEN = '#10b981'; // --green (filter disc, habit dots; #22c55e is the TODOs tab colour, not --green)
 const RED = '#ef4444';
 
 // ── Markdown (port of renderMd's visible structure) ────────────────
@@ -184,7 +192,7 @@ function mdSegments(text) {
   push(text.slice(last));
   return segs.length ? segs : [{ text: '', bold: false, italic: false, link: false, code: false }];
 }
-function wrapSegments(segs, maxW, size) {
+function wrapSegments(segs, maxW, size, firstW = maxW) {
   const lines = [];
   let line = [];
   let lineW = 0;
@@ -200,7 +208,7 @@ function wrapSegments(segs, maxW, size) {
       if (word === '' && wi !== 0 && wi !== words.length - 1) return;
       const w = textWidth(word, size, weight);
       const add = (line.length ? spaceW : 0) + w;
-      if (lineW + add > maxW && line.length) flush();
+      if (lineW + add > (lines.length ? maxW : firstW) && line.length) flush();
       if (line.length) { line.push({ text: ' ', w: spaceW, seg }); lineW += spaceW; }
       line.push({ text: word, w, seg });
       lineW += w;
@@ -209,9 +217,9 @@ function wrapSegments(segs, maxW, size) {
   if (line.length || !lines.length) flush();
   return lines;
 }
-function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill) {
+function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, firstX = x) {
   lines.forEach((words, li) => {
-    let cx = x;
+    let cx = li === 0 ? firstX : x;
     for (const word of words) {
       if (word.text !== ' ') {
         out.push(textEl(cx, firstBaseline + li * lineH, word.text, {
@@ -280,23 +288,26 @@ function collectMonth(data, anchor) {
     map.get(date).push(ev);
   };
   const today = anchor;
+  const privacy = makePrivacy(null, []);
 
   for (const td of todos) {
     if (td.done) continue;
     const d = (td.due_date || '').slice(0, 10);
     if (!d) continue;
     const node = catNode(todoCats, td);
-    const base = { type: 'todo', id: td.id, title: td.text || '', catColor: node.color };
-    const overdue = d < today;
+    const tdMasked = privacy.rowMasked('todos', td);
+    const base = { type: 'todo', id: td.id, title: tdMasked ? '' : (td.text || ''), masked: tdMasked, catColor: node.color };
+    const { overdue, mirrorToday } = CAL.todoCalendarPlacement(d, today, td.snooze_until, REFERENCE_DATE);
     if (d >= start && d <= end) push(d, { ...base, ...(overdue ? { overdue: true } : {}) });
-    if (overdue && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
+    if (mirrorToday && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
   }
 
   for (const h of habits) {
     if (h.is_draft || h.is_finished) continue;
     const rule = FREQ.normalizeFrequencyRule(h.frequency_rule || '');
     const node = catNode(habitCats, h);
-    const base = { type: 'habit', id: h.id, title: h.name || '', catColor: node.color };
+    const hMasked = privacy.rowMasked('habits', h);
+    const base = { type: 'habit', id: h.id, title: hMasked ? '' : (h.name || ''), masked: hMasked, catColor: node.color };
     const snoozed = CAL.isHabitSnoozed(h, today);
     const ndStr = (h.next_due || '').slice(0, 10);
     const habitOverdue = !!ndStr && ndStr < today;
@@ -327,18 +338,21 @@ function collectMonth(data, anchor) {
   }
 
   for (const b of data.birthdays) {
+    const bMasked = privacy.rowMasked('birthdays', b);
     for (const occ of CAL.birthdaysInRange(b.birthday, start, end)) {
-      push(occ.date, { type: 'birthday', id: b.id, title: b.name || '', avatar: b.avatar_url || null, catColor: PINK });
+      push(occ.date, { type: 'birthday', id: b.id, title: bMasked ? '' : (b.name || ''), masked: bMasked, avatar: bMasked ? null : (b.avatar_url || null), catColor: PINK });
     }
   }
 
   for (const ev of data.events) {
     const placements = CAL.eventDatesInRange(ev, start, end, VIEWER_TZ);
     if (!placements.length) continue;
+    const evMasked = privacy.rowMasked('events', ev);
     const base = {
-      type: 'event', id: ev.id, title: ev.title || '', catColor: EVENT_COLOR,
+      type: 'event', id: ev.id, title: evMasked ? '' : (ev.title || ''), masked: evMasked, catColor: EVENT_COLOR,
       allDay: !!ev.all_day,
       startTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.start_ts, VIEWER_TZ),
+      endTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.end_ts, VIEWER_TZ),
     };
     for (const p of placements) push(p.date, { ...base, startsHere: p.startsHere, endsHere: p.endsHere });
   }
@@ -355,7 +369,7 @@ const G = {
   gridX: 16, gridW: 1248, colGap: 4,
   gridPadTop: 4, weekdayH: 24, weekdayMargin: 4, rowGap: 4, gridPadBottom: 24,
   cellPad: 6, headH: 22, headGap: 3, chipGap: 2, chipLine: 17.68,
-  minRowH: 92,
+  minRowH: 92, moreH: 12,
   btnH: 33.7, btnTodayH: 33, segH: 26,
 };
 // Column and chip widths follow the canvas width (the month grid is
@@ -372,23 +386,31 @@ function setCanvasWidth(w) {
   G.canvasW = w;
   G.gridW = w - 2 * G.gridX;
   COL_W = (G.gridW - 6 * G.colGap) / 7; // 174.857 at 1280
-  CHIP_TEXT_W = COL_W - 2 - 2 * G.cellPad - 23; // borders + cell padding + chip dot/padding
-  CHIP_TEXT_W_AVATAR = COL_W - 2 - 2 * G.cellPad - 33; // birthday avatar (16px) instead of the dot
+  CHIP_TEXT_W = COL_W - 2 - 2 * G.cellPad - 14; // borders + cell padding + chip edge/padding (3+5 left, 3+3 right — the reserved overdue edge)
+  CHIP_TEXT_W_AVATAR = COL_W - 2 - 2 * G.cellPad - 33; // edge + avatar chip (3+3+16+5, then 3+3 right)
 }
 setCanvasWidth(G.canvasW);
 
 function r1(n) { return Math.round(n * 10) / 10; }
 
 function chipTitleSegs(e) {
-  let title = e.title;
-  if (e.type === 'event' && !e.allDay && e.startsHere && e.startTimeLabel) title = `${e.startTimeLabel} ${title}`;
-  if (e.type === 'birthday' || e.type === 'event') return [{ text: title, bold: false, italic: false, link: false, code: false }];
-  return mdSegments(title);
+  // The title alone: an event's time and continuation arrows are
+  // their own flex items in the app (chipHTML), so the painter
+  // places them beside the wrapped title rather than inside it.
+  if (e.type === 'birthday' || e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
+  return mdSegments(e.title);
+}
+function chipParts(e) {
+  return e.type === 'event' ? CAL.eventChipParts(e) : { leadingArrow: false, time: '', trailingArrow: false };
 }
 
 // Layout: the month grid with every entry wrapped and every row
 // sized. Returns everything the painters and the tests need.
-function buildMonth(data, width) {
+// `layout.rowsAvailable` is the height the week rows and their gaps
+// share (the viewport minus chrome, toolbar, padding and footer,
+// computed by the renderer); the default is the 900px gdrive canvas
+// so a bare buildMonth still describes an ordinary screen.
+function buildMonth(data, width, layout = {}) {
   if (width) setCanvasWidth(width);
   const norm = normalizeData(data);
   const anchor = norm.anchor;
@@ -403,8 +425,11 @@ function buildMonth(data, width) {
       const entries = map.get(cell.date) || [];
       const chips = entries.map(e => {
         const textW = e.type === 'birthday' && e.avatar ? CHIP_TEXT_W_AVATAR : CHIP_TEXT_W;
-        const lines = wrapSegments(chipTitleSegs(e), textW, 13.6).slice(0, 2);
-        return { e, lines, h: 2 + lines.length * G.chipLine };
+        const parts = chipParts(e);
+        const titleW = Math.max(8, textW - calChipTrailingReservedWidth(parts));
+        const leadW = calChipLeadReservedWidth(parts, 13.6);
+        const lines = e.masked ? [[]] : wrapSegments(chipTitleSegs(e), titleW, 13.6, Math.max(8, titleW - leadW)).slice(0, 2);
+        return { e, lines, parts, titleW, h: 2 + lines.length * G.chipLine };
       });
       const chipsH = chips.length
         ? chips.reduce((a, c) => a + c.h, 0) + G.chipGap * (chips.length - 1)
@@ -412,10 +437,27 @@ function buildMonth(data, width) {
       const contentH = 2 + 2 * G.cellPad + G.headH + G.headGap + chipsH;
       return { date: cell.date, inMonth: cell.inMonth, dayNum: parseInt(cell.date.slice(8, 10), 10), isToday: cell.date === anchor, chips, contentH };
     });
-    // Phone rows are uniform 56px (.cal-day min-height in dots mode).
-    const h = PHONE ? 56 : Math.max(G.minRowH, ...cells.map(c => c.contentH));
-    return { cells, h };
+    return { cells, h: 0 };
   });
+  // Phone rows are uniform 56px (dots mode). Elsewhere the rows
+  // share the available height equally, floored at 92px, and each
+  // cell fits its chips into that share with the app's own
+  // fitChipCount — the counter rides in the chips area, so it is
+  // counted against the same height.
+  const rowsAvailable = layout.rowsAvailable
+    ?? (900 - 48.1 - G.toolbarH - 2 * G.mainPad
+      - (G.gridPadTop + G.weekdayH + G.weekdayMargin + G.gridPadBottom) - 2 - 62);
+  const rowH = PHONE ? 56
+    : Math.max(G.minRowH, (rowsAvailable - G.rowGap * (rows.length - 1)) / rows.length);
+  for (const row of rows) {
+    row.h = rowH;
+    for (const cell of row.cells) {
+      const area = rowH - 2 - 2 * G.cellPad - G.headH - G.headGap;
+      cell.shown = PHONE ? cell.chips.length
+        : CAL.fitChipCount(cell.chips.map(c => c.h), area, G.chipGap, G.moreH);
+      cell.more = cell.chips.length - cell.shown;
+    }
+  }
   const gridH = G.gridPadTop + G.weekdayH + G.weekdayMargin
     + rows.reduce((a, r) => a + r.h, 0) + G.rowGap * (rows.length - 1)
     + G.gridPadBottom;
@@ -561,19 +603,40 @@ function paintCell(out, cell, cx, cy) {
   let chipY = headY + G.headH + G.headGap;
   const chipX = cx + 1 + G.cellPad;
   const chipW = COL_W - 2 - 2 * G.cellPad;
-  for (const chip of cell.chips) {
+  for (const chip of cell.chips.slice(0, cell.shown)) {
     const bg = mixSrgb(chip.e.catColor, T.surface, 14);
-    inner.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
+    inner.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg));
+    // The category colour is the chip's 3px left edge (.cal-chip in
+    // style.css), not a square dot; overdue is the solid red right
+    // edge, reserved in the CSS padding, so the title width the
+    // layout measured is unchanged.
+    inner.push(pathEl(roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2), chip.e.catColor));
+    if (chip.e.overdue) inner.push(pathEl(roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED));
     const isAvatar = chip.e.type === 'birthday' && chip.e.avatar;
     if (isAvatar) {
-      const acx = chipX + 6 + 8, acy = chipY + chip.h / 2;
+      const acx = chipX + 3 + 3 + 8, acy = chipY + chip.h / 2;
       inner.push(`<circle cx="${r1(acx)}" cy="${r1(acy)}" r="8" fill="${PINK}"/>`);
       inner.push(textEl(acx, baseline(acy - 8, 16, 10), (chip.e.title || '?').charAt(0).toUpperCase(), { size: 10, weight: 600, fill: '#ffffff', anchor: 'middle' }));
-    } else {
-      inner.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
     }
-    paintWrappedLines(inner, chip.lines, chipX + (isAvatar ? 27 : 17), baseline(chipY + 1, G.chipLine, 13.6), G.chipLine, 13.6, T.text);
+    {
+      const base = baseline(chipY + 1, G.chipLine, 13.6);
+      let mx = chipX + (isAvatar ? 27 : 8);
+      const leadPainted = paintCalChipLead(inner, chip.parts, mx, base, { size: 13.6, fill: T.text });
+      const firstX = mx + (leadPainted ? leadPainted + CAL_CHIP_GAP : 0);
+      let titleBoxW;
+      if (chip.e.masked) {
+        paintPrivacyMask(inner, firstX, base, { size: 13.6, weight: 500, fill: T.text });
+        titleBoxW = chip.titleW;
+      } else {
+        paintWrappedLines(inner, chip.lines, mx, base, G.chipLine, 13.6, T.text, firstX);
+        titleBoxW = calChipTitleBoxWidth(chip.lines, chip.titleW);
+      }
+      if (chip.parts.trailingArrow) paintCalChipArrow(inner, mx + titleBoxW + CAL_CHIP_GAP, base, { size: 13.6, fill: T.text });
+    }
     chipY += chip.h + G.chipGap;
+  }
+  if (cell.more > 0) {
+    inner.push(textEl(chipX + 6, baseline(chipY, G.moreH, 10.56), `+${cell.more}`, { size: 10.56, fill: T.muted }));
   }
   if (cell.inMonth) out.push(...inner);
   else out.push(`<g opacity="0.38">`, ...inner, `</g>`);
@@ -581,9 +644,14 @@ function paintCell(out, cell, cx, cy) {
 
 function renderCalendarSvg(data, opts = {}) {
   const { mode, width, phone, height: viewH, scroll, scrollWindow } = viewOpts(opts);
-  const month = buildMonth(data, width);
   const { bannerH, headerH } = chromeHeights({ mode, width });
   const footerOpts = { mode, width, year: 2026, stats: [] };
+  // setCanvasWidth inside buildMonth decides the toolbar height, so
+  // the available height is computed after a first sizing pass.
+  setCanvasWidth(width);
+  const rowsAvailable = viewH - bannerH - headerH - G.toolbarH - 2 * G.mainPad
+    - (G.gridPadTop + G.weekdayH + G.weekdayMargin + G.gridPadBottom) - 2 - footerHeight(footerOpts);
+  const month = buildMonth(data, width, { rowsAvailable });
   let totalH = r1(bannerH + headerH + G.toolbarH + G.mainPad + month.gridH + G.mainPad + 2 + footerHeight(footerOpts));
   // Scrolling variant: the page body scrolls inside a viewport of
   // the requested height; the chrome shell is repainted after the

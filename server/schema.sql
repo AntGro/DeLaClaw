@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 -- ── Category tables ─────────────────────────────────────────────
+-- On-screen privacy masking: todo_categories, habit_categories, todos,
+-- habits, birthdays, events, lists and list_items each carry a nullable
+-- `privacy` TEXT column. NULL means inherit from whatever contains the
+-- row; the only explicit values are 'hidden' and 'visible'
+-- (js/privacy-pure.js). Deliberately no CHECK constraint: the Demo
+-- adapter's validateRow rejects NULL for any constrained column, and
+-- normalizePrivacy already treats every other value as inherit.
 CREATE TABLE IF NOT EXISTS todo_categories (
   id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
   name TEXT NOT NULL,
@@ -37,6 +44,7 @@ CREATE TABLE IF NOT EXISTS todo_categories (
   is_protected INTEGER DEFAULT 0,
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -51,6 +59,7 @@ CREATE TABLE IF NOT EXISTS habit_categories (
   is_protected INTEGER DEFAULT 0,
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -66,6 +75,7 @@ CREATE TABLE IF NOT EXISTS flashcard_decks (
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
   deck_type TEXT,
+  pao_code TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -83,6 +93,7 @@ CREATE TABLE IF NOT EXISTS todos (
   sort_order INTEGER DEFAULT 0,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   attachments TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -103,6 +114,7 @@ CREATE TABLE IF NOT EXISTS habits (
   is_auto INTEGER DEFAULT 0,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   attachments TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -177,6 +189,53 @@ CREATE TABLE IF NOT EXISTS text_line_progress (
   created_at TEXT DEFAULT (datetime('now'))
 );
 
+-- PAO (Person-Action-Object) grid cells: one row per filled number of
+-- a deck_type='pao' deck, 0-99. Empty cells have no row. The deck's
+-- letter code lives on flashcard_decks.pao_code (null = the default in
+-- js/pao-pure.js). Revision stats live in pao_stats below, never here.
+CREATE TABLE IF NOT EXISTS pao_entries (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+  deck_id TEXT NOT NULL REFERENCES flashcard_decks(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 99),
+  person TEXT NOT NULL,
+  action TEXT,
+  object TEXT,
+  owner_id TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE (deck_id, number)
+);
+
+-- PAO reflex state: one row per entry + direction actually trained or
+-- pulled forward (six directions per entry, js/pao-pure.js), carrying
+-- the same FSRS fields as flashcards/text chunks plus the recall
+-- latency (last, and the last twenty as JSON, the recent_scores shape).
+-- A row with next_review set and no last_review was pulled forward by a
+-- missed long number before its first review. Keyed by entry, so a deck
+-- conversion that moves entries carries their stats untouched.
+-- wording fingerprints the role text the row was trained on: a row whose
+-- wording no longer matches the cell is ignored on every read, so a
+-- rewording needs no delete (NULL = written before the column, matches
+-- and is stamped on its next write; js/pao-pure.js owns the rule).
+CREATE TABLE IF NOT EXISTS pao_stats (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+  entry_id TEXT NOT NULL REFERENCES pao_entries(id) ON DELETE CASCADE,
+  direction TEXT NOT NULL,
+  wording TEXT,
+  stability REAL NOT NULL DEFAULT 0,
+  difficulty REAL NOT NULL DEFAULT 5,
+  last_review TEXT,
+  next_review TEXT,
+  review_count INTEGER NOT NULL DEFAULT 0,
+  relearning INTEGER NOT NULL DEFAULT 0,
+  last_latency_ms INTEGER,
+  recent_latencies TEXT,
+  owner_id TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE (entry_id, direction)
+);
+
 CREATE TABLE IF NOT EXISTS birthdays (
   id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
   name TEXT NOT NULL,
@@ -184,6 +243,7 @@ CREATE TABLE IF NOT EXISTS birthdays (
   note TEXT,
   avatar_url TEXT,
   category TEXT DEFAULT '',
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
@@ -205,6 +265,7 @@ CREATE TABLE IF NOT EXISTS events (
   timezone TEXT,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   attachments TEXT,
   created_at TEXT DEFAULT (datetime('now')),
@@ -235,6 +296,7 @@ CREATE TABLE IF NOT EXISTS lists (
   archived INTEGER DEFAULT 0,
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -250,6 +312,7 @@ CREATE TABLE IF NOT EXISTS list_items (
   sort_order INTEGER DEFAULT 0,
   shared_id TEXT,
   shared_group_id TEXT,
+  privacy TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))

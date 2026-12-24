@@ -211,8 +211,8 @@ test('Sharing startup sync waits for loadAll before first feature refresh', () =
     'main.js must track the initial sharing load promise');
   assert(main.indexOf('await initialSharingLoad') !== -1,
     'main.js must await initialSharingLoad before initial feature refreshes');
-  assert(main.indexOf('await initialSharingLoad') < main.indexOf('await refreshTodos()'),
-    'main.js must await sharing load before the first refreshTodos()');
+  assert(main.indexOf('await initialSharingLoad') < main.indexOf('if (state.sharing) await syncSharedTodos();\n  await refreshTodos();'),
+    'main.js must await sharing load before the startup TODO sync and refresh');
   assert(main.includes('if (state.sharing) await syncSharedTodos();\n  await refreshTodos();'),
     'TODO startup must sync shared pointers before refreshTodos()');
   assert(main.includes('if (state.sharing) await syncSharedHabits();\n  await refreshHabits();'),
@@ -318,9 +318,10 @@ test('main.js purges item pointers on sharing-group-purge-items (no dialog)', ()
     'main.js must listen for sharing-group-purge-items');
   const idx = main.indexOf("document.addEventListener('sharing-group-purge-items'");
   const slice = main.slice(idx, idx + 1500);
-  for (const table of ['habits', 'todos', 'list_items']) {
-    assert(slice.includes(`'${table}'`), `purge handler must delete pointer rows from ${table}`);
-  }
+  // Derived, not restated: the hand-written list here is what let an
+  // unreachable group's event pointers survive the purge.
+  assert(slice.includes('SHARING_POINTER_TABLES'), 'purge handler must sweep every declared pointer table');
+  assert(slice.includes('refreshEvents()'), 'purge handler must refresh events too');
   assert(slice.includes('.delete()'), 'purge handler must delete the pointer rows outright');
   assert(!slice.includes('showConfirmAction'), 'purge handler must not show a dialog');
   assert(slice.includes("'sharing-changed'"), 'purge handler must trigger a view refresh');
@@ -416,7 +417,7 @@ test('Footer identity links are rendered once from a shared definition', () => {
 
 test('Shared TODO sync reads local pointers from DB, not startup cache', () => {
   const todos = jsFiles['todos.js'];
-  assert(todos.includes("state.db.from('todos').select('id,shared_id,shared_group_id')"),
+  assert(todos.includes("state.db.from('todos').select('id,shared_id,shared_group_id,category,category_id,updated_at,privacy')"),
     'syncSharedTodos must load local shared pointers from the DB');
   assert(!todos.includes('const localShared = allTodos.filter(t => t.shared_id)'),
     'syncSharedTodos must not depend on allTodos cache at startup');
@@ -598,6 +599,26 @@ test('style.css lets the Welcome strip scroll inside its section', () => {
 test('style.css disables scroll anchoring on the lists grid', () => {
   assert(styleCss.includes('#listsGrid{overflow-anchor:none;}'),
     'Missing #listsGrid overflow-anchor rule');
+});
+
+// Safari scrolling was janky while Chrome was fluid (Dec 2026). A/B tests
+// on a Mac cleared the backdrop blur, the noise layer and the translucent
+// cards one by one; only flattening the body background helped, and the
+// same gradients on a fixed element scrolled smoothly. WebKit repaints a
+// background-attachment:fixed background against the scrolling page,
+// where Chrome caches it. The gradients therefore live on body::before,
+// a fixed layer behind #app, and no rule may bring the attachment back.
+test('style.css keeps the ambient gradients on a fixed layer, not a fixed-attachment background', () => {
+  const css = styleCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert(!css.includes('background-attachment'),
+    'No rule may use background-attachment: WebKit repaints a fixed-attachment background on scroll');
+  assert(css.includes("body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;"),
+    'The ambient gradients must live on the fixed body::before layer');
+  assert(css.includes('[data-theme="light"] body::before{background:'),
+    'The light theme must carry its own gradient set on the same layer');
+  const body = css.match(/(?:^|\n)body\{([^}]*)\}/);
+  assert(body && !body[1].includes('radial-gradient'),
+    'The body itself must stay flat: no gradients in the body rule');
 });
 
 // A long link in a list item text overflowed the card on phone (reported
@@ -900,12 +921,15 @@ test('Habit done button calls markHabitDone directly (no modal)', () => {
 // ===================================================================
 test('No emoji characters in JS files (use Lucide icons instead)', () => {
   const emojiPattern = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}\u{20E3}\u{E0020}-\u{E007F}]/u;
-  // Specific known emojis to catch
-  const knownEmojis = ['🎉', '🕰', '⚠️', '💪', '📚', '🎂', '⏳', '✅', '🪶', '↩️', '👔', '🔥'];
-  for (const [name, content] of Object.entries(jsFiles)) {
-    for (const emoji of knownEmojis) {
-      assert(!content.includes(emoji), `${name} contains emoji ${emoji} — use Lucide icon instead`);
-    }
+  // The broad pattern itself, not a list of remembered offenders:
+  // it sat defined-but-unused while only a known list was checked, so
+  // a fresh emoji (or a dingbat standing in for an icon) sailed
+  // through. Escapes are the same character by another spelling.
+  const escapedEmoji = /\\u\{1F[0-9A-F]{3}\}|\\u(?:26|27)[0-9A-F]{2}\b|String\.fromCodePoint\(0x1F/i;
+  for (const [name, content] of [...Object.entries(jsFiles), ['index.html', indexHtml]]) {
+    const m = content.match(emojiPattern);
+    assert(!m, `${name} contains U+${m ? m[0].codePointAt(0).toString(16).toUpperCase() : ''} — use a Lucide icon instead`);
+    assert(!escapedEmoji.test(content), `${name} spells an emoji as an escape — use a Lucide icon instead`);
   }
 });
 
@@ -1162,6 +1186,25 @@ test('Touch row actions: splitRowActions keeps the first two preferred actions p
   assert(JSON.stringify(r.primary) === '[1,2]',
     'memory drafts (proposal exists): Edit + Delete stay visible');
 
+  // Calendar day rows carry the tabs' whole cluster in the tabs'
+  // order: Done + Edit primary, everything else behind the kebab; an
+  // automatic habit has no Done, an event or birthday keeps its edit
+  r = splitRowActions(['calendar-toggle-todo', 'open-snooze-modal', 'share-existing-todo', 'attach-to-todo', 'copy-item-link', 'privacy-open', 'calendar-edit-row', 'delete-todo'], P.todo);
+  assert(JSON.stringify(r.primary) === '[0,6]' && JSON.stringify(r.overflow) === '[1,2,3,4,5,7]',
+    'calendar todos: Done + Edit stay visible, snooze/share/attach/link/privacy/delete behind the kebab');
+  r = splitRowActions(['calendar-habit-done', 'open-habit-snooze-modal', 'open-habit-history', 'share-existing-habit', 'attach-to-habit', 'copy-item-link', 'privacy-open', 'calendar-edit-row', 'delete-habit'], P.habit);
+  assert(JSON.stringify(r.primary) === '[0,7]' && JSON.stringify(r.overflow) === '[1,2,3,4,5,6,8]',
+    'calendar habits: Done + Edit stay visible');
+  r = splitRowActions(['open-habit-history', 'copy-item-link', 'privacy-open', 'calendar-edit-row', 'delete-habit'], P.habit);
+  assert(JSON.stringify(r.primary) === '[3]' && JSON.stringify(r.overflow) === '[0,1,2,4]',
+    'calendar automatic habit: Edit alone stays visible');
+  r = splitRowActions(['share-event', 'attach-to-event', 'privacy-open', 'calendar-event-edit', 'delete-event'], P.event);
+  assert(JSON.stringify(r.primary) === '[3]' && JSON.stringify(r.overflow) === '[0,1,2,4]',
+    'calendar event: Edit primary, share/attach/privacy/delete behind the kebab');
+  r = splitRowActions(['privacy-open', 'calendar-birthday-edit', 'delete-birthday'], P.birthday);
+  assert(JSON.stringify(r.primary) === '[1]' && JSON.stringify(r.overflow) === '[0,2]',
+    'calendar birthday: Edit primary, privacy/delete behind the kebab');
+
   // Boundaries: unknown keys never become primary; empty input splits empty
   r = splitRowActions(['copy-item-link', 'delete-todo'], P.todo);
   assert(JSON.stringify(r.primary) === '[]' && JSON.stringify(r.overflow) === '[0,1]',
@@ -1211,6 +1254,57 @@ test('Touch row actions: compaction runs in the touch branch and the kebab menu 
   const i18n = jsFiles['i18n.js'];
   assert((i18n.match(/more_actions:/g) || []).length === 3,
     'i18n.js: common.more_actions must exist in EN/FR/ES');
+});
+
+test('Header actions: two actions plus one shared kebab, hover on desktop and visible on touch', () => {
+  const itemUtils = jsFiles['item-utils.js'];
+  assert(itemUtils.includes('export function overflowActionsHtml') && itemUtils.includes('present.slice(0, 2)') && itemUtils.includes('present.slice(2)'),
+    'the first two present header actions must stay visible, with only extras behind the kebab');
+  assert(itemUtils.includes('class="actions-overflow" hidden') && itemUtils.includes('data-action="open-actions-menu"'),
+    'overflow header buttons must keep their original actions behind the kebab');
+  assert(itemUtils.includes("':scope > button.row-action-overflow, :scope > .actions-overflow > button'"),
+    'rows and headers must share the one actions menu');
+  assert(itemUtils.includes('clone._actionsAnchor = kebab') && jsFiles['sharing-ui.js'].includes('anchorEl?._actionsAnchor || anchorEl'),
+    'a share popover chosen from the menu must anchor to the visible kebab');
+  const delegation = jsFiles['delegation.js'];
+  assert(delegation.includes("case 'open-actions-menu': callWindow('openActionsMenu', [el]);")
+      && delegation.includes("'open-actions-menu': 1"),
+    'the header kebab must route through delegation and stay available read-only');
+  for (const [name, count] of [['todos.js', 2], ['habits.js', 2], ['lists.js', 2], ['flashcards.js', 4]]) {
+    assert((jsFiles[name].match(/overflowActionsHtml\(\[/g) || []).length === count,
+      `${name}: section and bucket headers must use the shared overflow helper`);
+  }
+  assert(styleCss.includes('.project-card.list-bucket > .project-card-header{align-items:center;padding-top:9.5px;padding-bottom:9.5px;}')
+      && styleCss.includes('.section-header-actions button,.project-header-actions button,.todo-cat-header-actions button{display:inline-flex;'),
+    'one-line list headers and header icons must centre in the band');
+  assert(styleCss.includes('.welcome-container{padding-left:4px;padding-right:4px;}')
+      && styleCss.includes('.welcome-grid{gap:10px;margin-bottom:10px;}')
+      && styleCss.includes('.section-block{padding-left:4px;padding-right:4px;}')
+      && styleCss.includes('.section-header{margin-left:-4px;margin-right:-4px;}')
+      && styleCss.includes('.section-level{gap:10px;}'),
+    'phone buckets must use 4px viewport and section sides and 10px gaps on every page and nesting level');
+  assert(styleCss.includes('html.touch .section-header-actions,html.touch .project-card-header .project-header-actions,html.touch .todo-cat-header-actions{opacity:1;}'),
+    'touch-first devices must show header management actions');
+  assert(styleCss.includes('.project-card-header:hover .project-header-actions,.project-card-header:focus-within .project-header-actions{opacity:1;}')
+      && styleCss.includes('.project-card:hover .todo-cat-header-actions,.project-card:focus-within .todo-cat-header-actions{opacity:1;}'),
+    'desktop header management actions must reveal on hover or focus');
+});
+
+test('Memory practice scopes: root, section and deck share one pool language', () => {
+  const flash = jsFiles['flashcards.js'];
+  assert(flash.includes('bucketIdsInScope(getDeckTree(), scope)') && flash.includes('function sectionPracticeButtons(sectionId)'),
+    'section practice must resolve through the shared scope helper');
+  assert(flash.includes("if (practiceDeckIds(sectionId, 'flashcard').length)")
+      && flash.includes("if (practiceDeckIds(sectionId, 'text').length)"),
+    'a section pill must depend on the deck type existing, not on a positive count');
+  assert(flash.includes('data-scope="${esc(sectionId)}"') && flash.includes('cardsInPracticeScope(deckFilter')
+      && flash.includes('textPracticePool(deckFilter'),
+    'section pills and sessions must carry the same scope');
+  assert(flash.includes('data-scope="${esc(sessionScope') && flash.includes('data-scope="${esc(trSessionScope'),
+    'Continue buttons must stay inside the chosen scope');
+  assert(flash.includes('function revisableChunkProgress(tx)') && flash.includes('getRevisableTextProgress')
+      && jsFiles['welcome.js'].includes('wTextProgress = getRevisableTextProgress();'),
+    'no-role scene chunks must stay out of Memory and Welcome revision counts');
 });
 
 // ===================================================================
@@ -1369,6 +1463,52 @@ test('Chunk scores: submit records the score for scheduled and free practice; th
     'i18n.js: chunk_last_score must exist in EN/FR/ES');
   assert((i18n.match(/chunk_recent_scores:/g) || []).length === 3,
     'i18n.js: chunk_recent_scores must exist in EN/FR/ES');
+});
+
+test('Chunk bar: a scene chunk with no role lines is green hatched, never new or due', () => {
+  const fc = jsFiles['flashcards.js'];
+  assert(fc.includes("const noRole = !chunkHasRoleLines(tx, ch.chunk_index, sceneChunks);"),
+    'flashcards.js: the bar must use the pickers own role-lines predicate, not a second test');
+  assert(fc.includes("if (noRole) { cls = 'tr-seg-no-role'; }"),
+    'flashcards.js: a role-less chunk must take the hatched class before new/due are considered');
+  assert(fc.includes("const latest = noRole ? null : latestChunkScore(ch.recent_scores);"),
+    'flashcards.js: a role-less chunk must carry no score fill');
+  assert(fc.includes("progress.filter(ch => chunkHasRoleLines(tx, ch.chunk_index, chunks))"),
+    'flashcards.js: revision counts and the bar must share chunkHasRoleLines');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+  assert(/\.tr-seg-no-role \{[^}]*repeating-linear-gradient\(45deg, var\(--fc-mastered\)/.test(css),
+    'style.css: role-less segments must be hatched in the bar own mastered green');
+  assert((jsFiles['i18n.js'].match(/chunk_no_role_short:/g) || []).length === 3,
+    'i18n.js: chunk_no_role_short must exist in EN/FR/ES');
+  const gen = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+  assert(gen.includes('tr-seg-no-role') && gen.includes('if (!s.revisable)'),
+    'generate-memory-svg.js: the Memory replica must hatch role-less chunks too');
+});
+
+test('Chunk counts: revisable only on both sides, role-less stats say so alone', () => {
+  const fc = jsFiles['flashcards.js'];
+  assert(fc.includes('const revisableChunks = chunks.filter(ch => chunkHasRoleLines(tx, ch.chunk_index, sceneChunks));'),
+    'flashcards.js: the text row must derive its numbers from the revisable chunks');
+  assert(fc.includes('const masteredChunks = revisableChunks.filter(')
+    && fc.includes('`${masteredChunks}/${revisableChunks.length} chunks`'),
+    'flashcards.js: M and T must both be revisable-only — a legacy mastered row on a role-less chunk counts nowhere');
+  assert(!fc.includes('${masteredChunks}/${totalChunks}'),
+    'flashcards.js: the label must never divide by every chunk again');
+  assert(fc.includes("totalChunks > 0 && revisableChunks.length === 0")
+    && fc.includes("t('text_revision.chunks_none_for_role')"),
+    'flashcards.js: an all-role-less scene must say so instead of 0/0');
+  // Positions stay positions in the whole text.
+  assert(fc.includes("t('text_revision.chunk_title', ch.chunk_index + 1, totalChunks)"),
+    'flashcards.js: Chunk K of N must stay a position in the whole text');
+  // Stats: the role-less return comes before any status is computed.
+  const stats = fc.slice(fc.indexOf('function chunkPanelStatsHtml'));
+  assert(stats.indexOf('!chunkHasRoleLines(tx, chunkIndex, chunks)') < stats.indexOf('const isNew'),
+    'flashcards.js: a role-less chunk stats view must be the note alone, no New/schedule rows');
+  assert((jsFiles['i18n.js'].match(/chunks_none_for_role:/g) || []).length === 3,
+    'i18n.js: chunks_none_for_role must exist in EN/FR/ES');
+  const gen = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+  assert(gen.includes('const mastered = revisable.filter(') && gen.includes('${mastered}/${revisable.length} chunks'),
+    'generate-memory-svg.js: the replica label must count revisable chunks only too');
 });
 
 test('Chunk scores: migration 2.32.149 adds recent_scores on both backends', async () => {  const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
@@ -1605,7 +1745,11 @@ test('Projects removal: migration 2.32.190 moves projects/tasks/prompts into Lis
   db.exec(`INSERT INTO tasks VALUES ('t3', 'p1', 'Shipped idea', 'idea-shipped', NULL, NULL, NULL, 2, 'u1', '2026-01-01', '2026-01-02')`);
   db.exec(`INSERT INTO prompts VALUES ('p1', 'Prompt for Alpha', 'u1', '2026-01-02')`);
   db.exec(`INSERT INTO prompts VALUES ('global', 'Pickup prompt', 'u1', '2026-01-02')`);
-  db.exec(`INSERT INTO lists VALUES ('l0', 'Existing', NULL, '#3b82f6', NULL, 0, 0, 'bucket', NULL, 'u1', '2026-01-01', '2026-01-01')`);
+  // Named columns: this runs against the real schema, which gains a
+  // column now and then (privacy, 2.32.305) and would break a
+  // positional insert.
+  db.exec(`INSERT INTO lists (id, name, color, sort_order, archived, kind, owner_id, created_at, updated_at)
+    VALUES ('l0', 'Existing', '#3b82f6', 0, 0, 'bucket', 'u1', '2026-01-01', '2026-01-01')`);
   db.exec(`INSERT INTO settings VALUES ('archived_project_ids', '["p2"]', 'u1', '2026-01-02')`);
   db.exec(`INSERT INTO settings VALUES ('schema_version', '2.32.189', 'u1', '2026-01-02')`);
   LOCAL_MIGRATIONS['2.32.190'](db);
@@ -1780,7 +1924,10 @@ test('demo adapter: restoring a pre-2.0.9 backup runs the full migration chain',
     '2.32.190 must run after the older Drive-context migrations');
   assert(!('projects' in store) && !('vestiaire' in store),
     'the source tables must be deleted by their migrations');
-  assert(store.settings.find((s) => s.key === 'schema_version').value === '2.32.199',
+  // Derived, not pinned: a new migration shouldn't fail this test for
+  // having been added (it did, at 2.32.305).
+  const latestMigration = Object.keys(DRIVE_MIGRATIONS).sort(compareVersions).pop();
+  assert(store.settings.find((s) => s.key === 'schema_version').value === latestMigration,
     'schema_version must end at the latest migration');
 });
 
@@ -3109,17 +3256,35 @@ test('sharing i18n keys used in code exist in every locale', () => {
   }
 });
 
-test('sharing async buttons use the standard busy shimmer', () => {
-  // Invite / join / reconnect buttons must use the shared saving/is-pending
-  // shimmer (same as guard() in main.js), not ad-hoc opacity/text swaps, so
-  // it's always clear something is happening.
+test('sharing async buttons use the standard busy spinner', () => {
+  // Invite / join buttons must show an unambiguous spinner as well as the
+  // shared saving/is-pending shimmer: the pale shimmer alone can be nearly
+  // invisible on the light invite button.
   const sui = fs.readFileSync(path.join(JS_DIR, 'sharing-ui.js'), 'utf-8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
   assert(!sui.includes("btn.style.opacity = '0.5'"),
-    'sharing buttons must not use manual opacity instead of the busy shimmer');
-  assert(sui.includes('function setBtnBusy(btn, busy)'),
-    'sharing-ui.js must define the setBtnBusy helper');
+    'sharing buttons must not use manual opacity instead of the busy state');
+  assert(sui.includes('function setBtnBusy(btn, busy)')
+    && sui.includes("btn.classList.toggle('loading', busy)")
+    && sui.includes("btn.classList.toggle('saving', busy)")
+    && sui.includes("btn.classList.toggle('is-pending', busy)"),
+    'setBtnBusy must toggle the spinner and shimmer classes together');
+  assert(css.includes('.modal-save.loading:not(.confirm-action-btn)::before')
+    && css.includes('.sharing-invite-btn.loading::before')
+    && css.includes('.sharing-invite-btn.loading svg{display:none;}'),
+    'modal and invite buttons must both render a loading spinner');
   const uses = (sui.match(/setBtnBusy\(btn, true\)/g) || []).length;
   assert(uses >= 4, `expected at least 4 setBtnBusy(btn, true) uses, found ${uses}`);
+  const invite = sui.slice(sui.indexOf('async function sharingInvite'),
+    sui.indexOf('async function sharingRemoveMember'));
+  assert(invite.includes('} finally {')
+    && invite.includes('if (btn && document.body.contains(btn)) setBtnBusy(btn, false);')
+    && !invite.includes('await window.renderGroups'),
+    'Invite must clear its busy state when the operation settles, without awaiting the re-render');
+  const joinCode = sui.slice(sui.indexOf('async function sharingJoinCodeSubmit'),
+    sui.indexOf('function showJoinConfirmModal'));
+  assert(joinCode.includes('setBtnBusy(btn, false)') && !joinCode.includes('btn.disabled = false'),
+    'a failed invite-code submit must clear every busy class, not only disabled');
 });
 
 test('Group tab shows with loading state while init is pending', () => {
@@ -3611,6 +3776,20 @@ test('All reorderable pages call initItemDragDrop with correct item selectors', 
   }
 });
 
+test('item drag resolves the row current container, never a stale bound one', () => {
+  const src = jsFiles['item-utils.js'];
+  assert(src.includes("Array.from(c.children).filter(el => el.matches(itemSelector))"),
+    'draggable rows must be direct children, so insertBefore targets belong to the container');
+  assert(src.includes('sourceContainer = currentContainer();'),
+    'a row moved by a cross-container drop must drag from its new parent before the async refresh replaces it');
+  assert(src.includes('sourceContainer.insertBefore(placeholder, item)'),
+    'the placeholder must go into the current parent, not the container captured at bind time');
+  assert(!src.includes('container.insertBefore(placeholder, item)'),
+    'the stale-container insertBefore that threw NotFoundError must not return');
+  assert(src.includes('if (!btn.isConnected || btn.parentElement !== container)'),
+    'chip drag must also refuse a row replaced during the long press');
+});
+
 test('Item drags show a grabbing cursor while armed', () => {
   const fs = require('fs');
   const path = require('path');
@@ -3717,6 +3896,53 @@ test('Drag clones are globally tagged and cleaned before drag-enabled re-renders
     assert(cleanupIdx !== -1 && firstInnerHtml !== -1 && cleanupIdx < firstInnerHtml,
       `${file}: cleanupDragArtifacts() must run before the first render-time innerHTML replacement`);
   }
+});
+
+test('Native long-press context menu is suppressed only while an item drags', () => {
+  const itemUtils = jsFiles['item-utils.js'];
+  const start = itemUtils.indexOf('export function suppressContextMenuWhileDragging');
+  const end = itemUtils.indexOf('\nexport function cleanupDragArtifacts', start);
+  assert(start !== -1 && end !== -1, 'item-utils.js must expose the shared drag context-menu guard');
+  const suppressContextMenuWhileDragging = new Function(
+    `${itemUtils.slice(start, end).replace('export function', 'function')}; return suppressContextMenuWhileDragging;`,
+  )();
+
+  let listener = null;
+  let listenerOptions = null;
+  let active = false;
+  const options = { signal: 'drag-listeners' };
+  suppressContextMenuWhileDragging({
+    addEventListener(name, fn, opts) {
+      assert(name === 'contextmenu', 'the guard must listen for contextmenu');
+      listener = fn;
+      listenerOptions = opts;
+    },
+  }, () => active, options);
+  assert(listenerOptions === options, 'the guard must preserve listener options such as the drag AbortSignal');
+
+  const event = () => ({
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+  });
+  const ordinaryRightClick = event();
+  listener(ordinaryRightClick);
+  assert(!ordinaryRightClick.prevented && !ordinaryRightClick.stopped,
+    'with no drag active, an ordinary right-click must stay untouched');
+
+  active = true;
+  const longPress = event();
+  listener(longPress);
+  assert(longPress.prevented && longPress.stopped,
+    'during a drag, the native menu must be cancelled before it reaches document drag cleanup');
+
+  assert(itemUtils.includes("suppressContextMenuWhileDragging(item, () => dragState?.el === item, sig)"),
+    'shared draggable items must use the context-menu guard with their abort signal');
+  assert(itemUtils.includes("suppressContextMenuWhileDragging(btn, () => dragState?.el === btn)"),
+    'draggable navigation chips must use the same context-menu guard');
+  assert(jsFiles['main.js'].includes("suppressContextMenuWhileDragging(item, () => dragState?.el === item)"),
+    'draggable Settings tab rows must use the same context-menu guard');
 });
 
 // ===================================================================
@@ -4712,9 +4938,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // Golden geometry from the live demo page (measured with the real
     // DM Sans): the container caps at 1200 wide and centres, so the
     // 1440 default canvas only moves it sideways — both item columns
-    // cap at 750, the strip cells at 170, the flash/birthday row at
-    // 239.8 and Overview at 258.2.
-    assert(first.includes('viewBox="0 0 1440 1819.2"'), 'the default render must match the measured live height');
+    // cap at 750, the strip cells at 152.3 (one chip line shorter since
+    // the category edge replaced the dot — live strip 152.4 at 1280), the flash/birthday row at
+    // 319.2 and Overview at 283 — the PAO entry (2.32.330) adds its
+    // separator, counts and button to the row (79.4, the texts
+    // block's own constants) and one Memory overview row (24.8).
+    assert(first.includes('viewBox="0 0 1440 1905.7"'), 'the default render must match the measured live height');
     assert(first.includes('Good afternoon'), 'the greeting freezes at the noon reference');
     assert(first.includes('Monday, 7 December 2026'), 'the header date is the frozen reference date');
   });
@@ -4735,8 +4964,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(ctx.habitGroups.map(g => g.items[0].name).join(',') === 'Meditate,Weekly meal prep,Journal,Morning run (5 km),Read 30 minutes,Practice guitar',
       'the six due habits in live order');
     assert(ctx.habitsDueNavCount === 6, 'the nav count matches the live page');
-    // Flashcards: 3 due + 3 new, avg retrievability 84%; one chunk due.
-    assert(ctx.flash.due === 3 && ctx.flash.newCount === 3 && Math.round(ctx.flash.avgR * 100) === 84,
+    // Flashcards: 3 due + 3 new, avg retrievability 86% (the FSRS power curve; the old Welcome exponential read 84); one chunk due.
+    assert(ctx.flash.due === 3 && ctx.flash.newCount === 3 && Math.round(ctx.flash.avgR * 100) === 86,
       'flashcard counts and retrievability match the live page');
     assert(ctx.flash.textDue === 1 && ctx.flash.textNew === 2 && ctx.flash.textTotal === 7, 'text chunk counts match the live page');
     // Stats. habitCompletionsWeek is 21 at the frozen noon: four
@@ -4799,8 +5028,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(first === committed,
       'screenshots/calendar.svg is stale — run node scripts/generate-calendar-svg.js and commit the result');
     // Golden geometry: full-width grid on the default canvas (1440
-    // wide, gdrive), five week rows sized by their tallest cell.
-    assert(first.includes('viewBox="0 0 1440 1089.1"'), 'the default render must match the measured live height');
+    // wide, gdrive); the month fits the 900px screen.
+    assert(first.includes('viewBox="0 0 1440 900"'), 'the month fits the default canvas, footer included');
     assert(first.includes('December') && first.includes('2026'), 'the toolbar label shows the anchor month');
   });
 
@@ -4811,18 +5040,22 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(month.rows.length === 5, 'December 2026 spans five week rows');
     assert(month.rows[0].cells[0].date === '2026-11-30' && month.rows[4].cells[6].date === '2027-01-03',
       'the grid runs Mon Nov 30 to Sun Jan 3');
-    // Row heights are the tallest cell's full content (the app's chip
-    // fitter converges to showing every chip — see the generator's
-    // header), floored at the 92px cell minimum.
-    assert(month.rows.map(r => Math.round(r.h * 10) / 10).join(',') === '92,224.1,202.4,206.4,145.4',
-      'row heights match the live page (0.1 rounding class)');
+    // Rows share the available height equally, floored at 92px; the
+    // fitter turns the rest into counters.
+    assert(month.rows.map(r => Math.round(r.h * 10) / 10).join(',') === '129.2,129.2,129.2,129.2,129.2',
+      'five equal rows fill the 900px canvas');
+    assert(month.rows.flatMap(r => r.cells).every(c => c.shown + c.more === c.chips.length),
+      'shown + N is every day total in the replica too');
     const cell = d => month.rows.flatMap(r => r.cells).find(c => c.date === d);
     const dec7 = cell('2026-12-07');
-    assert(dec7.isToday && dec7.chips.length === 7, 'today shows all seven entries (no +N cutoff in the month grid)');
+    // Every Dec 7 chip is one line since the category edge gave the
+    // title the dot's 9px back (live, real DM Sans: 19.67px each,
+    // title box 146.8), so the fitter keeps three where it kept two.
+    assert(dec7.isToday && dec7.chips.length === 7 && dec7.shown === 3 && dec7.more === 4, 'today fits three chips at 1280 and counts the other four');
     assert(dec7.chips.map(c => c.e.type).join(',') === 'event,habit,habit,habit,habit,habit,habit',
       'Dec 7 leads with the timed event, then habits (type order)');
     assert(dec7.chips.filter(c => c.e.overdue).map(c => c.e.title).join(',') === 'Meditate,Weekly meal prep',
-      'the two overdue habits mirror onto today with the dashed outline');
+      'the two overdue habits mirror onto today with the overdue flag');
     assert(cell('2026-12-10').chips[0].e.type === 'birthday' && cell('2026-12-10').chips[0].e.title === 'Sophie Müller',
       'birthdays sort first in their cell');
     // Category colours: sections are #3b82f6 and consume no palette
@@ -4834,7 +5067,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(cell('2026-11-30').chips.length === 0 && cell('2027-01-01').chips.length === 0,
       'out-of-month cells stay empty');
     const svg = gen.renderCalendarSvg(gen.extractDemoCalendar());
-    assert(!svg.includes('>+4<'), 'the month grid never paints a +N counter (the fitter hides it)');
+    assert(svg.includes('>+4<'), 'the month grid paints the +N counter the fitter leaves');
   });
 
   test('calendar.svg renderer: showcase features render and bad input fails', () => {
@@ -4874,7 +5107,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'memory.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/memory.svg is stale — run node scripts/generate-memory-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1290.5"'), 'the golden canvas is 1440×1290.5');
+    assert(first.includes('viewBox="0 0 1440 2110.8"'), 'the golden canvas is 1440×2110.8 (the PAO grid, its legend and dot rows, is its own full-width row; the 14px split dots make each of its eight filled rows 4px taller than the 10px dots did, the legend no taller — its text line was already 14px)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
   });
@@ -4908,7 +5141,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(model.drafts.map(d => d.proposal_status || 'plain').join(',') === 'ready,pending,plain',
       'the three demo drafts render in seed order with their statuses');
     assert(model.proposalPaths.join('|') === '|Geography > World Capitals|Vocabulary|History|Poetry|Theatre',
-      'the proposal deck options are the flattened bucket paths (the default deck is the empty path, labelled General)');
+      'the proposal deck options are the flattened bucket paths, PAO excluded (the default deck is the empty path, labelled General)');
+    // The explicit PAO deck survives derivation with its entries and code.
+    const pao = byName('PAO — numbers');
+    assert(pao && model.deckType(pao.id) === 'pao' && model.paoOf(pao.id).length === 8
+      && model.deckCounts(pao.id).unit === 'of 100 filled · OABCDESGHN',
+      'the demo PAO grid derives with 8 fictional cells and the default letter code');
     // Text chunks: Ozymandias opens ok/ok then two new chunks (border
     // follows the majority state); The Rehearsal is a single due chunk.
     const ozy = model.data.texts.find(t => t.title === 'Ozymandias');
@@ -4960,7 +5198,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(model.nav.map(n => n.pane).join(',') === 'general,calendar,data,stats,agents,account',
       'nav order with the Calendar entry shown');
     assert(model.nav[0].active && model.nav[0].label === 'General', 'General is the active pane on open');
-    // Tab rows follow ALL_TABS (sliced from js/main.js): order,
+    // Tab rows follow ALL_TABS (sliced from js/state.js): order,
     // colours, labels — and welcome is the locked, always-visible row.
     assert(model.tabRows.map(t => t.key).join(',') === 'welcome,todos,habits,calendar,flashcards,lists,groups',
       'tab rows in ALL_TABS order');
@@ -5111,6 +5349,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the summary scores the performance: 5 of 7 lines known, 71%, rated Hard');
     assert(svg.includes('>Recent scores<') && svg.includes('>Another chunk<') && svg.includes('>Close<'),
       'the summary carries the scores curve and the buttons the frozen state offers');
+    const rehearsal = data.texts.find(tx => tx.id === 'demo-text-003');
+    const noRoleOnly = gen.renderTextRevisionSvg({
+      texts: [rehearsal, { id: 'no-role', title: 'Cues', focus_role: 'ELENA', content: '<DIRECTOR: Places, please.>' }],
+      text_line_progress: [
+        ...data.text_line_progress.filter(p => p.text_id === rehearsal.id),
+        { text_id: 'no-role', chunk_index: 0, last_review: null, next_review: null },
+      ],
+    }, { animate: true });
+    assert(!noRoleOnly.includes('>Another chunk<') && !noRoleOnly.includes('>Same text<'),
+      'a scene chunk with none of the focus role’s lines cannot keep a Continue button alive');
     const phone = gen.renderTextRevisionSvg(data, { width: 402, height: 820, animate: true });
     const committedPhone = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim-iphone.svg'), 'utf-8');
     assert(phone === committedPhone,
@@ -5166,12 +5414,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(plainPhone === committedPlainPhone,
       'screenshots/revision-text-plain-iphone.svg is stale — regenerate it at 402x820 and commit the result');
     // Golden phone canvases: the viewport replicas fill the screen;
-    // the lists page height follows the single-column layout
-    // (the demo-mode live page measures 3379 tall with its 61px
-    // wrapped banner; gdrive drops the banner) plus the frame's
-    // 54-unit status bar.
+    // the lists page height follows the single-column layout,
+    // with two header actions plus the kebab, plus
+    // the frame's 54-unit status bar. The hidden Gifts demo bucket
+    // stacks in the single column here (+321.8), where on desktop it
+    // filled the empty slot beside Wardrobe and the canvas held.
     const listsSvg = cases[0][2](cases[0][1]);
-    assert(listsSvg.includes('viewBox="0 0 402 3371.1"'), 'lists iPhone golden height is 3371.1 (3317.1 of page + the status bar)');
+    assert(listsSvg.includes('viewBox="0 0 402 3676.9"'), 'lists iPhone golden height is 3676.9 (3622.9 of page + the status bar)');
     const calSvg = cases[4][2](cases[4][1]);
     assert(calSvg.includes('viewBox="0 0 402 874"'), 'a short month fills the 874px screen (footer at the bottom)');
     const setSvg = cases[6][2](cases[6][1]);
@@ -5197,8 +5446,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const svg = render(gen);
       assert(svg === render(gen), `${name}: the scrolling render must be deterministic`);
       assert(svg.includes('viewBox="0 0 1440 900"'), `${name}: the scrolling canvas is the 1440x900 viewport`);
-      assert(svg.includes('<animateTransform') && svg.includes('repeatCount="indefinite"'), `${name}: the page body animates on a loop`);
-      assert(svg.includes('url(#scrollClip)'), `${name}: the page body is clipped to the viewport`);
+      if (name === 'calendar') {
+        // A month that fits the screen has nowhere to travel.
+        assert(!svg.includes('<animateTransform'), 'calendar: the fitted month does not scroll');
+      } else {
+        assert(svg.includes('<animateTransform') && svg.includes('repeatCount="indefinite"'), `${name}: the page body animates on a loop`);
+        assert(svg.includes('url(#scrollClip)'), `${name}: the page body is clipped to the viewport`);
+      }
       const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', `${name}-scroll.svg`), 'utf-8');
       assert(svg === committed,
         `screenshots/${name}-scroll.svg is stale — regenerate it with --scroll and commit the result`);
@@ -5366,6 +5620,70 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A', kind: 'bucket', parent_id: 'nope' }], items: [] }), 'a dangling parent_id must fail');
     assertThrows(() => gen.renderListsSvg({ lists: [{ id: 's', name: 'S', kind: 'section' }], items: [{ id: 'i', list_id: 's', text: 'x' }] }), 'an item in a section must fail');
     assertThrows(() => gen.renderListsSvg({ lists: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }], items: [] }), 'a duplicate list id must fail');
+  });
+
+  test('svg replicas: privacy masking keeps hidden content out of every generator', () => {
+    const kit = require('../scripts/svg-kit.js');
+    // The kit evaluates js/privacy-pure.js itself and slices the
+    // placeholder from js/privacy.js, so the replicas can't drift
+    // from the app's inheritance or its fixed width.
+    assert(kit.PRIVACY_MASK === '••••••••', 'the placeholder must be the app\'s fixed PRIVACY_MASK');
+    const p = kit.makePrivacy('lists', [
+      { id: 'sec', privacy: 'hidden' }, { id: 'in', parent_id: 'sec' }, { id: 'shown', parent_id: 'sec', privacy: 'visible' },
+    ]);
+    assert(p.nodeMasked('in') && !p.nodeMasked('shown'), 'the nearest explicit setting must win in a replica');
+    assert(!p.itemMasked('list_items', { id: 'i', privacy: 'visible' }, 'in'), 'a visible item must show inside a hidden bucket');
+    // Lists is where a masked bucket paints (its rows are stored):
+    // the showcase gift list masks its chip, header and inheriting
+    // items, keeps the one visible item, and leaks no note or
+    // attachment name. The eye is the site's own Lucide path.
+    const lists = require('../scripts/generate-lists-svg.js');
+    const showcase = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', 'lists-svg-showcase.json'), 'utf-8'));
+    const svg = lists.renderListsSvg(showcase);
+    assert((svg.match(/••••••••/g) || []).length === 4, 'the hidden gift list must mask chip, header and two items');
+    assert(svg.includes(kit.loadLucide()['eye']), 'masked rows must carry the site\'s own eye icon');
+    for (const secret of ['Gifts', 'Vinyl', 'Scarf', 'wardrobe', 'gift-receipt']) {
+      assert(!svg.includes(secret), `hidden content must not reach the Lists SVG: ${secret}`);
+    }
+    assert(svg.includes('Wrap') && svg.includes('Friday'), 'the visible override must still render');
+    const section = lists.renderListsSvg({
+      lists: [{ id: 's', name: 'Family secrets', kind: 'section', privacy: 'hidden' }, { id: 'b', name: 'Plans', kind: 'bucket', parent_id: 's' }],
+      items: [{ id: 'i', list_id: 'b', text: 'Surprise party' }],
+    });
+    assert(!/Family|Plans|Surprise/.test(section), 'a hidden section must mask its whole subtree');
+    // The derived-category tabs and the aggregators mask at item
+    // level, so hiding something in its own tab can't move the leak.
+    const todos = require('../scripts/generate-todos-svg.js').renderTodosSvg({ todos: [
+      { id: 'a', text: 'Secret task', category: 'Work', privacy: 'hidden', due_date: '2026-12-08', priority: 'high', attachments: [{ name: 'secret.pdf', size: 10 }], shared_group: 'Hidden Group' },
+      { id: 'b', text: 'Open task', category: 'Work' },
+    ] });
+    assert(todos.includes('••••••••') && !/Secret|secret\.pdf|Hidden Group/.test(todos) && todos.includes('Open'),
+      'a hidden TODO must mask with its chips and group name, dates and siblings kept');
+    const habits = require('../scripts/generate-habits-svg.js').renderHabitsSvg({ habits: [
+      { id: 'a', name: 'Therapy homework', category: 'Health', privacy: 'hidden', frequency_rule: 'after therapy' },
+      { id: 'c', name: 'Medication', category: 'Health', privacy: 'hidden', frequency_rule: 'every_N_days:1' },
+    ] });
+    assert(!/Therapy|therapy|Medication/.test(habits) && habits.includes('Daily'),
+      'a free-text frequency must mask with the name while a structured schedule stays');
+    for (const [label, gen, fn, file] of [
+      ['today', '../scripts/generate-today-svg.js', 'renderTodaySvg', 'today-svg-showcase.json'],
+      ['calendar', '../scripts/generate-calendar-svg.js', 'renderCalendarSvg', 'calendar-svg-showcase.json'],
+    ]) {
+      const data = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'data', file), 'utf-8'));
+      const words = [];
+      for (const k of ['todos', 'habits', 'birthdays', 'events']) {
+        for (const row of data[k] || []) {
+          row.privacy = 'hidden';
+          // Distinctive words only: the font stack alone carries
+          // "apple", and Memory counts say "due" whatever happens.
+          words.push(...String(row.text || row.name || row.title || '').split(/[^A-Za-z]+/)
+            .filter(w => w.length > 6 && !/^(every|morning|evening|somewhere)$/i.test(w)));
+        }
+      }
+      const out = require(gen)[fn](data);
+      assert(out.includes('••••••••'), `the ${label} replica must paint the placeholder`);
+      for (const w of words) assert(!out.includes(w), `hidden content must not reach the ${label} SVG: ${w}`);
+    }
   });
 
   // ===================================================================
@@ -6701,8 +7019,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'mouseleave must not hide actions frozen by an open chunk panel');
       assert(!css.includes('.tr-text-item.chunk-panel-open .todo-actions'),
         'an open panel must not force-hide already-visible row actions');
-      assert(flashJs.includes('_chunkPanelSegChain') && flashJs.includes("matches(':hover')"),
-        'moving within the bar must switch panels at once, and closing the panel must only hide actions once the pointer left the item');
+      assert(!flashJs.includes('_chunkPanelSegChain'),
+        'an open chunk panel must not bypass the hover delay for another segment');
+      assert(flashJs.includes("matches(':hover')"),
+        'closing the panel must only hide actions once the pointer left the item');
       assert(/\.tr-seg \{[^}]*min-width:\s*16px/.test(css) && /\.tr-seg \{[^}]*height:\s*16px/.test(css),
         'segments must be at least 16px in both dimensions to be tappable');
       assert(css.includes('.tr-bar-expanded'), 'expanded bars must wrap instead of overflowing');
@@ -6716,8 +7036,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes('chunkRecallCurveSvg') && flashJs.includes('tr-chunk-ring')
         && flashJs.includes('tr-chunk-curve') && flashJs.includes('tr-chunk-bar') && flashJs.includes('tr-chunk-dots'),
         'the stats view must visualise recall (ring + decay curve) and stability/difficulty (bars)');
-      assert(flashJs.includes('CHUNK_PANEL_HOVER_DELAY_MS = 2000') && flashJs.includes('_chunkPanelHoverTimer'),
-        'hover must wait 2s before opening the panel; clicks still open it at once');
+      const chunkMouseoverStart = flashJs.indexOf("document.addEventListener('mouseover'");
+      const chunkMouseoutStart = flashJs.indexOf("document.addEventListener('mouseout'", chunkMouseoverStart);
+      const chunkMouseover = flashJs.slice(chunkMouseoverStart, chunkMouseoutStart);
+      assert(flashJs.includes('CHUNK_PANEL_HOVER_DELAY_MS = 2000')
+        && (chunkMouseover.match(/window\.openChunkPanel/g) || []).length === 1
+        && chunkMouseover.indexOf('_chunkPanelHoverTimer = setTimeout') < chunkMouseover.indexOf('window.openChunkPanel')
+        && chunkMouseover.includes('}, CHUNK_PANEL_HOVER_DELAY_MS);'),
+        'hover must wait the full 2s before opening or retargeting the panel, even when one is already open; clicks still open it at once');
       // Frozen side (2.32.36): near the bottom the short options view
       // fits below the segment while the tall stats view does not, so
       // re-deciding the flip on Show stats jumped the panel above the
@@ -7488,6 +7814,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(r.item.category === 'General' && !r.item.categoryIsNew, 'real "General" category must win');
     });
 
+    test('llm-services: one shared service list and button markup', async () => {
+      const mod = await import(pathToFileURL(path.join(JS_DIR, 'llm-services.js')).href);
+      assert(mod.LLM_SERVICES.length === 4, 'four LLM services are offered');
+      const html = mod.llmServiceButtons();
+      for (const s of mod.LLM_SERVICES) {
+        assert(html.includes(`href="${s.url}"`), `button for ${s.name} links to its web URL on a desktop UA`);
+        assert(html.includes(`<span>${s.name}</span>`), `button for ${s.name} shows its name`);
+      }
+      assert((html.match(/dc-llm-btn/g) || []).length === 4, 'one button per service');
+    });
+
     test('todo-import: date-only due_date preserved, snooze stays ISO', async () => {
       const imp = await import(pathToFileURL(path.join(JS_DIR, 'import-pure.js')).href);
       const mod = await import(pathToFileURL(path.join(JS_DIR, 'todo-import.js')).href);
@@ -7525,7 +7862,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // Overdue rows show the bucket-style label (due date + days ago)
       // via one helper rendered by every row type (todo, habit, auto).
       assert(cal.includes('function calOverdueSub(ev)'), 'day rows must compute an overdue sub-line');
-      assert((cal.match(/calOverdueSub\(ev\)/g) || []).length >= 4, 'every day-panel row type must render the overdue sub-line');
+      assert((cal.match(/calOverdueSub\(ev\)/g) || []).length >= 3, 'todo and habit day rows render the overdue sub-line (one habit row, auto included)');
       assert(cal.includes("t('todos.overdue')") && cal.includes("t('habits.overdue')"), 'overdue sub-line must use the bucket i18n keys');
       // TODO events must carry their due date (the today mirror needs it).
       assert(cal.includes('dueDate: d'), 'todo calendar events must carry dueDate');
@@ -7547,7 +7884,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const del = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
       assert(del.includes("case 'calendar-day-nav':"), 'delegation must route calendar-day-nav');
       const i18n = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
-      assert((i18n.match(/prev_day:/g) || []).length === 3 && (i18n.match(/next_day:/g) || []).length === 3,
+      assert((i18n.match(/\bprev_day:/g) || []).length === 3 && (i18n.match(/\bnext_day:/g) || []).length === 3,
         'prev_day/next_day must exist in all 3 locales');
     });
 
@@ -7965,6 +8302,41 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'an event outside the range places nothing');
       assert(mod.eventSpan({ all_day: 0, start_ts: '', end_ts: '' }, 'Europe/Paris') === null,
         'a timed event without instants has no span');
+      // Symmetric continuation arrows, from the placement flags alone.
+      const chip = (p, extra = {}) => mod.eventChipParts({
+        allDay: false, startTimeLabel: '22:00', endTimeLabel: '02:00', ...p, ...extra });
+      const eqParts = (got, leadingArrow, time, trailingArrow, why) =>
+        assert(got.leadingArrow === leadingArrow && got.time === time && got.trailingArrow === trailingArrow,
+          `${why}: got ${JSON.stringify(got)}`);
+      eqParts(chip({ startsHere: true, endsHere: true }), false, '22:00', false,
+        'a single-day timed event keeps its start time and grows no arrows');
+      eqParts(chip({ startsHere: true, endsHere: false }), false, '22:00', true,
+        'the first day of an overnight event trails an arrow');
+      eqParts(chip({ startsHere: false, endsHere: false }), true, '', true,
+        'a middle day has an arrow on each side and no time, since neither end is that day');
+      eqParts(chip({ startsHere: false, endsHere: true }), true, '02:00', false,
+        'the last day leads with an arrow and the end time');
+      eqParts(chip({ startsHere: true, endsHere: false }, { allDay: true }), false, '', true,
+        'a full-day event gets the same arrows minus the times');
+      eqParts(chip({ startsHere: false, endsHere: true }, { allDay: true }), true, '', false,
+        'the last day of a full-day event leads with an arrow alone');
+      // The midnight case falls out of placement rather than needing a
+      // rule here: London sees one day, so that chip is single-day and
+      // never promises a continuation that isn't painted.
+      const london = mod.eventDatesInRange(night, '2026-10-01', '2026-10-31', 'Europe/London');
+      eqParts(chip(london[0], { startTimeLabel: '22:00', endTimeLabel: '00:00' }), false, '22:00', false,
+        'an end exactly at midnight grows no trailing arrow');
+      // A range-clipped chip still knows where it sits in the event.
+      eqParts(chip(clipped[0]), true, '02:00', false,
+        'a continuation clipped by the visible range keeps its leading arrow and end time');
+      // The replicas call the same helper and stroke the arrow, since
+      // U+2192 isn't in DM Sans or its embedded subset.
+      for (const g of ['scripts/generate-calendar-svg.js', 'scripts/generate-today-svg.js']) {
+        assert(fs.readFileSync(path.join(__dirname, '..', g), 'utf-8').includes('CAL.eventChipParts'),
+          `${g} must take its chip arrows from calendar-pure, not a second copy of the rule`);
+      }
+      assert(!new Set(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scripts/data/dmsans-subset.json'), 'utf-8')).codepoints).has(8594),
+        'the arrow stays a stroked path while the embedded subset has no U+2192');
     });
 
     test('events: table, sharing and sync registration sweep', async () => {
@@ -7977,8 +8349,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(read('js/demo-data.js').includes('const events = ['), 'demo data must register the events table');
       // Sharing: interface + stub key map + Drive item types + convenience getter
       assert(read('js/sharing-interface.js').includes('getAllSharedEvents'), 'sharing interface must require getAllSharedEvents');
-      assert(read('js/sharing.js').includes("event: 'events'"), 'sharing stub SHARING_TYPE_KEY must map event -> events');
-      assert(read('js/sharing-drive.js').includes("const ITEM_TYPES       = ['todos', 'habits', 'lists', 'events'];"), 'sharing-drive ITEM_TYPES must include events (group events.json)');
+      assert(/event:\s+\{ file: 'events'/.test(read('js/sharing-interface.js')), 'the type map must carry events, file and table');
+      assert(read('js/sharing-drive.js').includes('const ITEM_TYPES       = SHARING_FILE_KEYS'), 'sharing-drive must derive its file set, not restate it');
       assert(read('js/sharing-drive.js').includes('getAllSharedEvents()'), 'sharing-drive must implement getAllSharedEvents');
       // Calendar sync: prefs, table map, payload builder, syncable branch, settings key preserved on restore
       const sync = read('js/calendar-sync.js');
@@ -8001,7 +8373,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const evjs = read('js/events.js');
       assert(evjs.includes('event-schedule-layer'), 'event form must stack the timed/all-day layers (constant modal height)');
       assert(evjs.includes('<textarea id="${p}EventNote"'), 'event note must be a multi-line textarea');
-      assert(evjs.includes('id="newEventGroup"'), 'add event form must offer a group select');
+      assert(evjs.includes("{ id: 'newEventGroup' }"), 'add event form must offer a group choice');
       assert(evjs.includes('convertEventToShared'), 'share conversion must be shared by edit-share and create-share');
       assert(evjs.includes("title=\"${t('common.delete')}\""), 'edit event delete button must be icon-only with a title');
       assert(read('js/birthdays.js').includes('<textarea id="newBirthdayNote"'), 'birthday note must be a multi-line textarea');
@@ -8017,9 +8389,164 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(del.includes("case 'birthday-field'"), 'delegation must route birthday-field to the summary updater');
     });
 
+    test('calendar-pure: an event end follows a start change only when it must (datetime matrix)', async () => {
+      const mod = await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const PARIS = 'Europe/Paris';
+      const afterTime = (startDate, startTime, endDate, endTime, timeZone = PARIS) =>
+        mod.timedEventEndAfterStartTimeChange({ startDate, startTime, endDate, endTime, timeZone });
+      const eq = (got, endDate, endTime, why) =>
+        assert(got.endDate === endDate && got.endTime === endTime,
+          `${why}: expected ${endDate} ${endTime}, got ${got.endDate} ${got.endTime}`);
+      let cases = 0;
+      const T = (...args) => { cases++; eq(...args); };
+
+      // Antoine's screenshot and its neighbours: one minute either
+      // side of the boundary, equal, and the start moving backwards.
+      T(afterTime('2026-12-26','11:00','2026-12-26','10:00'), '2026-12-26','12:00', 'end before start moves to +1h');
+      T(afterTime('2026-12-26','11:00','2026-12-26','11:00'), '2026-12-26','12:00', 'end equal to start moves');
+      T(afterTime('2026-12-26','11:00','2026-12-26','10:59'), '2026-12-26','12:00', 'end a minute before moves');
+      T(afterTime('2026-12-26','11:00','2026-12-26','11:01'), '2026-12-26','11:01', 'a one-minute valid duration stays');
+      T(afterTime('2026-12-26','10:00','2026-12-26','12:00'), '2026-12-26','12:00', 'a still-valid duration keeps its end');
+      T(afterTime('2026-12-26','08:00','2026-12-26','10:00'), '2026-12-26','10:00', 'start moved backwards keeps the end');
+      T(afterTime('2026-12-26','00:00','2026-12-25','23:00'), '2026-12-26','01:00', 'end on a previous day moves');
+      // Overnight ranges are ordinary datetimes now.
+      T(afterTime('2026-12-26','23:00','2026-12-27','02:00'), '2026-12-27','02:00', 'overnight end stays while valid');
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00'), '2026-12-27','00:30', '+1h crosses midnight, no clamp');
+      T(afterTime('2026-12-26','23:59','2026-12-26','10:00'), '2026-12-27','00:59', '23:59 needs no pull-back anymore');
+      T(afterTime('2026-12-31','23:30','2026-12-31','10:00'), '2027-01-01','00:30', '+1h crosses the year');
+      T(afterTime('2028-02-28','23:30','2028-02-28','10:00'), '2028-02-29','00:30', '+1h lands on leap day');
+      T(afterTime('2028-02-29','23:30','2028-02-29','10:00'), '2028-03-01','00:30', '+1h leaves leap day');
+      T(afterTime('2026-12-26','22:00','2026-12-29','02:00'), '2026-12-29','02:00', 'multi-day valid end untouched');
+      // DST, Europe/Paris. The added hour is an instant hour, and
+      // wallTimeToInstant's existing policy owns the weird wall times:
+      // a spring-gap 02:30 resolves forward to 03:30, an ambiguous
+      // fall 02:30 resolves to the second (CET) occurrence.
+      assert(mod.instantToTimeStr(mod.wallTimeToInstant('2026-03-29','02:30',PARIS), PARIS) === '03:30', 'gap policy: 02:30 reads back 03:30'); cases++;
+      assert(mod.wallTimeToInstant('2026-10-25','02:30',PARIS) === '2026-10-25T01:30:00.000Z', 'ambiguous policy: second occurrence'); cases++;
+      T(afterTime('2026-03-29','01:30','2026-03-29','01:00'), '2026-03-29','03:30', 'spring: +1 instant hour skips the gap');
+      T(afterTime('2026-03-29','02:30','2026-03-29','02:00'), '2026-03-29','04:30', 'spring: gap start follows wallTimeToInstant, then +1h');
+      T(afterTime('2026-03-28','23:30','2026-03-28','10:00'), '2026-03-29','00:30', 'spring night overnight before the jump');
+      T(afterTime('2026-10-25','01:30','2026-10-25','01:00'), '2026-10-25','02:30', 'fall: +1 instant hour lands in the repeated hour');
+      T(afterTime('2026-10-25','02:30','2026-10-25','02:00'), '2026-10-25','03:30', 'fall: ambiguous start is the CET one, +1h is 03:30');
+      T(afterTime('2026-10-24','23:30','2026-10-24','10:00'), '2026-10-25','00:30', 'fall night overnight before the repeat');
+      // Other zones, including one where the local day differs.
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00','America/New_York'), '2026-12-27','00:30', 'New York midnight');
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00','Asia/Tokyo'), '2026-12-27','00:30', 'Tokyo midnight');
+      T(afterTime('2026-12-26','23:30','2026-12-26','10:00','UTC'), '2026-12-27','00:30', 'UTC midnight');
+      // Malformed or incomplete fields pass through for the form.
+      T(afterTime('2026-12-26','','2026-12-26','10:00'), '2026-12-26','10:00', 'incomplete start time');
+      T(afterTime('2026-12-26','24:00','2026-12-26','10:00'), '2026-12-26','10:00', 'malformed start time');
+      T(afterTime('2026-02-31','11:00','2026-12-26','10:00'), '2026-12-26','10:00', 'unreal start date');
+      T(afterTime('2026-12-26','11:00','','10:00'), '','10:00', 'missing end date passes through');
+
+      // Start-date moves shift the end date by the same days, so the
+      // duration — overnight included — survives the move.
+      const D = (prev, start, end, want, why) => { cases++;
+        assert(mod.timedEventEndDateAfterStartDateChange(prev, start, end) === want, `${why}: expected ${want}`); };
+      D('2026-12-26','2027-01-02','2026-12-26','2027-01-02', 'a week later, same-day event');
+      D('2026-12-26','2026-12-19','2026-12-26','2026-12-19', 'a week earlier');
+      D('2026-12-26','2026-12-27','2026-12-27','2026-12-28', 'overnight moved a day stays overnight');
+      D('2026-12-26','2026-12-25','2026-12-27','2026-12-26', 'overnight moved back a day');
+      D('2026-12-26','2027-01-02','2026-12-27','2027-01-03', 'overnight across the year boundary');
+      D('2027-01-02','2026-12-26','2027-01-03','2026-12-27', 'and back across it');
+      D('2026-01-30','2026-02-02','2026-01-31','2026-02-03', 'across a month boundary');
+      D('2028-02-27','2028-02-29','2028-02-28','2028-03-01', 'onto leap day, overnight');
+      D('2028-02-29','2028-03-07','2028-03-01','2028-03-08', 'off leap day by a week');
+      D('2026-12-26','2026-12-26','2026-12-27','2026-12-27', 'zero delta (input then change) does nothing');
+      D('2026-12-26','2027-12-26','2026-12-29','2027-12-29', 'multi-day moved a year');
+      D('','2026-12-27','2026-12-27','2026-12-27', 'no previous date changes nothing');
+      D('2026-12-26','2026-02-31','2026-12-27','2026-12-27', 'unreal new date changes nothing');
+      // Duration really is preserved for an ordinary move, measured
+      // in instants, and wall times survive a DST-crossing move.
+      const dur = (d1,t1,d2,t2) => (Date.parse(mod.wallTimeToInstant(d2,t2,PARIS)) - Date.parse(mod.wallTimeToInstant(d1,t1,PARIS))) / 3600000;
+      assert(dur('2026-12-26','09:00','2026-12-26','12:00') === 3
+        && dur('2027-01-02','09:00', mod.timedEventEndDateAfterStartDateChange('2026-12-26','2027-01-02','2026-12-26'), '12:00') === 3,
+        'three hours stays three hours a week later'); cases++;
+      assert(dur('2026-03-21','22:00','2026-03-22','04:00') === 6
+        && dur('2026-03-28','22:00', mod.timedEventEndDateAfterStartDateChange('2026-03-21','2026-03-28','2026-03-22'), '04:00') === 5,
+        'moved onto the spring-forward night the wall times hold and the instant duration loses the skipped hour'); cases++;
+
+      // All-day: equal dates are valid, so only an end in the past moves.
+      assert(mod.allDayEventEndAfterStartChange('2026-12-28', '2026-12-26') === '2026-12-28', 'all-day end before start comes with it'); cases++;
+      assert(mod.allDayEventEndAfterStartChange('2026-12-28', '2026-12-28') === '2026-12-28', 'one-day all-day stays'); cases++;
+      assert(mod.allDayEventEndAfterStartChange('2026-12-28', '2027-01-02') === '2027-01-02', 'valid all-day range keeps its end'); cases++;
+      assert(mod.allDayEventEndAfterStartChange('2026-02-31', '2026-12-26') === '2026-12-26', 'unreal all-day start changes nothing'); cases++;
+      assert(cases >= 45, `datetime matrix should stay broad, got ${cases} cases`);
+    });
+
+    test('events: modal group select everywhere, only start fields move the end', () => {
+      const read = (q) => fs.readFileSync(path.join(__dirname, '..', q), 'utf-8');
+      const evjs = read('js/events.js');
+      const ui = read('js/sharing-ui.js');
+      const del = read('js/delegation.js');
+      const habits = read('js/habits.js');
+      const batch = read('js/batch-import.js');
+      // The old gate read a property no adapter ever set, so the row
+      // was hidden for everyone, always, while a structural test
+      // happily confirmed the select existed.
+      assert(!evjs.includes('state.sharing.initialized'), 'events must not gate on the nonexistent sharing.initialized');
+      assert(evjs.includes("state.sharing?.isReady?.() === true"), 'events must use the guarded isReady gate the other tabs use');
+      // Modals get a plain select from one shared component; radios
+      // stay in the popover, where the choice is the whole interaction.
+      assert(ui.includes('export function renderShareGroupSelectRow') && ui.includes('export function shareGroupSelectOptionsHtml'),
+        'sharing-ui must own the modal group select');
+      assert(evjs.includes("renderShareGroupSelectRow(shareRow, groups, { id: 'newEventGroup' })"),
+        'the add-event row must render through the shared select');
+      assert(habits.includes("{ id: 'newHabitGroup', selectedId: groupId || '' }"),
+        'the habit modal must render through the same select, preselection included');
+      assert(batch.includes('parsedRaw[i]?.group_id') && batch.includes('shareGroupSelectOptionsHtml(cfg.groups'),
+        'batch import must use the same select options');
+      assert(!evjs.includes('shareGroupOptionsHtml') && !habits.includes('shareGroupOptionsHtml'),
+        'no modal may render the popover radio list');
+      assert(ui.includes('shareGroupOptionsHtml(groups, { selectedId: selectedGroupId })'),
+        'the popover keeps its radios');
+      assert(ui.includes("t('sharing.no_group')") && !read('js/i18n.js').includes('personal_option'),
+        'one wording for the empty choice, in every modal');
+      assert(evjs.includes("document.getElementById('newEventGroup')?.value"), 'saving must read the select');
+      assert(evjs.includes("failurePrefix: t('events.share_failed_personal')"),
+        'a failed share at creation must say the event stayed personal');
+      // Delegation has to name the field that changed, on both the
+      // input and change paths, or the summary can't tell a start
+      // edit from an end edit.
+      assert((del.match(/updateEventSummary', \[el\.dataset\.prefix, el\]/g) || []).length === 2,
+        'both event-field paths must pass the changed element');
+      assert(evjs.includes('timedEventEndAfterStartTimeChange({') && evjs.includes('timedEventEndDateAfterStartDateChange(dateEl.dataset.prev'),
+        'start-time and start-date changes must run the pure timed rules');
+      assert(evjs.includes("allDayEventEndAfterStartChange(g('AllDayDate').value, g('EndDate').value)"),
+        'an all-day start change must run the pure all-day rule');
+      assert(evjs.includes("g('TimedEndDate').value = instantToDateStr(ev.end_ts, tz)"),
+        'editing must round-trip the end date in the event timezone');
+      assert(evjs.includes('wallTimeToInstant(endDate, endTime, tz)'),
+        'saving must convert the end on its own date');
+      const summaryStart = evjs.indexOf('function updateEventSummary');
+      const summaryEnd = evjs.indexOf('\nfunction fillEventForm', summaryStart);
+      const summary = evjs.slice(summaryStart, summaryEnd);
+      assert(!summary.includes('changedEl?.id === `${prefix}EventEndTime`')
+        && !summary.includes('changedEl?.id === `${prefix}EventEndDate`')
+        && !summary.includes('changedEl?.id === `${prefix}EventTimedEndDate`'),
+        'editing an end field must never trigger the adjustment');
+      assert(summary.indexOf('timedEventEndAfterStartTimeChange') < summary.indexOf('let html'),
+        'the adjustment must land before the summary is built');
+      // Labels attach each time to its own day, midnight included.
+      assert(read('js/groups.js').includes('endTs: payload.end_ts || null')
+        && read('js/groups.js').includes("instantToDateStr(st.endTs, tz)"),
+        'the group pill must carry and date the end instant');
+      assert(read('js/calendar.js').includes('const labelEnd = instantToDateStr(ev.end_ts, viewerTz)'),
+        'the day panel must date a midnight end by the instant, not the span');
+    });
+
     test('calendar-pure: month grid, habit expansion, birthdays', async () => {
       const mod = await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
-      const { toDateStr, getMonthGrid, expandHabitOccurrences, birthdayInMonth, birthdaysInRange, toggleShow, addDays, getWeekDates } = mod;
+      const { toDateStr, getMonthGrid, expandHabitOccurrences, birthdayInMonth, birthdaysInRange, toggleShow, addDays, getWeekDates, fitChipCount } = mod;
+
+      // Month chip cutoff: all fitting wins, the counter is charged
+      // against the same area, and +1 never hides a chip that fits.
+      assert(fitChipCount([20, 20, 20], 64, 2, 12) === 3, 'all chips fitting exactly show, no counter');
+      assert(fitChipCount([20, 20, 20], 63, 2, 12) === 2, 'one pixel short, two chips plus the counter');
+      assert(fitChipCount([37, 37, 20], 53, 2, 12) === 1, 'a tall chip and the counter fill a floored cell');
+      assert(fitChipCount([37, 20], 40, 2, 12) === 0, 'nothing but the counter fits');
+      assert(fitChipCount([], 100, 2, 12) === 0, 'an empty day fits nothing');
+      assert(fitChipCount([20, 20], 1000, 2, 12) === 2, 'room to spare shows all');
 
       assert(toDateStr(2026, 9, 5) === '2026-10-05', 'toDateStr pads correctly');
 
@@ -8571,10 +9098,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'pointer cleanup must require two consecutive misses, never deleting on a single transient empty read');
     });
 
-    test('formatHabitRelative: future dates clamp to today, never "-1d ago"', () => {
+    test('formatHabitRelative: local calendar days, not elapsed 24 hours', () => {
       const habits = jsFiles['habits.js'];
-      assert(/const diffDays = Math\.max\(0, Math\.floor\(diffMs/.test(habits),
-        'formatHabitRelative must clamp future dates: a same-day date picked before noon is stamped at noon local, and Math.floor of the negative fraction is -1');
+      const fnStart = habits.indexOf('function formatHabitRelative');
+      const fnEnd = habits.indexOf('\n}\n', fnStart) + 3;
+      const labels = {
+        'habits.today': 'today', 'habits.yesterday': 'yesterday',
+        'habits.days_ago': n => `${n}d ago`, 'habits.weeks_ago': n => `${n}w ago`,
+        'habits.months_ago': n => `${n}mo ago`,
+      };
+      const format = new Function('t', `${habits.slice(fnStart, fnEnd)}\nreturn formatHabitRelative;`)(
+        (key, n) => typeof labels[key] === 'function' ? labels[key](n) : labels[key]);
+      const afterMidnight = new Date(2026, 11, 18, 1, 11);
+      assert(format(new Date(2026, 11, 17, 23, 30), afterMidnight) === 'yesterday',
+        'a completion on Dec 17 must read yesterday at 01:11 on Dec 18, not today');
+      assert(format(new Date(2026, 11, 18, 0, 1), afterMidnight) === 'today');
+      assert(format(new Date(2026, 11, 18, 12, 0), afterMidnight) === 'today',
+        'a future same-day noon stamp must clamp to today');
+      assert(format(new Date(2026, 11, 16, 23, 30), afterMidnight) === '2d ago');
+      assert(format(new Date(2026, 11, 19, 12, 0), afterMidnight) === 'today',
+        'future dates must never produce a negative age');
     });
 
     test('computeNextDue: no today-clamp — stale habits stay overdue', () => {
@@ -8791,8 +9334,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const welcome = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
       assert(welcome.includes('if (isAutoHabit(c)) return false;'), 'Welcome due list must exclude automatic habits');
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
-      assert(cal.includes('is_auto: isAutoHabit(h)') && cal.includes('if (ev.is_auto) {'),
-        'Calendar day panel must not offer Done for automatic habits');
+      assert(cal.includes('is_auto: isAutoHabit(h)') && cal.includes("const doneBtn = ev.is_auto || snoozed ? '' :"),
+        'Calendar day panel must not offer Done for automatic or snoozed habits');
       assert(habits.includes('if (isAuto) sharedItem.is_auto = 1;'), 'shared creation must publish is_auto');
       assert(habits.includes('is_auto: autoVal };') || habits.includes('is_auto: autoVal }'), 'edit modal shared chain must publish is_auto');
       assert(habits.includes('habit._rowAuto = habit.is_auto ? 1 : 0;'), 'refresh must capture the pointer is_auto for row sync');
@@ -8833,6 +9376,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(isHabitSnoozed(null, '2026-10-14') === false, 'null habit is safe');
     });
 
+    test('snoozed TODO calendar: chip kept, nag dropped (todoCalendarPlacement)', async () => {
+      const { todoCalendarPlacement } =
+        await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const now = new Date('2026-12-23T12:00:00');
+      let r = todoCalendarPlacement('2026-12-20', '2026-12-23', '2026-12-30T09:00:00', now);
+      assert(r.snoozed && !r.overdue && !r.mirrorToday, 'active snooze: no overdue flag, no today mirror');
+      r = todoCalendarPlacement('2026-12-20', '2026-12-23', null, now);
+      assert(r.overdue && r.mirrorToday, 'unsnoozed overdue keeps flag and mirror');
+      r = todoCalendarPlacement('2026-12-20', '2026-12-23', '2026-12-23T12:00:00', now);
+      assert(!r.snoozed && r.overdue && r.mirrorToday, 'snooze expiring exactly now is over (tabs test is strictly future)');
+      r = todoCalendarPlacement('2026-12-20', '2026-12-23', '2026-12-23T15:00:00', now);
+      assert(r.snoozed && !r.overdue, 'timed snooze later today is still active');
+      r = todoCalendarPlacement('2026-12-28', '2026-12-23', '2026-12-30T09:00:00', now);
+      assert(r.snoozed && !r.overdue && !r.mirrorToday, 'future snoozed TODO is ordinary on its date');
+      r = todoCalendarPlacement('2026-12-23', '2026-12-23', null, now);
+      assert(!r.overdue, 'due today is not overdue');
+      assert(jsFiles['calendar.js'].includes('todoCalendarPlacement(d, today, td.snooze_until)'),
+        'collection must read the pure placement, shared rows included (snooze rides the enriched pointer)');
+    });
+
     test('habit snooze: card, modal, group-wide publish and surface exclusions', () => {
       const habits = jsFiles['habits.js'];
       const welcome = jsFiles['welcome.js'];
@@ -8843,8 +9406,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // button; active habits get the snooze (moon) button.
       assert(habits.includes('data-action="open-habit-snooze-modal"'), 'card must offer snooze');
       assert(habits.includes('data-action="unsnooze-habit"'), 'snoozed card must offer unsnooze');
-      assert(habits.includes("if (isHabitSnoozed(habit, habitTodayStr())) return 'snoozed';"),
-        'habitDueStatus must report snoozed so filters and badges agree');
+      assert(jsFiles['calendar-pure.js'].includes("if (isHabitSnoozed(habit, todayStr)) return 'snoozed';")
+        && habits.includes('return habitDueStatusFor(habit, habitTodayStr());'),
+        'habitDueStatus must report snoozed so filters and badges agree, from the one pure copy');
       // Modal with presets + custom date, future dates only.
       assert(habits.includes('function habitSnoozeModalHTML()'), 'snooze modal must exist');
       assert(habits.includes('data-action="habit-snooze-for"') && habits.includes('id="habitSnoozeCustomDate"'),
@@ -9073,7 +9637,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const flashJs = jsFiles['flashcards.js'];
       assert(/deck_type: type/.test(flashJs),
         'saveNewFlashDeck must persist deck_type');
-      assert(/if \(row\?\.deck_type === 'text' \|\| row\?\.deck_type === 'flashcard'\) return row\.deck_type;/.test(flashJs),
+      assert(flashJs.includes("['text', 'flashcard', 'pao'].includes(row?.deck_type)"),
         'getDeckType must prefer the stored deck_type');
     });
 
@@ -10248,6 +10812,85 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('sharing types: one map drives the snapshot, the cache reads and the stubs', async () => {
+      // The regression this pins: events arrived after the offline
+      // snapshot was written, three hand-written lists didn't notice,
+      // and a shared event vanished offline with no error. The type
+      // map in sharing-interface.js is now the only enumeration, so
+      // this test walks IT — a future type is covered the day it's
+      // declared, and a type declared without its interface getter
+      // (or a getter without a type) fails here.
+      if (globalThis.document && !globalThis.document.addEventListener) globalThis.document.addEventListener = () => {};
+      if (!globalThis.window) globalThis.window = { addEventListener: () => {} };
+      else if (!globalThis.window.addEventListener) globalThis.window.addEventListener = () => {};
+      const iface = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+      const { createSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing.js')).href);
+      const types = Object.entries(iface.SHARING_ITEM_TYPES);
+      assert(types.length >= 4 && iface.SHARING_ITEM_TYPES.event, 'the type map must carry at least the four known types');
+
+      const typedGetters = Object.keys(iface.SHARING_INTERFACE)
+        .filter(k => /^getAllShared(?!Items$)/.test(k)).sort();
+      assert(JSON.stringify(typedGetters) === JSON.stringify(types.map(([, t]) => t.getter).sort()),
+        `every typed getter needs a type and every type its getter: interface ${typedGetters}, map ${types.map(([, t]) => t.getter)}`);
+
+      // Run the REAL builder against a stubbed live adapter holding one
+      // item of every declared type, then read it back through the
+      // cached adapter. Hand-writing the blob would only prove the
+      // reader reads what the test imagined.
+      const group = { id: 'g1', name: 'Family', backendType: 'googledrive', created_by: 'm1', folderId: 'f1',
+        members: [{ member_id: 'm1', role: 'creator', status: 'joined', display_name: 'Alice' }] };
+      const live = {
+        getAllGroups: () => [group],
+        getItems: (gid, type) => [{ id: `i-${type}`, item_type: type, payload: { text: type },
+          ...(type === 'habit' ? { completions: [] } : {}),
+          done: false, created_by: 'm1', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' }],
+        getCurrentMemberId: async () => 'm1',
+        getCurrentUser: async () => ({ display_name: 'Alice' }),
+      };
+      const blob = await iface.buildSharingCacheBlob(live);
+      for (const [type, spec] of types) {
+        assert(blob.itemsByGroup.g1[spec.file]?.[0]?.id === `i-${type}`,
+          `the snapshot must carry ${type} under its file key ${spec.file}`);
+      }
+      const sharing = await createSharing('cache', { snapshot: blob });
+      assert(sharing.getItems('g1').length === types.length, 'untyped getItems must return every type');
+      assert(sharing.getAllSharedItems().length === types.length, 'untyped getAllSharedItems must return every type');
+      for (const [type, spec] of types) {
+        assert(sharing.getItems('g1', type)[0]?.id === `i-${type}`, `typed getItems must serve ${type}`);
+        assert(sharing.getAllSharedItems(type)[0]?.id === `i-${type}`, `typed getAllSharedItems must serve ${type}`);
+        assert(sharing[spec.getter]()[0]?.id === `i-${type}`, `${spec.getter} must serve ${type} from the cache`);
+      }
+
+      // A blob written before a type existed still boots: missing keys
+      // are empty, never a throw.
+      const old = JSON.parse(JSON.stringify(blob));
+      delete old.itemsByGroup.g1.events;
+      const oldSharing = await createSharing('cache', { snapshot: old });
+      assert(oldSharing.getAllSharedEvents().length === 0 && oldSharing.getItems('g1', 'event').length === 0,
+        'an old blob without events must read as empty');
+      assert(oldSharing.getItems('g1').length === types.length - 1, 'the rest of an old blob must still resolve');
+      assert((await createSharing('cache', { snapshot: { v: 1, groups: [group] } })).getAllSharedItems().length === 0,
+        'a blob with no itemsByGroup at all must not throw');
+
+      // Demo stub: every typed getter returns an array, not a promise.
+      const demoSharing = await createSharing('demo');
+      for (const [, spec] of types) {
+        assert(Array.isArray(demoSharing[spec.getter]()), `demo ${spec.getter} must return an array`);
+      }
+      assert(Array.isArray(demoSharing.getRequiredGroupFiles()), 'demo getRequiredGroupFiles must return an array');
+
+      // No hand-written type list may creep back into the sweeps.
+      for (const f of ['main.js', 'sharing.js', 'sharing-drive.js', 'sharing-ui.js']) {
+        assert(!/\['(todos|habits)', ?'(habits|todos)', ?'(lists|list_items)'\]/.test(jsFiles[f]),
+          `${f} must derive shared types from sharing-interface.js, not restate a list that can fall behind`);
+      }
+      // Groups keeps its own tab order, but it must be the same set.
+      const indexTypes = jsFiles['groups.js'].match(/SHARED_INDEX_TYPES = \[([^\]]+)\]/)[1]
+        .split(',').map(x => x.trim().replace(/'/g, '')).sort();
+      assert(JSON.stringify(indexTypes) === JSON.stringify(types.map(([t]) => t).sort()),
+        'the Group index tab order must cover exactly the declared types');
+    });
+
     test('main: sharing snapshot builder + cache sharing boot are wired', () => {
       assert(mainSrc.includes('buildSharingCacheBlob') && mainSrc.includes('cacheSharingSnapshot(driveCacheScope(email), blob)'),
         'main.js must build the sharing blob and store it in the Drive cache scope');
@@ -10342,6 +10985,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(JSON.stringify(m.orderKeyOf(byId.get('b1'), byId)) === '[1,0]', 'order key follows the path');
       assert(m.compareOrderKeys([1, 0], [2]) < 0 && m.compareOrderKeys([1], [1, 0]) < 0, 'order keys compare lexicographically, prefix first');
       assert(m.descendantBucketIds(byId.get('s1')).join(',') === 'b1,b2', 'descendant buckets of a section');
+      const tree = { roots, byId };
+      assert(m.bucketIdsInScope(tree, '__all').join(',') === 'g,b1,b2,b3,orphan,underbucket', 'root scope covers every bucket');
+      assert(m.bucketIdsInScope(tree, 's1').join(',') === 'b1,b2', 'section scope covers its subtree');
+      assert(m.bucketIdsInScope(tree, 'b1').join(',') === 'b1', 'bucket scope covers itself');
+      assert(m.bucketIdsInScope(tree, 'missing').length === 0, 'unknown scope covers nothing');
       assert(m.resolveSectionPath(roots, ['Reading', 'Fiction'])?.id === 'b1', 'path resolution descends sections');
       assert(m.resolveSectionPath(roots, ['Cooking', 'Fiction']) === null, 'cannot descend into a bucket');
       assert(m.siblingNameTaken(rows, 's1', 'fiction', null) === true, 'sibling names are unique per parent (case-insensitive)');
@@ -10385,6 +11033,35 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(dl.placements[0].cols >= 1 && dl.placements[0].cols <= 3, 'nested sections lay out within the cap');
     });
 
+    test('section grid: rows matched at every level, top level included', async () => {
+      const styleCss = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      assert(/\.project-grid\{[^}]*align-items:stretch/.test(styleCss),
+        'the top grid stretches like section levels, so an empty bucket matches its tallest neighbour');
+      assert(/\.section-level\{[^}]*align-items:stretch/.test(styleCss),
+        'everything in a section row shares the row height, nested sub-sections included');
+      assert(!styleCss.includes('--task-list-max-height'),
+        'the list must not carry its own height cap; the card governs');
+      for (const sel of ['task-list', 'todo-cat-list', 'list-item-list']) {
+        assert(new RegExp(`\\.${sel}\\{[^}]*flex:1;min-height:0`).test(styleCss),
+          `.${sel} must fill a stretched card, so the scroll shadow sits at the card's bottom edge`);
+      }
+      // No packing anywhere: the regular grid in order is the design.
+      const utils = jsFiles['utils.js'];
+      assert(!utils.includes('packLevel') && !jsFiles['sections-pure.js'].includes('packLevel'),
+        'masonry packing must not return');
+      for (const g of ['lists', 'todos', 'habits']) {
+        const gen = fs.readFileSync(path.join(__dirname, '..', 'scripts', `generate-${g}-svg.js`), 'utf-8');
+        assert(!gen.includes('packLevel') && gen.includes('}, innerX, cy, true);')
+          && gen.includes('}, gridX, gridY, true, true).height;') && gen.includes('Math.min(stretchH || measureBucket(node, w), G.cardCap)'),
+          `${g} replica stretches rows at every level, stopping buckets at the card cap`);
+      }
+      const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+      assert(!mem.includes('packLevel')
+        && mem.includes('cell.meas.pao ? meas.rowHs[r] : Math.min(meas.rowHs[r], G.cardCap)')
+        && mem.includes('cell.meas.pao ? rowHs[ri] : Math.min(rowHs[ri], G.cardCap)'),
+        'memory replica stretches rows at every level, stopping buckets at the card cap — a PAO grid has no cap, as in the app');
+    });
+
     test('sections: schema + migrations carry kind/parent_id on all four tables', () => {
       const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
       for (const table of ['todo_categories', 'habit_categories', 'lists', 'flashcard_decks']) {
@@ -10412,6 +11089,334 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(drive.includes('store.flashcard_decks'), 'drive 2.32.34 must backfill flashcard_decks');
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
       assert(sw.includes("'js/sections-pure.js'"), 'sw.js precache must include sections-pure.js');
+    });
+
+    // ===================================================================
+    // ON-SCREEN PRIVACY MASKING (2.32.305) — the pure half, the column,
+    // and the migration. The renderer half is tested with the views.
+    // ===================================================================
+    // One tree for every inheritance case: a hidden outer section holding
+    // an inheriting inner section, which holds an inheriting bucket and
+    // a bucket the user marked visible anyway, plus open ground outside.
+    const privacyRows = () => ([
+      { id: 'g', name: '', kind: 'bucket', parent_id: null, sort_order: 0, is_protected: 1 },
+      { id: 'outer', name: 'Outer', kind: 'section', parent_id: null, sort_order: 1, privacy: 'hidden' },
+      { id: 'inner', name: 'Inner', kind: 'section', parent_id: 'outer', sort_order: 0 },
+      { id: 'bIn', name: 'Inside', kind: 'bucket', parent_id: 'inner', sort_order: 0 },
+      { id: 'bShown', name: 'Shown anyway', kind: 'bucket', parent_id: 'inner', sort_order: 1, privacy: 'visible' },
+      { id: 'bOpen', name: 'Open', kind: 'bucket', parent_id: null, sort_order: 2 },
+    ]);
+
+    test('privacy-pure: the nearest explicit setting wins, through nested sections', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      p.clearPrivacyReveals();
+      const { byId } = buildSectionTree(privacyRows());
+      const chain = (row, bucketId) => p.privacyChainForItem({
+        table: 'todos', row, bucketTable: 'todo_categories', bucketId, byId,
+      });
+      // The chain itself: the item first, then its bucket and every
+      // section above it, nearest first. Renderers and reveals both
+      // depend on that order and on those keys.
+      assert(chain({ id: 't1' }, 'bIn').map(e => e.key).join(',')
+        === 'todos:t1,todo_categories:bIn,todo_categories:inner,todo_categories:outer',
+        'an item chain walks item, bucket, inner section, outer section');
+      assert(p.privacyChainForNode('todo_categories', 'bIn', byId).map(e => e.privacy).join(',')
+        === ',,hidden', 'only the outer section says anything, and it says hidden');
+
+      assert(p.isMasked(chain({ id: 't1' }, 'bIn')),
+        'an inheriting item two sections under a hidden one is masked');
+      assert(p.isMasked(chain({ id: 't1', privacy: null }, 'bIn')),
+        'an explicit null inherits exactly like a missing key');
+      assert(!p.isMasked(chain({ id: 't2', privacy: 'visible' }, 'bIn')),
+        'a visible item stays visible inside a hidden bucket');
+      assert(p.isMasked(chain({ id: 't3', privacy: 'hidden' }, 'bOpen')),
+        'a hidden item is masked on open ground');
+      assert(!p.isMasked(chain({ id: 't4' }, 'bOpen')),
+        'silence all the way up is visible');
+      assert(!p.isMasked(chain({ id: 't5' }, 'bShown')),
+        'a visible bucket shields its inheriting items from the hidden section above it');
+      assert(p.isMasked(chain({ id: 't6', privacy: 'hidden' }, 'bShown')),
+        'hiding one item still works inside that visible bucket');
+
+      // The nodes themselves, which is what headers ask about.
+      const node = (id) => p.privacyChainForNode('todo_categories', id, byId);
+      assert(p.isMasked(node('inner')) && p.isMasked(node('bIn')),
+        'an inheriting section and bucket under a hidden section are masked');
+      assert(!p.isMasked(node('bShown')) && !p.isMasked(node('bOpen')) && !p.isMasked(node('g')),
+        'the visible bucket, the open bucket and General are not');
+
+      // Events and birthdays have no bucket, so the row is the whole chain.
+      assert(p.isMasked(p.privacyChainForItem({ table: 'events', row: { id: 'e1', privacy: 'hidden' } })),
+        'a hidden event masks on its own row');
+      assert(!p.isMasked(p.privacyChainForItem({ table: 'birthdays', row: { id: 'bd1' } })),
+        'an inheriting birthday has nothing to inherit from, so it shows');
+      // A pointer whose bucket is gone, and rows that aren't there at all.
+      assert(!p.isMasked(chain({ id: 't7' }, 'missing')), 'a missing bucket leaves the item visible');
+      assert(p.privacyChainForNode('todo_categories', 'bIn', null).length === 0, 'no tree, no chain');
+      assert(p.resolvePrivacy([]) === 'visible' && p.resolvePrivacy(null) === 'visible',
+        'an empty chain resolves to visible rather than hiding by default');
+      assert(p.privacyEntry('todos', null) === null && p.privacyEntry('todos', { privacy: 'hidden' }) === null,
+        'a row without an id makes no entry, since a reveal couldn\'t name it');
+    });
+
+    test('privacy-pure: anything that isn\'t hidden or visible means inherit', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      p.clearPrivacyReveals();
+      for (const junk of [undefined, null, '', 'inherit', 'Hidden', 'HIDDEN', ' hidden', 0, 1, true, false, {}, []]) {
+        assert(p.normalizePrivacy(junk) === null, `${JSON.stringify(junk)} must read as inherit`);
+      }
+      assert(p.normalizePrivacy('hidden') === 'hidden' && p.normalizePrivacy('visible') === 'visible',
+        'the two real settings pass through');
+      const { byId } = buildSectionTree(privacyRows());
+      const chain = (row, bucketId) => p.privacyChainForItem({
+        table: 'todos', row, bucketTable: 'todo_categories', bucketId, byId,
+      });
+      // The point isn't just that junk doesn't hide: it must not stop the
+      // walk either, or a hand-edited value would unhide an item the user
+      // hid by hiding its section.
+      assert(p.isMasked(chain({ id: 't1', privacy: 'inherit' }, 'bIn')),
+        'a garbage value on the item still inherits the hidden section above it');
+      assert(!p.isMasked(chain({ id: 't2', privacy: 1 }, 'bOpen')),
+        'a truthy garbage value doesn\'t hide an open item');
+      assert(p.resolvePrivacy([{ key: 'a', privacy: 'yes' }, { key: 'b', privacy: 'hidden' }]) === 'hidden',
+        'resolution skips a garbage entry instead of stopping at it');
+      assert(p.resolvePrivacy([null, undefined, { key: 'b', privacy: 'visible' }]) === 'visible',
+        'holes in a chain are skipped too');
+    });
+
+    test('privacy-pure: a corrupt parent loop stops instead of spinning', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      p.clearPrivacyReveals();
+      // Through the real tree first: sections-pure already degrades a
+      // cycle to the top level, so neither section inherits the other.
+      const { byId } = buildSectionTree([
+        { id: 'a', name: 'A', kind: 'section', parent_id: 'b', sort_order: 0, privacy: 'hidden' },
+        { id: 'b', name: 'B', kind: 'section', parent_id: 'a', sort_order: 1 },
+      ]);
+      assert(p.isMasked(p.privacyChainForNode('todo_categories', 'a', byId)),
+        'the hidden half of a cycle keeps its own setting');
+      assert(!p.isMasked(p.privacyChainForNode('todo_categories', 'b', byId)),
+        'the other half doesn\'t inherit through a link the tree refused');
+      // Then belt and braces, on a hand-built map no tree would produce:
+      // the seen set has to end the walk and name each node once.
+      const loop = new Map([
+        ['a', { row: { id: 'a' }, parentId: 'b' }],
+        ['b', { row: { id: 'b', privacy: 'hidden' }, parentId: 'c' }],
+        ['c', { row: { id: 'c' }, parentId: 'a' }],
+        ['self', { row: { id: 'self' }, parentId: 'self' }],
+      ]);
+      const chain = p.privacyChainForNode('todo_categories', 'a', loop);
+      assert(chain.map(e => e.key).join(',') === 'todo_categories:a,todo_categories:b,todo_categories:c',
+        'a loop yields each node once and stops, got ' + chain.map(e => e.key));
+      assert(p.isMasked(chain), 'and the hidden setting inside the loop still counts');
+      assert(p.privacyChainForNode('todo_categories', 'self', loop).length === 1,
+        'a row that is its own parent is a one-entry chain');
+    });
+
+    test('privacy-pure: a reveal opens one item or a whole subtree, and clearing re-hides', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      const { byId } = buildSectionTree(privacyRows());
+      const chain = (row, bucketId) => p.privacyChainForItem({
+        table: 'todos', row, bucketTable: 'todo_categories', bucketId, byId,
+      });
+      const one = chain({ id: 't1' }, 'bIn');
+      const sibling = chain({ id: 't2' }, 'bIn');
+      const outside = chain({ id: 't3', privacy: 'hidden' }, 'bOpen');
+      try {
+        p.clearPrivacyReveals();
+        assert(!p.hasPrivacyReveals() && p.isMasked(one), 'a clean session starts masked');
+
+        // An item's eye opens that item. Its sibling in the same hidden
+        // bucket keeps its own eye — that's the difference between the
+        // two controls, and it's worth pinning.
+        p.revealPrivacyKey(p.privacyKey('todos', 't1'));
+        assert(!p.isMasked(one), 'revealing the item unmasks it');
+        assert(p.isMasked(sibling), 'and leaves its sibling masked');
+        assert(p.isChainHidden(one), 'the setting underneath hasn\'t changed — only the session has');
+
+        p.clearPrivacyReveals();
+        p.revealPrivacyKey(p.privacyKey('todo_categories', 'bIn'));
+        assert(!p.isMasked(one) && !p.isMasked(sibling),
+          'a bucket\'s eye opens everything in the bucket');
+        assert(!p.isMasked(p.privacyChainForNode('todo_categories', 'bIn', byId)),
+          'including the bucket header itself');
+        assert(p.isMasked(p.privacyChainForNode('todo_categories', 'inner', byId)),
+          'but not the section above it, which the user didn\'t ask to open');
+
+        p.clearPrivacyReveals();
+        p.revealPrivacyKey(p.privacyKey('todo_categories', 'outer'));
+        assert(!p.isMasked(one) && !p.isMasked(sibling)
+          && !p.isMasked(p.privacyChainForNode('todo_categories', 'inner', byId)),
+          'the outer section\'s eye opens the whole subtree, however deep');
+        assert(p.isMasked(outside), 'a hidden item elsewhere is none of that reveal\'s business');
+
+        // A reveal can't hide anything, and it can't make a visible
+        // chain look masked.
+        assert(!p.isMasked(chain({ id: 't4' }, 'bOpen')), 'visible stays visible');
+        p.hidePrivacyKey(p.privacyKey('todo_categories', 'outer'));
+        assert(p.isMasked(one) && !p.hasPrivacyReveals(), 'dropping the one reveal re-hides the subtree');
+
+        p.revealPrivacyKey(p.privacyKey('todos', 't1'));
+        p.revealPrivacyKey(p.privacyKey('todos', 't3'));
+        p.clearPrivacyReveals();
+        assert(p.isMasked(one) && p.isMasked(outside) && !p.hasPrivacyReveals(),
+          'clearing takes every reveal with it — that\'s tab switch and the idle minute');
+        p.revealPrivacyKey(null);
+        p.revealPrivacyKey('');
+        assert(!p.hasPrivacyReveals(), 'an empty key reveals nothing');
+      } finally {
+        // The reveal set is module state and these tests share the
+        // module: leaving one behind would quietly unmask another test.
+        p.clearPrivacyReveals();
+      }
+    });
+
+    test('privacy-pure: a bucket label eye opens the nearest masked ancestor', async () => {
+      const p = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+      const { buildSectionTree } = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      const { byId } = buildSectionTree(privacyRows());
+      const node = (id) => p.privacyChainForNode('todo_categories', id, byId);
+      try {
+        p.clearPrivacyReveals();
+        assert(p.privacyLabelEyeKey(node('bIn')) === 'todo_categories:bIn',
+          'a masked bucket keeps its own eye, which reveals only its subtree');
+        assert(p.privacyLabelEyeKey(node('bShown')) === 'todo_categories:inner',
+          'a visible bucket under hidden sections carries the nearest masked ancestor, not no eye at all');
+        assert(p.privacyLabelEyeKey(node('bOpen')) === null && p.privacyLabelEyeKey([]) === null,
+          'nothing hidden in the path means no eye');
+        // Revealing the inner section leaves the outer segment masked;
+        // the next render must offer that eye instead of going quiet.
+        p.revealPrivacyKey('todo_categories:inner');
+        assert(p.privacyLabelEyeKey(node('bShown')) === 'todo_categories:outer',
+          'a revealed ancestor drops out and the masked one above it takes the eye');
+        p.revealPrivacyKey('todo_categories:outer');
+        assert(p.privacyLabelEyeKey(node('bShown')) === null, 'a fully revealed path needs no eye');
+      } finally { p.clearPrivacyReveals(); }
+    });
+
+    test('privacy: migration 2.32.305 adds the column on both backends', async () => {
+      const tables = ['todo_categories', 'habit_categories', 'todos', 'habits',
+        'birthdays', 'events', 'lists', 'list_items'];
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      for (const table of tables) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(start >= 0, `schema.sql missing ${table}`);
+        const ddl = schema.slice(start, schema.indexOf(');', start));
+        assert(/\n {2}privacy TEXT,/.test(ddl), `${table} must carry a nullable privacy column for fresh databases`);
+        // No CHECK: Demo's validateRow rejects null for a constrained
+        // column, and null is what inherit is.
+        assert(!/privacy TEXT[^,\n]*CHECK/.test(ddl), `${table}.privacy must not carry a CHECK constraint`);
+        assert(!ddl.includes("privacy TEXT DEFAULT"), `${table}.privacy must default to NULL, not to a setting`);
+      }
+      for (const table of ['flashcard_decks', 'flashcards', 'texts']) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(!schema.slice(start, schema.indexOf(');', start)).includes('privacy'),
+          `${table} isn't maskable, so it gets no column`);
+      }
+      const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(local.includes("'2.32.305':"), 'local migrations must include 2.32.305');
+      for (const table of tables) {
+        assert(local.includes(`ALTER TABLE ${table} ADD COLUMN privacy TEXT;`),
+          `the local migration must add privacy to ${table}`);
+      }
+      const driveSrc = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+      assert(driveSrc.includes("'2.32.305':"), 'drive migrations must include 2.32.305');
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/privacy.js'") && sw.includes("'js/privacy-pure.js'"),
+        'sw.js precache must include both privacy modules, or the PWA won\'t boot offline');
+
+      // The Drive half, run for real. An ordinary account has no privacy
+      // anywhere, and the migration must leave it exactly as it found it.
+      const { DRIVE_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+      const ordinary = {
+        todos: [{ id: 't1', text: 'Buy milk' }],
+        habits: [{ id: 'h1', name: 'Stretch' }],
+        settings: [{ key: 'schema_version', value: '2.32.199' }],
+      };
+      const before = JSON.stringify(ordinary);
+      await DRIVE_MIGRATIONS['2.32.305'](ordinary);
+      assert(JSON.stringify(ordinary) === before,
+        'rows without the key must come through untouched, schema_version included');
+
+      const store = { settings: [{ key: 'schema_version', value: '2.32.199' }] };
+      for (const table of tables) {
+        store[table] = [
+          { id: 'keep-hidden', privacy: 'hidden' },
+          { id: 'keep-visible', privacy: 'visible' },
+          { id: 'keep-null', privacy: null },
+          { id: 'scrub-word', privacy: 'inherit' },
+          { id: 'scrub-case', privacy: 'Hidden' },
+          { id: 'scrub-number', privacy: 1 },
+          { id: 'scrub-object', privacy: { hidden: true } },
+          { id: 'missing', name: 'no key at all' },
+        ];
+      }
+      await DRIVE_MIGRATIONS['2.32.305'](store);
+      for (const table of tables) {
+        const byId = Object.fromEntries(store[table].map(r => [r.id, r]));
+        assert(byId['keep-hidden'].privacy === 'hidden' && byId['keep-visible'].privacy === 'visible',
+          `${table}: real settings survive`);
+        assert(byId['keep-null'].privacy === null, `${table}: an explicit null stays null`);
+        for (const id of ['scrub-word', 'scrub-case', 'scrub-number', 'scrub-object']) {
+          assert(byId[id].privacy === null, `${table}: ${id} must scrub to null, which is how the app read it anyway`);
+        }
+        assert(!('privacy' in byId.missing), `${table}: missing stays missing`);
+      }
+      assert(store.settings[0].value === '2.32.199',
+        'the migration must never touch schema_version — the runner owns the stamp');
+
+      // Sparse stores: a table absent, a table that isn't an array, holes
+      // in an array. A migration that throws here blocks the whole batch.
+      await DRIVE_MIGRATIONS['2.32.305']({});
+      await DRIVE_MIGRATIONS['2.32.305']({ todos: null, habits: 'nope', lists: [null, undefined, { id: 'l1', privacy: 'x' }] });
+
+      // And the local half against a database shaped like the one before
+      // it, so the ALTERs are proven rather than merely present.
+      let Database;
+      try {
+        ({ Database } = await import('bun:sqlite'));
+      } catch {
+        console.log('  (skip: bun:sqlite unavailable for the local half of 2.32.305)');
+        return;
+      }
+      const { LOCAL_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'local-migrations.js')).href);
+      const db = new Database(':memory:');
+      for (const table of tables) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, name TEXT);`);
+      db.exec("INSERT INTO todos VALUES ('t1', 'keep me');");
+      db.exec(LOCAL_MIGRATIONS['2.32.305']);
+      for (const table of tables) {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+        const col = cols.find(c => c.name === 'privacy');
+        assert(col && col.type === 'TEXT' && col.notnull === 0 && col.dflt_value === null,
+          `${table}.privacy must be nullable TEXT with no default`);
+      }
+      const row = db.prepare("SELECT id, name, privacy FROM todos WHERE id = 't1'").get();
+      assert(row.name === 'keep me' && row.privacy === null,
+        'existing rows keep their data and start inheriting');
+      db.close();
+    });
+
+    test('server: a fresh database is stamped current, not replayed from 1.0.0', () => {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf-8');
+      // schema.sql builds a fresh database at today's shape. Stamping it
+      // 1.0.0 sent it into 1.270, whose ALTER TABLE failed on a column
+      // the schema had just created, and the runner stopped there on
+      // every startup after that.
+      const freshAt = src.indexOf('const isFreshDb');
+      assert(freshAt >= 0 && freshAt < src.indexOf('db.exec(schema)'),
+        'freshness must be decided before schema.sql runs, since afterwards every database has tables');
+      assert(src.includes("Object.keys(LOCAL_MIGRATIONS).sort(compareVersions).pop()"),
+        'the stamp must come from the migrations themselves, not from a version typed here');
+      assert(src.includes("isFreshDb && latestMigration ? latestMigration : '1.0.0'"),
+        'a database with tables but no schema_version row must still start at 1.0.0 — claiming it\'s current would skip migrations it may need');
+      assert(src.includes('ON CONFLICT (key) DO NOTHING'),
+        'an existing schema_version must keep its value');
     });
 
     test('sections: views render sections, bucket-only pickers, no calendar resync on section save', () => {
@@ -10678,10 +11683,128 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       ]) {
         assert(chooser.includes(text), `demo chooser prompt must ask for events in ${lang}`);
       }
-      assert(chooser.includes("['todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items']"),
+      assert(chooser.includes("['todos', 'habits', 'flashcards', 'texts', 'pao', 'birthdays', 'events', 'lists', 'list_items']"),
         'parseCustomJSON must recognise the events table');
-      assert(chooser.includes('wallTimeToInstant(r.date, r.start_time, r.timezone)') && chooser.includes('r.all_day = r.all_day ? 1 : 0'),
-        'normalizeCustomData must convert LLM event times to UTC instants and coerce all_day to 0/1');
+      assert(chooser.includes('wallTimeToInstant(r.date, r.start_time, r.timezone)') && chooser.includes('wallTimeToInstant(r.end_date || r.date, r.end_time, r.timezone)') && chooser.includes('wallTimeToInstant(addDays(r.date, 1), r.end_time, r.timezone)') && chooser.includes('r.all_day = r.all_day ? 1 : 0'),
+        'normalizeCustomData must convert LLM event times to UTC instants, roll an overnight end to the next day, and coerce all_day to 0/1');
+    });
+
+    test('demo chooser: the personalised prompt teaches PAO grids and texts, the parser builds the real rows', async () => {
+      const chooser = fs.readFileSync(path.join(JS_DIR, 'demo-chooser.js'), 'utf-8');
+      const paoPure = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+      // Behavioural: evaluate the chooser's pure span (prompt, parser,
+      // normalizer) with the habit/calendar helpers stubbed — the PAO
+      // code parser is the real one.
+      const span = chooser.slice(chooser.indexOf('function buildPrompt'), chooser.indexOf('// ── Escape helper'));
+      assert(span.includes('function parseCustomJSON') && span.includes('function normalizeCustomData'),
+        'demo-chooser pure span not found');
+      const { buildPrompt, parseCustomJSON, normalizeCustomData } = new Function(
+        'normalizeFrequencyRule', 'isStructuredRule', 'computeNextDue', 'localTimeZone', 'wallTimeToInstant', 'addDays', 'parsePaoCode',
+        span + '\nreturn { buildPrompt, parseCustomJSON, normalizeCustomData };')(
+        (x) => x, () => false, () => null, () => 'Europe/London', () => null, (d) => d, paoPure.parsePaoCode);
+
+      // The prompt asks for both, in every language, with the schema and
+      // the rules that keep a grid honest (few cells, unique numbers,
+      // initials following the code, no invented scores).
+      for (const [lang, paoHead, textHead] of [
+        ['en', '**PAO grid.**', '**Texts.**'],
+        ['fr', '**Grille PAO.**', '**Textes.**'],
+        ['es', '**Cuadrícula PAO.**', '**Textos.**'],
+      ]) {
+        const prompt = buildPrompt(lang);
+        assert(prompt.includes(paoHead) && prompt.includes(textHead), `${lang} prompt must ask for a PAO grid and texts`);
+        assert(prompt.includes('"pao": [') && prompt.includes('"entries": [') && prompt.includes('"texts": [')
+          && prompt.includes('"number": 49'), `${lang} prompt schema must describe texts and PAO entries`);
+        assert(prompt.includes('OABCDESGHN') && prompt.includes('DN') && prompt.includes('100'),
+          `${lang} prompt must teach the letter code and refuse a full hundred`);
+      }
+
+      // A fenced paste holding only texts + PAO is recognised, and the
+      // friendly shape becomes deck + entries + stats.
+      const data = normalizeCustomData(parseCustomJSON('```json\n' + JSON.stringify({
+        flashcards: [{ deck: 'History', front: 'Q', back: 'A' }],
+        texts: [
+          { deck: 'Poetry', title: 'Ode', author: ' Anon ', content: 'line one\nline two\nline three\nline four\nline five', focus_role: 'ELENA', blocks_per_chunk: 99 },
+          { deck: 'Poetry', content: 'untitled first line\nsecond' },
+          { title: 'Empty', content: '   ' },
+        ],
+        pao: [
+          { name: 'PAO — numbers', code: 'qwertyuiop', entries: [
+            { number: 0, person: 'Quinn Quinn', action: 'balancing', object: 'a bubble' },
+            { number: '07', person: 'Wanda Ines', action: '', object: 'a kite' },
+            { number: 12, person: 'Wanda Eric', action: 'inflating', object: 'a hose' },
+            { number: 27, person: 'Edda Ines', action: 'polishing', object: 'a lighthouse' },
+            { number: 49, person: 'Wrong First', action: 'x', object: 'y' },
+            { number: 49, person: 'Tess Pike', action: 'juggling', object: 'a teapot' },
+            { number: 53, person: 'Yara Rosa', action: 'watering', object: 'a piano' },
+            { number: 66, person: 'Uma Uma', action: 'knitting', object: 'a parachute' },
+            { number: 81, person: 'Omar Wren', action: 'hoisting', object: 'a cake' },
+            { number: 100, person: 'Too Far', action: 'a', object: 'b' },
+            { number: -1, person: 'Below Zero', action: 'a', object: 'b' },
+            { number: 3.5, person: 'Half Cell', action: 'a', object: 'b' },
+            { number: 30, person: '  ', action: 'a', object: 'b' },
+            { number: 'zz', person: 'No Number', action: 'a', object: 'b' },
+          ] },
+          { name: 'History', code: 'ABC', entries: [{ number: 1, person: 'Ada Ada', action: 'rowing', object: 'a boat' }] },
+          { name: 'Empty grid', entries: [] },
+        ],
+      }) + '\n```'));
+
+      assert(!('pao' in data), 'the friendly pao key must not ride into the demo store');
+      assert(data.flashcard_decks.length === 2, 'one explicit deck row per non-empty grid');
+      const [grid, second] = data.flashcard_decks;
+      assert(grid.deck_type === 'pao' && grid.kind === 'bucket' && grid.parent_id === null
+        && grid.pao_code === 'QWERTYUIOP',
+        'a valid custom code is kept, folded by the real code parser');
+      assert(second.pao_code === null, 'a code that is not ten letters falls back to the default, not a failed paste');
+      assert(second.name === 'History 2', 'a grid name colliding with a card deck is kept apart in the nav');
+      const entries = data.pao_entries.filter(e => e.deck_id === grid.id);
+      assert(entries.map(e => e.number).join(',') === '0,7,12,27,49,53,66,81',
+        'numbers are unique integers 0-99 (string numbers forgiven, the rest dropped), sorted');
+      assert(entries.find(e => e.number === 49).person === 'Tess Pike',
+        'a repeated number keeps the last entry, the PAO import rule');
+      assert(entries.every(e => e.person && e.id && e.created_at), 'a person is required and rows carry ids and stamps');
+
+      // Stats are synthesized, mixed, filled roles only, rest new.
+      const statsOf = (n) => data.pao_stats.filter(st => st.entry_id === entries.find(e => e.number === n).id);
+      assert(statsOf(0).length === 6 && statsOf(0).every(st => st.stability >= 21 && st.next_review > st.last_review),
+        'the first cell is mastered both ways in all three roles');
+      assert(!statsOf(7).some(st => st.direction.includes('action')),
+        'an empty role gets no reflexes');
+      assert(statsOf(12).some(st => st.direction === 'number_object' && st.next_review < new Date().toISOString())
+        && statsOf(12).some(st => st.direction === 'object_number' && st.next_review > new Date().toISOString()),
+        'a due forward reflex sits beside an on-track reverse, halves included');
+      const pulled = statsOf(49).find(st => st.direction === 'number_person');
+      assert(pulled && pulled.last_review === null && pulled.review_count === 0 && pulled.next_review < new Date().toISOString(),
+        'one cell is pulled forward: due, never reviewed');
+      assert(statsOf(66).length === 0 && statsOf(81).length === 0, 'later cells stay new');
+      assert(new Set(data.pao_stats.map(st => st.entry_id + '|' + st.direction)).size === data.pao_stats.length,
+        'one stats row per entry and direction');
+      assert(data.pao_stats.every(st => st.difficulty === 5 && st.relearning === 0
+        && (st.last_latency_ms === null || JSON.parse(st.recent_latencies).length === 3)),
+        'synthesized stats carry the real row shape');
+
+      // Texts: plain only, clamped, progress left to auto-repair.
+      assert(data.texts.length === 2, 'a text with no content drops out');
+      assert(data.texts[0].author === 'Anon' && data.texts[0].blocks_per_chunk === 20
+        && data.texts[0].context_blocks === 1 && !('focus_role' in data.texts[0]),
+        'plain texts only — no scene role rides in, chunking is clamped');
+      assert(data.texts[1].title === 'untitled first line' && data.texts[1].deck === 'Poetry',
+        'an untitled text takes its first line');
+      assert(!data.text_line_progress, 'chunk progress is not synthesized; the Memory auto-repair builds it');
+
+      // A single grid object (not a list) and a PAO-only paste both work.
+      const solo = normalizeCustomData(parseCustomJSON(JSON.stringify({
+        pao: { entries: [{ number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' }] },
+      })));
+      assert(solo.flashcard_decks.length === 1 && solo.flashcard_decks[0].name === 'PAO'
+        && solo.flashcard_decks[0].pao_code === null && solo.pao_entries.length === 1,
+        'a lone grid object with no name or code still builds a default-coded deck');
+
+      // Explicit deck rows must survive main.js deriving the rest.
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      assert(mainSrc.includes('for (const row of (data.flashcard_decks || []))'),
+        'setDemoCategoriesFromData must keep explicit demo deck rows (the PAO grid)');
     });
 
     test('sections: section chips navigate via explicit delegation cases, sections have copy-link', () => {
@@ -10728,8 +11851,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(utilsSrc.includes("todocat: 'todos'") && utilsSrc.includes("habitcat: 'habits'"),
         'deep-link type map must know todocat/habitcat');
       const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
-      assert(mainSrc.includes('todocat: `#todosView [data-node-id=') && mainSrc.includes('habitcat: `#habitsView [data-node-id='),
-        'findItemElement must resolve todocat/habitcat inside their views');
+      assert(mainSrc.includes('todocat: `[data-node-id=') && mainSrc.includes('habitcat: `[data-node-id=')
+        && mainSrc.includes('return sel && root ? root.querySelector(sel) : null;'),
+        'findItemElement must resolve todocat/habitcat inside their views (the lookup root is the destination view)');
     });
 
     // Copy-link coverage: buckets (TODOs/Habits), Memory sections,
@@ -10765,9 +11889,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(utilsSrc.includes(`${type}: 'flashcards'`),
           `DEEP_LINK_TYPE_MAP must map ${type} to the flashcards view`);
       }
-      assert(mainSrc.includes('flashsection: `#flashcardsView [data-node-id='),
-        'findItemElement must resolve flashsection inside the Memory view');
-      assert(mainSrc.includes('flashdeck: `#flashcardsView [data-node-id='),
+      assert(mainSrc.includes('flashsection: `[data-node-id=')
+        && mainSrc.includes('return sel && root ? root.querySelector(sel) : null;'),
+        'findItemElement must resolve flashsection inside the Memory view (the lookup root is the destination view)');
+      assert(mainSrc.includes('flashdeck: `[data-node-id='),
         'findItemElement must resolve flashdeck inside the Memory view');
       assert(mainSrc.includes('flashtext: `[data-text-id='),
         'findItemElement must resolve flashtext via data-text-id');
@@ -10812,6 +11937,110 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the initial switchView must skip its hash sync when the hash is a deep link');
       assert(mainSrc.includes('switchView(view, true);'),
         'navigateToItem must keep the deep-link hash instead of replacing it with #<view>');
+    });
+
+    // A leftover search in the destination tab used to strand navigation:
+    // the tab only rendered matches, so the named item wasn't in the DOM
+    // and the user got "item not found" for an item that exists.
+    // navigateToItem now clears that view's search through the delegated
+    // input route, which only works while every searchable destination
+    // keeps its .page-search inside #<view>View with a filter-* action
+    // delegation routes — pin that shape for the whole type map.
+    test('navigation clears the destination search for every deep-link type', () => {
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      const utilsSrc = fs.readFileSync(path.join(JS_DIR, 'utils.js'), 'utf-8');
+      const delegationSrc = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+      const indexHtml = fs.readFileSync(INDEX_FILE, 'utf-8');
+      const nav = mainSrc.slice(mainSrc.indexOf('function navigateToItem'),
+        mainSrc.indexOf('function findItemElement'));
+      assert(nav.indexOf('clearDestinationSearch(view)') !== -1
+        && nav.indexOf('clearDestinationSearch(view)') < nav.indexOf('switchView(view, true)'),
+        'navigateToItem must clear the destination search before the render switchView triggers');
+      assert(mainSrc.includes("document.querySelector(`#${view}View .page-search`)")
+        && mainSrc.includes("if (!input || !input.value) return;"),
+        'only the destination view is touched, and only when its box holds something');
+      assert(mainSrc.includes("input.dispatchEvent(new Event('input', { bubbles: true }))"),
+        'clearing goes through the delegated input route, so the view clears its own query state');
+      const mapBlock = utilsSrc.slice(utilsSrc.indexOf('DEEP_LINK_TYPE_MAP = {'),
+        utilsSrc.indexOf('};', utilsSrc.indexOf('DEEP_LINK_TYPE_MAP = {')));
+      const views = [...new Set([...mapBlock.matchAll(/:\s*'([a-z]+)'/g)].map(m => m[1]))];
+      assert(views.length >= 4, 'the type map must still name its destination views');
+      for (const view of views) {
+        const start = indexHtml.indexOf(`id="${view}View"`);
+        if (start === -1) continue; // removed view (birthdays): no box to clear
+        const next = indexHtml.slice(start + 10).search(/id="[a-z]+View"/);
+        const chunk = indexHtml.slice(start, next === -1 ? undefined : start + 10 + next);
+        const search = chunk.match(/class="page-search"[^>]*data-action="(filter-[a-z-]+)"/);
+        assert(search, `#${view}View must keep its .page-search with a filter-* action`);
+        assert(delegationSrc.includes(`case '${search[1]}':`),
+          `delegation must route ${search[1]}, or clearing it would not reach the view's state`);
+      }
+      // A done TODO hides inside the collapsed Done list; highlighting it
+      // there showed nothing at all, so landing opens that list.
+      assert(mainSrc.includes('const root = document.getElementById(`${view}View`);')
+        && mainSrc.includes('return sel && root ? root.querySelector(sel) : null;'),
+        'the lookup must stay inside the destination view, or Welcome\'s hidden copy of a focus TODO/habit wins');
+      assert(mainSrc.includes("el.closest('.archived-tasks:not(.visible)')")
+        && mainSrc.includes("'toggle-done-todos'"),
+        'landing on a done TODO must open its collapsed Done list through its own toggle');
+    });
+
+    // The filter buttons exclude items from the DOM exactly the way a
+    // search does, so landing resets the destination view's set too —
+    // by clicking its own default button. That only works while the
+    // defaults table, the static buttons, the delegation routes and the
+    // module vars all agree, so pin them against each other rather than
+    // restating the table.
+    test('navigation resets the destination filter buttons, TODOs across their partition', () => {
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      const delegationSrc = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+      const indexHtml = fs.readFileSync(INDEX_FILE, 'utf-8');
+      const nav = mainSrc.slice(mainSrc.indexOf('function navigateToItem'),
+        mainSrc.indexOf('function findItemElement'));
+      assert(nav.indexOf('resetDestinationFilter(view)') !== -1
+        && nav.indexOf('resetDestinationFilter(view)') < nav.indexOf('switchView(view, true)'),
+        'navigateToItem must reset the destination filter before the render switchView triggers');
+      assert(mainSrc.includes("if (btn && !btn.classList.contains('active')) btn.click();"),
+        'only an active filter gives way — an unfiltered landing must not re-render needlessly');
+      const table = mainSrc.slice(mainSrc.indexOf('DESTINATION_FILTER_DEFAULTS = {'),
+        mainSrc.indexOf('};', mainSrc.indexOf('DESTINATION_FILTER_DEFAULTS = {')));
+      const specs = [...table.matchAll(/(\w+): \['(\w+)', '(\w+)'\]/g)]
+        .map(m => ({ view: m[1], container: m[2], filter: m[3] }));
+      assert(specs.map(s => s.view).sort().join() === 'flashcards,habits,todos',
+        'the reset covers exactly the three filter-button sets — the Lists name sort is not a filter');
+      const moduleVar = { todos: ['todos.js', 'todoFilter'], habits: ['habits.js', 'habitFilter'], flashcards: ['flashcards.js', 'flashcardFilter'] };
+      for (const { view, container, filter } of specs) {
+        const start = indexHtml.indexOf(`id="${container}"`);
+        assert(start !== -1, `#${container} must exist for the ${view} reset`);
+        const chunk = indexHtml.slice(start, indexHtml.indexOf('</select>', start));
+        const buttons = [...chunk.matchAll(/class="filter-btn( active)?" data-filter="(\w+)" data-action="([\w-]+)"/g)]
+          .map(m => ({ active: !!m[1], filter: m[2], action: m[3] }));
+        const target = buttons.find(b => b.filter === filter);
+        assert(target && target.active,
+          `${filter} must be the button #${container} ships active, or the reset lands somewhere the app never starts`);
+        assert(delegationSrc.includes(`case '${target.action}':`),
+          `delegation must route ${target.action}, or clicking it would not reach the view's state`);
+        assert(delegationSrc.includes(`'${target.action}': 1`),
+          `${target.action} must stay read-only-allowed, or landing cannot reset it on cached data`);
+        const [file, varName] = moduleVar[view];
+        const src = fs.readFileSync(path.join(JS_DIR, file), 'utf-8');
+        assert(src.includes(`let ${varName} = '${filter}';`),
+          `${varName} must start at '${filter}' — the filters are session-only, with no stored copy to write through`);
+        assert(!new RegExp(`${varName}[^\\n]*(localStorage|settings)`).test(src),
+          `${varName} must stay unpersisted, or the reset would need the same write path a button click takes`);
+      }
+      // Pending/Snoozed partition the undone TODOs, so the reset alone
+      // cannot show a snoozed one: a missing TODO gets one look on the
+      // other side, and a dead link puts the filter back.
+      const other = mainSrc.slice(mainSrc.indexOf('function findTodoInOtherFilter'),
+        mainSrc.indexOf('function navigateToItem'));
+      assert(other.includes("['pending', 'snoozed'].includes(b.dataset.filter)")
+        && other.includes('other.click();') && other.includes('if (!el) current.click();'),
+        'a TODO missing after the reset gets one look across the partition, kept only when it turns up');
+      assert(nav.indexOf('findTodoInOtherFilter(id, view)') < nav.indexOf('let attempts'),
+        'the first cross-partition look runs before the retries, in the same task, so Pending never paints for a snoozed target');
+      assert((nav.match(/findTodoInOtherFilter\(id, view\)/g) || []).length >= 2,
+        'the retries must repeat the look, or a TODO whose data arrives late still toasts');
     });
 
     test('utils: onColorFor picks white on dark colors, near-black on pale ones', async () => {
@@ -10861,8 +12090,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'bucket cards keep the thin neutral border with 11px top corners');
       assert(!css.includes('.project-card[style*="--cat-color"]{border:5px'),
         'the 5px border is sections-only, not buckets');
-      assert(css.includes('.welcome-section[style*="--cat-color"]{border-top:none;border-radius:11px;'),
-        'Welcome sections keep the thin neutral border with 11px top corners');
+      assert(css.includes('.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]{border-top:none;border-radius:11px;'),
+        'Welcome sections and Group index cards keep the thin neutral border with 11px top corners');
       assert(!css.includes('.welcome-section[style*="--cat-color"]{border:5px'),
         'the 5px border is sections-only, not Welcome sections');
       assert(!css.includes('var(--cat-color) 12%, transparent);display:flex;flex-direction:column;gap:10px'),
@@ -10900,12 +12129,43 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!sectionFn.includes('archive-project-btn'), 'renderListSection must not use archive-project-btn at all');
       // Bucket cards and section blocks both have solid colored
       // headers, so both set the adaptive on-color next to --cat-color.
+      // A bucket must never rely on inheritance: inside a pale section,
+      // the section's near-black on-color would otherwise sit on the
+      // bucket's dark header.
       for (const [name, src] of [['todos.js', fs.readFileSync(path.join(JS_DIR, 'todos.js'), 'utf-8')],
                                  ['habits.js', fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8')],
-                                 ['lists.js', listsSrc]]) {
+                                 ['lists.js', listsSrc],
+                                 ['flashcards.js', fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8')]]) {
         assert((src.match(/--cat-on-color:\$\{onColorFor\(/g) || []).length >= 2,
           `${name} must set --cat-on-color on both its bucket cards and its section blocks`);
-        assert(src.includes('onColorFor,'), `${name} must import onColorFor from utils`);
+        assert(/import \{[^}]*\bonColorFor\b[^}]*\} from '\.\/utils\.js'/.test(src),
+          `${name} must import onColorFor from utils`);
+        const cards = src.match(/class="project-card[^"]*"[^>]*style="--cat-color:[^"]*"/g) || [];
+        assert(cards.length > 0 && cards.every(card => card.includes('--cat-on-color:${onColorFor(')),
+          `${name} bucket cards must each set their own --cat-on-color`);
+      }
+      // The other solid coloured headers follow the same rule: Welcome,
+      // the Calendar day panel and category-coloured modals must not
+      // hardcode white text on pale green/cyan/orange bands.
+      assert(css.includes('.welcome-section[style*="--cat-color"] > .welcome-section-header{background:var(--cat-color);color:var(--cat-on-color,#fff)')
+        && css.includes('.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff)')
+        && css.includes('.welcome-cal-nav button{background:transparent;border:1px solid color-mix(in srgb, var(--cat-on-color,#fff) 45%, transparent);color:var(--cat-on-color,#fff)')
+        && css.includes('.fc-practice-btn { border:none; color:var(--cat-on-color,#fff);'),
+        'Welcome, modal, header-nav and practice-button text must use the adaptive on-colour');
+      const welcomeSrc = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
+      const welcomeSections = welcomeSrc.match(/class="welcome-section"[^>]*style="--cat-color:[^"]*"/g) || [];
+      assert(welcomeSections.length === 6 && welcomeSections.every(s => s.includes('--cat-on-color:')),
+        'every Welcome section must set its own --cat-on-color');
+      const calendarSrc = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
+      assert(calendarSrc.includes("color: 'var(--green)', onColor: '#111'")
+        && calendarSrc.includes('style="--cat-color:${g.color};--cat-on-color:${g.onColor}"'),
+        'Calendar day-panel sections must carry their group on-colour');
+      for (const name of ['habits.js', 'events.js', 'birthdays.js']) {
+        const src = fs.readFileSync(path.join(JS_DIR, name), 'utf-8');
+        const colors = (src.match(/setProperty\('--cat-color'/g) || []).length;
+        const onColors = (src.match(/setProperty\('--cat-on-color'/g) || []).length;
+        assert(colors > 0 && onColors === colors,
+          `${name} coloured modals must set --cat-on-color beside every --cat-color`);
       }
     });
 
@@ -11149,10 +12409,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         db.close();
       }
       // habits.js must keep re-exporting computeNextDue for its callers.
+      // The export list grows (privacy masking appended the two chain
+      // helpers), so pin the guarantee rather than the list's tail:
+      // the import names computeNextDue, and so does the export
+      // statement, wherever in the list it sits.
       const habitsSrc = fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8');
+      const habitsExport = habitsSrc.match(/^export \{[^}]*\};/m)?.[0] || '';
       assert(habitsSrc.includes('computeNextDue, localDateStr } from \'./frequency-rule.js\'')
-        && habitsSrc.includes('computeNextDue, isMyCreatedSharedHabit };'),
+        && /\bcomputeNextDue\b/.test(habitsExport),
         'habits.js must import computeNextDue from frequency-rule and keep re-exporting it');
+      assert(/\bhabitPrivacyChain\b/.test(habitsExport) && /\bhabitNodePrivacyChain\b/.test(habitsExport),
+        'habits.js must export the privacy chain helpers the other views mask through');
     });
 
     test('delete confirms render markdown names instead of raw [text](url) syntax', () => {
@@ -11210,38 +12477,284 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the prefs key must follow the claw_cc_* convention in state.js');
     });
 
-    test('calendar week view: narrow screens wrap to two rows with chips, not dots', () => {
+    test('calendar week view: 160px minimum day column, wrapping by container width', () => {
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.cal-week-page { grid-template-columns: repeat(4, minmax(0, 1fr)); }'),
-        'narrow week view must lay the 7 days out as 4 + 3');
+      assert(css.includes('#calendarGrid { flex: 1; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }'),
+        'the week grid must query its own width, not the viewport, so a narrow desktop pane wraps like a phone');
+      // Read the steps out of the stylesheet and check the arithmetic:
+      // each threshold is one pixel below what the next count up needs
+      // at 160px a day plus the 4px gaps, and 5 or 6 columns (the
+      // 6 + 1 orphan) never occur.
+      const steps = [...css.matchAll(/@container \(max-width: (\d+)px\) \{\s*\.cal-week-page \{ grid-template-columns: (?:repeat\((\d+), minmax\(0, 1fr\)\)|minmax\(0, 1fr\)); \}/g)]
+        .map(m => [Number(m[1]), m[2] ? Number(m[2]) : 1]);
+      assert(JSON.stringify(steps) === JSON.stringify([[1143, 4], [651, 3], [487, 2], [323, 1]]),
+        'week columns must step 7 -> 4 -> 3 -> 2 -> 1 as the container narrows');
+      const needs = n => n * 160 + (n - 1) * 4;
+      assert(steps[0][0] + 1 === needs(7), 'seven days hold until 160px each stops fitting');
+      for (let i = 1; i < steps.length; i++) {
+        assert(steps[i][0] + 1 === needs(steps[i - 1][1]),
+          `the step to ${steps[i][1]} columns must sit exactly where ${steps[i - 1][1]} at 160px stops fitting`);
+      }
+      assert(css.includes('.cal-week {\n  display: grid;\n  grid-template-columns: repeat(7, minmax(0, 1fr));'),
+        'month view stays seven columns; only the week page wraps');
       assert(css.includes('.cal-week-page .cal-chips { display: flex; }') && css.includes('.cal-week-page .cal-dots { display: none; }'),
-        'narrow week cells must show chips instead of dots');
-      assert(css.includes('#calendarGrid:has(> .cal-week-page) .cal-weekdays { display: none; }'),
+        'week cells must show chips instead of dots on phones');
+      assert(css.includes('.cal-weekdays:has(+ .cal-week-page) { display: none; }'),
         'the 7-column weekday header must hide when the week grid wraps');
       assert(css.includes('.cal-week-page .cal-day-dow { display: block; }'),
         'the in-cell weekday label must appear in the wrapped layout');
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
-      assert(cal.includes('dayCellHTML(date, true, events, names[i])'),
+      assert(cal.includes('dayCellHTML(date, true, events, names[i], { scrollable: true })'),
         'week cells must receive their weekday label');
     });
 
-    test('calendar: overdue habits and todos mirror onto today, dashed-red highlight', () => {
+    test('calendar: week days cap at 60vh and scroll, month rows fit with a counter', () => {
+      const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
+      const iu = fs.readFileSync(path.join(JS_DIR, 'item-utils.js'), 'utf-8');
+      assert(css.includes('--card-max-height: min(100vh, max(750px, 50vh));'),
+        'the card cap must be one variable');
+      assert((css.match(/var\(--card-max-height\)/g) || []).length >= 2,
+        'bucket cards and Welcome sections must share the cap');
+      assert(css.includes('.cal-week-page .cal-day { max-height: 60vh; }'),
+        'week days cap shorter than buckets, so the next row headers stay in sight');
+      assert(css.includes('.cal-week-page .cal-chips { flex: 1; min-height: 0; overflow-y: auto; }'));
+      assert(css.includes('.cal-week-page .cal-chip { flex: none; }'),
+        'chips must not flex-shrink to fit the cap instead of scrolling');
+      assert(iu.includes('.cal-week-page .cal-chips'),
+        'week chip scrollers must get the shared scroll-edge shadows');
+      assert(cal.includes('!scrollable && i >= MAX_CHIPS') && cal.includes('(fitted || evs.length > MAX_CHIPS)'),
+        'a scrolling week cell shows every chip; a fitted month cell always carries its counter');
+      assert(cal.includes("'.cal-weeks .cal-day'") && cal.includes('fitChipCount('),
+        'the chip fitter fits month cells only, through the pure cutoff');
+      assert(css.includes('.cal-weeks .cal-week { flex: 1 1 0; min-height: 92px; grid-template-rows: minmax(0, 1fr); }'),
+        'month rows share the available height equally, floored at 92px');
+      assert(css.includes('.cal-weeks .cal-chip, .cal-weeks .cal-more { flex: none; }'),
+        'month chips must not shrink to pretend they fit');
+      assert(css.includes('.cal-weeks .cal-week { flex: 0 0 auto; }'),
+        'dots mode keeps its 56px rows instead of stretching');
+      assert(cal.includes('<button type="button" class="cal-day-head"'),
+        'the pinned week header carries keyboard access; the cell is not a button');
+    });
+
+    test('calendar: overdue habits and todos mirror onto today, red right edge', () => {
       const cal = fs.readFileSync(path.join(JS_DIR, 'calendar.js'), 'utf-8');
       assert(cal.includes('(r, lastDone) => computeNextDue(r, lastDone),\n      today,'),
         'calendar must pass today into expandHabitOccurrences for the overdue model');
       assert(cal.includes('overdue: true, dueToday: true'),
         'overdue items must be mirrored onto today with overdue + dueToday flags');
-      assert(cal.includes('const canComplete = isNextDue || ev.dueToday;'),
+      assert(cal.includes('const canComplete = (ev.next_due && dateStr === ev.next_due) || ev.dueToday;'),
         "the habit done button must be enabled on today's overdue mirror");
       assert(cal.includes('cal-chip-overdue') && cal.includes('cal-row-overdue'),
         'chips and day-panel rows must carry the overdue highlight class');
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.cal-row-overdue { border-color: var(--red); border-style: dashed; }'),
-        'overdue day-panel rows get a red dashed border');
-      assert(css.includes('.cal-chip-overdue { outline: 1px dashed var(--red);'),
-        'overdue grid chips get a red dashed outline');
-      assert(css.includes('.cal-row .habit-done-btn {') && css.includes('border-radius: 50%;'),
-        'the calendar habit done button is a styled round button');
+      assert(css.includes('.cal-row-overdue { border-right-color: var(--red); }')
+        && css.includes('.cal-chip-overdue { border-right-color: var(--red); }'),
+        'overdue is the solid red right edge, panel and chips alike');
+      assert(!/\.cal-(row|chip)-overdue \{[^}]*dashed/.test(css),
+        'no dashed overdue outline remains on a calendar surface');
+      // Reserved on every row and chip, padding compensating, so
+      // colouring the edge shifts no content; hover repaints neither.
+      for (const rule of ['border-right: 3px solid transparent;', 'padding: 1px 3px 1px 5px;',
+        'padding: 8px 10px;', '.cal-row-overdue:hover { border-right-color: var(--red); }',
+        'border-right-color: transparent; background: var(--surface2); }'])
+        assert(css.includes(rule), `reserved overdue edge: ${rule}`);
+      assert(!css.includes('.cal-row-overdue { border-color'),
+        'the panel no longer suppresses the left state edge: priority stays, red right carries overdue');
+      assert(!css.includes('.cal-row .habit-done-btn {') && css.includes('.cal-row-actions button:disabled{opacity:0.35;cursor:not-allowed;}'),
+        'calendar Done is an ordinary cluster icon button, not a styled circle apart from it; a future occurrence keeps it disabled');
+    });
+
+    test('calendar day rows: the tabs actions cluster, eye inline, no row buttons', () => {
+      const cal = jsFiles['calendar.js'], iu = jsFiles['item-utils.js'];
+      // No row is a button, and the eye is never parked beside one:
+      // that broke the wrapper transparent-row selector (grey strip).
+      assert(!cal.includes('<button class="cal-row"') && !cal.includes('privacy-row-line'),
+        'day rows are divs and the masked eye is not parked beside a row button');
+      assert(cal.includes('if (ev.masked) return privacyMaskHtml() + privacyEyeBtn(ev.privacyKey);'),
+        'the masked eye sits inline beside the dots in the title, as on the tabs');
+      // Events/birthdays still edit on row click, pencil in the cluster.
+      for (const action of ['calendar-event-edit', 'calendar-birthday-edit']) {
+        assert(cal.includes(`<div class="cal-row"`) && cal.includes(`data-action="${action}"`),
+          `${action} stays on the row`);
+        assert(cal.includes(`calModalEditBtn('${action}', ev)`), `${action} pencil sits in the cluster`);
+      }
+      assert(cal.includes('todoActionsHtml(td, { doneBtn,') && cal.includes('habitActionsHtml(habit, { doneBtn,'),
+        'Done is handed to the tabs own cluster builders, first in the cluster, not apart from it');
+      assert(!cal.includes("lucideIcon('circle-check', 18)") && !cal.includes("lucideIcon('pencil', 15)"),
+        'cluster icons are the tabs 16px');
+      // The tabs cluster values, keyboard focus included.
+      for (const rule of ['.cal-row-actions{display:grid;grid-template-columns:auto auto auto;gap:2px;',
+        '.cal-row-actions:has(:nth-child(4)):not(:has(:nth-child(5))){grid-template-columns:auto auto;}',
+        '.cal-row-actions.visible,.cal-row-actions:focus-within{max-width:120px;opacity:1;pointer-events:auto;}',
+        '.cal-row[data-action] { cursor: pointer; }',
+        'html.touch .cal-row-actions button,',
+        'html.touch .cal-row-actions > button.row-action-overflow,',
+        'html.touch .cal-row-actions > button.row-action-kebab,'])
+        assert(styleCss.includes(rule), `day-row cluster rule: ${rule.slice(0, 48)}`);
+      assert(!styleCss.includes('.cal-row .todo-done-btn,\n.cal-row .habit-done-btn {'),
+        'no big always-visible Done circle remains');
+      // Touch recognises day rows by their cal type; the Group index
+      // keeps the eye-beside-button line, its rows still buttons.
+      assert(iu.includes("d.calType === 'todo'") && iu.includes("d.calType === 'habit'")
+        && iu.includes("d.calType === 'event'") && iu.includes("d.calType === 'birthday'"),
+        'touch compaction recognises every calendar day row');
+      assert(!Object.values(jsFiles).some(src => src.includes('privacy-row-line'))
+        && !styleCss.includes('.privacy-row-line{'),
+        'no surface parks the eye beside its row: privacy-row-line is gone everywhere');
+      // The Group row is a div with the eye in its title and the
+      // chevron as its real keyboard control; Welcome eyes sit in
+      // the text, not stranded at the card right end.
+      const groups = jsFiles['groups.js'], welcome = jsFiles['welcome.js'];
+      assert(groups.includes('privacyMaskHtml() + (key ? privacyEyeBtn(key) :')
+        && groups.includes('<button type="button" class="groups-shared-go"')
+        && !groups.includes('<button type="button" class="bucket-item groups-shared-row'),
+        'Group eye inline in the title, chevron the button');
+      for (const frag of ["privacyMaskHtml() + privacyEyeBtn(privacyKey('todos', td.id))",
+        "privacyMaskHtml() + privacyEyeBtn(privacyKey('habits', habit.id))",
+        "privacyMaskHtml() + privacyEyeBtn(privacyKey('birthdays', b.id))"])
+        assert(welcome.includes(frag), `Welcome eye in the text: ${frag.slice(38, 60)}`);
+      // Day rows take the tabs item radius; chips keep their own.
+      assert(styleCss.includes('.bucket-item{padding:8px 12px;background:var(--surface);border:1px solid transparent;border-radius:8px;')
+        && styleCss.includes('border-right:3px solid transparent;border-radius:8px;')
+        && /\.cal-row \{[\s\S]*?border-radius: 8px;/.test(styleCss)
+        && /\.cal-chip \{[\s\S]*?border-radius: 2px;/.test(styleCss),
+        'day rows 8px like bucket items, chips 2px');
+    });
+
+    test('calendar day rows: the tabs whole cluster, modal operations for events and birthdays', () => {
+      const cal = jsFiles['calendar.js'], todos = jsFiles['todos.js'], habits = jsFiles['habits.js'],
+        events = jsFiles['events.js'], iu = jsFiles['item-utils.js'];
+      // One builder per type, called by the tab and the day row: the
+      // set and order cannot drift, and no calendar copy of a handler
+      // exists — every button is the tab's own data-action.
+      assert(todos.includes('function todoActionsHtml(td, opts = {})')
+        && todos.includes('<div class="todo-actions">${todoActionsHtml(td)}</div>')
+        && cal.includes('todoActionsHtml(td, { doneBtn, editBtn: calRowEditBtn('),
+        'TODO cluster: one builder for tab and day row');
+      assert(habits.includes('function habitActionsHtml(habit, opts = {})')
+        && habits.includes('<div class="habit-actions">${habitActionsHtml(habit)}</div>')
+        && cal.includes('habitActionsHtml(habit, { doneBtn, editBtn: calRowEditBtn('),
+        'habit cluster: one builder for tab and day row');
+      // State decides in the builder: snoozed flips to unsnooze, auto
+      // and snoozed habits lose snooze, shared pointers unshare or copy
+      // by creator, the paperclip needs Drive.
+      for (const frag of ["data-action=\"unsnooze-todo\"", '_myCreatedSharedIds.has(td.shared_id)',
+        "typeof state.driveAdapter?.uploadAttachment === 'function'"])
+        assert(todos.includes(frag), `todo builder state: ${frag.slice(0, 40)}`);
+      for (const frag of ['!isSnoozed && !isAuto ? `<button data-action="open-habit-snooze-modal"',
+        '_myCreatedSharedHabitIds.has(habit.shared_id)', 'data-action="open-habit-history"'])
+        assert(habits.includes(frag), `habit builder state: ${frag.slice(0, 40)}`);
+      // The calendar hands in only Done and Edit; a future occurrence
+      // keeps Done disabled, auto/snoozed none, and the real row (never
+      // the collected copy) decides the rest.
+      assert(cal.includes("const doneBtn = ev.is_auto || snoozed ? '' :")
+        && cal.includes('disabled title="${esc(t(\'calendar.only_next_due\'))}"')
+        && cal.includes('getTodos().find(x => x.id === ev.id)')
+        && cal.includes('(state.allHabits || []).find(x => x.id === ev.id)'),
+        'day rows read the real row; future Done disabled, auto/snoozed none');
+      // Priority is the tab's flag beside the text, not a cluster copy.
+      assert(todos.includes('function todoPriorityFlagBtn(td)') && cal.includes('todoPriorityFlagBtn(td)'),
+        'priority flag shared with the tab');
+      // Events surface the modal's operations through its own builder
+      // and handlers; birthdays privacy/edit/delete; no invented deep
+      // link for either.
+      assert(events.includes('function eventShareActionBtn(ev,')
+        && events.includes("slot.innerHTML = eventShareActionBtn(ev, { cls: 'btn', size: 15 });")
+        && cal.includes('eventShareActionBtn(row)'),
+        'event share/unshare/copy: one builder, modal and day row');
+      for (const frag of ['data-action="attach-to-event"', "privacyActionBtn('events', row)",
+        'data-action="delete-event"', "privacyActionBtn('birthdays', row)", 'data-action="delete-birthday"'])
+        assert(cal.includes(frag), `event/birthday cluster: ${frag}`);
+      assert(!cal.includes('data-link-type="event"') && !cal.includes('data-link-type="birthday"'),
+        'no copy link where no deep link resolves');
+      // Freshness: refreshTodos/refreshHabits repaint grid or open
+      // panel (Welcome included), and the attachment queues follow
+      // unless an inline edit owns the row.
+      assert(cal.includes("for (const evt of ['todos-changed', 'habits-changed'])")
+        && cal.includes('document.addEventListener(evt, refreshCalendarSurfaces);')
+        && cal.includes('window.refreshCalendarSurfaces = refreshCalendarSurfaces;'),
+        'todo/habit changes repaint the calendar surfaces');
+      for (const src of [todos, habits])
+        assert(src.includes('else window.refreshCalendarSurfaces?.();'),
+          'attachment queue refreshes the calendar when no inline edit is open');
+      // Snooze and history modals sit above an open day panel, which
+      // was appended later at the same z-index.
+      for (const src of [todos, habits])
+        assert(src.includes('window.setCalendarDayBehind?.(true)')
+          && src.includes('window.setCalendarDayBehind?.(false)'),
+          'leaf modals push the day panel behind and restore it');
+      // The touch kebab must not bubble into an event row's edit.
+      assert(iu.includes('e.stopPropagation(); openRowActionsMenu(kebab, actions);'),
+        'kebab click stops before row-edit delegation');
+      // Unshare and copy keep the deadline: without it the TODO
+      // silently left the calendar.
+      assert((todos.match(/due_date: todo\.due_date \|\| null,/g) || []).length >= 2,
+        'unshare and copy-to-personal carry due_date home');
+      // Delete animates the row, not the Done button carrying the id.
+      assert(todos.includes('.cal-row[data-cal-type="todo"]') && habits.includes('.cal-row[data-cal-type="habit"]'),
+        'delete removal targets the day row');
+    });
+
+    test('item edge: state colours in the tabs language, chips lose the dot', async () => {
+      const mod = await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const edge = mod.itemEdgeColor;
+      const today = '2026-12-23';
+      // TODOs: priority over overdue over grey; an unknown priority
+      // from a shared payload is never interpolated.
+      assert(edge('todo', { priority: 'low', overdue: true }) === 'var(--priority-low, #3b82f6)', 'priority beats overdue');
+      assert(edge('todo', { priority: 'urgent' }).includes('--priority-urgent'), 'urgent');
+      assert(edge('todo', { overdue: true }) === 'var(--red)', 'overdue red');
+      assert(edge('todo', {}) === 'var(--fc-draft)', 'plain grey');
+      assert(edge('todo', { priority: 'x; background:url(evil)' }) === 'var(--fc-draft)' && edge('todo', { priority: 'constructor' }) === 'var(--fc-draft)', 'unknown priority falls back, never interpolates');
+      // Habits, through the one status copy.
+      const st = (next_due, snoozed_until) => mod.habitDueStatus({ next_due, snoozed_until }, today);
+      assert(st('2026-12-22') === 'overdue' && st(today) === 'due-today' && st('2026-12-24') === 'due-tomorrow'
+        && st('2026-12-30') === 'due-soon' && st('2026-12-31') === 'on-track' && st(null) === 'no-date',
+        'habit thresholds: week inclusive, then on track');
+      assert(st('2026-12-20', '2026-12-28') === 'snoozed', 'snooze wins over an overdue due date');
+      assert(edge('habit', { habitStatus: 'overdue' }) === 'var(--red)'
+        && edge('habit', { habitStatus: 'due-soon' }) === 'var(--yellow)'
+        && edge('habit', { habitStatus: 'on-track' }) === 'var(--green)'
+        && edge('habit', { habitStatus: 'snoozed' }) === 'var(--muted)'
+        && edge('habit', { habitStatus: 'no-date' }) === 'var(--muted)', 'habit state colours');
+      assert(edge('event', {}) === 'var(--event-color)' && edge('list_item', {}) === 'var(--muted)', 'event and list');
+      assert(edge('birthday', { date: today, today }) === '#f97316'
+        && edge('birthday', { date: '2026-12-30', today }) === '#f97316'
+        && edge('birthday', { date: '2026-12-31', today }) === 'var(--pink)'
+        && edge('birthday', { date: '2026-12-22', today }) === 'var(--pink)', 'birthday orange in its week only');
+      for (const type of ['todo', 'habit', 'event', 'list_item'])
+        assert(edge(type, { settled: true, priority: 'urgent', overdue: true, habitStatus: 'overdue' }) === 'var(--muted)',
+          `settled ${type} is muted whatever it was`);
+      // Surfaces: one helper, no second copy of the mapping.
+      const cal = jsFiles['calendar.js'], groups = jsFiles['groups.js'];
+      assert(cal.includes('itemEdgeColor(') && groups.includes('itemEdgeColor('), 'both surfaces paint through the helper');
+      assert(cal.includes('priority: td.priority || null'), 'collection carries TODO priority to the day row');
+      assert(cal.includes('habitDueStatus({ next_due: dateStr }, today)'),
+        'a habit occurrence takes its own distance, not the habit current status');
+      // Chips: the category edge replaces the square dot outright.
+      assert(!cal.includes('<i></i>') && !styleCss.includes('.cal-chip i {'), 'no chip dot remains');
+      assert(styleCss.includes('border-left: 3px solid var(--cat-color, var(--accent));'), 'chip category edge');
+      assert(styleCss.includes('.cal-chip:has(> img) { padding-left: 3px; }'), 'avatar chip title keeps its width');
+      // Rows: edge only, hover never repaints it, and the Group row
+      // keeps no resting outline (background + edge, as the tabs).
+      assert(styleCss.includes('border-left:3px solid var(--item-edge,var(--muted))')
+        && !/\.groups-shared-row\{[^}]*border-color:var\(--border\)/.test(styleCss),
+        'group rows: state edge, no resting border');
+      for (const rule of ['.groups-shared-row:hover{background:var(--surface2);border-color:var(--accent);border-left-color:var(--item-edge,var(--muted));}',
+        '.cal-row:hover { border-color: var(--accent-dim); border-left-color: var(--item-edge, transparent); border-right-color: transparent;',
+        '.cal-row-wrap:hover{border-color:var(--accent-dim);border-left-color:var(--item-edge,transparent);border-right-color:transparent;',
+        '.cal-row-overdue:hover { border-right-color: var(--red); }'])
+        assert(styleCss.includes(rule), `hover keeps the edge: ${rule.slice(0, 40)}`);
+      assert(styleCss.includes('.cal-row-wrap .cal-row { border-left: none; border-right: none; }'), 'the wrapper card carries the edge, not the row inside');
+      // Replicas paint the edge at the same geometry.
+      for (const g of ['generate-calendar-svg.js', 'generate-today-svg.js']) {
+        const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', g), 'utf-8');
+        assert(src.includes('roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2)')
+          && !src.includes('roundRectPath(chipX + 6, chipY + 5, 6, 6'), `${g} paints the edge, not the dot`);
+        assert(src.includes('roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED)')
+          && !/chip\.e\.overdue[^\n]*dasharray/.test(src), `${g} paints the red right edge, no dashes`);
+      }
     });
 
     test('sections-pure: runBucketToSectionMigration — checked writes, flip last, rollback on flip failure', async () => {
@@ -11340,15 +12853,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           }),
         };
       };
-      // Success: two bulk moves, flip last — exactly three writes, in order.
+      // Success: one bulk move per item table, flip last — exactly four writes, in order.
       let db = fakeDb(0);
       await m.runDeckToSectionMigration(db, spec);
-      assert(db.calls.length === 3, 'success path must be exactly three calls');
+      assert(db.calls.length === 4, 'success path must be exactly four calls');
       assert(db.calls[0].table === 'flashcards' && db.calls[0].col === 'deck_id' && db.calls[0].val === 'DECK'
         && db.calls[0].patch.deck_id === 'STAR' && db.calls[0].patch.deck === '*', 'first call bulk-moves the cards into the * bucket');
       assert(db.calls[1].table === 'texts' && db.calls[1].patch.deck_id === 'STAR' && db.calls[1].patch.deck === '*',
         'second call bulk-moves the texts into the * bucket');
-      assert(db.calls[2].table === 'flashcard_decks' && db.calls[2].patch.kind === 'section',
+      assert(db.calls[2].table === 'pao_entries' && db.calls[2].patch.deck_id === 'STAR' && !('deck' in db.calls[2].patch),
+        'third call bulk-moves the PAO entries, FK only — the table has no deck-name cache');
+      assert(db.calls[3].table === 'flashcard_decks' && db.calls[3].patch.kind === 'section',
         'the kind flip is the last write');
       // A failed card move aborts: both tables are rolled back (the
       // move may have committed while its response was lost, so never
@@ -11357,14 +12872,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db = fakeDb(1);
       let threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && threw.message === 'injected-1' && db.calls.length === 4,
-        'a failed card move must roll back both tables and delete the * bucket before rethrowing the original error');
+      assert(threw && threw.message === 'injected-1' && db.calls.length === 5,
+        'a failed card move must roll back every table and delete the * bucket before rethrowing the original error');
       assert(db.calls[1].table === 'flashcards' && db.calls[1].col === 'deck_id' && db.calls[1].val === 'STAR'
         && db.calls[1].patch.deck_id === 'DECK', 'abort rolls the cards back first, by destination');
       assert(db.calls[2].table === 'texts' && db.calls[2].col === 'deck_id' && db.calls[2].val === 'STAR',
         'abort rolls the texts back too, even though their move never ran');
-      assert(db.calls[3].op === 'delete' && db.calls[3].table === 'flashcard_decks' && db.calls[3].col === 'id'
-        && db.calls[3].val === 'STAR', 'the * bucket is deleted once both rollbacks succeeded');
+      assert(db.calls[3].table === 'pao_entries' && db.calls[3].val === 'STAR',
+        'abort rolls the PAO entries back too');
+      assert(db.calls[4].op === 'delete' && db.calls[4].table === 'flashcard_decks' && db.calls[4].col === 'id'
+        && db.calls[4].val === 'STAR', 'the * bucket is deleted once every rollback succeeded');
       assert(!db.calls.some(c => c.table === 'flashcard_decks' && c.op === 'update'),
         'a failed card move must never reach the kind flip');
       // A failed text move aborts the same way: both tables rolled back,
@@ -11372,14 +12889,15 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db = fakeDb(2);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && threw.message === 'injected-2' && db.calls.length === 5,
-        'a failed text move must roll back both tables and delete the * bucket before rethrowing');
+      assert(threw && threw.message === 'injected-2' && db.calls.length === 6,
+        'a failed text move must roll back every table and delete the * bucket before rethrowing');
       assert(db.calls[2].table === 'flashcards' && db.calls[2].col === 'deck_id' && db.calls[2].val === 'STAR',
         'abort rolls the cards back first, by destination');
       assert(db.calls[3].table === 'texts' && db.calls[3].col === 'deck_id' && db.calls[3].val === 'STAR',
         'abort rolls the texts back too');
-      assert(db.calls[4].op === 'delete' && db.calls[4].val === 'STAR',
-        'the * bucket is deleted once both rollbacks succeeded');
+      assert(db.calls[4].table === 'pao_entries' && db.calls[4].val === 'STAR', 'abort rolls the PAO entries back too');
+      assert(db.calls[5].op === 'delete' && db.calls[5].val === 'STAR',
+        'the * bucket is deleted once every rollback succeeded');
       assert(!db.calls.some(c => c.table === 'flashcard_decks' && c.op === 'update'),
         'a failed text move must never reach the kind flip');
       // A failed text move whose card rollback also fails: the text
@@ -11388,7 +12906,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db = fakeDb([2, 3]);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && db.calls.length === 4, 'a failed rollback must not delete the * bucket');
+      assert(threw && db.calls.length === 5, 'a failed rollback must not delete the * bucket');
       assert(db.calls[3].table === 'texts' && db.calls[3].col === 'deck_id' && db.calls[3].val === 'STAR',
         'the text rollback is still attempted after a failed card rollback');
       assert(!db.calls.some(c => c.op === 'delete'),
@@ -11397,27 +12915,29 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // A failed flip is read back first: the read says the flip did
       // not commit, so the abort runs — both tables rolled back, cards
       // first, then the * bucket deleted.
-      db = fakeDb(3);
+      db = fakeDb(4);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && threw.message === 'injected-3' && db.calls.length === 7,
-        'a failed flip must read the kind back, roll both tables back and delete the * bucket before rethrowing');
-      assert(db.calls[3].op === 'select' && db.calls[3].table === 'flashcard_decks' && db.calls[3].cols === 'kind'
-        && db.calls[3].col === 'id' && db.calls[3].val === 'DECK',
+      assert(threw && threw.message === 'injected-4' && db.calls.length === 9,
+        'a failed flip must read the kind back, roll every table back and delete the * bucket before rethrowing');
+      assert(db.calls[4].op === 'select' && db.calls[4].table === 'flashcard_decks' && db.calls[4].cols === 'kind'
+        && db.calls[4].col === 'id' && db.calls[4].val === 'DECK',
         'a failed flip reads the kind back before deciding whether to abort');
-      assert(db.calls[4].table === 'flashcards' && db.calls[4].col === 'deck_id' && db.calls[4].val === 'STAR',
+      assert(db.calls[5].table === 'flashcards' && db.calls[5].col === 'deck_id' && db.calls[5].val === 'STAR',
         'flip abort moves the cards back first, by destination');
-      assert(db.calls[5].table === 'texts' && db.calls[5].col === 'deck_id' && db.calls[5].val === 'STAR'
-        && db.calls[5].patch.deck_id === 'DECK', 'flip abort moves the texts back last, by destination');
-      assert(db.calls[6].op === 'delete' && db.calls[6].table === 'flashcard_decks' && db.calls[6].col === 'id'
-        && db.calls[6].val === 'STAR', 'flip abort deletes the * bucket once every row moved back');
+      assert(db.calls[6].table === 'texts' && db.calls[6].col === 'deck_id' && db.calls[6].val === 'STAR'
+        && db.calls[6].patch.deck_id === 'DECK', 'flip abort moves the texts back, by destination');
+      assert(db.calls[7].table === 'pao_entries' && db.calls[7].val === 'STAR' && !('deck' in db.calls[7].patch),
+        'flip abort moves the PAO entries back last, FK only');
+      assert(db.calls[8].op === 'delete' && db.calls[8].table === 'flashcard_decks' && db.calls[8].col === 'id'
+        && db.calls[8].val === 'STAR', 'flip abort deletes the * bucket once every row moved back');
       // A failed flip whose read-back also fails: state unknown — no
       // rollback is attempted, the * bucket is kept, and the thrown
       // error says the flip could not be verified.
-      db = fakeDb([3, 4]);
+      db = fakeDb([4, 5]);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && db.calls.length === 4, 'a failed read-back must not abort blindly');
+      assert(threw && db.calls.length === 5, 'a failed read-back must not abort blindly');
       assert(!db.calls.some(c => c.op === 'delete'), 'a failed read-back must leave the * bucket in place');
       assert(!db.calls.some(c => c.op === 'update' && c.val === 'STAR'),
         'a failed read-back must not roll anything back while the flip state is unknown');
@@ -11426,12 +12946,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // is still attempted, the * bucket is NOT deleted while items may
       // still point at it, and the thrown error reports the rollback
       // failure alongside the flip failure.
-      db = fakeDb([3, 5]);
+      db = fakeDb([4, 6]);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && db.calls.length === 6, 'a failed rollback must not cut the remaining rollback rows short');
-      assert(db.calls[5].table === 'texts' && db.calls[5].col === 'deck_id' && db.calls[5].val === 'STAR',
+      assert(threw && db.calls.length === 8, 'a failed rollback must not cut the remaining rollback rows short');
+      assert(db.calls[6].table === 'texts' && db.calls[6].col === 'deck_id' && db.calls[6].val === 'STAR',
         'the text rollback is still attempted after a failed card rollback');
+      assert(db.calls[7].table === 'pao_entries', 'the PAO rollback is still attempted too');
       assert(!db.calls.some(c => c.op === 'delete'),
         'a failed rollback must leave the * bucket in place');
       assert(String(threw.message).includes('rollback'), 'the thrown error must report the failed rollback, not just the flip');
@@ -11464,6 +12985,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           { id: 'c2', deck_id: 'DECK', deck: 'Old' },
         ],
         texts: [{ id: 't1', deck_id: 'DECK', deck: 'Old' }],
+        pao_entries: [{ id: 'p1', deck_id: 'DECK', number: 49 }],
         flashcard_decks: [
           { id: 'DECK', kind: 'bucket' },
           { id: 'STAR', kind: 'bucket' },
@@ -11504,6 +13026,67 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!rows.flashcard_decks.some(d => d.id === 'STAR'), 'the star bucket is deleted once the rollback succeeded');
     });
 
+    test('sections: a converted PAO grid keeps its custom letter code with its entries', async () => {
+      const m = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      // The bug: the '*' bucket copied deck_type but not pao_code, so a
+      // grid converted into a section reverted to the default letters
+      // while its cells had been chosen under the custom ones — entries
+      // and stats survived, the code stayed stranded on the section.
+      const deck = { id: 'DECK', name: 'Grid', kind: 'bucket', parent_id: null, deck_type: 'pao', pao_code: 'QWERTYUIOP', color: '#14b8a6' };
+      const carried = m.starBucketCarriedFields(deck, ['deck_type', 'pao_code']);
+      assert(carried.deck_type === 'pao' && carried.pao_code === 'QWERTYUIOP',
+        'the star bucket must carry the deck type and the custom PAO code');
+      assert(m.starBucketCarriedFields({ deck_type: 'text' }, ['deck_type', 'pao_code']).pao_code === null
+        && m.starBucketCarriedFields(null, ['icon']).icon === null,
+        'absent carried fields become explicit nulls, so a leftover star can be repaired, not just seeded');
+      assert(m.starBucketCarriedFields({ icon: 'film', privacy: 'hidden' }, ['icon']).icon === 'film',
+        "a list's icon follows its items the same way (the section header never renders it)");
+
+      // Stateful conversion: star seeded exactly as convertDeckToSection
+      // seeds it, then the real migration.
+      const rows = {
+        flashcards: [], texts: [],
+        pao_entries: [
+          { id: 'p1', deck_id: 'DECK', number: 49, person: 'Tess Pike', action: 'juggling', object: 'a teapot' },
+          { id: 'p2', deck_id: 'DECK', number: 0, person: 'Quinn Quinn', action: 'balancing', object: 'a bubble' },
+        ],
+        pao_stats: [{ id: 's1', entry_id: 'p1', direction: 'number_person', stability: 30 }],
+        flashcard_decks: [deck,
+          { id: 'STAR', name: '*', shortname: null, color: deck.color, sort_order: 0, kind: 'bucket', parent_id: 'DECK', ...carried }],
+      };
+      const db = { from: (table) => ({
+        update: (patch) => ({ eq: (col, val) => {
+          for (const r of rows[table]) if (r[col] === val) Object.assign(r, patch);
+          return Promise.resolve({ data: null, error: null });
+        } }),
+        delete: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
+      }) };
+      await m.runDeckToSectionMigration(db, { deckId: 'DECK', deckName: 'Grid', starId: 'STAR' });
+      const star = rows.flashcard_decks.find(d => d.id === 'STAR');
+      assert(deck.kind === 'section' && star.kind === 'bucket' && star.parent_id === 'DECK',
+        'the original row becomes the section, the star its bucket');
+      assert(star.deck_type === 'pao' && star.pao_code === 'QWERTYUIOP',
+        'the grid holding the entries must still read the custom code, not the default');
+      assert(rows.pao_entries.every(e => e.deck_id === 'STAR')
+        && rows.pao_stats[0].entry_id === 'p1' && rows.pao_stats[0].stability === 30,
+        'entries move into the star and their stats ride the entry FK untouched');
+
+      // Wiring: both converters use the helper, and a leftover deck star
+      // is synced (checked) before anything moves — a retry after an
+      // edit, or after the pre-fix bug, must not keep stale letters.
+      const flashSrc = fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8');
+      const conv = flashSrc.slice(flashSrc.indexOf('async function convertDeckToSection'));
+      const convBody = conv.slice(0, conv.indexOf('async function ', 10));
+      assert(convBody.includes("starBucketCarriedFields(row, ['deck_type', 'pao_code'])")
+        && convBody.includes('...carried'),
+        'convertDeckToSection must seed the star with the carried type and code');
+      assert(convBody.includes("update(carried).eq('id', starId)") && convBody.includes('if (error) throw error;'),
+        'a reused leftover star must be synced with the carried fields, checked, before the migration');
+      const listsSrc = fs.readFileSync(path.join(JS_DIR, 'lists.js'), 'utf-8');
+      assert(listsSrc.includes("starBucketCarriedFields(list, ['icon'])"),
+        "convertListBucketToSection must carry the list's icon into the star");
+    });
+
     test('sections-pure: runDeckToSectionMigration — a move that reports an error after committing is still rolled back', async () => {
       const m = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
       // Stateful fake: the card PATCH commits server-side, but its
@@ -11513,6 +13096,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const rows = {
         flashcards: [{ id: 'c1', deck_id: 'DECK', deck: 'Old' }],
         texts: [{ id: 't1', deck_id: 'DECK', deck: 'Old' }],
+        pao_entries: [{ id: 'p1', deck_id: 'DECK', number: 49 }],
         flashcard_decks: [
           { id: 'DECK', kind: 'bucket' },
           { id: 'STAR', kind: 'bucket' },
@@ -11556,6 +13140,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         const rows = {
           flashcards: [{ id: 'c1', deck_id: 'DECK', deck: 'Old' }],
           texts: [{ id: 't1', deck_id: 'DECK', deck: 'Old' }],
+          pao_entries: [{ id: 'p1', deck_id: 'DECK', number: 49 }],
           flashcard_decks: [
             { id: 'DECK', kind: 'bucket' },
             { id: 'STAR', kind: 'bucket' },
@@ -11743,7 +13328,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const start = groupsJs.indexOf('// ── Pure groups helpers ──');
       const end = groupsJs.indexOf('// ── End pure groups helpers ──');
       assert(start !== -1 && end > start, 'could not find the pure groups helpers block in groups.js');
-      return new Function(`${groupsJs.slice(start, end)}; return { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY };`)();
+      return new Function(`${groupsJs.slice(start, end)}; return { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY, buildSharedIndex, sharedIndexRow, groupSharedRowsByBucket };`)();
     }
 
     test('groups: early-access phrase match and gate decision', () => {
@@ -11762,6 +13347,127 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(groupsGateOpen({ gateOn: true, unlocked: false, groupCount: 0 }) === false, 'gate holds otherwise');
       assert(jsFiles['groups.js'].includes('data-action="groups-alpha-phrase"'), 'gate renders the phrase box');
       assert(jsFiles['delegation.js'].includes("'groupsAlphaPhrase'"), 'delegation routes the phrase box input');
+    });
+
+    test('groups: shared-items index normalises shapes, orders settled last, omits empty types', () => {
+      const { buildSharedIndex } = loadGroupsHelpers();
+      const spanFor = item => item.payload.span || null;
+      const items = [
+        { id: 'li2', item_type: 'list_item', done: true, created_by: 'b', payload: { text: 'Milk', list_name: 'Shopping' } },
+        { id: 't-done', item_type: 'todo', done: true, created_by: 'a', payload: { text: 'Book train', category: 'Travel', due_date: '2026-12-01' } },
+        { id: 'ev-old', item_type: 'event', created_by: 'a', payload: { title: 'Old dinner', all_day: true, span: { startDate: '2026-11-02', endDate: '2026-11-02' } } },
+        { id: 'h1', item_type: 'habit', name: 'Water plants', creator_category: 'Home', next_due: '2026-12-24T00:00:00.000Z', created_by: 'b' },
+        { id: 't-late', item_type: 'todo', done: false, created_by: 'b', payload: { text: 'Renew passport', category: 'Admin', due_date: '2027-01-10' } },
+        { id: 't-soon', item_type: 'todo', done: false, created_by: 'a', payload: { text: 'Buy gift', category: 'Parents', due_date: '2026-12-22' } },
+        { id: 't-undated', item_type: 'todo', done: false, created_by: 'a', payload: { text: 'Someday', due_date: '2026-02-31' } },
+        { id: 'ev-next', item_type: 'event', created_by: 'b', payload: { title: 'Dentist', all_day: false, start_ts: '2026-12-23T09:00:00.000Z', span: { startDate: '2026-12-23', endDate: '2026-12-23' } } },
+        { id: 'ev-recent', item_type: 'event', created_by: 'a', payload: { title: 'Concert', all_day: true, span: { startDate: '2026-12-19', endDate: '2026-12-19' } } },
+        { id: 'li1', item_type: 'list_item', done: false, created_by: 'a', payload: { text: 'Avocados', list_name: 'Shopping' } },
+        { id: 'h-fin', item_type: 'habit', name: 'Old challenge', creator_category: 'Sport', is_finished: 1, created_by: 'a' },
+        { id: 'future', item_type: 'message', created_by: 'a', payload: { text: 'not an index row' } },
+      ];
+      const sections = buildSharedIndex(items, '2026-12-21', spanFor);
+      assert(sections.map(x => x.type).join(',') === 'todo,habit,event,list_item', 'sections follow tab order, unknown types dropped');
+      const ids = type => sections.find(x => x.type === type).rows.map(r => r.item.id).join(',');
+      assert(ids('todo') === 't-soon,t-late,t-undated,t-done', 'TODOs: due first, invalid date treated as undated, done last');
+      assert(ids('habit') === 'h1,h-fin', 'habits: finished last');
+      assert(ids('event') === 'ev-next,ev-recent,ev-old', 'events: upcoming first, past most-recent-first');
+      assert(ids('list_item') === 'li1,li2', 'list items: checked last');
+      const habit = sections[1].rows[0];
+      assert(habit.title === 'Water plants' && habit.status.kind === 'next-due' && habit.status.date === '2026-12-24', 'habit top-level shape normalises');
+      assert(!('origin' in sections[0].rows[0]), 'the sharer origin bucket is not even modelled');
+      assert(sections[0].rows[3].settled && sections[2].rows[1].settled && !sections[2].rows[0].settled, 'settled flags drive dimming');
+      assert(buildSharedIndex([], '2026-12-21', spanFor).length === 0, 'empty group has no sections');
+      assert(buildSharedIndex([items[3]], '2026-12-21', spanFor).map(x => x.type).join() === 'habit', 'empty types are omitted');
+      // Structural pins for the parts a pure test cannot reach.
+      const groups = jsFiles['groups.js'];
+      assert(groups.includes('paintSharedIndex(pane, selected)'), 'item changes refresh only the items pane');
+      // Type cards take the tabs' adaptive grid, never a third dialect.
+      assert(groups.includes('applySectionGrid(pane)') && groups.includes('data-node-kind="bucket"'), 'index cards lay out through applySectionGrid');
+      assert(styleCss.includes('.groups-shared-section{') && styleCss.includes('max-width:700px'), 'a lone index card stops at the block cap');
+      // Type cards wear their tab's identity from the one ALL_TABS
+      // source, band text derived per colour, and the Group view
+      // keeps one 14px rhythm.
+      assert(groups.includes('ALL_TABS.find(tab => tab.key === key)') && groups.includes('onColorFor(meta.color)'), 'index bands take tab colour and derived text from ALL_TABS');
+      assert(!/SHARED_INDEX[\s\S]{0,300}#[0-9a-f]{6}/.test(groups), 'no second copy of the tab colours in groups.js');
+      assert(styleCss.includes('.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]'), 'index cards share Welcome tinted body');
+      for (const rule of ['#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}',
+        '.groups-layout{flex:1;display:flex;gap:14px;', '.groups-shared-index{margin-top:14px;display:grid;gap:14px;'])
+        assert(styleCss.includes(rule), `14px rhythm: ${rule.slice(0, 32)}`);
+      assert(groups.includes(".eq('shared_id', sharedId).eq('shared_group_id', groupId)"), 'click-through resolves the pointer in the DB');
+      assert(!groups.includes('renderMd('), 'remote item text never renders as live markdown in the index');
+      // Nav colour follows the view, never position: ALL_TABS paints
+      // --tab-color by data-view, no nth-child colour rule survives,
+      // Welcome and the SVG kit read the same identity.
+      assert(!/\.view-tab:nth-child|\.hero-feat span:nth-child/.test(styleCss), 'no positional tab colour rules');
+      assert(jsFiles['main.js'].includes('.view-tab[data-view="${tab.key}"]') && jsFiles['main.js'].includes("setProperty('--tab-color', tab.color)"), 'nav painted from ALL_TABS by data-view');
+      assert(jsFiles['welcome.js'].includes("tabColor('todos')") && !jsFiles['welcome.js'].includes("--cat-color:#22c55e"), 'Welcome bands read ALL_TABS');
+      assert(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'svg-kit.js'), 'utf-8').includes("ALL_TABS not found in js/state.js"), 'replica nav sliced from ALL_TABS');
+      // Titles read as the words their markdown shows, link labels
+      // included, with no anchor nested in the row button.
+      const utilsJs = jsFiles['utils.js'];
+      const mdStart = utilsJs.indexOf('function mdPlainText');
+      const mdEnd = utilsJs.indexOf('\n}', mdStart) + 2;
+      const mdPlainText = new Function(`${utilsJs.slice(mdStart, mdEnd)}; return mdPlainText;`)();
+      assert(mdPlainText('Add payment as [expense](https://example.com/x)') === 'Add payment as expense', 'link keeps its label');
+      assert(mdPlainText('[train](#todo/abc-1) **soon** *maybe* `code`') === 'train soon maybe code', 'deep link, emphasis and code markers go');
+      assert(mdPlainText('see https://example.com/a') === 'see https://example.com/a', 'bare URLs stay as written');
+      assert(mdPlainText('<img src=x onerror=1>') === '<img src=x onerror=1>' && groups.includes('esc(firstLine)'), 'markup stays text for esc to neutralise');
+      assert(mdPlainText('') === '' && mdPlainText(null) === '', 'empty stays empty');
+      assert(jsFiles['calendar.js'].includes('function navigateToCalendarEvent'), 'calendar can land on one event');
+      assert(jsFiles['delegation.js'].includes("'groups-open-shared-item': 1"), 'read-only mode allows the click-through');
+      // Category headers name the viewer's buckets, not the
+      // sharer's origin ones: the pointer load carries names and
+      // colours, and the label is the component Welcome and the
+      // day panel paint.
+      assert(groups.includes("'id,parent_id,kind,sort_order,privacy,name,color'"), 'the index load carries bucket names and colours');
+      assert(groups.includes('bucketLabelHtml(bucket.color'), 'the index paints the shared bucket label');
+      assert(!groups.includes('row.origin'), 'the sharer origin bucket never renders');
+      assert(!groups.includes('avatarDot') && !groups.includes('memberLabel'), 'the index does not show the sharer');
+      // Grouping: tree order beats the alphabet and first appearance,
+      // settled stays last inside its category, unplaced trails.
+      const { groupSharedRowsByBucket } = loadGroupsHelpers();
+      const zebra = { id: 'z', orderKey: [0] }, apple = { id: 'a', orderKey: [1] }, nested = { id: 'n', orderKey: [1, 0] };
+      const mk = (id, bucket, done = false, due = null) => ({ row: { item: { id }, type: 'todo', title: id, settled: done, dateKey: due, span: null }, bucket });
+      const staged = [mk('apple-1', apple), mk('orphan', null), mk('z-done', zebra, true), mk('z-late', zebra, false, '2027-01-01'), mk('nested-1', nested), mk('z-soon', zebra, false, '2026-12-22')];
+      const grouped = groupSharedRowsByBucket(staged.map(x => x.row), row => staged.find(x => x.row === row).bucket);
+      assert(grouped.map(g => g.bucket?.id || 'unplaced').join(',') === 'z,a,n,unplaced', 'headers follow tree order, nested after its section sibling, unplaced last');
+      assert(grouped[0].rows.map(r => r.item.id).join(',') === 'z-soon,z-late,z-done', 'active by date then settled last, inside the category');
+      assert(groupSharedRowsByBucket([], () => null).length === 0, 'no rows, no headers');
+      assert(jsFiles['welcome.js'].includes('bucketLabelHtml(') && jsFiles['calendar.js'].includes('bucketLabelHtml('), 'Welcome and the day panel paint the same label');
+      assert(jsFiles['privacy.js'].includes('export function bucketDisplayName'), 'General and Shared read through one helper');
+    });
+
+    test('groups: a snoozed shared TODO goes quiet in the index, moon and all', async () => {
+      const { todoDueState, itemEdgeColor } =
+        await import(pathToFileURL(path.join(JS_DIR, 'calendar-pure.js')).href);
+      const { sharedIndexRow } = loadGroupsHelpers();
+      const now = new Date('2026-12-23T12:00:00');
+      const mk = extra => sharedIndexRow({ id: 't', item_type: 'todo', done: false,
+        payload: { text: 'Renew passport', due_date: '2026-12-20', ...extra } }, '2026-12-23', null);
+      const state = row => todoDueState(row.status.date, row.snoozedUntil, now);
+      const edge = row => itemEdgeColor('todo', { settled: row.settled, priority: row.priority, overdue: state(row).overdue });
+      let row = mk({});
+      assert(state(row).overdue && !state(row).snoozed && edge(row) === 'var(--red)', 'overdue unsnoozed: alert and red edge');
+      row = mk({ snooze_until: '2026-12-30T09:00:00' });
+      assert(row.snoozedUntil === '2026-12-30T09:00:00' && row.status.date === '2026-12-20', 'snooze instant kept whole, due date still shown');
+      assert(state(row).snoozed && !state(row).overdue && edge(row) !== 'var(--red)', 'actively snoozed: quiet pill, no red edge');
+      row = mk({ snooze_until: '2026-12-23T15:00:00' });
+      assert(state(row).snoozed, 'timed snooze later today is active (instant test, never a day)');
+      row = mk({ snooze_until: '2026-12-23T09:00:00' });
+      assert(!state(row).snoozed && state(row).overdue && edge(row) === 'var(--red)', 'expired snooze: overdue returns');
+      row = mk({ snooze_until: '2026-12-30T09:00:00', priority: 'urgent' });
+      assert(edge(row).includes('--priority-urgent'), 'priority still takes precedence while snoozed');
+      row = mk({ priority: 'low' });
+      assert(edge(row).includes('--priority-low'), 'priority takes precedence over overdue');
+      for (const bad of ['soon', '2026-02-31T09:00:00', 42, { }, '2026-12-30T99:99']) {
+        row = mk({ snooze_until: bad });
+        assert(row.snoozedUntil === null && state(row).overdue, `malformed payload snooze ${JSON.stringify(bad)} quiets nothing`);
+      }
+      // The pill and the edge read the same decision, moon included.
+      const groups = jsFiles['groups.js'];
+      assert(groups.includes("pill(snoozed ? 'moon' : overdue ? 'alert-triangle' : 'calendar'"), 'snoozed TODO pill wears the moon, like the habit');
+      assert(groups.split('todoDueState(').length - 1 === 2 && !groups.includes('isDueOverdue'), 'pill and edge share todoDueState; no bare overdue check survives');
     });
 
     function loadGroupAcl() {
@@ -11899,7 +13605,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the non-Drive chip span must share the link flex rule');
       assert(css.includes('.cal-row-wrap{min-width:0;background:var(--surface);'),
         'the day-panel row wrapper must not let a wide child push it past the panel, and it carries the card background so event chips sit inside the row’s card');
-      assert(css.includes('.cal-row-wrap:hover{border-color:var(--accent-dim);background:var(--surface2);}'),
+      assert(css.includes('.cal-row-wrap:hover{border-color:var(--accent-dim);border-left-color:var(--item-edge,transparent);border-right-color:transparent;background:var(--surface2);}'),
         'the day-panel wrapper is the card: it takes the row hover, not the button inside it');
       assert(css.includes('.cal-row:has(> .item-attachments){flex-wrap:wrap;}'),
         'TODO/habit day rows must wrap so their chips take a second line inside the card');
@@ -11930,8 +13636,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('lists: the Lists search filter uses listItemMatchesSearch', () => {
       const listsSrc = jsFiles['lists.js'];
-      assert(listsSrc.includes('if (listSearchQuery && !listItemMatchesSearch(item, listSearchQuery)) return;'),
-        'the item filter must match text, note and attachment names');
+      assert(listsSrc.includes('if (listSearchQuery && (isMasked(listItemPrivacyChain(item)) || !listItemMatchesSearch(item, listSearchQuery))) return;'),
+        'the item filter must match text, note and attachment names, and a masked item must drop out before matching so a hidden term finds nothing until it is revealed');
     });
 
     test('lists: memberDisplayName resolves a member id, null when unknown', () => {
@@ -12639,17 +14345,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           { id: 'hc-gen', name: 'General', is_protected: 1 },
         ],
         todos: [
-          { id: 't1', text: '', shared_id: 'sh-t1', shared_group_id: 'g1', category_id: 'tc-shared' },
+          { id: 't1', text: '', shared_id: 'sh-t1', shared_group_id: 'g1', category_id: 'tc-shared', privacy: 'hidden' },
           { id: 't2', text: 'plain', shared_id: 'sh-t2', shared_group_id: 'g1', category_id: 'tc-gen' },
         ],
         habits: [
-          { id: 'h1', name: '', shared_id: 'sh-h1', shared_group_id: 'g1', category_id: 'hc-shared', frequency_rule: '' },
+          { id: 'h1', name: '', shared_id: 'sh-h1', shared_group_id: 'g1', category_id: 'hc-shared', frequency_rule: '', privacy: 'visible' },
         ],
         list_items: [
-          { id: 'l1', text: '', note: '', shared_id: 'sh-l1', shared_group_id: 'g1' },
+          { id: 'l1', text: '', note: '', shared_id: 'sh-l1', shared_group_id: 'g1', privacy: 'hidden' },
         ],
         events: [
-          { id: 'e1', title: '', shared_id: 'sh-e1', shared_group_id: 'g1' },
+          { id: 'e1', title: '', shared_id: 'sh-e1', shared_group_id: 'g1', privacy: 'hidden' },
         ],
       };
       const sharedTodos = [
@@ -12695,7 +14401,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const serStart = attSrc.indexOf('function serializeAttachments(list) {');
       const serEnd = attSrc.indexOf('\n}\n', serStart) + 3;
       const serializeAttachments = new Function(`${attSrc.slice(normStart, normEnd)}; ${attSrc.slice(serStart, serEnd)}; return serializeAttachments;`)();
-      const convert = new Function('state', 'serializeAttachments', `${uiSrc.slice(start, end)}; return _convertGroupItemsToPersonal;`)(fakeState, serializeAttachments);
+      // normalizePrivacy is a module import too — same treatment, the
+      // real helper out of privacy-pure.js rather than a stub.
+      const privacySrc = fs.readFileSync(path.join(JS_DIR, 'privacy-pure.js'), 'utf-8');
+      const npStart = privacySrc.indexOf('function normalizePrivacy(v) {');
+      const npEnd = privacySrc.indexOf('\n}\n', npStart) + 3;
+      assert(npStart >= 0 && npEnd > npStart, 'normalizePrivacy must live in privacy-pure.js');
+      const normalizePrivacy = new Function(`${privacySrc.slice(npStart, npEnd)}; return normalizePrivacy;`)();
+      assert(uiSrc.includes("import { normalizePrivacy } from './privacy-pure.js';"),
+        'sharing-ui must import normalizePrivacy from privacy-pure, not re-derive the three states');
+      const convert = new Function('state', 'serializeAttachments', 'normalizePrivacy', `${uiSrc.slice(start, end)}; return _convertGroupItemsToPersonal;`)(fakeState, serializeAttachments, normalizePrivacy);
       await convert('g1');
       const todoPatch = updates.find(u => u.table === 'todos' && u.id === 't1')?.patch;
       assert(todoPatch && todoPatch.shared_id === null && todoPatch.shared_group_id === null, 'the kept TODO must be unlinked from the group');
@@ -12712,6 +14427,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const eventPatch = updates.find(u => u.table === 'events' && u.id === 'e1')?.patch;
       assert(eventPatch && eventPatch.title === 'Dinner' && eventPatch.note === 'Italian', 'the kept event must keep its shared title and note');
       assert(eventPatch && eventPatch.attachments === JSON.stringify(eventAtts), 'the kept event must carry the original attachment records');
+      // Privacy masking: the flag lives on the pointer, so keeping an
+      // item must never unmask it — including t1, which also moves
+      // out of __shared__ into General on the way home.
+      assert(todoPatch && todoPatch.privacy === 'hidden', 'a hidden TODO must stay hidden when the group goes, category move included');
+      assert(plainPatch && plainPatch.privacy === null, 'a TODO with no setting of its own must keep inheriting (null, not a dropped field)');
+      assert(habitPatch && habitPatch.privacy === 'visible', 'an explicitly visible habit must stay visible');
+      assert(listPatch && listPatch.privacy === 'hidden', 'a hidden list item must stay hidden');
+      assert(eventPatch && eventPatch.privacy === 'hidden', 'a hidden event must stay hidden');
     });
 
     test('lists: sharedListItemPayload carries attachments only when the item has any', () => {
@@ -12862,12 +14585,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(attSrc.includes('data-action="${actions.remove}"'), 'attachment chips must offer removal');
       assert(listsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(listsSrc.includes('attachmentsChipsHtml = attachmentsHtml(item, {'), 'attachments must render as chips under the item');
+      assert(listsSrc.includes("const attachmentsChipsHtml = masked ? '' : attachmentsHtml(item, {"), 'attachments must render as chips under the item, and a masked item must render none at all (a chip is a file name)');
       assert(listsSrc.includes('item.attachments = normalizeAttachments(sh.payload?.attachments)'),
         'shared items must read attachments from the sharing payload');
       assert(attSrc.includes("shareFileWithGroup(item.shared_group_id, record.drive_file_id, 'reader')"),
         'an attachment on a shared item must be shared with the group before the payload update');
-      assert(listsSrc.includes('window.attachToListItem = (id, el) => listItemAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(listsSrc.includes("window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the item for the session first');
       assert(listsSrc.includes('window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el)'), 'the remove flow must be window-exposed for delegation');
       const delSrc = jsFiles['delegation.js'];
       assert(delSrc.includes("case 'attach-to-list-item':"), 'delegation must route the attach action');
@@ -12974,12 +14697,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(todosSrc.includes("'remove-todo-attachment'"), 'the TODO queue must wire the remove action');
       assert(todosSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(todosSrc.includes('attachmentsChipsHtml = attachmentsHtml(td, {'), 'attachments must render as chips under the TODO');
+      assert(todosSrc.includes("const attachmentsChipsHtml = masked ? '' : attachmentsHtml(td, {"), 'attachments must render as chips under the TODO, and a masked TODO must render none at all (a chip is a file name)');
       assert(todosSrc.includes('todo.attachments = normalizeAttachments(sh.payload?.attachments)'),
         'shared TODOs must read attachments from the sharing payload');
       assert(todosSrc.includes('sharedTodoPayload(todo, { attachments: payload })'),
         'shared TODO attachment writes must go through the live payload');
-      assert(todosSrc.includes('window.attachToTodo = (id, el) => todoAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(todosSrc.includes("window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the TODO for the session first');
       assert(todosSrc.includes('window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(todosSrc.includes('shareAttachmentsWithGroup(groupId, todoAttachmentsShare)'), 'sharing a TODO must grant its files first');
       assert(todosSrc.includes('attachments: serializeAttachments(todo.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -13085,12 +14808,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(habitsSrc.includes("'remove-habit-attachment'"), 'the habit queue must wire the remove action');
       assert(habitsSrc.includes("typeof state.driveAdapter?.uploadAttachment === 'function'"),
         'the attach button must hide without a Drive adapter');
-      assert(habitsSrc.includes('attachmentsChipsHtml = attachmentsHtml(habit, {'), 'attachments must render as chips under the habit');
+      assert(habitsSrc.includes("const attachmentsChipsHtml = masked ? '' : attachmentsHtml(habit, {"), 'attachments must render as chips under the habit, and a masked habit must render none at all (a chip is a file name)');
       assert(habitsSrc.includes('habit.attachments = normalizeAttachments(sh.attachments)'),
         'shared habits must read attachments top-level, not from a payload');
       assert(habitsSrc.includes('await state.sharing.updateSharedHabit(habit.shared_group_id, habit.shared_id, { attachments: payload })'),
         'shared habit attachment writes must publish the array top-level');
-      assert(habitsSrc.includes('window.attachToHabit = (id, el) => habitAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(habitsSrc.includes("window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the habit for the session first');
       assert(habitsSrc.includes('window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(habitsSrc.includes('shareAttachmentsWithGroup(groupId, habitAttachmentsShare)'), 'sharing a habit must grant its files first');
       assert(habitsSrc.includes('attachments: serializeAttachments(habit.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -13120,7 +14843,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'eventPayload must carry the records so share, unshare and copy carry them');
       assert(eventsSrc.includes('payload: sharedEventPayload(ev, { ...fields, all_day: !!fields.all_day })'),
         'saving an edit on a shared event must merge onto the live payload, never a from-scratch one');
-      assert(eventsSrc.includes('window.attachToEvent = (id, el) => eventAttachments.attach(id, el)'), 'the attach flow must be window-exposed for delegation');
+      assert(eventsSrc.includes("window.attachToEvent = (id, el) => { revealPrivacy(privacyKey('events', id), { rerender: false }); return eventAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, revealing a masked event first (the day-row paperclip)');
       assert(eventsSrc.includes('window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(eventsSrc.includes('shareAttachmentsWithGroup(groupId, evAttachmentsShare)'), 'sharing an event must grant its files first');
       assert(eventsSrc.includes('attachments: serializeAttachments(fields.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -13134,19 +14857,24 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // Calendar slice: read-only chips under the day-panel row, and the
       // search matches attachment names as well as titles.
       const calSrc = jsFiles['calendar.js'];
-      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'events' })"),
-        'the day panel must show read-only chips under event rows');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { pending: ev.masked ? [] : eventAttachmentPending(ev.id), actions: { cancel: 'cancel-event-attachment', retry: 'retry-event-attachment' }, removable: false, i18nPrefix: 'events' })"),
+        'the day panel must show read-only chips (pending uploads with cancel/retry) under event rows');
       assert(calSrc.includes("(ev.attachments || []).some(a => (a.name || '').toLowerCase().includes(search))"),
         'calendar search must match attachment names');
       // Day-panel TODO/habit rows show the same read-only chips (their
-      // items must carry the records into the panel first).
-      assert(calSrc.includes('attachments: td.attachments || []'),
-        'day-panel TODO items must carry their attachments');
-      assert(calSrc.includes('attachments: h.attachments || []'),
-        'day-panel habit items must carry their attachments');
-      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'todos' })"),
+      // items must carry the records into the panel first). A masked
+      // row carries none of them: the records stop here rather than
+      // at each paint site, which is also what keeps the search above
+      // from matching a hidden file name.
+      assert(calSrc.includes('attachments: masked ? [] : (td.attachments || []),'),
+        'day-panel TODO items must carry their attachments, and a masked TODO must carry none');
+      assert(calSrc.includes('attachments: hMasked ? [] : (h.attachments || []),'),
+        'day-panel habit items must carry their attachments, and a masked habit must carry none');
+      assert(calSrc.includes('attachments: evMasked ? [] : normalizeAttachments(ev.attachments),'),
+        'day-panel events must carry their attachments, and a masked event must carry none');
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { pending: ev.masked ? [] : todoAttachmentPending(ev.id), actions: { cancel: 'cancel-todo-attachment', retry: 'retry-todo-attachment' }, removable: false, i18nPrefix: 'todos' })"),
         'the day panel must show read-only chips inside TODO rows');
-      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { removable: false, i18nPrefix: 'habits' })"),
+      assert(calSrc.includes("attachmentsHtml({ id: ev.id, attachments: ev.attachments, shared_group_id: ev.shared_group_id }, { pending: ev.masked ? [] : habitAttachmentPending(ev.id), actions: { cancel: 'cancel-habit-attachment', retry: 'retry-habit-attachment' }, removable: false, i18nPrefix: 'habits' })"),
         'the day panel must show read-only chips inside habit rows');
       // The day panel's inline edit is the TODO/habit editor there, so
       // it manages attachments in its form (the day rows themselves
@@ -13537,9 +15265,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // header: a plain descendant selector made hovering an outer
       // section reveal the buttons of every nested section too.
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
-      assert(css.includes('.section-block:hover > .section-header > .section-header-actions'),
+      assert(css.includes('.section-block:hover > .section-header .section-header-actions'),
         'hover reveal must be scoped to the section’s own header');
-      assert(css.includes('.section-block:focus-within > .section-header > .section-header-actions'),
+      assert(css.includes('.section-block:focus-within > .section-header .section-header-actions'),
         'focus-within reveal must be scoped to the section’s own header');
       assert(!css.includes('.section-block:hover .section-header-actions'),
         'the unscoped descendant hover rule must not come back');
@@ -13978,6 +15706,137 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'a missing live version must refuse (setup incomplete)');
   });
 
+  test('extension privacy: a hidden section masks the picker, and the names stay in the worker', async () => {
+    const data = await import(pathToFileURL(path.join(EXT_PROD, 'data.js')).href);
+    const cats = [
+      { id: '_default_todo_categories', name: '', is_protected: 1, kind: 'bucket', parent_id: null },
+      { id: '_shared_todo_cat', name: '__shared__', is_protected: 1, kind: 'bucket', parent_id: null },
+      { id: 'sec', name: 'Medical', kind: 'section', parent_id: null, privacy: 'hidden', sort_order: 1 },
+      { id: 'b1', name: 'Appointments', kind: 'bucket', parent_id: 'sec', sort_order: 0 },
+      { id: 'b2', name: 'Pharmacy', kind: 'bucket', parent_id: 'sec', privacy: 'visible', sort_order: 1 },
+      { id: 'b3', name: 'Admin', kind: 'bucket', parent_id: null, sort_order: 2 },
+      { id: 'b4', name: 'Diary', kind: 'bucket', parent_id: null, privacy: 'hidden', sort_order: 3 },
+      // A bucket pointing at another bucket: the app's tree refuses the
+      // link, so this one sits at the top level and inherits nothing.
+      { id: 'b5', name: 'Corrupt link', kind: 'bucket', parent_id: 'b4', sort_order: 4 },
+    ];
+    const options = data.popupCategoryOptions(cats);
+    const byId = Object.fromEntries(options.map((o) => [o.id, o]));
+    assert(options.length === 6 && !byId._default_todo_categories && !byId._shared_todo_cat,
+      'the picker still offers user categories only');
+    assert(byId.sec.masked && byId.b1.masked && byId.b4.masked,
+      'the hidden section, the bucket inheriting from it, and the hidden bucket are all masked');
+    assert(!byId.b2.masked && byId.b2.name === 'Pharmacy',
+      'a bucket marked visible shows its name, even inside a hidden section');
+    assert(!byId.b3.masked && byId.b3.name === 'Admin', 'open categories are untouched');
+    assert(!byId.b5.masked,
+      'a corrupt parent link degrades the way the app degrades it, so it can\'t hide or unhide by accident');
+    assert(byId.sec.name === data.PRIVACY_MASK && byId.b1.name === data.PRIVACY_MASK,
+      'masked options carry the fixed placeholder, which doesn\'t leak the name\'s length');
+    // The strong version of the claim: the real names aren't in what the
+    // worker sends at all, in any field.
+    const sent = JSON.stringify(options);
+    for (const secret of ['Medical', 'Appointments', 'Diary']) {
+      assert(!sent.includes(secret), `${secret} must not leave the service worker`);
+    }
+    // Selectable all the same — the id is what quick-add sends back, and
+    // the worker re-reads the rows to name the row it writes.
+    assert(options.every((o) => o.id), 'every option keeps its id');
+    assert(data.PRIVACY_MASK === '••••••••', 'the placeholder must match PRIVACY_MASK in js/privacy.js');
+    const appPrivacy = fs.readFileSync(path.join(__dirname, '..', 'js', 'privacy.js'), 'utf8');
+    assert(appPrivacy.includes(`export const PRIVACY_MASK = '${data.PRIVACY_MASK}';`),
+      'the app and the popup must mask with the same placeholder');
+    assert(data.popupCategoryOptions([]).length === 0 && data.popupCategoryOptions(null).length === 0,
+      'no categories, no options, no throw');
+  });
+
+  test('extension privacy: due habits inherit from habit categories, overrides and all', async () => {
+    const data = await import(pathToFileURL(path.join(EXT_PROD, 'data.js')).href);
+    const today = '2026-12-21';
+    const cats = [
+      { id: 'g', name: '', is_protected: 1, kind: 'bucket', parent_id: null },
+      { id: 'sec', name: 'Health', kind: 'section', parent_id: null, privacy: 'hidden', sort_order: 1 },
+      { id: 'b1', name: 'Treatment', kind: 'bucket', parent_id: 'sec', sort_order: 0 },
+      { id: 'b2', name: 'Exercise', kind: 'bucket', parent_id: 'sec', privacy: 'visible', sort_order: 1 },
+      { id: 'b3', name: 'House', kind: 'bucket', parent_id: null, sort_order: 2 },
+    ];
+    const habits = [
+      { id: 'h1', name: 'Take the pill', category_id: 'b1', next_due: today },
+      { id: 'h2', name: 'Book the dentist', category_id: 'b1', next_due: today, privacy: 'visible' },
+      { id: 'h3', name: 'Water the plants', category_id: 'b3', next_due: '2026-12-20', privacy: 'hidden' },
+      { id: 'h4', name: 'Take the bins out', category_id: 'b3', next_due: today },
+      { id: 'h5', name: 'Stretch', category_id: 'b2', next_due: today },
+      { id: 'h6', name: 'Odd value', category_id: 'b1', next_due: today, privacy: 'inherit' },
+      { id: 'h7', name: 'No category', category_id: null, next_due: today },
+      { id: 'h8', name: 'Shared and hidden', category_id: 'b1', next_due: today, shared_id: 's1' },
+      { id: 'h9', name: 'Not due yet', category_id: 'b1', next_due: '2026-12-25' },
+    ];
+    const due = data.popupDueHabits(habits, [], today, cats);
+    const byId = Object.fromEntries(due.map((h) => [h.id, h]));
+    assert(!byId.h8 && !byId.h9, 'masking doesn\'t change who is due — shared and future habits stay out');
+    assert(byId.h1.masked, 'a habit in a bucket under a hidden section is masked');
+    assert(!byId.h2.masked, 'a habit marked visible shows, wherever it lives');
+    assert(byId.h3.masked && byId.h3.next_due === '2026-12-20',
+      'a hidden habit on open ground is masked, and still reads as overdue');
+    assert(!byId.h4.masked && !byId.h5.masked,
+      'open habits show, and so do habits in a visible bucket under a hidden section');
+    assert(byId.h6.masked, 'a garbage privacy value inherits rather than unhiding the habit');
+    assert(!byId.h7.masked, 'a habit with no category has nothing to inherit from');
+    // The name does travel, deliberately: the eye reveals from memory
+    // instead of going back to Drive. Nothing else about the row does.
+    assert(byId.h1.name === 'Take the pill', 'the masked name reaches the popup in memory, for the eye');
+    assert(Object.keys(byId.h1).sort().join(',') === 'id,masked,name,next_due',
+      'and the rest of the row stays in the worker');
+    assert(data.popupDueHabits(habits, [], today, []).find((h) => h.id === 'h1').masked === false,
+      'without category rows only the habit\'s own setting can speak — which is why the worker refuses to load without them');
+  });
+
+  test('extension privacy: the worker loads habit categories, the popup only honours the verdict', async () => {
+    const worker = fs.readFileSync(path.join(EXT_PROD, 'service-worker.js'), 'utf8');
+    assert(worker.includes("findFile(files, 'habit_categories.json')"),
+      'getPopupData must load habit_categories.json, or it can\'t see a hidden bucket');
+    assert(worker.includes('!habitCategoriesFile'),
+      'a missing habit_categories.json must fail the load rather than guess that habits are visible');
+    assert(worker.includes('popupDueHabits(habits, completions, today, habitCategories)')
+      && worker.includes('popupCategoryOptions(categories)'),
+      'the worker must send masked shapes, not whole rows');
+    // Both pure modules are the app's, byte for byte, in both variants.
+    for (const dir of [EXT_PROD, EXT_DEV]) {
+      for (const f of ['privacy-pure.js', 'sections-pure.js']) {
+        assert(fs.readFileSync(path.join(dir, f), 'utf8')
+          === fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'),
+          `${f} in ${path.basename(dir)} must be the app's module verbatim — re-run node extension/package.mjs`);
+      }
+    }
+    const popup = fs.readFileSync(path.join(EXT_PROD, 'popup.js'), 'utf8');
+    assert(!popup.includes('innerHTML'), 'the eye is built node by node; the popup still sets no markup');
+    assert(popup.includes('name.textContent = PRIVACY_MASK'),
+      'a masked habit puts the placeholder in the DOM and nothing else');
+    assert(popup.includes("revealPrivacyKey(privacyKey('habits', habit.id))"),
+      'the eye reveals through privacy-pure\'s session set, which dies with the popup document');
+    assert(!popup.includes('chrome.storage') && !worker.includes('revealPrivacyKey'),
+      'no reveal is stored anywhere, and the worker never holds one');
+    assert(popup.includes("t('reveal')") && popup.includes("t('hiddenContent')"),
+      'the eye and the mask must carry translated labels');
+    const i18n = await import(pathToFileURL(path.join(EXT_PROD, 'i18n.js')).href);
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(i18n.STRINGS[lang].reveal && i18n.STRINGS[lang].hiddenContent,
+        `${lang} needs both privacy strings`);
+    }
+    // Writes don't disturb the flag: a quick-added TODO carries no
+    // privacy key, so one filed into a hidden category is hidden in
+    // the app the moment it lands, and Done spreads the habit row it
+    // read rather than rebuilding it.
+    const data = await import(pathToFileURL(path.join(EXT_PROD, 'data.js')).href);
+    assert(!('privacy' in data.buildTodoRow({ text: 'x', categoryId: 'b1', sortOrder: 0 })),
+      'a quick-added TODO must inherit, not carry a setting of its own');
+    assert(worker.includes('{ ...h, next_due, is_finished, updated_at: nowIso }'),
+      'Done must spread the habit row, or it would drop privacy along with everything else it doesn\'t know about');
+    const css = fs.readFileSync(path.join(EXT_PROD, 'popup.css'), 'utf8');
+    assert(css.includes('.privacy-mask') && css.includes('.privacy-eye-btn'),
+      'popup.css must style the mask and the eye');
+  });
+
   test('extension i18n: every popup string exists in EN, FR and ES', async () => {
     const i18n = await import(pathToFileURL(path.join(EXT_PROD, 'i18n.js')).href);
     const keys = Object.keys(i18n.STRINGS.en).sort();
@@ -14217,6 +16076,1204 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       (rows) => rows.some((r) => r.id === 'mine'), fake.fetchImpl),
       'a file that moves twice must abort');
     assert(fake.uploads.length === 0, 'an aborted write must upload nothing');
+  });
+
+  test('shared pointers: grace is own + fresh shared_at only', async () => {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    const now = Date.parse('2026-12-14T00:00:00.000Z');
+    const item = (over = {}) => ({ id: 's1', group_id: 'g1', created_by: 'me', shared_at: '2026-12-13T23:59:30.000Z', ...over });
+    assert(mod.ownShareGraceDelay(item(), 'me', now) === 30000, 'half the minute must remain');
+    assert(mod.ownShareGraceDelay(item(), 'roman', now) === 0, 'a recipient gets no grace');
+    assert(mod.ownShareGraceDelay(item({ shared_at: undefined }), 'me', now) === 0, 'pre-field items get no grace');
+    assert(mod.ownShareGraceDelay(item({ shared_at: '2026-12-13T23:58:59.000Z' }), 'me', now) === 0, 'an expired grace must recover');
+    assert(mod.ownShareGraceDelay(item({ shared_at: '2026-12-14T00:01:01.000Z' }), 'me', now) === 0, 'large future skew gets no grace');
+    const deferred = await mod.deferredOwnShareKeys(
+      [item(), item({ id: 's2', created_by: 'roman' })],
+      { getCurrentMemberId: async () => 'me' }, 'test', null, now);
+    assert(deferred.has(mod.sharedPointerKey('g1', 's1')) && deferred.size === 1,
+      'only the own fresh share may be deferred');
+  });
+
+  test('shared pointers: repair keeps one deterministic personal row', async () => {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    const rows = [
+      { id: 'shared-newer', shared_id: 's1', shared_group_id: 'g1', category: '__shared__', updated_at: '2026-12-14T00:02:00Z' },
+      { id: 'original', shared_id: 's1', shared_group_id: 'g1', category: 'Work', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'b', shared_id: 's2', shared_group_id: 'g1', category: '__shared__', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'a', shared_id: 's2', shared_group_id: 'g1', category: '__shared__', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'other-group', shared_id: 's1', shared_group_id: 'g2', category: '__shared__', updated_at: '2026-12-14T00:03:00Z' },
+    ];
+    const deleted = [];
+    const db = { from: (table) => ({ delete: () => ({ eq: async (col, id) => {
+      deleted.push([table, col, id]);
+      return { error: null };
+    } }) }) };
+    const out = await mod.repairDuplicateSharedPointers(db, 'todos', rows, r => r.category === '__shared__');
+    assert(out.changed && out.rows.map(r => r.id).sort().join(',') === 'a,original,other-group',
+      'personal placement, then row id, must win; another group is separate');
+    assert(deleted.map(d => d[2]).sort().join(',') === 'b,shared-newer', 'only extra personal rows may be deleted');
+    const latest = mod.duplicateSharedPointers([
+      { id: 'old', shared_id: 's', shared_group_id: 'g', updated_at: '2026-12-14T00:01:00Z' },
+      { id: 'new', shared_id: 's', shared_group_id: 'g', updated_at: '2026-12-14T00:02:00Z' },
+    ]);
+    assert(latest.length === 1 && latest[0].id === 'old', 'equivalent placements keep latest updated_at');
+    const failedDb = { from: () => ({ delete: () => ({ eq: async () => ({ error: new Error('read only') }) }) }) };
+    const failed = await mod.repairDuplicateSharedPointers(failedDb, 'events', rows.slice(2, 4));
+    assert(!failed.changed && failed.rows.length === 2, 'a failed delete must keep the row for a later repair');
+  });
+
+  test('shared pointers: repair never discards an explicit privacy setting', async () => {
+    const mod = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    const isShared = r => r.category === '__shared__';
+    // The case that bites: the copy the user hid sits in Shared, the
+    // other has a personal bucket, so placement makes the hidden one
+    // the loser. Fetch order must not matter in either direction.
+    const hidden = { id: 'hidden-copy', shared_id: 's1', shared_group_id: 'g1', category: '__shared__', privacy: 'hidden', updated_at: '2026-12-14T00:05:00Z' };
+    const placed = { id: 'placed', shared_id: 's1', shared_group_id: 'g1', category: 'Medical', privacy: null, updated_at: '2026-12-14T00:01:00Z' };
+    for (const rows of [[hidden, placed], [placed, hidden]]) {
+      const [resolved] = mod.resolveSharedPointers(rows, isShared).values();
+      assert(resolved.keeper.id === 'placed' && resolved.keeper.privacy === 'hidden' && resolved.privacyChanged,
+        'the placed copy keeps the item and inherits the hidden flag, whatever the fetch order');
+    }
+    assert(mod.mergedPointerPrivacy([{ privacy: 'visible' }, { privacy: 'hidden' }]) === 'hidden',
+      'an unresolved duplicate must never make hidden content visible');
+    assert(mod.mergedPointerPrivacy([{ privacy: null }, { privacy: 'visible' }]) === 'visible',
+      'an explicit visible survives against inherit');
+    assert(mod.mergedPointerPrivacy([{}, { privacy: 'junk' }]) === null, 'junk and silence merge to inherit');
+
+    const fakeDb = ({ failUpdate = false, failDelete = false } = {}) => {
+      const calls = [];
+      return { calls, from: (table) => ({
+        update: (fields) => ({ eq: async (col, id) => {
+          calls.push(['update', table, fields, id]);
+          return { error: failUpdate ? new Error('write failed') : null };
+        } }),
+        delete: () => ({ eq: async (col, id) => {
+          calls.push(['delete', table, id]);
+          return { error: failDelete ? new Error('read only') : null };
+        } }),
+      }) };
+    };
+
+    const db = fakeDb();
+    const out = await mod.repairDuplicateSharedPointers(db, 'todos', [hidden, placed], isShared);
+    assert(db.calls.map(c => c[0]).join(',') === 'update,delete',
+      'the merged flag must land on the keeper before anything is deleted');
+    assert(db.calls[0][2].privacy === 'hidden' && db.calls[0][3] === 'placed' && db.calls[1][2] === 'hidden-copy',
+      'hidden is written onto the keeper, then the loser goes');
+    assert(out.rows.length === 1 && out.rows[0].id === 'placed' && out.rows[0].privacy === 'hidden' && out.changed,
+      'the returned rows carry the surviving setting');
+
+    // A failed write must not be followed by a delete of the only copy
+    // holding the setting; both rows wait for a later repair.
+    const badWrite = fakeDb({ failUpdate: true });
+    const kept = await mod.repairDuplicateSharedPointers(badWrite, 'todos', [placed, hidden], isShared);
+    assert(badWrite.calls.length === 1 && badWrite.calls[0][0] === 'update',
+      "a failed privacy write skips that item's deletes entirely");
+    assert(kept.rows.length === 2 && !kept.changed
+      && kept.rows.some(r => r.privacy === 'hidden'), 'the setting is still stored somewhere');
+
+    // A failed delete after a good write is harmless: the keeper
+    // already holds the flag, and the duplicate retries next time.
+    const badDelete = fakeDb({ failDelete: true });
+    const retried = await mod.repairDuplicateSharedPointers(badDelete, 'todos', [hidden, placed], isShared);
+    assert(retried.rows.length === 2 && retried.changed
+      && retried.rows.find(r => r.id === 'placed').privacy === 'hidden',
+      'the keeper holds hidden even while the duplicate survives');
+
+    const quiet = fakeDb();
+    await mod.repairDuplicateSharedPointers(quiet, 'todos',
+      [{ ...placed, privacy: 'hidden' }, { ...hidden, privacy: null }], isShared);
+    assert(quiet.calls.map(c => c[0]).join(',') === 'delete',
+      'repair writes nothing when the keeper already carries the merged flag');
+    // Every caller must actually fetch the columns resolution needs.
+    for (const file of ['todos.js', 'habits.js', 'lists.js', 'events.js', 'groups.js']) {
+      const loads = [...jsFiles[file].matchAll(/'id,shared_id,shared_group_id[^']*'/g)];
+      assert(loads.length && loads.every(m => m[0].includes('privacy') && m[0].includes('updated_at')),
+        `${file} must select privacy and updated_at wherever it loads pointers for repair or resolution`);
+    }
+    assert(jsFiles['groups.js'].includes('resolveSharedPointers('),
+      "the Group index resolves duplicates with repair's function, not fetch order");
+  });
+
+  test('shared pointers: all four types stamp, defer and repair', () => {
+    const drive = jsFiles['sharing-drive.js'];
+    assert((drive.match(/shared_at:/g) || []).length >= 1 && drive.includes('habitData.shared_at ='),
+      'addItem and addSharedHabit must stamp shared_at');
+    for (const [file, repair] of [
+      ['todos.js', 'repairSharedTodoPointers'], ['habits.js', 'repairSharedHabitPointers'],
+      ['lists.js', 'repairSharedListItemPointers'], ['events.js', 'repairSharedEventPointers'],
+    ]) {
+      const src = jsFiles[file];
+      assert(src.includes("from './shared-pointers.js'") && src.includes('deferredOwnShareKeys(')
+        && src.includes('deferred.has(sharedPointerKey(') && src.includes(`async function ${repair}`),
+        `${file} must defer own fresh shares and repair duplicates`);
+      assert(jsFiles['main.js'].includes(repair), `main.js must run ${repair} after personal changes`);
+    }
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/shared-pointers.js'"), 'sw.js PRECACHE_URLS must list shared-pointers.js');
+  });
+
+  // ===================================================================
+  // PAO GRID (2.32.328)
+  // ===================================================================
+
+  test('pao-pure: the default letter code, initials, and a personal code', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    assert(m.PAO_DEFAULT_CODE === 'OABCDESGHN',
+      'the default code is O for 0, A-E for 1-5, then S G H N — V for the Roman five is the user edit, not the default');
+    assert(m.paoInitials(49, null) === 'DN' && m.paoInitials(0, null) === 'OO' && m.paoInitials(99, null) === 'NN',
+      'a cell asks for the initials of its two digits');
+    assert(m.paoInitials(58, 'OABCDVSGHN') === 'VH',
+      'a personal code (5=V) changes the initials the grid asks for');
+    assert(m.paoInitials(100, null) === '' && m.paoInitials(-1, null) === '', 'out-of-grid numbers have no initials');
+    assert(m.paoCodeOrDefault(null) === m.PAO_DEFAULT_CODE && m.paoCodeOrDefault('nonsense!') === m.PAO_DEFAULT_CODE,
+      'a null or corrupt stored code reads as the default, so an untouched deck stores nothing');
+    assert(m.parsePaoCode(' oabcd esghn ') === 'OABCDESGHN' && m.parsePaoCode('OABCDESGH') === null
+      && m.parsePaoCode('OABCDESGHNN') === null && m.parsePaoCode('OABCDESGH1') === null,
+      'a code is exactly ten letters, case and spacing forgiven');
+    assert(m.parsePaoCode('OÀBCDESGHN') === 'OABCDESGHN', 'accented letters fold to their base letter');
+    assert(m.paoCodeDuplicates('OABCDESGHN').length === 0
+      && m.paoCodeDuplicates('OABCDESGHB').join('') === 'B',
+      'duplicates are found for the warning, in code order');
+    assert(m.paoNumberLabel(0) === '00' && m.paoNumberLabel(7) === '07' && m.paoNumberLabel(49) === '49',
+      'numbers display padded to two digits');
+  });
+
+  test('pao-pure: import parsing — format, tolerance, errors, duplicates, code header', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const parsed = m.parsePaoImport([
+      '# code: OABCDVSGHN',
+      '# my grid, work in progress',
+      '',
+      '49 | Dana Norton | juggling | a teapot',
+      '00 | Olga Ozone | balancing | a soap bubble',
+      '7\tGus Gardener\tpruning\ta ladder',
+      '12; Ada Balloon; inflating; a hose',
+      '53 | Elsie Cactus',
+      '66 | Sacha Socks | knitting |',
+    ].join('\n'));
+    assert(parsed.code === 'OABCDVSGHN' && parsed.codeLine === 1, 'the code header is read');
+    assert(parsed.errors.length === 0 && parsed.entries.length === 6,
+      'comments and blank lines are skipped, pipe/tab/semicolon all separate, action and object may be empty');
+    assert(parsed.entries[0].number === 0 && parsed.entries[1].number === 7,
+      'padded and bare numbers both parse, entries come out in number order');
+    assert(parsed.entries.find(e => e.number === 53).action === ''
+      && parsed.entries.find(e => e.number === 66).object === '',
+      'a people-first line keeps its empty action and object');
+    const bad = m.parsePaoImport([
+      '100 | Too Far | x | y',
+      'abc | No Number | x | y',
+      '49',
+      '49 |  | juggling | a teapot',
+      '49 | Dana | juggling | a teapot | extra',
+      '# code: SHORT',
+      '12 | Ada Balloon | inflating | a hose',
+    ].join('\n'));
+    assert(bad.entries.length === 1 && bad.entries[0].number === 12, 'valid lines survive the bad ones');
+    assert(bad.errors.map(e => `${e.line}:${e.kind}`).join(' ')
+      === '1:bad-number 2:bad-number 3:missing-fields 4:missing-fields 5:too-many-fields 6:bad-code',
+      'every bad line is reported with its line number and reason, for the preview');
+    const dup = m.parsePaoImport('49 | First Person | a | b\n12 | Ada | x | y\n49 | Last Person | c | d');
+    assert(dup.entries.length === 2 && dup.entries.find(e => e.number === 49).person === 'Last Person',
+      'a repeated number keeps the last line');
+    assert(dup.duplicates.length === 1 && dup.duplicates[0].number === 49
+      && dup.duplicates[0].lines.join(',') === '1,3',
+      'the duplicate is reported with its lines so the preview can say so');
+    const twoCodes = m.parsePaoImport('# code: OABCDESGHN\n# code: OABCDVSGHN\n49 | Dana | j | t');
+    assert(twoCodes.code === 'OABCDESGHN' && twoCodes.errors[0].kind === 'duplicate-code',
+      'only the first code header counts, the second is an error line');
+    assert(m.parsePaoImport('').entries.length === 0 && m.parsePaoImport(null).code === null,
+      'empty input parses to nothing, never throws');
+  });
+
+  test('pao-pure: import planning and export round-trip', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const existing = [
+      { id: 'a', number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' },
+      { id: 'b', number: 12, person: 'Old Person', action: 'x', object: 'y' },
+    ];
+    const plan = m.planPaoImport(m.parsePaoImport([
+      '49 | Dana Norton | juggling | a teapot',
+      '12 | Ada Balloon | inflating | a hose',
+      '99 | Nina Noodle | twirling | a lamp',
+    ].join('\n')).entries, existing);
+    assert(plan.unchanged.length === 1 && plan.overwrites.length === 1 && plan.creates.length === 1,
+      'the preview separates new cells, overwrites and unchanged cells');
+    assert(plan.overwrites[0].row.id === 'b' && plan.overwrites[0].entry.person === 'Ada Balloon',
+      'an overwrite names the row it replaces');
+    const text = m.formatPaoExport([
+      { number: 99, person: 'Nina Noodle', action: 'twirling', object: 'a lamp' },
+      { number: 0, person: 'Olga Ozone', action: '', object: '' },
+      { number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' },
+    ], 'OABCDVSGHN');
+    assert(text.startsWith('# code: OABCDVSGHN\n00 | Olga Ozone |  | \n49 |'),
+      'the export carries the code first, then padded lines in number order, empty cells absent');
+    const back = m.parsePaoImport(text);
+    assert(back.code === 'OABCDVSGHN' && back.errors.length === 0 && back.entries.length === 3
+      && back.entries[2].person === 'Nina Noodle' && back.entries[0].action === '',
+      'an export re-imports to exactly the same grid and code');
+  });
+
+  test('pao-pure: export escaping round-trips pipes, tabs, backslashes and all', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const rows = [
+      { number: 1, person: 'A|B', action: 'x;y;z', object: '"quoted" and \'single\'' },
+      { number: 2, person: 'T\tT', action: 'C:\\path\\to', object: 'trailing backslash \\' },
+      // Combinations: a backslash before a pipe, before a t, before a
+      // backslash, and every special at once — the cases a naive
+      // replace chain gets wrong.
+      { number: 3, person: 'a\\|b', action: 'literal \\t, not a tab', object: '\\\\ double' },
+      { number: 4, person: '|;\"\\\t all of it', action: '', object: '||\t\t\\\\' },
+      { number: 5, person: 'Plain Person', action: 'juggling', object: 'a teapot' },
+    ];
+    const text = m.formatPaoExport(rows, 'OABCDVSGHN');
+    assert(!text.includes('\t'), 'an exported tab is escaped, never a raw separator');
+    assert(text.includes('A\\|B') && text.includes('T\\tT') && text.includes('C:\\\\path'),
+      'the export escapes exactly the pipe, the tab and the backslash');
+    assert(text.includes('x;y;z') && text.includes('"quoted"'),
+      'semicolons and quotes ride through plain — the export separates with pipes');
+    assert(text.includes('05 | Plain Person | juggling | a teapot'),
+      'a plain cell exports exactly as it did before escaping');
+    const back = m.parsePaoImport(text);
+    assert(back.errors.length === 0 && back.code === 'OABCDVSGHN' && back.entries.length === rows.length,
+      'an escaped export re-imports with no error lines');
+    for (const row of rows) {
+      const got = back.entries.find(e => e.number === row.number);
+      assert(got && got.person === row.person && got.action === row.action && got.object === row.object,
+        `cell ${row.number} must round-trip byte for byte (got ${JSON.stringify(got)})`);
+    }
+    // Files written before escaping, or by hand, keep their meaning.
+    const plain = m.parsePaoImport([
+      '# code: OABCDESGHN',
+      '49 | Dana Norton | juggling | a teapot; a spoon',
+      '7\tGus Gardener\tpruning\tC:\\garden',
+      '12; Ada Balloon; inflating; a "hose"',
+      '53 | Elsie \\ Cactus | back\\slash before a space | \\q is not an escape',
+    ].join('\n'));
+    assert(plain.errors.length === 0 && plain.entries.length === 4,
+      'plain pipe, tab and semicolon files import as they always did');
+    assert(plain.entries.find(e => e.number === 49).object === 'a teapot; a spoon'
+      && plain.entries.find(e => e.number === 7).object === 'C:\\garden'
+      && plain.entries.find(e => e.number === 12).object === 'a "hose"',
+      'a semicolon in a pipe line, a path in a tab line and quotes all survive');
+    const literal = plain.entries.find(e => e.number === 53);
+    assert(literal.person === 'Elsie \\ Cactus' && literal.action === 'back\\slash before a space'
+      && literal.object === '\\q is not an escape',
+      'only \\|, \\t and \\\\ are escapes — any other backslash is literal');
+    // The one documented change: a literal \| in an old file now reads
+    // as the pipe it escapes, where it used to split the field there.
+    const old = m.parsePaoImport('49 | Dana \\| Norton | juggling | a teapot');
+    assert(old.errors.length === 0 && old.entries[0].person === 'Dana | Norton',
+      'an old literal \\| reads as a pipe in the field, not a separator');
+    assert(m.parsePaoImport('49 | Dana | juggling | a teapot | extra').errors[0].kind === 'too-many-fields',
+      'an unescaped extra pipe is still too many fields');
+    assert(m.parsePaoImport('49\\tDana').errors[0].kind === 'missing-fields',
+      'an escaped tab alone separates nothing');
+  });
+
+  test('pao: a failed stats delete stays in memory and reaches the caller', async () => {
+    const flash = jsFiles['flashcards.js'];
+    const start = flash.indexOf('async function deletePaoStatsFor');
+    const src = flash.slice(start, flash.indexOf('\n}\n', start) + 3);
+    const calls = [];
+    const failing = new Set(['s2', 's4']);
+    const state = { db: { from: (table) => ({ delete: () => ({ eq: (col, id) => {
+      calls.push(`${table}:${col}:${id}`);
+      return failing.has(id) ? { data: null, error: { message: `refused ${id}` } } : { data: null, error: null };
+    } }) }) } };
+    const initial = [
+      { id: 's1', entry_id: 'a', direction: 'number_person' },
+      { id: 's2', entry_id: 'a', direction: 'person_number' },
+      { id: 's3', entry_id: 'a', direction: 'number_action' },
+      { id: 's4', entry_id: 'b', direction: 'number_person' },
+      { id: 's5', entry_id: 'c', direction: 'number_person' },
+    ];
+    const make = () => new Function('state', 'initial',
+      `let allPaoStats = initial; ${src}; return { deletePaoStatsFor, stats: () => allPaoStats };`)(state, [...initial]);
+    // A deck or subtree removal: every target is attempted even after
+    // a failure, so the counts are the whole truth. (A rewording is
+    // not a caller any more — the wording fingerprint ignores the old
+    // row, tested below.)
+    assert(src.includes('async function deletePaoStatsFor(entryIds) {'),
+      'no roles parameter is left for a rewording to reset through');
+    const all = make();
+    const r2 = await all.deletePaoStatsFor(['a', 'b']);
+    assert(r2.failed === 2 && r2.deleted === 2 && r2.error.message === 'refused s2',
+      'every target is attempted and checked, the first error reported');
+    assert(all.stats().map(s => s.id).join(',') === 's2,s4,s5',
+      'failed rows stay, deleted rows go, untargeted rows are untouched');
+    calls.length = 0;
+    const none = make();
+    const r3 = await none.deletePaoStatsFor([]);
+    assert(r3.error === null && r3.failed === 0 && calls.length === 0 && none.stats().length === 5,
+      'nothing targeted is a clean no-op');
+    // Every caller acts on the error, and the only callers left are
+    // the three real removals: a cell save and an import overwrite
+    // write the wording alone, so there is no reset to fail and the
+    // two toasts that reported one are gone from every language.
+    assert((flash.match(/await deletePaoStatsFor\(/g) || []).length === 3,
+      'clear, deck delete and section subtree delete are the only stats deletes');
+    assert(!flash.includes('stats_reset_failed') && !flash.includes('import_stats_failed')
+      && !jsFiles['i18n.js'].includes('stats_reset_failed')
+      && !jsFiles['i18n.js'].includes('import_stats_failed'),
+      'the dead partial-reset strings leave the code and EN/FR/ES together');
+    assert((flash.match(/t\('pao\.stats_delete_failed'/g) || []).length === 3,
+      'clear, deck delete and section subtree delete all stop on a failed stats delete');
+    assert(!/^\s*(if \(.*\) )?await deletePaoStatsFor.*;\s*$/m.test(flash),
+      'no caller may discard the result again');
+    const subtree = flash.slice(flash.indexOf('window.deleteFlashSectionSubtree'));
+    assert(subtree.indexOf('deletePaoStatsFor(paoEntryIds)') < subtree.indexOf('deleteDeckContents(bid)'),
+      'the subtree\'s stats go first, so a failure deletes nothing else');
+    for (const key of ['stats_delete_failed']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length === 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
+  test('pao: table and code wired through schema, migrations, adapters, backup and demo', async () => {
+    const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+    const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+    const driveMig = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+    for (const [name, src] of [['schema', schema], ['local migration', local]]) {
+      assert(src.includes('CREATE TABLE IF NOT EXISTS pao_entries')
+        && src.includes('deck_id TEXT NOT NULL REFERENCES flashcard_decks(id) ON DELETE CASCADE')
+        && src.includes('number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 99)')
+        && src.includes('UNIQUE (deck_id, number)'),
+        `${name}: pao_entries is one row per filled number, cascading with its deck`);
+      assert(!/pao_entries \([^)]*(stability|review_count|next_review)/s.test(src),
+        `${name}: no stats columns — per-direction revision state gets its own table later`);
+    }
+    assert(schema.includes('pao_code TEXT') && local.includes("'2.32.328':")
+      && local.includes('ALTER TABLE flashcard_decks ADD COLUMN pao_code TEXT'),
+      'the per-deck letter code is a nullable flashcard_decks column on Local');
+    assert(driveMig.includes("'2.32.328':") && driveMig.includes('store.pao_entries = []'),
+      'the Drive migration seeds the empty table and leaves an existing one alone');
+    const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+    const fresh = {}; await DRIVE_MIGRATIONS['2.32.328'](fresh);
+    const kept = { pao_entries: [{ id: 'x' }] }; await DRIVE_MIGRATIONS['2.32.328'](kept);
+    assert(Array.isArray(fresh.pao_entries) && fresh.pao_entries.length === 0 && kept.pao_entries.length === 1,
+      'the Drive migration is idempotent and never wipes entries');
+    assert(read('js/adapters/drive.js').includes("'pao_entries'"),
+      'DRIVE_TABLES must list pao_entries so the grid loads and flushes like every table');
+    assert(/const BACKUP_TABLES = \[[\s\S]*?'pao_entries'/.test(jsFiles['main.js']),
+      'backup enumeration must carry pao_entries (after flashcard_decks, which it FKs into)');
+    assert(jsFiles['main.js'].indexOf("'flashcard_decks',") < jsFiles['main.js'].indexOf("'pao_entries',"),
+      'the deck parents restore before the entries that point at them');
+    assert(read('sw.js').includes("'js/pao-pure.js'"), 'sw.js must precache js/pao-pure.js');
+    assert(read('scripts/generate-codemap.js').includes("'pao_entries'"), 'CODEMAP must know the table');
+    // Offline cache includes new tables automatically; only prompts is excluded.
+    assert(read('js/adapters/offline-cache.js').includes("new Set(['prompts'])"),
+      'the offline cache exclusion list must not grow to cover pao_entries');
+    const demo = read('js/demo-data.js');
+    assert(demo.includes("deck_type: 'pao'") && demo.includes('data.pao_entries')
+      && demo.includes('pao_entries: []'),
+      'the demo shows a PAO deck and the empty dataset carries the table');
+    assert(jsFiles['main.js'].includes('data.flashcard_decks'),
+      'explicit demo deck rows must survive the category derivation');
+  });
+
+  test('pao: grid surface — deck type, guards, practice exclusion, deletes, delegation', () => {
+    const flash = jsFiles['flashcards.js'];
+    assert(flash.includes('data-type="pao"') && flash.includes("['text', 'flashcard', 'pao']"),
+      'the new-deck modal offers PAO and the stored type is honoured');
+    assert(flash.includes('function renderPaoDeck') && flash.includes('for (let n = 0; n < 100; n++)')
+      && flash.includes('paoInitials(n, code)'),
+      'the bucket renders all hundred cells with the initials the code asks for');
+    assert(flash.includes("if (type === 'pao') return;")
+      && flash.includes("getDeckType(targetContainerId) === 'pao' ? 'pao.drag_refused'"),
+      'PAO cells are never drag sources and the grid refuses dragged cards and texts');
+    assert(flash.includes("const ids = new Set(practiceDeckIds(scope, 'flashcard'));")
+      && flash.includes("const ids = new Set(practiceDeckIds(scope, 'text'));"),
+      'card and text pools are type-filtered, so no such session ever serves a PAO deck');
+    assert(flash.includes("await state.db.from('pao_entries').delete().eq('deck_id', deckId)")
+      && (flash.match(/await deleteDeckContents\(/g) || []).length === 2,
+      'deck delete and section subtree delete remove contents explicitly through one helper, cross-backend');
+    assert(flash.includes("getDeckType(n.id) !== 'pao'"),
+      'card import and proposal pickers never target a grid');
+    assert(flash.includes('esc(row.person)') && flash.includes('esc(e.raw)')
+      && flash.includes('esc(t(\'pao.overwrite_list\','),
+      'people and pasted lines are escaped wherever they render');
+    const delegation = jsFiles['delegation.js'];
+    for (const action of ['open-pao-entry', 'save-pao-entry', 'clear-pao-entry', 'open-pao-import',
+      'preview-pao-import', 'apply-pao-import', 'open-pao-export', 'copy-pao-export',
+      'download-pao-export', 'pao-import-file', 'pao-import-text', 'pao-code-field']) {
+      assert(delegation.includes(`case '${action}':`), `delegation must route ${action} explicitly`);
+    }
+    assert(jsFiles['main.js'].includes("'savePaoEntry', 'applyPaoImport'"),
+      'the entry save and the import confirm are double-submit guarded');
+    assert(flash.includes('if (apply) apply.disabled = parsed.entries.length === 0;')
+      && flash.includes('window.paoImportTextChanged'),
+      'nothing applies without a preview of the exact text being confirmed');
+    const style = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(style.includes('.project-card.pao-card{grid-column:1/-1')
+      && style.includes('grid-template-columns:repeat(10,1fr)')
+      && style.includes('@container (max-width:680px)'),
+      'the card spans its row, ten columns wide, five when the card itself is narrow');
+    assert(!/\.pao-[^{]*\{[^}]*#[0-9a-fA-F]{3,6}/.test(style),
+      'PAO colours derive from theme vars and the deck colour, never hardcoded hex');
+    for (const key of ['type', 'code_label', 'import_hint', 'error_bad_number', 'drag_refused']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
+
+  test('pao training: six directions, partial grids, ambiguous reverses sit out', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const entries = [
+      { id: 'a', number: 49, person: 'Dana', action: 'juggling', object: 'a teapot' },
+      { id: 'b', number: 53, person: 'Elsie', action: 'Juggling', object: 'a piano' },
+      { id: 'c', number: 0, person: 'Olga', action: '', object: null },
+    ];
+    const items = m.paoReflexItems(entries, []);
+    assert(m.PAO_DIRECTIONS.length === 6, 'six reflexes per entry');
+    assert(items.filter(i => i.entry.id === 'a').map(i => i.direction).join(',') ===
+      'number_person,person_number,number_action,number_object,object_number',
+      'a duplicated action loses only its reverse; forward never sits out');
+    assert(items.filter(i => i.entry.id === 'c').length === 2,
+      'a people-first cell trains its person both ways and nothing else');
+    assert(m.paoReflexItems([], []).length === 0 && !m.paoScenesPossible([entries[2]]),
+      'an empty or person-only grid cannot make scenes');
+    assert(!m.paoScenesPossible(entries), 'every action duplicated means no decodable action, no scenes');
+    assert(m.paoScenesPossible([...entries, { id: 'd', number: 6, person: 'Oscar', action: 'balancing', object: 'a bubble' }]),
+      'one unique field per role is enough for scenes');
+    const stats = [{ id: 's1', entry_id: 'a', direction: 'number_person', last_review: '2026-12-01T00:00:00Z', next_review: '2026-12-02T00:00:00Z', stability: 1 }];
+    const joined = m.paoReflexItems(entries, stats).find(i => i.entry.id === 'a' && i.direction === 'number_person');
+    assert(joined.stats.id === 's1', 'stats join by entry + direction');
+  });
+
+  test('pao training: queue — due first, no new while due, pulled counts as due', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const now = new Date('2026-12-23T12:00:00Z');
+    const entry = (n) => ({ id: 'e' + n, number: n, person: 'P' + n, action: '', object: '' });
+    const entries = [entry(1), entry(2), entry(3), entry(4)];
+    const stats = [
+      // failed/short, due
+      { id: 's1', entry_id: 'e1', direction: 'number_person', last_review: '2026-12-22T00:00:00Z', next_review: '2026-12-23T00:00:00Z', stability: 0.5 },
+      // overdue, long interval
+      { id: 's2', entry_id: 'e2', direction: 'number_person', last_review: '2026-11-01T00:00:00Z', next_review: '2026-12-01T00:00:00Z', stability: 30 },
+      // pulled before any review
+      { id: 's3', entry_id: 'e3', direction: 'number_person', last_review: null, next_review: '2026-12-23T11:00:00Z', stability: 0 },
+      // scheduled ahead
+      { id: 's4', entry_id: 'e4', direction: 'number_person', last_review: '2026-12-22T00:00:00Z', next_review: '2027-01-20T00:00:00Z', stability: 30 },
+    ];
+    const items = m.paoReflexItems(entries, stats);
+    const counts = m.paoReflexCounts(items, now);
+    assert(counts.due === 3, `failed + overdue + pulled are due (got ${counts.due})`);
+    const queue = m.planPaoReflexQueue(items, now, 20, () => 0.5);
+    assert(queue.length === 3 && queue.every(i => m.paoReflexIsDue(i, now)),
+      'no new reflex while anything is due, and nothing scheduled ahead is served');
+    assert(queue[0].entry.id === 'e1', 'the short-interval reflex comes first');
+    assert(queue.some(i => i.entry.id === 'e3'), 'a pulled never-reviewed reflex is due, not held back as new');
+    const freshOnly = m.planPaoReflexQueue(m.paoReflexItems(entries, []), now, 3, () => 0.5);
+    assert(freshOnly.length === 3 && freshOnly.every(m.paoReflexIsNew),
+      'with nothing due, new reflexes serve under the session cap');
+  });
+
+  test('pao training: latency suggestion and history', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    assert(m.paoSuggestedRating(400) === 4 && m.paoSuggestedRating(1999) === 4
+      && m.paoSuggestedRating(2000) === 3 && m.paoSuggestedRating(4999) === 3
+      && m.paoSuggestedRating(5000) === 2 && m.paoSuggestedRating(60000) === 2,
+      'under 2s Easy, under 5s Good, slower Hard');
+    assert(![0, 100, 3000, 9000, NaN].some(ms => m.paoSuggestedRating(ms) === 1),
+      'Again is never suggested — only the user knows the answer did not come');
+    assert(m.paoAppendLatency(null, 1234.6).join() === '1235'
+      && m.paoAppendLatency('[100,200]', 300).join() === '100,200,300'
+      && m.paoAppendLatency('nonsense', 50).join() === '50'
+      && m.paoAppendLatency(Array.from({ length: 25 }, (_, i) => i), 99).length === 20,
+      'latency history is the recent_scores shape: JSON, last twenty, rounded');
+  });
+
+  test('pao training: scenes, scoring at position, long numbers, pulled reflexes', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const entries = [
+      { id: 'a', number: 49, person: 'Dana', action: 'juggling', object: 'a teapot' },
+      { id: 'b', number: 53, person: 'Elsie', action: 'watering', object: 'a piano' },
+      { id: 'c', number: 6, person: 'Oscar', action: 'balancing', object: 'a bubble' },
+    ];
+    let seed = 7; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const scene = m.makePaoScene(entries, rng);
+    assert(new Set(m.PAO_ROLES.map(r => scene[r].number)).size === 3,
+      'a scene avoids repeating a number while the pools allow it');
+    const fixed = { person: entries[0], action: entries[1], object: entries[2] };
+    assert(m.paoSceneDigits(fixed) === '495306', 'six digits, pairs padded, person-action-object');
+    assert(m.scorePaoScene(fixed, '49 53 06').exact, 'separators are forgiven');
+    const swapped = m.scorePaoScene(fixed, '534906');
+    assert(!swapped.exact && swapped.missed.map(p => p.role).join() === 'person,action',
+      'the right pair in the wrong slot is a miss — the digits are the point');
+    assert(m.scorePaoScene(fixed, '4953').missed.map(p => p.role).join() === 'object'
+      && m.scorePaoScene(fixed, '').digitsOk === 0, 'a blank scene misses every pair, scores no digits');
+    assert(m.makePaoLong(entries, 12, rng).length === 2
+      && m.makePaoLong(entries, 30, rng).length === 5
+      && m.makePaoLong(entries, 60, rng).length === 10, '12/30/60 digits as scenes of six');
+    assert(m.makePaoLong([entries[0]], 12, rng).length === 2,
+      'one complete cell still trains, repetitively but honestly');
+    const pulled = m.paoPulledReflexes([m.scorePaoScene(fixed, '495300'), m.scorePaoScene(fixed, '495300')]);
+    assert(pulled.map(p => p.direction).sort().join() === 'number_object,object_number'
+      && pulled.every(p => p.entry.id === 'c'),
+      'a missed pair pulls both directions of its role, once however often missed');
+    assert(m.paoPulledReflexes([m.scorePaoScene(fixed, '495306')]).length === 0,
+      'an exact recall pulls nothing');
+  });
+
+  test('pao training: digit fields hold six digits and nothing else', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const cap = m.paoCapDigits;
+    assert(m.PAO_SCENE_DIGITS === 6, 'one scene is six digits, the cap every field carries');
+    // The reported bug: eleven digits typed into Scene 1.
+    assert(cap('12345678999', 6, 11).digits === '123456', 'a seventh digit at the end never lands');
+    assert(cap('1239456', 6, 4).digits === '123456' && cap('1239456', 6, 4).caret === 3,
+      'nor mid-field: a full field is unchanged wherever the caret is, caret put back');
+    assert(cap('12a34', 6, 5).digits === '1234' && cap('1a2', 6, 2).caret === 1,
+      'non-digits never land, typed or pasted, and the caret stays with its digits');
+    assert(cap('12 34 56 78', 6, 11).digits === '123456',
+      'an overlong paste with separators gives its first six digits, not six characters');
+    assert(cap('12349999', 6, 8).digits === '123499' && cap('12999934', 6, 6).digits === '129934',
+      'a paste fills the field without pushing out digits already there');
+    assert(cap('99', 6, 2).digits === '99' && cap('', 6, 0).digits === ''
+      && cap(null).digits === '' && cap('495306').caret === 6,
+      'short, blank and caret-less values pass through; no caret means the end');
+    assert(cap('123456789012', 12, 12).digits.length === 12,
+      'the cap is the field\'s own, so a differently-sized field would cap at its size');
+    // Wiring: the only typed PAO fields are decode and the shared
+    // encode/long recall (a long number is a field per scene of six,
+    // never one 12/30/60 field), and both carry the cap.
+    const flash = jsFiles['flashcards.js'];
+    assert((flash.match(/class="pao-digits-input/g) || []).length === 2
+      && (flash.match(/data-pao-digits="\$\{PAO_SCENE_DIGITS\}"/g) || []).length === 2,
+      'decode and recall are the digit fields, and each declares the six-digit cap');
+    assert(flash.includes('data-action="pao-decode-input"')
+      && flash.includes('data-action="pao-recall-input"')
+      && !flash.includes('maxlength="12"'),
+      'both route through delegation; no maxlength truncating a paste by characters first');
+    assert(flash.includes('window.paoDigitsChanged = function(el, e)')
+      && flash.includes('paoCapDigits(el.value, cap, el.selectionStart)')
+      && flash.includes("e.inputType.startsWith('insert')")
+      && flash.includes('before.length >= cap'),
+      'one handler caps every field; focus advances only on reaching six by inserting at the end');
+    assert(flash.includes('window.paoDigitsBackspace = function(el, e)')
+      && flash.includes('el.selectionStart !== 0'),
+      'backspace at a scene\'s start steps back a scene, eating nothing');
+    const delegation = jsFiles['delegation.js'];
+    const inputAt = delegation.indexOf("callWindow('paoDigitsChanged'");
+    assert(inputAt > -1 && inputAt < delegation.indexOf('if (isReadOnly()) return; // non-filter'),
+      'the cap runs on the input event, read-only included — training runs read-only');
+    assert(delegation.includes("'pao-decode-input': 1, 'pao-recall-input': 1")
+      && delegation.includes("action === 'pao-recall-input' && e.key === 'Backspace'"),
+      'tapping a digit field never trips the read-only notice; backspace is routed');
+    assert(!flash.includes('window.paoDecodeInput') && !flash.includes('window.paoRecallInput'),
+      'no camelCase window names the click fallback could fire by accident');
+  });
+
+  test('pao training: stats table wired through schema, migrations, adapters, backup, demo', async () => {
+    const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
+    for (const [name, src] of [['schema', read('server/schema.sql')], ['local migration', read('migrations/local-migrations.js')]]) {
+      assert(src.includes('CREATE TABLE IF NOT EXISTS pao_stats')
+        && src.includes('entry_id TEXT NOT NULL REFERENCES pao_entries(id) ON DELETE CASCADE')
+        && src.includes('UNIQUE (entry_id, direction)')
+        && src.includes('last_latency_ms INTEGER') && src.includes('recent_latencies TEXT')
+        && src.includes('stability REAL') && src.includes('relearning INTEGER'),
+        `${name}: pao_stats is entry + direction, shared FSRS fields plus latency, cascading with its entry`);
+    }
+    assert(read('migrations/local-migrations.js').includes("'2.32.329':")
+      && read('migrations/drive-migrations.js').includes("'2.32.329':"),
+      'both backends migrate at 2.32.329');
+    const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+    const fresh = {}; await DRIVE_MIGRATIONS['2.32.329'](fresh);
+    const kept = { pao_stats: [{ id: 'x' }] }; await DRIVE_MIGRATIONS['2.32.329'](kept);
+    assert(Array.isArray(fresh.pao_stats) && fresh.pao_stats.length === 0 && kept.pao_stats.length === 1,
+      'the Drive migration seeds the table and never wipes stats');
+    assert(read('js/adapters/drive.js').includes("'pao_stats'"), 'DRIVE_TABLES must list pao_stats');
+    assert(/const BACKUP_TABLES = \[[\s\S]*?'pao_entries', 'pao_stats'/.test(jsFiles['main.js']),
+      'backup carries pao_stats right after the entries it FKs into');
+    assert(read('scripts/generate-codemap.js').includes("'pao_stats'"), 'CODEMAP must know the table');
+    assert(read('js/adapters/offline-cache.js').includes("new Set(['prompts'])"),
+      'the offline cache exclusion list must not grow to cover pao_stats');
+    const demo = read('js/demo-data.js');
+    assert(demo.includes('data.pao_stats = [') && demo.includes('pao_stats: []'),
+      'the demo carries invented mixed reflex state; the empty dataset carries the table');
+  });
+
+  test('pao training: surface — Train pill, guards, read-only, deletes, delegation, replica', () => {
+    const flash = jsFiles['flashcards.js'];
+    assert(flash.includes('data-action="open-pao-training"') && flash.includes("entries.length ? `<button class=\"fc-practice-btn\""),
+      'a filled grid carries the Train pill; an empty one has nothing to train');
+    assert(flash.includes('...fsrsUpdate(base, rating, now)'),
+      'reflexes go through the shared FSRS core, never a second scheduler');
+    assert(flash.includes('_paoTrainPending') && flash.includes("document.querySelectorAll('#paoRatingButtons .rating-btn')")
+      && flash.includes("if (btn) btn.disabled = true;"),
+      'ratings and recall submits are pending-guarded against a double tap');
+    assert(flash.includes('if (!state.readOnlyMode) await persistPaoReflex')
+      && flash.includes("s.mode === 'long' && !state.readOnlyMode ? await pullPaoReflexes(scores) : null"),
+      'read-only sessions record nothing, and only a long number moves a schedule');
+    assert(flash.includes('if (current?.next_review && new Date(current.next_review) <= now) continue;'),
+      'pulling must never postpone a matching reflex already due — and never skip a stale one as due');
+    assert(flash.includes('await deletePaoStatsFor(paoEntries.map(r => r.id))')
+      && flash.includes('await deletePaoStatsFor(paoEntryIds)')
+      && flash.includes('await deletePaoStatsFor([row.id]);'),
+      'deck, subtree and cell deletes remove stats explicitly, cross-backend');
+    assert(!flash.includes('deletePaoStatsFor([row.id], changed)'),
+      'rewording by cell save or import overwrite deletes nothing — the fingerprint reads it');
+    assert(flash.includes('esc(item.entry[item.role])') && flash.includes('esc(scene[role][role])')
+      && flash.includes('esc(PAO_ROLES.map(r => s.scenes[i][r][r]).join'),
+      'people, actions and objects are escaped wherever training renders them');
+    assert(flash.includes("const ids = new Set(practiceDeckIds(scope, 'flashcard'));")
+      && flash.includes('window.openPaoTraining = function(deckId)'),
+      'training is per deck; no card/text scope serves a grid');
+    const delegation = jsFiles['delegation.js'];
+    for (const action of ['open-pao-training', 'close-pao-training', 'pao-train-menu', 'pao-train-mode',
+      'pao-reflex-reveal', 'pao-reflex-rate', 'pao-encode-done', 'pao-decode-check',
+      'pao-decode-next', 'pao-long-done', 'pao-recall-submit']) {
+      assert(delegation.includes(`case '${action}':`), `delegation must route ${action} explicitly`);
+    }
+    assert(delegation.includes("'open-pao-training': 1") && delegation.includes("action === 'pao-decode-input'"),
+      'training is read-only allowed, Enter checks a decoded scene');
+    const style = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(style.includes('.pao-train-modes{') && style.includes('.pao-rating-suggested{')
+      && !/\.pao-[^{]*\{[^}]*#[0-9a-fA-F]{3,6}/.test(style),
+      'training styles exist and derive from theme vars, never hardcoded hex');
+    const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+    assert(mem.includes("paintPracticePill(out, type, 'Train'") && mem.includes("type === 'pao' ? 'brain'"),
+      'the Memory replica paints the Train pill the app shows');
+    for (const key of ['train', 'reflexes', 'scenes_encode', 'long_number', 'pulled_reflexes', 'scenes_unavailable']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
+  test('pao entry points: toolbar, section pill, picker, Welcome — only with a grid', () => {
+    const flash = jsFiles['flashcards.js'];
+    const welcome = jsFiles['welcome.js'];
+    const delegation = jsFiles['delegation.js'];
+    // One summary feeds every surface, from the menu's own pure counts.
+    assert(flash.includes('function paoTrainingDecks(')
+      && flash.includes('paoReflexCounts(paoReflexItems(entries, paoStatsOf(id)), now)')
+      && flash.includes('getPaoTrainingDecks,'),
+      'toolbar, section, picker and Welcome read the training menu counts, never a second count');
+    // Toolbar: static markup hidden, shown only when a grid exists.
+    assert(indexHtml.includes('id="flashcardPaoPracticeBtn"')
+      && indexHtml.includes('data-action="open-pao-training-entry" data-scope="__all"')
+      && /id="flashcardPaoPracticeBtn"[^>]*style="display:none;"/.test(indexHtml),
+      'the PAO toolbar button starts hidden in the markup, beside Flashcards and Texts');
+    assert(flash.includes("btn.style.display = paoTrainingDecks().length ? '' : 'none';")
+      && flash.includes('updatePaoToolbarButton();'),
+      'no PAO grid anywhere, no button; an empty grid still shows it');
+    assert(flash.includes("showAllCaughtUp('pao-empty', anchorEl)")
+      && flash.includes("kind === 'pao-empty' ? t('pao.empty_grid_hint')"),
+      'all-empty grids get the anchored notice, not a dead or disabled button');
+    // Section pill in the same scope language, counts like its siblings.
+    assert(flash.includes('const paoDecks = paoTrainingDecks(sectionId, now);')
+      && flash.includes('data-action="open-pao-training-entry" data-scope="${esc(sectionId)}"'),
+      'a section with a grid below it carries a PAO pill beside cards and texts');
+    // One filled grid opens directly; several ask which — never merged.
+    assert(flash.includes('if (decks.length === 1) { window.openPaoTraining(decks[0].id); return; }')
+      && flash.includes("t('pao.choose_deck')") && flash.includes('esc(d.name)')
+      && flash.includes('data-action="open-pao-training" data-deck="${esc(d.id)}"'),
+      'several filled grids pick a deck by name (escaped); scenes never mix two letter codes');
+    assert(flash.includes(".filter(d => d.filled > 0)"),
+      'the picker and Welcome only offer grids with cells in them');
+    // Welcome: same bucket and shape as texts, counts, stats row.
+    assert(welcome.includes('const paoDecks = wPaoDecks.filter(d => d.filled > 0);')
+      && welcome.includes('if (paoDecks.length > 0) {')
+      && welcome.includes("t('welcome.pao_reflexes_due', paoDue)")
+      && welcome.includes("t('welcome.pao_new_reflexes', paoNew)")
+      && welcome.includes('data-action="go-to-pao-training"'),
+      'Welcome shows reflex counts and Train PAO only with a filled grid');
+    assert(welcome.includes("lucideIcon('layout-grid', 18, s.color)")
+      && welcome.includes('paoDecks.reduce((a, d) => a + d.total, 0)'),
+      'the Memory overview card carries a PAO row like texts');
+    assert(welcome.includes("window['_pendingPaoTrainingStart'] = 1;")
+      && jsFiles['main.js'].includes('window.openPaoTrainingEntry'),
+      'Welcome switches to Memory and opens training, like Practice and Revise');
+    for (const action of ['open-pao-training-entry', 'go-to-pao-training']) {
+      assert(delegation.includes(`case '${action}':`) && delegation.includes(`'${action}': 1`),
+        `delegation routes ${action} explicitly and allows it read-only`);
+    }
+    // The training menu is Lucide, named icons and all (the broad
+    // no-emoji test above covers the characters themselves).
+    for (const icon of ['zap', 'eye', 'pencil', 'layers']) {
+      assert(flash.includes(`mode(`) && flash.includes(`'${icon}', t('pao.`),
+        `the ${icon} mode icon is a Lucide name`);
+    }
+    for (const key of ['toolbar', 'choose_deck', 'empty_grid_hint', 'reflexes_up_to_date']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`(?:^| )${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+    for (const key of ['pao_reflexes_due', 'pao_new_reflexes', 'pao_up_to_date', 'train_pao']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`(?:^| )${key}:`, 'gm')) || []).length >= 3,
+        `welcome.${key} must exist in EN/FR/ES`);
+    }
+    const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+    const today = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-today-svg.js'), 'utf-8');
+    assert(mem.includes("'PAO'") && mem.includes('layout-grid'),
+      'the Memory replica paints the toolbar PAO button its dataset earns');
+    assert(today.includes('paoNew') && today.includes('Train PAO'),
+      'the Today replica paints the PAO counts and button its dataset earns');
+  });
+
+
+  test('pao split dots: each direction its own half, empty and sitting-out roles', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const now = new Date('2026-12-23T12:00:00Z');
+    assert(m.paoReflexState(null, now) === 'new', 'no stats row is new');
+    assert(m.paoReflexState({ last_review: null, next_review: '2026-12-22T12:00:00Z', stability: 0 }, now) === 'due',
+      'a pulled never-reviewed reflex is due, not new');
+    assert(m.paoReflexState({ last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z', stability: 6 }, now) === 'ok',
+      'reviewed, ahead, under 21 days is on track');
+    assert(m.paoReflexState({ last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z', stability: 21 }, now) === 'mastered',
+      'stability 21 with the review ahead is mastered, the chunk bar line');
+    assert(m.paoReflexState({ last_review: '2026-11-01T12:00:00Z', next_review: '2026-12-22T12:00:00Z', stability: 40 }, now) === 'due',
+      'a mastered reflex that has come round is due');
+    assert(m.paoReflexState({ last_review: '2026-12-20T12:00:00Z', next_review: null, stability: 6 }, now) === 'ok',
+      'no next_review is never a due the queue would not serve');
+    assert(!('paoWeakestState' in m) && !('PAO_STATE_ORDER' in m),
+      'no weakest-wins aggregation is left to hide a lagging direction behind');
+    const entries = [
+      { id: 'a', number: 49, person: 'Dana', action: 'juggling', object: '' },
+      { id: 'b', number: 12, person: 'Ada', action: 'juggling', object: 'a hose' },
+      { id: 'c', number: 53, person: 'Elsie', action: 'watering', object: 'a piano' },
+    ];
+    const stats = [
+      { entry_id: 'a', direction: 'number_person', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z' },
+      { entry_id: 'a', direction: 'number_action', stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z' },
+      // A stale reverse row for the shared action: the direction sits
+      // out, so its half must not come back due.
+      { entry_id: 'a', direction: 'action_number', stability: 2, last_review: '2026-12-10T12:00:00Z', next_review: '2026-12-12T12:00:00Z' },
+      { entry_id: 'b', direction: 'number_object', stability: 3, last_review: '2026-12-19T12:00:00Z', next_review: '2026-12-22T12:00:00Z' },
+      { entry_id: 'b', direction: 'object_number', stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z' },
+      { entry_id: 'c', direction: 'number_person', stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z' },
+      { entry_id: 'c', direction: 'number_object', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z' },
+      { entry_id: 'c', direction: 'object_number', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z' },
+      // A reverse pulled forward by a long number before its first
+      // review: due on the right half, its forward still new.
+      { entry_id: 'c', direction: 'action_number', stability: 0, last_review: null, next_review: '2026-12-22T12:00:00Z' },
+    ];
+    const grid = m.paoGridStates(entries, stats, now);
+    const halves = (id, role) => `${grid.get(id)[role].forward}/${grid.get(id)[role].reverse}`;
+    assert(halves('a', 'person') === 'mastered/new',
+      'a mastered forward beside a never-seen reverse, not one weakest colour');
+    assert(halves('c', 'person') === 'ok/new', 'one direction trained: green half, indigo half');
+    assert(halves('b', 'object') === 'due/ok', 'a due forward does not paint its on-track reverse amber');
+    assert(halves('c', 'action') === 'new/due', 'a pulled reverse is due on the right, the forward still new');
+    assert(halves('c', 'object') === 'mastered/mastered', 'both directions mastered stay mastered');
+    assert(halves('a', 'action') === 'ok/off' && halves('b', 'action') === 'new/off',
+      'a reverse sitting out for shared wording is off on both cells, stale row or not');
+    assert(grid.get('a').object === null, 'an unfilled field has no halves (the hollow dot)');
+    assert(halves('b', 'person') === 'new/new', 'an untrained filled role is new both ways');
+    // Telling the shared actions apart brings the reverse back.
+    const told = m.paoGridStates(entries.map(e => e.id === 'b' ? { ...e, action: 'inflating' } : e), stats, now);
+    assert(`${told.get('a').action.forward}/${told.get('a').action.reverse}` === 'ok/due',
+      'a unique wording trains again, and its old row is due');
+  });
+
+  test('pao split dots: grid, legend, tooltip, modal detail, overview due means due', () => {
+    const flash = jsFiles['flashcards.js'];
+    const welcome = jsFiles['welcome.js'];
+    const style = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(flash.includes('paoGridStates(entries, paoStatsOf(deckId), new Date())')
+      && flash.includes('class="pao-cell-dots"')
+      && flash.includes('PAO_ROLES.map(r => paoDotHtml(roles?.[r]))'),
+      'filled cells carry person, action, object dots from the pure states');
+    assert(flash.includes("entries.length ? paoDotsLegendHtml() : ''")
+      && flash.includes("t('pao.dots_legend')"),
+      'the legend sits above a filled grid only, never nagging an empty one');
+    assert(flash.includes('paoHalfHtml(role.forward)') && flash.includes('paoHalfHtml(role.reverse)')
+      && flash.indexOf('paoHalfHtml(role.forward)') < flash.indexOf('paoHalfHtml(role.reverse)')
+      && flash.includes("role.reverse === 'off' ? ' pao-dot-off'"),
+      'left half forward, right half reverse, a sitting-out reverse marked off');
+    assert(flash.includes('const paoRoleTitle = (role, state) =>')
+      && flash.includes('pao.direction_number_${role}') && flash.includes('pao.direction_${role}_number')
+      && flash.includes('PAO_ROLES.map(r => paoRoleTitle(r, roles?.[r]))'),
+      'the tooltip spells out both directions of every role, off included');
+    for (const cls of ['new', 'due', 'ok', 'mastered']) {
+      assert(style.includes(`.pao-half-${cls}{background:var(--fc-${cls});}`),
+        `the ${cls} half is the chunk bar colour var, no new palette`);
+    }
+    assert(style.includes('.pao-dot-empty{border:1.5px solid var(--muted)')
+      && style.includes('.pao-dot{width:14px;height:14px')
+      && style.includes('@container (max-width:368px){\n  .pao-dot{width:12px;height:12px;}')
+      && style.includes('@container (min-width:681px) and (max-width:728px){\n  .pao-dot{width:12px;height:12px;}')
+      && style.includes('display:flex;gap:1px;overflow:hidden;}')
+      && style.includes('.pao-half-off{background:transparent;}')
+      && style.includes('.pao-dot-off{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--muted)'),
+      '14px dots (12px only where a cell cannot carry three of them), a 1px seam, a hollow dot unfilled and a hollow half sitting out');
+    assert(flash.includes('function paoReflexDetailHtml(deckId, row)')
+      && flash.includes('paoReflexDetailHtml(deckId, row)')
+      && flash.includes("t('pao.reflex_sits_out')") && flash.includes("t('pao.reflex_empty')")
+      && flash.includes('paoSeconds(item.stats.last_latency_ms)')
+      && flash.includes('chunkFmtDate(item.stats.next_review)'),
+      'the cell modal lists the six directions with state, last time, next review, or why untrainable');
+    assert(welcome.includes('const fcDue = dueCards.length;')
+      && welcome.includes('const textDue = textDueChunks.length;')
+      && welcome.includes('welcome-stat-value">${paoDue}</span>')
+      && !welcome.includes('welcome-stat-value">${paoDue + paoNew}</span>'),
+      'the overview counts due only for cards, chunks and reflexes — a fresh grid is never 600 due');
+    const today = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-today-svg.js'), 'utf-8');
+    assert(today.includes('value: f.paoDue,') && !today.includes('value: f.paoDue + f.paoNew'),
+      'the Today replica overview is due only too');
+    const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+    assert(mem.includes('PAO.paoGridStates(entries, stats, NOW)')
+      && mem.includes('Left half from the number, right back to it')
+      && mem.includes('half(role.forward, -1)') && mem.includes('half(role.reverse, 1)')
+      && mem.includes("role.reverse === 'off'"),
+      'the Memory replica paints the legend and both halves from the pure states');
+    assert(jsFiles['i18n.js'].includes('Left half from the number, right back to it')
+      && !mem.includes('left half number'),
+      'the replica legend is the app legend, word for word');
+    for (const key of ['dots_legend', 'state_new', 'state_mastered', 'state_off', 'reflex_sits_out', 'last_time']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`(?:^| )${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
+
+  test('pao wording fingerprint: a rewording is ignored everywhere, renaming back revives', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const now = new Date('2026-12-24T12:00:00Z');
+    const cell = { id: 'a', number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' };
+    const other = { id: 'b', number: 12, person: 'Ada Balloon', action: 'inflating', object: 'a hose' };
+    const stats = [
+      // Mastered person, stamped; due action, stamped; legacy object.
+      { id: 's1', entry_id: 'a', direction: 'number_person', wording: 'Dana Norton', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z', review_count: 6 },
+      { id: 's2', entry_id: 'a', direction: 'number_action', wording: 'juggling', stability: 2, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-22T12:00:00Z', review_count: 3 },
+      { id: 's3', entry_id: 'a', direction: 'number_object', wording: null, stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z', review_count: 4 },
+    ];
+    const itemOf = (entries, direction) => m.paoReflexItems(entries, stats)
+      .find(i => i.entry.id === 'a' && i.direction === direction);
+    assert(itemOf([cell, other], 'number_person').stats.id === 's1'
+      && itemOf([cell, other], 'number_object').stats.id === 's3',
+      'a matching stamp and a legacy null row are both the cell\'s stats');
+    assert(m.paoStatsMatchWording({ }, cell, 'person')
+      && m.paoStatsMatchWording({ wording: '  Dana Norton  ' }, cell, 'person')
+      && !m.paoStatsMatchWording({ wording: '' }, cell, 'person')
+      && !m.paoStatsMatchWording(null, cell, 'person'),
+      'missing is legacy, whitespace is not a rewording, \'\' fingerprints an empty field and matches nothing filled');
+    // The person is reworded (a cell save, or an import overwrite —
+    // both write this row and nothing else). One join, so the queue,
+    // the counts, the dots and the modal detail cannot disagree.
+    const reworded = { ...cell, person: 'Dario Neri' };
+    const items = m.paoReflexItems([reworded, other], stats);
+    const person = items.find(i => i.entry.id === 'a' && i.direction === 'number_person');
+    assert(person.stats === null && person.statsRow.id === 's1',
+      'the stale row is no surface\'s stats, but stays the one write target');
+    assert(itemOf([reworded, other], 'number_action').stats.id === 's2'
+      && itemOf([reworded, other], 'number_object').stats.id === 's3',
+      'the roles that were not reworded keep their reflexes, legacy included');
+    const counts = m.paoReflexCounts(items, now);
+    const dots = m.paoGridStates([reworded, other], stats, now).get('a');
+    assert(counts.due === 1 && dots.person.forward === 'new' && dots.action.forward === 'due'
+      && dots.object.forward === 'ok',
+      'counts and dot halves read the same join: new person, due action, on-track legacy object');
+    const queue = m.planPaoReflexQueue(items, now, 20, () => 0.5);
+    assert(queue.length === 1 && queue[0].direction === 'number_action',
+      'the queue serves the due action alone — the reworded person is new material held back while anything is due, never the mastered row');
+    // Nothing was deleted, so the old wording back — before any
+    // retraining — is the old schedule back, whole.
+    const revived = itemOf([cell, other], 'number_person');
+    assert(revived.stats.id === 's1' && revived.stats.stability === 30 && revived.stats.review_count === 6,
+      'renaming back before retraining revives the stats exactly');
+    // An import overwrite plans the same row write the save makes.
+    const parsed = m.parsePaoImport('49 | Dario Neri | juggling | a teapot\n');
+    const plan = m.planPaoImport(parsed.entries, [cell, other]);
+    assert(plan.overwrites.length === 1 && plan.overwrites[0].row.id === 'a',
+      'the import sees one overwrite of the filled cell');
+    const applied = [{ ...cell, ...plan.overwrites[0].entry, id: 'a' }, other];
+    assert(itemOf(applied, 'number_person').stats === null
+      && itemOf(applied, 'number_action').stats.id === 's2',
+      'an import overwrite\'s stale person is ignored, its unchanged action kept — no stats write involved');
+    // Every stats surface in the app is built on this join.
+    const flash = jsFiles['flashcards.js'];
+    for (const surface of ['paoReflexCounts(paoReflexItems(entries, paoStatsOf(id)), now)',
+      'paoGridStates(entries, paoStatsOf(deckId), new Date())',
+      'paoReflexItems(paoEntriesOf(deckId), paoStatsOf(deckId))',
+      'planPaoReflexQueue(paoReflexItems(entries, paoStatsOf(deckId))']) {
+      assert(flash.includes(surface), `counts/dots/modal/queue go through the one join: ${surface.slice(0, 40)}`);
+    }
+    const persist = flash.slice(flash.indexOf('async function persistPaoReflex'), flash.indexOf('window.paoReflexRate'));
+    assert((flash.match(/statsRow/g) || []).length === (persist.match(/statsRow/g) || []).length,
+      'statsRow appears in the rating write alone — no surface reads state from it');
+  });
+
+  test('pao wording fingerprint: every stats write stamps, retraining and pulls overwrite stale rows', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const flash = jsFiles['flashcards.js'];
+    const slice = (from, to) => flash.slice(flash.indexOf(from), flash.indexOf(to, flash.indexOf(from)));
+    const src = slice('async function persistPaoReflex', 'window.paoReflexRate')
+      + slice('async function pullPaoReflexes', 'window.paoRecallSubmit');
+    const calls = [];
+    const state = { db: { from: (table) => ({
+      update: (fields) => ({ eq: (col, id) => { calls.push({ op: 'update', table, fields, col, id }); return { error: null }; } }),
+      insert: (row) => ({ select: () => { calls.push({ op: 'insert', table, row }); return { data: [{ id: 'minted-' + calls.length, ...row }], error: null }; } }),
+    }) } };
+    const bases = [];
+    const fsrsUpdate = (base, rating, now) => { bases.push({ ...base }); return {
+      stability: 3, difficulty: 5, relearning: 0, last_review: now.toISOString(),
+      next_review: new Date(now.getTime() + 3 * 86400000).toISOString(),
+      review_count: (base.review_count || 0) + 1 }; };
+    const make = (initial) => new Function('state', 'fsrsUpdate', 'paoAppendLatency',
+      'paoPulledReflexes', 'paoRoleWording', 'paoStatsMatchWording', 'initial',
+      `let allPaoStats = initial; ${src}; return { persistPaoReflex, pullPaoReflexes, stats: () => allPaoStats };`)(
+      state, fsrsUpdate, m.paoAppendLatency, m.paoPulledReflexes, m.paoRoleWording, m.paoStatsMatchWording, initial);
+    const entry = { id: 'a', number: 49, person: 'Dario Neri', action: 'juggling', object: 'a teapot' };
+    const stale = { id: 's1', entry_id: 'a', direction: 'number_person', wording: 'Dana Norton',
+      stability: 30, difficulty: 4, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z',
+      review_count: 6, relearning: 0, last_latency_ms: 1100, recent_latencies: '[1100,1200]' };
+    // Retraining the new wording: the same row, a fresh base, a fresh
+    // latency history, the new stamp — the unique key never sees a
+    // second row and the old schedule is gone only now.
+    const w = make([{ ...stale }]);
+    const item = m.paoReflexItems([entry], w.stats()).find(i => i.direction === 'number_person');
+    await w.persistPaoReflex(item, 3, 2400);
+    assert(calls.length === 1 && calls[0].op === 'update' && calls[0].id === 's1'
+      && calls[0].fields.wording === 'Dario Neri' && calls[0].fields.review_count === 1
+      && calls[0].fields.recent_latencies === '[2400]',
+      'retraining overwrites the stale row whole and restamps it, latency history included');
+    assert(bases[0].stability === 0 && !bases[0].last_review,
+      'the FSRS base is new material, never the old wording\'s stability');
+    assert(w.stats().length === 1 && w.stats()[0].wording === 'Dario Neri',
+      'memory holds the one restamped row');
+    // A legacy row keeps its schedule and gains its stamp on review; a
+    // reflex with no row inserts stamped.
+    calls.length = 0; bases.length = 0;
+    const legacy = { id: 's3', entry_id: 'a', direction: 'number_object', wording: null, stability: 6,
+      difficulty: 5, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z',
+      review_count: 4, relearning: 0, recent_latencies: '[2000]' };
+    const w2 = make([{ ...legacy }]);
+    const items2 = m.paoReflexItems([entry], w2.stats());
+    await w2.persistPaoReflex(items2.find(i => i.direction === 'number_object'), 3, 1500);
+    await w2.persistPaoReflex(items2.find(i => i.direction === 'number_action'), 4, 900);
+    assert(bases[0].stability === 6 && calls[0].fields.wording === 'a teapot'
+      && calls[0].fields.review_count === 5 && calls[0].fields.recent_latencies === '[2000,1500]',
+      'a legacy row reviews from its own state and is stamped on that write');
+    assert(calls[1].op === 'insert' && calls[1].row.wording === 'juggling' && calls[1].row.direction === 'number_action',
+      'a first review inserts stamped');
+    // Pulls. A missed pair pulls both directions; the stale forward
+    // was mastered and the stale reverse long due — neither may be
+    // revived or skipped: both come back fresh and due now.
+    calls.length = 0;
+    const past = new Date(Date.now() - 86400000).toISOString();
+    const future = new Date(Date.now() + 30 * 86400000).toISOString();
+    const missed = (role) => [{ missed: [{ role, entry }] }];
+    const w3 = make([{ ...stale, next_review: future },
+      { id: 's2', entry_id: 'a', direction: 'person_number', wording: 'Dana Norton', stability: 30,
+        last_review: past, next_review: past, review_count: 6, last_latency_ms: 1100, recent_latencies: '[1100]' }]);
+    const pulled = await w3.pullPaoReflexes(missed('person'));
+    assert(pulled === 2 && calls.every(c => c.op === 'update')
+      && calls.every(c => c.fields.wording === 'Dario Neri' && c.fields.stability === 0
+        && c.fields.last_review === null && c.fields.review_count === 0
+        && c.fields.last_latency_ms === null && c.fields.recent_latencies === null
+        && new Date(c.fields.next_review) <= new Date()),
+      'a pull overwrites stale rows fresh and due — never revived mastered, never skipped as already due');
+    // A matching future row moves to now with its state intact (a
+    // legacy one gaining its stamp); a matching due row is untouched;
+    // no row at all inserts stamped.
+    calls.length = 0;
+    const w4 = make([
+      { id: 's4', entry_id: 'a', direction: 'number_action', wording: null, stability: 8, difficulty: 5,
+        last_review: past, next_review: future, review_count: 5, relearning: 0, last_latency_ms: 1800 },
+      { id: 's5', entry_id: 'a', direction: 'action_number', wording: 'juggling', stability: 8,
+        last_review: past, next_review: past, review_count: 5 },
+    ]);
+    const pulled4 = await w4.pullPaoReflexes(missed('action'));
+    assert(pulled4 === 1 && calls.length === 1 && calls[0].id === 's4'
+      && calls[0].fields.wording === 'juggling' && !('stability' in calls[0].fields)
+      && new Date(calls[0].fields.next_review) <= new Date(),
+      'a legacy future row is pulled due and stamped, FSRS intact; the matching due row is not postponed or rewritten');
+    calls.length = 0;
+    const w5 = make([]);
+    assert(await w5.pullPaoReflexes(missed('object')) === 2
+      && calls.every(c => c.op === 'insert' && c.row.wording === 'a teapot' && c.row.last_review === null),
+      'a pulled never-reviewed reflex inserts stamped, both directions');
+    // The two write paths above are the only ones there are.
+    assert((flash.match(/from\('pao_stats'\)\s*\n?\s*\.(?:update|insert)|from\('pao_stats'\)\.(?:update|insert)/g) || []).length === 5
+      && (flash.match(/wording/g) || []).length >= 5,
+      'reflex rating and the long-number pull are every pao_stats write, and each stamps');
+  });
+
+  test('pao wording fingerprint: column on every backend, demo stamped, offline unchanged', async () => {
+    const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
+    assert(/CREATE TABLE IF NOT EXISTS pao_stats \([\s\S]*?\n  wording TEXT,/.test(read('server/schema.sql')),
+      'the Local schema carries the nullable fingerprint');
+    const local = read('migrations/local-migrations.js');
+    assert(local.includes("'2.32.338':") && local.includes('ALTER TABLE pao_stats ADD COLUMN wording TEXT;')
+      && !/2\.32\.338[\s\S]*?UPDATE pao_stats/.test(local),
+      'Local migrates at 2.32.338 with no backfill — null is the legacy reading');
+    const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+    const store = { pao_stats: [
+      { id: 'a', wording: 'Dana' }, { id: 'b' }, { id: 'c', wording: null }, { id: 'd', wording: 49 }] };
+    await DRIVE_MIGRATIONS['2.32.338'](store);
+    assert(store.pao_stats[0].wording === 'Dana' && !('wording' in store.pao_stats[1])
+      && store.pao_stats[2].wording === null && store.pao_stats[3].wording === null,
+      'Drive leaves stamps and legacy rows exactly as they are, scrubbing only what cannot be meant');
+    await DRIVE_MIGRATIONS['2.32.338']({}); // a sparse store is skipped, not thrown on
+    assert(read('js/demo-data.js').includes('wording: data.pao_entries.find')
+      && read('js/demo-chooser.js').includes('wording: e[role]'),
+      'invented demo stats are stamped like real writes, so editing a demo cell resets it');
+    // Backup, restore, the offline cache and the Local server all move
+    // whole rows, so the column rides without a list to update.
+    assert(read('js/main.js').includes("'pao_entries', 'pao_stats'")
+      && read('js/adapters/offline-cache.js').includes("new Set(['prompts'])")
+      && read('server/server.js').includes('Object.keys(row)'),
+      'no column whitelist anywhere would drop wording on the way through');
+    // Offline / read-only is the texts behaviour, already: every
+    // training action is allowlisted, the digit fields work before
+    // the read-only input gate, and the two write paths are skipped
+    // rather than attempted — the menu says nothing is recorded.
+    const delegation = jsFiles['delegation.js'];
+    const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
+    for (const action of ['open-pao-training', 'open-pao-training-entry', 'go-to-pao-training',
+      'pao-train-mode', 'pao-train-menu', 'pao-reflex-reveal', 'pao-reflex-rate', 'pao-encode-done',
+      'pao-decode-check', 'pao-decode-next', 'pao-long-done', 'pao-recall-submit',
+      'pao-decode-input', 'pao-recall-input']) {
+      assert(allowed.includes(`'${action}': 1`), `read-only training must allow ${action}`);
+    }
+    assert(delegation.indexOf("action === 'pao-decode-input' || action === 'pao-recall-input'")
+      < delegation.indexOf('if (isReadOnly()) return; // non-filter inputs'),
+      'the digit cap runs before the read-only input gate, so recall fields type offline');
+    const flash = jsFiles['flashcards.js'];
+    assert(flash.includes('if (!state.readOnlyMode) await persistPaoReflex')
+      && flash.includes("s.mode === 'long' && !state.readOnlyMode ? await pullPaoReflexes(scores) : null")
+      && flash.includes("t('pao.read_only_note')"),
+      'sessions run and record nothing, with the menu saying so — never a refused write mid-session');
+    assert(read('js/adapters/drive.js').includes("'pao_entries', 'pao_stats'"),
+      'the Drive snapshot behind a cold offline boot carries the grid and its stats');
+  });
+
+  test('audit bugs: deck delete leaves no children, one retrievability, sync types, guards, dead code', async () => {
+    const flash = jsFiles['flashcards.js'];
+    // deleteDeckContents against a non-cascade in-memory store (Drive/Demo
+    // shape): deleting a deck row removes nothing by itself there.
+    const start = flash.indexOf('async function deleteDeckContents');
+    const src = flash.slice(start, flash.indexOf('\n}\n', start) + 3);
+    const store = {
+      flashcards: [{ id: 'c1', deck_id: 'd1' }, { id: 'c2', deck_id: 'd1' }, { id: 'c3', deck_id: 'd2' }],
+      texts: [{ id: 't1', deck_id: 'd1' }, { id: 't2', deck_id: 'd2' }],
+      text_line_progress: [{ id: 'p1', text_id: 't1' }, { id: 'p2', text_id: 't2' }],
+      flashcard_notes: [{ id: 'n1', proposed_deck: 'Deck One' }, { id: 'n2', proposed_deck: 'Other' }],
+      pao_entries: [{ id: 'e1', deck_id: 'd1' }, { id: 'e2', deck_id: 'd2' }],
+    };
+    const state = { db: { from: (table) => ({ delete: () => ({ eq: (col, v) => {
+      store[table] = store[table].filter(r => r[col] !== v);
+      return { data: null, error: null };
+    } }) }) } };
+    const fn = new Function('state', 'allCards', 'allTexts', 'allDrafts', 'deckIdForCard', 'deckIdForText', 'resolveDraftDeckId',
+      `${src}; return deleteDeckContents;`)(
+      state, store.flashcards, store.texts, store.flashcard_notes,
+      c => c.deck_id, t => t.deck_id, name => name === 'Deck One' ? 'd1' : 'd2');
+    await fn('d1');
+    assert(store.flashcards.map(r => r.id).join() === 'c3' && store.texts.map(r => r.id).join() === 't2'
+      && store.text_line_progress.map(r => r.id).join() === 'p2'
+      && store.flashcard_notes.map(r => r.id).join() === 'n2'
+      && store.pao_entries.map(r => r.id).join() === 'e2',
+      'a plain deck delete removes cards, texts, progress, drafts and PAO entries with no cascade, siblings untouched');
+    assert((flash.match(/await deleteDeckContents\(/g) || []).length === 2,
+      'deck delete and section subtree delete share the one contents delete');
+    assert(!flash.includes('CASCADE on FK — deleting the deck'),
+      'no path relies on the Local-only cascade again');
+    // One retrievability: Welcome imports flashcards' power curve.
+    const welcome = jsFiles['welcome.js'];
+    assert(welcome.includes('retrievability }') && !welcome.includes('Math.pow(0.9, elapsed'),
+      'Welcome averages the canonical power curve, no local exponential');
+    const rStart = flash.indexOf('const DECAY');
+    const rSrc = flash.slice(rStart, flash.indexOf('// Interval', rStart));
+    const { retrievability } = new Function(`${rSrc}; return { retrievability };`)();
+    const now = '2026-12-24T12:00:00Z';
+    assert(Math.abs(retrievability(10, '2026-12-14T12:00:00Z', now) - 0.9) < 1e-9,
+      'R(S,S) is 0.9 by construction');
+    assert(retrievability(10, '2026-11-24T12:00:00Z', now) > 0.75,
+      'the power curve decays slower than the old exponential past one stability');
+    // Calendar sync: the type map is derived, event included both ways.
+    const sync = jsFiles['calendar-sync.js'];
+    assert(sync.includes('const TYPE_TO_TABLE = Object.fromEntries')
+      && (sync.match(/TYPE_TO_TABLE\[itemType\]/g) || []).length === 3
+      && !sync.includes("{ habit: 'habits', todo: 'todos', birthday: 'birthdays' }"),
+      'pushType and deleteTypeEvents read the derived map, event included');
+    // Guards and dead code.
+    assert(/guardedNames = \[[\s\S]*?'saveNewFlashDeck'/.test(jsFiles['main.js']),
+      'the new-deck save is double-submit guarded like its siblings');
+    const all = Object.values(jsFiles).join('\n');
+    assert(!all.includes('showSignupOverlay') && !all.includes('listsSortBy') && !all.includes('.bucket-card'),
+      'the signup overlay, Lists name sort and .bucket-card are gone, not just uncalled');
+  });
+
+  test('Memory counts: deck-less orphans count nowhere, default and legacy items still count', async () => {
+    const flash = jsFiles['flashcards.js'];
+    const sect = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+    // The app's own helpers, sliced verbatim: deck resolution, type
+    // inference, the practice scopes, revisable progress, the getters.
+    const slice = (from, to) => {
+      const a = flash.indexOf(from), b = flash.indexOf(to, a);
+      assert(a !== -1 && b > a, `could not slice ${from}`);
+      return flash.slice(a, b);
+    };
+    const src = [
+      slice('function deckIdForCard', '\n// Backward-compat'),
+      slice('function getDeckType', '\nfunction deckTypeIcon'),
+      slice('function practiceDeckIds', '\nfunction isNewOrDue'),
+      slice('function revisableChunkProgress', '\nfunction textPracticePool'),
+      slice('function getFlashcardCounts', '\nexport {'),
+    ].join('\n');
+    const decks = [
+      { id: 'def', name: '', kind: 'bucket', parent_id: null, sort_order: 0, is_protected: 1 },
+      { id: 's', name: 'Geo', kind: 'section', parent_id: null, sort_order: 1 },
+      { id: 'd1', name: 'Capitals', kind: 'bucket', parent_id: 's', sort_order: 0, deck_type: 'flashcard' },
+      { id: 'd2', name: 'Poems', kind: 'bucket', parent_id: null, sort_order: 2, deck_type: 'text' },
+      { id: 'd3', name: 'Grid', kind: 'bucket', parent_id: null, sort_order: 3, deck_type: 'pao' },
+    ];
+    const tree = sect.buildSectionTree(decks.map(r => ({ ...r })));
+    const cards = [
+      { id: 'normal', deck_id: 'd1', deck: 'Capitals' },
+      { id: 'default', deck_id: 'def', deck: '' },
+      { id: 'legacyName', deck_id: null, deck: 'Capitals' },
+      { id: 'legacyNoRow', deck_id: null, deck: 'Vanished' }, // no deck row: the default fallback
+      { id: 'orphan', deck_id: 'gone', deck: 'Vanished' },
+      { id: 'inSection', deck_id: 's', deck: 'Geo' },
+      { id: 'wrongType', deck_id: 'd2', deck: 'Poems' },
+      { id: 'inGrid', deck_id: 'd3', deck: 'Grid' },
+    ];
+    const texts = [
+      { id: 'tNormal', deck_id: 'd2', deck: 'Poems' },
+      { id: 'tOrphan', deck_id: 'gone', deck: 'Vanished' },
+      { id: 'tWrongType', deck_id: 'd1', deck: 'Capitals' },
+    ];
+    const progress = [
+      { id: 'p1', text_id: 'tNormal', chunk_index: 0 },
+      { id: 'pOrphan', text_id: 'tOrphan', chunk_index: 0 },
+      { id: 'pTextGone', text_id: 'no-such-text', chunk_index: 0 },
+    ];
+    const g = new Function('_deckMap', '_deckByName', '_defaultDeckId', 'allCards', 'allTexts',
+      'allDrafts', 'allPaoEntries', 'allChunkProgress', 'bucketIdsInScope', 'getDeckTree',
+      'getTextChunks', 'chunkHasRoleLines',
+      `${src}; return { getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, getFlashcardCounts };`)(
+      new Map(decks.map(r => [r.id, r])),
+      new Map(decks.map(r => [r.name, r])),
+      'def', cards, texts, [{ id: 'n1' }, { id: 'n2' }],
+      [{ id: 'eOrphan', deck_id: 'gone' }], progress,
+      sect.bucketIdsInScope, () => tree, () => [], () => true);
+    assert(g.getFlashcards().map(c => c.id).join() === 'normal,default,legacyName,legacyNoRow',
+      'Welcome cards are the root practice scope: orphan, section, wrong-type and grid cards out, default and legacy in, got '
+      + g.getFlashcards().map(c => c.id).join());
+    assert(g.getTexts().map(t => t.id).join() === 'tNormal',
+      'orphan and wrong-type texts count nowhere');
+    assert(g.getRevisableTextProgress().map(p => p.id).join() === 'p1'
+      && g.getTextProgress().map(p => p.id).join() === 'p1',
+      'progress of an orphan text, or of no text, is out of every count');
+    const c = g.getFlashcardCounts();
+    assert(c.cards === 4 && c.texts === 1 && c.drafts === 2,
+      'the footer counts the same scope, drafts unscoped (the Drafts bucket shows them all)');
+    assert(cards.length === 8 && texts.length === 3 && progress.length === 3,
+      'filtering deletes nothing: the rows stay in the working set, storage and backups');
+    // PAO was already scoped: training decks come from the tree, so an
+    // entry whose grid is gone has no deck to be counted under.
+    assert(flash.includes("practiceDeckIds(scope, 'pao').map"),
+      'PAO counts stay tree-scoped');
+    // No unscoped read reaches a surface again.
+    assert(!flash.includes('allCards.length') && !flash.includes('allTexts.length')
+      && !flash.includes('allTexts.flatMap'),
+      'no raw card or text array length/flatMap survives in flashcards.js');
   });
 
   // ===================================================================

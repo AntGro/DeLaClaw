@@ -1,6 +1,6 @@
 # Sync Architecture — In-Memory / Google Drive / Google Calendar
 
-DeLaClaw's Google Drive backend is **local-first**: all reads and writes hit an in-memory store instantly. Two asynchronous layers persist and synchronize that data: **Google Drive** (durable storage) and **Google Calendar** (read-only projection of TODOs, habits, birthdays, and events).
+DeLaClaw's Google Drive backend is **local-first**: all reads and writes hit an in-memory store instantly. Two asynchronous layers persist and synchronize that data: **Google Drive** (durable storage) and **Google Calendar** (a one-way projection of TODOs, habits, birthdays, and events: DeLaClaw writes it and never takes item data back from it, but it does read the calendar it owns — see below).
 
 ## Data Flow Overview
 
@@ -24,24 +24,32 @@ flowchart TD
     MEM -->|"2. Re-render"| RENDER
     MEM -->|"3. scheduleSave(table)<br/>marks table dirty"| DEBOUNCE
     DEBOUNCE["Debounce timer<br/>(2s per table)"] -->|"4. flushTable()"| DJSON
-    DJSON -->|"5. _onTableFlushed"| CALSYNC
+    DJSON -->|"5. _onTableFlushed<br/>repair shared pointers first"| CALSYNC
     CALSYNC["syncCalendarTable()"] -->|"6. Push dirty items"| GCAL
 
     DJSON -->|"7. Poll every 30s<br/>(or on tab focus)"| POLL
     POLL["pollForChanges()"] -->|"8. If modifiedTime changed<br/>& table not dirty"| MEM
-    MEM -->|"9. _onExternalChange<br/>→ refresh*()"| RENDER
+    MEM -->|"9. _onExternalChange<br/>repair shared pointers → refresh*()"| RENDER
 ```
 
-## Startup / Connect Flow (target design — all phases)
+## Startup / Connect Flow
 
 What is fetched when the user connects, in order, drawn as columns so you can see
 *where* each step reads from — including the **Page** column, which shows what is
-rendered and when. Steps marked **planned** belong to phases 2–5 and are
-not implemented yet; everything else is shipped on `dev`.
+rendered and when. This describes what ships on `dev`. It was drawn during a phased
+build and long kept that framing; the phases landed, and the one step that never did
+— a `deletedAt` sweep of group folders — was dropped rather than deferred, because
+group deletion revokes permissions and trashes the folder immediately, writing no
+deletion marker for a sweep to find. It is gone from the diagram.
 Names below are the Google implementation, but the shape is backend-agnostic: any
 OAuth2 token issuer + file storage maps 1:1 (e.g. KDrive auth + KDrive folders).
-The IndexedDB offline cache is not part of this flow — it only applies when Drive auth is unobtainable, in which case the app boots read-only from the snapshot instead of failing the connect (see `backends.md` §6). The calendar is never read at
-startup either: it is a write-only projection, synced on table flush.
+The IndexedDB offline cache is not part of this flow — it only applies when Drive auth is unobtainable, in which case the app boots read-only from the snapshot instead of failing the connect (see `backends.md` §6). The calendar contributes no item data at
+startup: it is a one-way projection, synced on table flush. "Write-only" would be
+too strong, though — the app fetches its own calendar to verify it still exists, and
+lists its events (paginated) whenever it wipes it: disabling sync, resyncing, and
+the deterministic-event-ID migration all read the event list in order to delete it.
+Nothing read there is ever imported back into DeLaClaw, and no other calendar is
+touched (`calendar.app.created` allows only calendars the app created).
 **1** covers auth, **2** covers what happens at login right after auth (the
 personal-data track, which loads the `groups` table alongside the other
 personal tables), and **3** covers the sharing startup track, which runs in
@@ -94,7 +102,7 @@ Once the app holds a valid access token, login runs. In order:
    (table files found — a retry after a failed fresh install lands here too)
    or **fresh install** (no table files at all).
 3. **Existing install: download every per-table JSON file in parallel**,
-   keeping each file's ETag and modifiedTime. A missing file is not a failure —
+   keeping each file's modifiedTime. (The code also records whatever `ETag` header arrives; Drive sends none, so it is always empty and no upload ever carries a precondition.) A missing file is not a failure —
    that table simply starts empty. One failed download aborts the whole load
    (all-or-nothing) and returns to the login screen. The in-memory store is
    created here, seeded with the downloaded tables — the migrations below
@@ -105,8 +113,7 @@ Once the app holds a valid access token, login runs. In order:
      did not complete. The app downloads the backup, **replaces the in-memory
      tables with the backup's content**, then overwrites every table file in
      place from it (a table file missing from the folder is *created* from the
-     backup, not overwritten). The restore is authoritative — no ETag
-     preconditions — because the on-Drive state is known-bad partial-batch
+     backup, not overwritten). The restore is authoritative — like every upload here, it carries no precondition, Drive returning no ETag — because the on-Drive state is known-bad partial-batch
      data and the backup is the source of truth. The batch then re-runs from
      the backup's version on this clean state. If the restore itself fails, the
      backup is untouched (nothing is ever deleted before success) and the retry
@@ -132,9 +139,10 @@ Once the app holds a valid access token, login runs. In order:
 8. **Hide the login screen, show the app shell, and render the current view
    from memory.**
 9. **Start the 30s poll and the tab-focus poll** over the personal tables. The
-   calendar is never read at startup — it is a write-only projection. It
+   calendar gives no item data back at startup — it is a one-way projection. It
    syncs on table flush, plus one startup reconciliation of the local
-   `gcal_sync` ledger (section 3) — no calendar listing involved.
+   `gcal_sync` ledger (section 3), which is a local diff. Calendar reads happen
+   elsewhere and only to verify or wipe the app's own calendar.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'actorBkg': '#ffffff', 'actorBorder': '#cbd5e1', 'actorTextColor': '#0f172a', 'actorLineColor': '#cbd5e1', 'signalColor': '#334155', 'signalTextColor': '#1e293b', 'noteBkgColor': '#fffbeb', 'noteBorderColor': '#f59e0b', 'noteTextColor': '#78350f', 'labelBoxBkgColor': '#0f172a', 'labelBoxBorderColor': '#0f172a', 'labelTextColor': '#ffffff'}}}%%
@@ -160,7 +168,7 @@ sequenceDiagram
     App->>PF: "List folder files"
 
     alt Existing install — or retry after a failed fresh install — (table files found)
-        App->>PF: "Download per-table JSON files in parallel (keep ETag + modifiedTime)"
+        App->>PF: "Download per-table JSON files in parallel (keep modifiedTime)"
         rect rgb(253, 237, 236)
         opt A download fails
             PF-->>App: "Error"
@@ -244,7 +252,7 @@ sequenceDiagram
     App->>Page: "Render current view from in-memory data (welcome / todos / …)"
     App->>App: "Start 30s poll + tab-focus poll (personal tables) — local timer only, no Drive request"
 
-    Note over App,Page: "Calendar is never READ at startup (write-only projection)<br/>writes happen on table flush + one startup ledger reconciliation<br/>(local diff vs gcal_sync — no calendar listing)"
+    Note over App,Page: "No item data is read back from the calendar (one-way projection)<br/>writes happen on table flush + one startup ledger reconciliation<br/>(local diff vs gcal_sync). The app does read its own calendar<br/>to verify it exists and to list events before wiping it"
 ```
 
 ### 3 · Sharing startup
@@ -279,7 +287,7 @@ sequenceDiagram
     end
 
     par Per found owned folder
-        App->>OWN: "Find group.json + todos/habits/lists.json in parallel"
+        App->>OWN: "Find group.json + todos/habits/lists/events.json in parallel"
         rect rgb(253, 237, 236)
         opt The file listing itself fails
             OWN-->>App: "Error"
@@ -289,20 +297,20 @@ sequenceDiagram
         alt group.json missing on an owned folder (files deleted on Drive)
             App->>App: "Skipped chip with the stored name —<br/>the user's own group is never silently dropped"
         else group.json found
-            App->>OWN: "Download group.json + todos/habits/lists.json in parallel"
+            App->>OWN: "Download group.json + todos/habits/lists/events.json in parallel"
             rect rgb(253, 237, 236)
-            opt Any required file (group.json, todos/habits/lists.json) fails to download
+            opt Any required file (group.json, todos/habits/lists/events.json) fails to download
                 OWN-->>App: "Error for that file"
                 App->>App: "Group skipped this cycle — never partially loaded<br/>(a half-loaded group could show items as missing, and the user might recreate them,<br/>then the real file loads and there are duplicates)<br/>Shown with a 'skipped' chip in the Group tab sidebar<br/>Retried on the next page load — the 15s poll does not re-attempt it<br/>Other groups are unaffected"
             end
             end
         end
     and Per joined pointer
-        App->>JOIN: "Download group.json + todos/habits/lists.json via saved file IDs"
+        App->>JOIN: "Download group.json + todos/habits/lists/events.json via saved file IDs"
         rect rgb(253, 237, 236)
         opt Download fails with definite access loss<br/>(404, or 403 with a known access-loss reason)
             App->>App: "Group purged: pointer dropped from memory,<br/>all local item pointers deleted outright (no dialog),<br/>groups-row delete staged"
-            App->>PF: "Debounced flush (~2s) rewrites groups.json +<br/>todos/habits/list_items.json without the purged rows"
+            App->>PF: "Debounced flush (~2s) rewrites groups.json +<br/>todos/habits/list_items/events.json without the purged rows"
             App->>CAL: "Pointer-row deletes dirty the tables →<br/>on flush syncTable deletes their events (via gcal_sync)"
             App->>Page: "Info toast — no longer have access to the group"
         end
@@ -330,8 +338,8 @@ sequenceDiagram
             App->>JOIN: "Flip own row to 'joined' + re-upload group.json<br/>repairs a join whose pointer was saved but whose pending→joined upload failed (displayName falls back to the Google account name)<br/>Best-effort: retried next load, never fails startup"
         end
     end
-    App->>Page: "Render sharing pane (fills in if already open)"
-    App->>CAL: "reconcileLedger: diff every syncable TODO / habit / birthday<br/>against its gcal_sync entry (local only)"
+    App->>Page: "Render the Group tab (fills in if already open)"
+    App->>CAL: "reconcileLedger: diff every syncable TODO / habit / birthday / event<br/>against its gcal_sync entry (local only)"
     alt Items with no ledger entry (entry write/upload was lost,<br/>or the sync never ran for them)
         App->>CAL: "Mark dirty → syncTable creates the event<br/>409 = event already there → adopt it and record the entry"
     else Nothing missing
@@ -346,15 +354,12 @@ sequenceDiagram
     App->>JOIN: "Poll every 15s (per-group files)"
     App->>App: "Poll: a changed group.json name updates<br/>the local groups row too (creator rename)"
     App->>Page: "On sharing-changed → re-render sharing UI"
-    App->>App: "sharing-changed → syncSharedTodos/Habits<br/>create pointers for new shared items"
+    App->>App: "sharing-changed → syncShared*<br/>repair duplicates, defer own items inside<br/>the shared_at grace period, create missing pointers"
     App->>CAL: "Pointer inserts dirty the tables → on flush<br/>syncTable resolves dates through the payload →<br/>dated shared items get events titled<br/>[TODO][category][group] / [Habit][category][group]"
     App->>CAL: "On later sharing-changed: diff payload fields + group name vs fingerprint → markCalDirty on real change<br/>drive syncTable directly (no local row is written, so no flush would consume the dirty marks)<br/>events created, patched or deleted (a creator rename re-titles via the group-name field)"
 
     Note over App,JOIN: "a joined group's folder becoming unreachable (404, or 403<br/>with a known access-loss reason) purges the group: pointers deleted<br/>outright, no dialog, info toast — at startup and in the 15s poll.<br/>Throttled or unknown-reason 403s never purge."
 
-    rect rgb(255, 243, 205)
-    Note over App,OWN: "Planned · phase 4: startup sweep permanently deletes<br/>group folders whose deletedAt is older than 30 days"
-    end
 ```
 ## Write Path (User Edits an Item)
 
@@ -379,10 +384,10 @@ sequenceDiagram
 
     DT->>TIMER: setTimeout(2000ms)
 
-    TIMER->>DRIVE: flushTable(table)<br/>Upload JSON with ETag
+    TIMER->>DRIVE: flushTable(table)<br/>Upload JSON unconditionally<br/>(Drive returns no ETag)
     DRIVE-->>TIMER: Success
     TIMER->>DT: dirtyTables.delete(table)
-    TIMER->>CAL: _onTableFlushed(table)
+    TIMER->>CAL: _onTableFlushed(table)<br/>repair duplicate shared pointers first<br/>(TODOs, habits, list items, events)
 
     CAL->>CAL: syncTable(table)<br/>Consume _dirtyItems set
     CAL->>CAL: For each dirty ID:<br/>compare DB row ↔ existing event
@@ -419,14 +424,14 @@ sequenceDiagram
         Note over POLL: Skip — local edit<br/>in flight, don't overwrite
     else modifiedTime changed & table clean
         POLL->>DRIVE: Download new JSON
-        DRIVE-->>POLL: File content + ETag
+        DRIVE-->>POLL: File content
 
         POLL->>POLL: Compare JSON content<br/>(skip if identical — own flush reflected back)
 
         alt Data actually changed
-            POLL->>MEM: Replace in-memory store
-            POLL->>MEM: Update fileMeta (ETag, modifiedTime)
-            MEM->>UI: _onExternalChange(table)<br/>→ refresh*() → re-render
+            POLL->>MEM: Reconcile into memory (sync intents,<br/>key-value tables take the remote version)
+            POLL->>MEM: Update fileMeta (modifiedTime)
+            MEM->>UI: _onExternalChange(table)<br/>repair duplicate shared pointers<br/>→ refresh*() → re-render
         else Same data (own write echoed)
             POLL->>MEM: Update fileMeta only
         end
@@ -541,8 +546,9 @@ The sync bar reflects the current state of Drive persistence:
 
 - **Tab close / visibility hidden** → `forceSave()` fires with `keepalive: true` (skipped if payload > 64 KB)
 - **Flush failure** → table stays in `dirtyTables`, `scheduleSave` retries automatically
-- **ETag conflict (412)** → Drive adapter re-reads and reconciles with in-memory sync intents (`createdIds`/`deletedIds`): a row absent remotely is a remote deletion unless this tab created it and hasn't uploaded it yet; present on both sides → newer `updated_at` wins. Key-value tables (`settings`, `prompts`) keep the key-based merge. Then retries
+- **No optimistic locking** → the adapter contains `If-Match`/412 handling, but Google Drive returns no ETag on these requests, so no precondition is sent and that path is dead. Flushes are unconditional whole-table writes. The intent reconciliation that code was written for (`createdIds`/`deletedIds`: a row absent remotely is a remote deletion unless this tab created it and hasn't uploaded it yet; present on both sides → newer `updated_at` wins) runs on the poll instead, for tables that are not dirty. Two devices dirty on the same table inside one poll window therefore end last-flush-wins for the whole table — a real, accepted window, not a solved problem
 - **Poll reconciles, doesn't overwrite** → a downloaded table is reconciled against the in-memory store with the same intent engine, so a deletion on another device propagates instead of being resurrected by a stale local copy
+- **Duplicate shared pointers converge to one personal pointer per group item** → a group item and its personal pointer travel in different files. New items carry `shared_at`; the creator's other tabs/devices wait one minute and retry before planting a recovery pointer. Pointer sync, personal polls repair duplicates for TODOs, habits, list items and events, preferring personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted
 - **Poll skips dirty tables** → prevents overwriting local edits that haven't flushed yet
 - **`isEditing()` guard** → external changes don't refresh UI while user is inline-editing
 - **Calendar sync disabled** → `syncTable` returns early if `prefs.enabled` is false; `_onTableFlushed` still fires but sync is a no-op

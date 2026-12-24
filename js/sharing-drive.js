@@ -19,25 +19,18 @@ import {
 } from './sharing-file-reconcile.js';
 import { t } from './i18n.js';
 import { createMutationQueue } from './sharing-mutation-queue.js';
+import { SHARING_FILE_KEYS, SHARING_ITEM_TYPES } from './sharing-interface.js';
 //
 // See sharing-interface.js for the abstract contract this implements.
 //
-// HYBRID MODEL: two ways to join a shared group
-//
-//   1. LINK JOIN (drive.file scope — default, no scary permissions)
+// JOINING: link join only (drive.file scope). No auto-discovery, no
+// trusted-contacts allowlist, and the full drive scope is never
+// requested.
 //      A creates group → A invites B by email (shares folder) →
 //      A sends B invite code → B pastes code →
 //      Google Picker opens → B selects the shared files →
 //      Picker grants drive.file access → B saves the file IDs in the
 //      groups table → done.
-//
-//   2. AUTO-DISCOVERY (full drive scope — opt-in via Settings)
-//      A creates group → A invites B → B has A in trusted contacts →
-//      B's app auto-discovers via sharedWithMe query → loads group.
-//
-// Both paths produce the same GroupEntry. A single group can have
-// members using either path. Invite codes always work regardless of
-// scope.
 //
 // Scenarios (A=Alice, B=Bob, C=Carol, D=Dave):
 //
@@ -84,7 +77,7 @@ const { sharedRoot: SHARED_ROOT_NAME, groupPrefix: GROUP_PREFIX } =
   driveFolderNames(currentHostname());
 const POLL_MS          = 15_000;      // 15s — faster than personal (30s)
 const MAX_RETRIES      = 2;
-const ITEM_TYPES       = ['todos', 'habits', 'lists', 'events'];
+const ITEM_TYPES       = SHARING_FILE_KEYS; // one enumeration, in sharing-interface.js
 const EXTRA_COUNT      = 10;
 const EXTRA_FILES      = Array.from({ length: EXTRA_COUNT }, (_, i) => `extra_${i + 1}`);
 // Named placeholder files for future features (group messages, games).
@@ -955,8 +948,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
   /** Map item_type to the per-type file key. */
   function typeKey(itemType) {
-    if (itemType === 'list_item') return 'lists';
-    return itemType + 's';   // todo → todos, habit → habits
+    return SHARING_ITEM_TYPES[itemType]?.file || (itemType + 's');
   }
 
   /** Load a single group from its Drive subfolder. */
@@ -1928,6 +1920,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         done_at: null,
         created_by: member_id,
         created_at: new Date().toISOString(),
+        shared_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
 
@@ -2049,6 +2042,8 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     async addSharedHabit(groupId, habitData, { onStaged } = {}) {
       const e = _groups.get(groupId);
       if (!e) throw new Error(`Group ${groupId} not loaded`);
+      // The habit may be old; shared_at is when it entered the group.
+      habitData.shared_at = new Date().toISOString();
       if (!e.typeData.habits) e.typeData.habits = [];
       e.typeData.habits.push(habitData);
       const intents = intentStateFor(e, 'habits');

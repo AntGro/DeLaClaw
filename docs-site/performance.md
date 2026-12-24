@@ -10,7 +10,7 @@ All files are served as raw, unminified source. No build step, no transpilation.
 
 ### JavaScript
 
-Feature modules live in `js/` and adapters in `js/adapters/`. The largest modules are `main.js` (app bootstrap, settings, login, view switching), `i18n.js` (translation strings for 3 languages), `habits.js`, and `flashcards.js`. Sharing logic is split across several modules (`sharing.js`, `sharing-ui.js`, `sharing-drive.js`, `sharing-interface.js`, `sharing-envelope.js`). Other modules handle individual features (todos, birthdays, lists, welcome), drag-and-drop (`item-utils.js`), utilities, and the landing page (hero, logo).
+Feature modules live in `js/` and adapters in `js/adapters/`. The largest modules are `main.js` (app bootstrap, settings, login, view switching), `i18n.js` (translation strings for 3 languages), `habits.js`, and `flashcards.js`. Sharing logic is split across several modules (`sharing.js`, `sharing-ui.js`, `sharing-drive.js`, `sharing-interface.js`, `sharing-envelope.js`, `sharing-file-reconcile.js`, `sharing-mutation-queue.js`, `shared-pointers.js`). Other modules handle individual features (todos, birthdays, lists, welcome), drag-and-drop (`item-utils.js`), utilities, and the landing page (hero, logo).
 
 ### CSS
 
@@ -25,7 +25,8 @@ None — no external JS libraries are vendored since three.js was dropped (Nov 2
 | Resource | Blocking? |
 |---|---|
 | Google Identity Services (`accounts.google.com`) | No (async) |
-| Google API client (`apis.google.com`) | No (loaded on demand) |
+| Google API client (`apis.google.com/js/api.js`) | No, but not on demand either: a plain `async defer` script tag in `index.html`, so it is fetched on every page load, demo and Local included, although only the Drive file picker uses it — and only that picker module (`gapi.load('picker')`) loads on demand |
+| Cloudflare Web Analytics beacon (`static.cloudflareinsights.com`) | No (`type="module"`, so deferred) — but unconditional in `index.html`, self-served copies included |
 | DM Sans font (Google Fonts) | Render-blocking (`<link>` in `<head>`, uses `display=swap`) |
 
 ## Network requests on initial load
@@ -37,7 +38,7 @@ None — no external JS libraries are vendored since three.js was dropped (Nov 2
 5. `manifest.json` + PWA icons
 6. Hero storm SVG — generated inline by logo.js, no extra asset
 
-After first load, the service worker serves all assets from cache (network-first strategy with precache fallback).
+After first load the service worker is **network-first**, which is the opposite of serving from cache: every same-origin request tries the network, caches a successful response, and falls back to the precache only when the fetch fails. Fresh deploys therefore land immediately and no stale shell can pin an old version, at the price of a network round trip per asset on every online load — the cache buys offline use and resilience, not speed. Google API calls are never intercepted.
 
 ## Render-blocking resources
 
@@ -49,17 +50,17 @@ Two resources block first paint:
 ### Potential improvements (not implemented)
 
 - **Self-host the font**: DM Sans could be served from the repo's own static files to eliminate the Google Fonts DNS lookup and make the app fully self-contained.
-- **Code splitting**: `demo-data.js` and `demo-chooser.js` are only needed in demo mode. `hero.js` and `logo.js` are only needed for the landing page. Dynamic imports could defer these.
+- **Code splitting**: some already exists — the demo datasets and chooser, the Drive and Demo adapters and the sharing implementation are dynamic imports, so a Drive session never parses the demo data. What is still eager: every feature module (all tabs load at boot, visited or not), `hero.js` and `logo.js` after the gate is long gone, and the Google API client script tag, which only the Drive file picker needs. Note the service worker precaches the lot regardless, so splitting saves parse time, not first-install bytes.
 - **Minification**: a simple minification pass would reduce JS significantly. Not implemented because the project intentionally ships readable source, so users can inspect the code they run.
 - **i18n splitting**: `i18n.js` includes all 3 languages. Could load only the active language and lazy-load others on switch.
 
 ## Runtime performance
 
 - **No virtual DOM**: all renders are full DOM replacements via `.innerHTML`. This is efficient for the current data scale (hundreds of items per table) but would need optimization for thousands.
-- **Sequential data loading**: on login, settings are loaded before the first render. Feature-specific data (todos, habits, etc.) is loaded per-view. Could be parallelized with `Promise.all()` for faster startup.
-- **No debouncing on search**: search/filter functions fire on every keypress. For large datasets, debouncing would help.
+- **Sequential data loading, all of it up front**: nothing is loaded per view. On login the sharing load is awaited, then TODOs, Habits, Birthdays, Events, Flashcards and Lists are refreshed one after another, so every tab's data is in memory before the first real render and switching tabs never fetches. On Drive and Demo those refreshes read an in-memory store that was already downloaded whole, so the sequence costs rendering work rather than round trips; on Local REST each one is its own HTTP request, and that is where parallelising would show.
+- **Search is debounced**: the delegation layer holds every `filter-*` input for 150ms and runs the filter with the latest value, because a filter walks the rendered DOM. Clearing the box is the exception — an empty value filters at once, so the page comes back without the wait. Drive write-back is debounced separately (2 seconds per table), and the calendar re-renders 200ms after a resize settles.
 - **Drag-and-drop**: uses long-press + pointer events with FLIP animation (not native HTML drag). Native `dragstart` is explicitly prevented. Performant for current list sizes.
 
 ## Conclusion
 
-For a personal productivity tool with moderate data volumes, performance is adequate. The main bottleneck is initial load time due to render-blocking resources (CSS, fonts) before first paint. After the service worker is installed, subsequent loads are near-instant from cache. The no-build philosophy is a deliberate architectural choice that trades bundle optimization for development simplicity and source transparency.
+For a personal productivity tool with moderate data volumes, performance is adequate. The main bottleneck is initial load time due to render-blocking resources (CSS, fonts) before first paint. The service worker does not make online loads near-instant — network-first means they still pay the network, and what it buys is a working offline shell and a deploy that is never stale. The no-build philosophy is a deliberate architectural choice that trades bundle optimization for development simplicity and source transparency.

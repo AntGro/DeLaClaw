@@ -14,15 +14,15 @@
 <rect x="0" y="0" width="402" height="43.6" fill="#fdfdfd" />
 <rect x="0" y="42.6" width="402" height="1" fill="#dcdcde" />
 <svg x="6" y="7.8" width="28" height="28" viewBox="0 0 400 400" color="#454dc6"><circle cx="200" cy="200" r="180.00" fill="none" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="380.00" y1="200.00" x2="159.95" y2="24.51" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="312.23" y1="59.27" x2="37.83" y2="121.90" stroke="currentColor" stroke-opacity="0.9999999999999998" stroke-width="10"/><line x1="159.95" y1="24.51" x2="37.83" y2="278.10" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="37.83" y1="121.90" x2="159.95" y2="375.49" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="37.83" y1="278.10" x2="312.23" y2="340.73" stroke="currentColor" stroke-opacity="1" stroke-width="10"/><line x1="159.95" y1="375.49" x2="380.00" y2="200.00" stroke="currentColor" stroke-opacity="0.9999999999999998" stroke-width="10"/><line x1="312.23" y1="340.73" x2="312.23" y2="59.27" stroke="currentColor" stroke-opacity="0.9999999999999998" stroke-width="10"/></svg>
-<svg x="56.7" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-<svg x="102.1" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
-<svg x="147.5" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-<path d="M 188.2 4 H 215.6 Q 223.6 4 223.6 12 V 39.6  H 180.2  V 12 Q 180.2 4 188.2 4 Z" fill="#fceff5" />
-<svg x="192.9" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ec4899" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-<path d="M 190.9 41.1 H 212.9 Q 214.9 41.1 214.9 43.1 V 43.6  H 188.9  V 43.1 Q 188.9 41.1 190.9 41.1 Z" fill="#ec4899" />
-<svg x="238.3" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
-<svg x="283.7" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M3 18h18"/><path d="M3 6h18"/></svg>
-<svg x="329.1" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06b6d4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+<svg x="56.7" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+<svg x="102.1" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#15803d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>
+<svg x="147.5" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#db2777" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+<path d="M 188.2 4 H 215.6 Q 223.6 4 223.6 12 V 39.6  H 180.2  V 12 Q 180.2 4 188.2 4 Z" fill="#f8eeea" />
+<svg x="192.9" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c2410c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+<path d="M 190.9 41.1 H 212.9 Q 214.9 41.1 214.9 43.1 V 43.6  H 188.9  V 43.1 Q 188.9 41.1 190.9 41.1 Z" fill="#c2410c" />
+<svg x="238.3" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0e7490" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>
+<svg x="283.7" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M3 18h18"/><path d="M3 6h18"/></svg>
+<svg x="329.1" y="12.8" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9333ea" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
 <svg x="372" y="13.8" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
 <path d="M 14 51.6 H 44 Q 52 51.6 52 59.6 V 77.3 Q 52 85.3 44 85.3 H 14 Q 6 85.3 6 77.3 V 59.6 Q 6 51.6 14 51.6 Z" fill="#eeeef0" stroke="#dcdcde"/>
 <svg x="21" y="60.5" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
@@ -41,7 +41,7 @@
 <clipPath id="cal-disc-clip"><path d="M 255.7 91.7 H 285.7 Q 293.7 91.7 293.7 99.7 V 117.4 Q 293.7 125.4 285.7 125.4 H 255.7 Q 247.7 125.4 247.7 117.4 V 99.7 Q 247.7 91.7 255.7 91.7 Z"/></clipPath>
 <g clip-path="url(#cal-disc-clip)">
 <path d="M 270.7 108.6 L 270.7488 84.55000000000001 A 24 24 0 0 1 294.7488 108.55000000000001 Z" fill="#e0e7f8"/>
-<path d="M 270.7 108.6 L 294.7488 108.55000000000001 A 24 24 0 0 1 270.7488 132.55 Z" fill="#dcf5e5"/>
+<path d="M 270.7 108.6 L 294.7488 108.55000000000001 A 24 24 0 0 1 270.7488 132.55 Z" fill="#d9f3ea"/>
 <path d="M 270.7 108.6 L 270.7488 132.55 A 24 24 0 0 1 246.74880000000002 108.55000000000001 Z" fill="#fae2ee"/>
 <path d="M 270.7 108.6 L 246.74880000000002 108.55000000000001 A 24 24 0 0 1 270.7488 84.55000000000001 Z" fill="#d7efef"/>
 </g>
@@ -70,174 +70,174 @@
 <text x="314.7" y="190.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">5</text>
 <path d="M 355.1 171 H 388 Q 398 171 398 181 V 217 Q 398 227 388 227 H 355.1 Q 345.1 227 345.1 217 V 181 Q 345.1 171 355.1 171 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="371.6" y="190.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">6</text>
-<circle cx="367.1" cy="205" r="3" fill="#22c55e"/>
-<circle cx="376.1" cy="205" r="3" fill="#22c55e"/>
+<circle cx="367.1" cy="205" r="3" fill="#10b981"/>
+<circle cx="376.1" cy="205" r="3" fill="#10b981"/>
 <path d="M 14 231 H 46.9 Q 56.9 231 56.9 241 V 277 Q 56.9 287 46.9 287 H 14 Q 4 287 4 277 V 241 Q 4 231 14 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <circle cx="30.4" cy="247" r="11" fill="#3969d9"/>
 <text x="30.4" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#ffffff" text-anchor="middle">7</text>
 <circle cx="12.4" cy="265" r="3" fill="#009d9e"/>
-<circle cx="21.4" cy="265" r="3" fill="#22c55e"/>
-<circle cx="30.4" cy="265" r="3" fill="#22c55e"/>
-<circle cx="39.4" cy="265" r="3" fill="#22c55e"/>
-<circle cx="48.4" cy="265" r="3" fill="#22c55e"/>
+<circle cx="21.4" cy="265" r="3" fill="#10b981"/>
+<circle cx="30.4" cy="265" r="3" fill="#10b981"/>
+<circle cx="39.4" cy="265" r="3" fill="#10b981"/>
+<circle cx="48.4" cy="265" r="3" fill="#10b981"/>
 <path d="M 70.9 231 H 103.7 Q 113.7 231 113.7 241 V 277 Q 113.7 287 103.7 287 H 70.9 Q 60.9 287 60.9 277 V 241 Q 60.9 231 70.9 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="87.3" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">8</text>
 <circle cx="69.3" cy="265" r="3" fill="#009d9e"/>
 <circle cx="78.3" cy="265" r="3" fill="#3969d9"/>
-<circle cx="87.3" cy="265" r="3" fill="#22c55e"/>
-<circle cx="96.3" cy="265" r="3" fill="#22c55e"/>
-<circle cx="105.3" cy="265" r="3" fill="#22c55e"/>
+<circle cx="87.3" cy="265" r="3" fill="#10b981"/>
+<circle cx="96.3" cy="265" r="3" fill="#10b981"/>
+<circle cx="105.3" cy="265" r="3" fill="#10b981"/>
 <path d="M 127.7 231 H 160.6 Q 170.6 231 170.6 241 V 277 Q 170.6 287 160.6 287 H 127.7 Q 117.7 287 117.7 277 V 241 Q 117.7 231 127.7 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="144.1" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">9</text>
 <circle cx="126.1" cy="265" r="3" fill="#3969d9"/>
-<circle cx="135.1" cy="265" r="3" fill="#22c55e"/>
-<circle cx="144.1" cy="265" r="3" fill="#22c55e"/>
-<circle cx="153.1" cy="265" r="3" fill="#22c55e"/>
-<circle cx="162.1" cy="265" r="3" fill="#22c55e"/>
+<circle cx="135.1" cy="265" r="3" fill="#10b981"/>
+<circle cx="144.1" cy="265" r="3" fill="#10b981"/>
+<circle cx="153.1" cy="265" r="3" fill="#10b981"/>
+<circle cx="162.1" cy="265" r="3" fill="#10b981"/>
 <path d="M 184.6 231 H 217.4 Q 227.4 231 227.4 241 V 277 Q 227.4 287 217.4 287 H 184.6 Q 174.6 287 174.6 277 V 241 Q 174.6 231 184.6 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="201" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">10</text>
 <circle cx="183" cy="265" r="3" fill="#ec4899"/>
 <circle cx="192" cy="265" r="3" fill="#009d9e"/>
 <circle cx="201" cy="265" r="3" fill="#3969d9"/>
-<circle cx="210" cy="265" r="3" fill="#22c55e"/>
-<circle cx="219" cy="265" r="3" fill="#22c55e"/>
+<circle cx="210" cy="265" r="3" fill="#10b981"/>
+<circle cx="219" cy="265" r="3" fill="#10b981"/>
 <path d="M 241.4 231 H 274.3 Q 284.3 231 284.3 241 V 277 Q 284.3 287 274.3 287 H 241.4 Q 231.4 287 231.4 277 V 241 Q 231.4 231 241.4 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="257.9" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">11</text>
 <circle cx="239.9" cy="265" r="3" fill="#009d9e"/>
 <circle cx="248.9" cy="265" r="3" fill="#3969d9"/>
-<circle cx="257.9" cy="265" r="3" fill="#22c55e"/>
-<circle cx="266.9" cy="265" r="3" fill="#22c55e"/>
-<circle cx="275.9" cy="265" r="3" fill="#22c55e"/>
+<circle cx="257.9" cy="265" r="3" fill="#10b981"/>
+<circle cx="266.9" cy="265" r="3" fill="#10b981"/>
+<circle cx="275.9" cy="265" r="3" fill="#10b981"/>
 <path d="M 298.3 231 H 331.1 Q 341.1 231 341.1 241 V 277 Q 341.1 287 331.1 287 H 298.3 Q 288.3 287 288.3 277 V 241 Q 288.3 231 298.3 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="314.7" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">12</text>
 <circle cx="296.7" cy="265" r="3" fill="#009d9e"/>
-<circle cx="305.7" cy="265" r="3" fill="#22c55e"/>
-<circle cx="314.7" cy="265" r="3" fill="#22c55e"/>
-<circle cx="323.7" cy="265" r="3" fill="#22c55e"/>
-<circle cx="332.7" cy="265" r="3" fill="#22c55e"/>
+<circle cx="305.7" cy="265" r="3" fill="#10b981"/>
+<circle cx="314.7" cy="265" r="3" fill="#10b981"/>
+<circle cx="323.7" cy="265" r="3" fill="#10b981"/>
+<circle cx="332.7" cy="265" r="3" fill="#10b981"/>
 <path d="M 355.1 231 H 388 Q 398 231 398 241 V 277 Q 398 287 388 287 H 355.1 Q 345.1 287 345.1 277 V 241 Q 345.1 231 355.1 231 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="371.6" y="250.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">13</text>
-<circle cx="353.6" cy="265" r="3" fill="#22c55e"/>
-<circle cx="362.6" cy="265" r="3" fill="#22c55e"/>
-<circle cx="371.6" cy="265" r="3" fill="#22c55e"/>
-<circle cx="380.6" cy="265" r="3" fill="#22c55e"/>
-<circle cx="389.6" cy="265" r="3" fill="#22c55e"/>
+<circle cx="353.6" cy="265" r="3" fill="#10b981"/>
+<circle cx="362.6" cy="265" r="3" fill="#10b981"/>
+<circle cx="371.6" cy="265" r="3" fill="#10b981"/>
+<circle cx="380.6" cy="265" r="3" fill="#10b981"/>
+<circle cx="389.6" cy="265" r="3" fill="#10b981"/>
 <path d="M 14 291 H 46.9 Q 56.9 291 56.9 301 V 337 Q 56.9 347 46.9 347 H 14 Q 4 347 4 337 V 301 Q 4 291 14 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="30.4" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">14</text>
 <circle cx="12.4" cy="325" r="3" fill="#009d9e"/>
 <circle cx="21.4" cy="325" r="3" fill="#3969d9"/>
-<circle cx="30.4" cy="325" r="3" fill="#22c55e"/>
-<circle cx="39.4" cy="325" r="3" fill="#22c55e"/>
-<circle cx="48.4" cy="325" r="3" fill="#22c55e"/>
+<circle cx="30.4" cy="325" r="3" fill="#10b981"/>
+<circle cx="39.4" cy="325" r="3" fill="#10b981"/>
+<circle cx="48.4" cy="325" r="3" fill="#10b981"/>
 <path d="M 70.9 291 H 103.7 Q 113.7 291 113.7 301 V 337 Q 113.7 347 103.7 347 H 70.9 Q 60.9 347 60.9 337 V 301 Q 60.9 291 70.9 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="87.3" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">15</text>
-<circle cx="69.3" cy="325" r="3" fill="#22c55e"/>
-<circle cx="78.3" cy="325" r="3" fill="#22c55e"/>
-<circle cx="87.3" cy="325" r="3" fill="#22c55e"/>
-<circle cx="96.3" cy="325" r="3" fill="#22c55e"/>
-<circle cx="105.3" cy="325" r="3" fill="#22c55e"/>
+<circle cx="69.3" cy="325" r="3" fill="#10b981"/>
+<circle cx="78.3" cy="325" r="3" fill="#10b981"/>
+<circle cx="87.3" cy="325" r="3" fill="#10b981"/>
+<circle cx="96.3" cy="325" r="3" fill="#10b981"/>
+<circle cx="105.3" cy="325" r="3" fill="#10b981"/>
 <path d="M 127.7 291 H 160.6 Q 170.6 291 170.6 301 V 337 Q 170.6 347 160.6 347 H 127.7 Q 117.7 347 117.7 337 V 301 Q 117.7 291 127.7 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="144.1" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">16</text>
 <circle cx="126.1" cy="325" r="3" fill="#3969d9"/>
-<circle cx="135.1" cy="325" r="3" fill="#22c55e"/>
-<circle cx="144.1" cy="325" r="3" fill="#22c55e"/>
-<circle cx="153.1" cy="325" r="3" fill="#22c55e"/>
-<circle cx="162.1" cy="325" r="3" fill="#22c55e"/>
+<circle cx="135.1" cy="325" r="3" fill="#10b981"/>
+<circle cx="144.1" cy="325" r="3" fill="#10b981"/>
+<circle cx="153.1" cy="325" r="3" fill="#10b981"/>
+<circle cx="162.1" cy="325" r="3" fill="#10b981"/>
 <path d="M 184.6 291 H 217.4 Q 227.4 291 227.4 301 V 337 Q 227.4 347 217.4 347 H 184.6 Q 174.6 347 174.6 337 V 301 Q 174.6 291 184.6 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="201" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">17</text>
-<circle cx="187.5" cy="325" r="3" fill="#22c55e"/>
-<circle cx="196.5" cy="325" r="3" fill="#22c55e"/>
-<circle cx="205.5" cy="325" r="3" fill="#22c55e"/>
-<circle cx="214.5" cy="325" r="3" fill="#22c55e"/>
+<circle cx="187.5" cy="325" r="3" fill="#10b981"/>
+<circle cx="196.5" cy="325" r="3" fill="#10b981"/>
+<circle cx="205.5" cy="325" r="3" fill="#10b981"/>
+<circle cx="214.5" cy="325" r="3" fill="#10b981"/>
 <path d="M 241.4 291 H 274.3 Q 284.3 291 284.3 301 V 337 Q 284.3 347 274.3 347 H 241.4 Q 231.4 347 231.4 337 V 301 Q 231.4 291 241.4 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="257.9" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">18</text>
-<circle cx="244.4" cy="325" r="3" fill="#22c55e"/>
-<circle cx="253.4" cy="325" r="3" fill="#22c55e"/>
-<circle cx="262.4" cy="325" r="3" fill="#22c55e"/>
-<circle cx="271.4" cy="325" r="3" fill="#22c55e"/>
+<circle cx="244.4" cy="325" r="3" fill="#10b981"/>
+<circle cx="253.4" cy="325" r="3" fill="#10b981"/>
+<circle cx="262.4" cy="325" r="3" fill="#10b981"/>
+<circle cx="271.4" cy="325" r="3" fill="#10b981"/>
 <path d="M 298.3 291 H 331.1 Q 341.1 291 341.1 301 V 337 Q 341.1 347 331.1 347 H 298.3 Q 288.3 347 288.3 337 V 301 Q 288.3 291 298.3 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="314.7" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">19</text>
-<circle cx="296.7" cy="325" r="3" fill="#22c55e"/>
-<circle cx="305.7" cy="325" r="3" fill="#22c55e"/>
-<circle cx="314.7" cy="325" r="3" fill="#22c55e"/>
-<circle cx="323.7" cy="325" r="3" fill="#22c55e"/>
-<circle cx="332.7" cy="325" r="3" fill="#22c55e"/>
+<circle cx="296.7" cy="325" r="3" fill="#10b981"/>
+<circle cx="305.7" cy="325" r="3" fill="#10b981"/>
+<circle cx="314.7" cy="325" r="3" fill="#10b981"/>
+<circle cx="323.7" cy="325" r="3" fill="#10b981"/>
+<circle cx="332.7" cy="325" r="3" fill="#10b981"/>
 <path d="M 355.1 291 H 388 Q 398 291 398 301 V 337 Q 398 347 388 347 H 355.1 Q 345.1 347 345.1 337 V 301 Q 345.1 291 355.1 291 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="371.6" y="310.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">20</text>
-<circle cx="358.1" cy="325" r="3" fill="#22c55e"/>
-<circle cx="367.1" cy="325" r="3" fill="#22c55e"/>
-<circle cx="376.1" cy="325" r="3" fill="#22c55e"/>
-<circle cx="385.1" cy="325" r="3" fill="#22c55e"/>
+<circle cx="358.1" cy="325" r="3" fill="#10b981"/>
+<circle cx="367.1" cy="325" r="3" fill="#10b981"/>
+<circle cx="376.1" cy="325" r="3" fill="#10b981"/>
+<circle cx="385.1" cy="325" r="3" fill="#10b981"/>
 <path d="M 14 351 H 46.9 Q 56.9 351 56.9 361 V 397 Q 56.9 407 46.9 407 H 14 Q 4 407 4 397 V 361 Q 4 351 14 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="30.4" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">21</text>
 <circle cx="12.4" cy="385" r="3" fill="#009d9e"/>
 <circle cx="21.4" cy="385" r="3" fill="#3969d9"/>
-<circle cx="30.4" cy="385" r="3" fill="#22c55e"/>
-<circle cx="39.4" cy="385" r="3" fill="#22c55e"/>
-<circle cx="48.4" cy="385" r="3" fill="#22c55e"/>
+<circle cx="30.4" cy="385" r="3" fill="#10b981"/>
+<circle cx="39.4" cy="385" r="3" fill="#10b981"/>
+<circle cx="48.4" cy="385" r="3" fill="#10b981"/>
 <path d="M 70.9 351 H 103.7 Q 113.7 351 113.7 361 V 397 Q 113.7 407 103.7 407 H 70.9 Q 60.9 407 60.9 397 V 361 Q 60.9 351 70.9 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="87.3" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">22</text>
-<circle cx="78.3" cy="385" r="3" fill="#22c55e"/>
-<circle cx="87.3" cy="385" r="3" fill="#22c55e"/>
-<circle cx="96.3" cy="385" r="3" fill="#22c55e"/>
+<circle cx="78.3" cy="385" r="3" fill="#10b981"/>
+<circle cx="87.3" cy="385" r="3" fill="#10b981"/>
+<circle cx="96.3" cy="385" r="3" fill="#10b981"/>
 <path d="M 127.7 351 H 160.6 Q 170.6 351 170.6 361 V 397 Q 170.6 407 160.6 407 H 127.7 Q 117.7 407 117.7 397 V 361 Q 117.7 351 127.7 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="144.1" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">23</text>
-<circle cx="126.1" cy="385" r="3" fill="#22c55e"/>
-<circle cx="135.1" cy="385" r="3" fill="#22c55e"/>
-<circle cx="144.1" cy="385" r="3" fill="#22c55e"/>
-<circle cx="153.1" cy="385" r="3" fill="#22c55e"/>
-<circle cx="162.1" cy="385" r="3" fill="#22c55e"/>
+<circle cx="126.1" cy="385" r="3" fill="#10b981"/>
+<circle cx="135.1" cy="385" r="3" fill="#10b981"/>
+<circle cx="144.1" cy="385" r="3" fill="#10b981"/>
+<circle cx="153.1" cy="385" r="3" fill="#10b981"/>
+<circle cx="162.1" cy="385" r="3" fill="#10b981"/>
 <path d="M 184.6 351 H 217.4 Q 227.4 351 227.4 361 V 397 Q 227.4 407 217.4 407 H 184.6 Q 174.6 407 174.6 397 V 361 Q 174.6 351 184.6 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="201" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">24</text>
-<circle cx="192" cy="385" r="3" fill="#22c55e"/>
-<circle cx="201" cy="385" r="3" fill="#22c55e"/>
-<circle cx="210" cy="385" r="3" fill="#22c55e"/>
+<circle cx="192" cy="385" r="3" fill="#10b981"/>
+<circle cx="201" cy="385" r="3" fill="#10b981"/>
+<circle cx="210" cy="385" r="3" fill="#10b981"/>
 <path d="M 241.4 351 H 274.3 Q 284.3 351 284.3 361 V 397 Q 284.3 407 274.3 407 H 241.4 Q 231.4 407 231.4 397 V 361 Q 231.4 351 241.4 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="257.9" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">25</text>
-<circle cx="239.9" cy="385" r="3" fill="#22c55e"/>
-<circle cx="248.9" cy="385" r="3" fill="#22c55e"/>
-<circle cx="257.9" cy="385" r="3" fill="#22c55e"/>
-<circle cx="266.9" cy="385" r="3" fill="#22c55e"/>
-<circle cx="275.9" cy="385" r="3" fill="#22c55e"/>
+<circle cx="239.9" cy="385" r="3" fill="#10b981"/>
+<circle cx="248.9" cy="385" r="3" fill="#10b981"/>
+<circle cx="257.9" cy="385" r="3" fill="#10b981"/>
+<circle cx="266.9" cy="385" r="3" fill="#10b981"/>
+<circle cx="275.9" cy="385" r="3" fill="#10b981"/>
 <path d="M 298.3 351 H 331.1 Q 341.1 351 341.1 361 V 397 Q 341.1 407 331.1 407 H 298.3 Q 288.3 407 288.3 397 V 361 Q 288.3 351 298.3 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="314.7" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">26</text>
-<circle cx="296.7" cy="385" r="3" fill="#22c55e"/>
-<circle cx="305.7" cy="385" r="3" fill="#22c55e"/>
-<circle cx="314.7" cy="385" r="3" fill="#22c55e"/>
-<circle cx="323.7" cy="385" r="3" fill="#22c55e"/>
-<circle cx="332.7" cy="385" r="3" fill="#22c55e"/>
+<circle cx="296.7" cy="385" r="3" fill="#10b981"/>
+<circle cx="305.7" cy="385" r="3" fill="#10b981"/>
+<circle cx="314.7" cy="385" r="3" fill="#10b981"/>
+<circle cx="323.7" cy="385" r="3" fill="#10b981"/>
+<circle cx="332.7" cy="385" r="3" fill="#10b981"/>
 <path d="M 355.1 351 H 388 Q 398 351 398 361 V 397 Q 398 407 388 407 H 355.1 Q 345.1 407 345.1 397 V 361 Q 345.1 351 355.1 351 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="371.6" y="370.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">27</text>
-<circle cx="353.6" cy="385" r="3" fill="#22c55e"/>
-<circle cx="362.6" cy="385" r="3" fill="#22c55e"/>
-<circle cx="371.6" cy="385" r="3" fill="#22c55e"/>
-<circle cx="380.6" cy="385" r="3" fill="#22c55e"/>
-<circle cx="389.6" cy="385" r="3" fill="#22c55e"/>
+<circle cx="353.6" cy="385" r="3" fill="#10b981"/>
+<circle cx="362.6" cy="385" r="3" fill="#10b981"/>
+<circle cx="371.6" cy="385" r="3" fill="#10b981"/>
+<circle cx="380.6" cy="385" r="3" fill="#10b981"/>
+<circle cx="389.6" cy="385" r="3" fill="#10b981"/>
 <path d="M 14 411 H 46.9 Q 56.9 411 56.9 421 V 457 Q 56.9 467 46.9 467 H 14 Q 4 467 4 457 V 421 Q 4 411 14 411 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="30.4" y="430.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">28</text>
-<circle cx="16.9" cy="445" r="3" fill="#22c55e"/>
-<circle cx="25.9" cy="445" r="3" fill="#22c55e"/>
-<circle cx="34.9" cy="445" r="3" fill="#22c55e"/>
-<circle cx="43.9" cy="445" r="3" fill="#22c55e"/>
+<circle cx="16.9" cy="445" r="3" fill="#10b981"/>
+<circle cx="25.9" cy="445" r="3" fill="#10b981"/>
+<circle cx="34.9" cy="445" r="3" fill="#10b981"/>
+<circle cx="43.9" cy="445" r="3" fill="#10b981"/>
 <path d="M 70.9 411 H 103.7 Q 113.7 411 113.7 421 V 457 Q 113.7 467 103.7 467 H 70.9 Q 60.9 467 60.9 457 V 421 Q 60.9 411 70.9 411 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="87.3" y="430.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">29</text>
-<circle cx="73.8" cy="445" r="3" fill="#22c55e"/>
-<circle cx="82.8" cy="445" r="3" fill="#22c55e"/>
-<circle cx="91.8" cy="445" r="3" fill="#22c55e"/>
-<circle cx="100.8" cy="445" r="3" fill="#22c55e"/>
+<circle cx="73.8" cy="445" r="3" fill="#10b981"/>
+<circle cx="82.8" cy="445" r="3" fill="#10b981"/>
+<circle cx="91.8" cy="445" r="3" fill="#10b981"/>
+<circle cx="100.8" cy="445" r="3" fill="#10b981"/>
 <path d="M 127.7 411 H 160.6 Q 170.6 411 170.6 421 V 457 Q 170.6 467 160.6 467 H 127.7 Q 117.7 467 117.7 457 V 421 Q 117.7 411 127.7 411 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="144.1" y="430.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">30</text>
-<circle cx="126.1" cy="445" r="3" fill="#22c55e"/>
-<circle cx="135.1" cy="445" r="3" fill="#22c55e"/>
-<circle cx="144.1" cy="445" r="3" fill="#22c55e"/>
-<circle cx="153.1" cy="445" r="3" fill="#22c55e"/>
-<circle cx="162.1" cy="445" r="3" fill="#22c55e"/>
+<circle cx="126.1" cy="445" r="3" fill="#10b981"/>
+<circle cx="135.1" cy="445" r="3" fill="#10b981"/>
+<circle cx="144.1" cy="445" r="3" fill="#10b981"/>
+<circle cx="153.1" cy="445" r="3" fill="#10b981"/>
+<circle cx="162.1" cy="445" r="3" fill="#10b981"/>
 <path d="M 184.6 411 H 217.4 Q 227.4 411 227.4 421 V 457 Q 227.4 467 217.4 467 H 184.6 Q 174.6 467 174.6 457 V 421 Q 174.6 411 184.6 411 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="201" y="430.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">31</text>
-<circle cx="187.5" cy="445" r="3" fill="#22c55e"/>
-<circle cx="196.5" cy="445" r="3" fill="#22c55e"/>
-<circle cx="205.5" cy="445" r="3" fill="#22c55e"/>
-<circle cx="214.5" cy="445" r="3" fill="#22c55e"/>
+<circle cx="187.5" cy="445" r="3" fill="#10b981"/>
+<circle cx="196.5" cy="445" r="3" fill="#10b981"/>
+<circle cx="205.5" cy="445" r="3" fill="#10b981"/>
+<circle cx="214.5" cy="445" r="3" fill="#10b981"/>
 <g opacity="0.38">
 <path d="M 241.4 411 H 274.3 Q 284.3 411 284.3 421 V 457 Q 284.3 467 274.3 467 H 241.4 Q 231.4 467 231.4 457 V 421 Q 231.4 411 241.4 411 Z" fill="#fdfdfd" stroke="#dcdcde"/>
 <text x="257.9" y="430.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="600" fill="#71717a" text-anchor="middle">1</text>
@@ -257,7 +257,7 @@
 <svg x="132" y="706" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
 <text x="153.3" y="716.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">0 groups</text>
 <svg x="213.3" y="706" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#71717a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
-<text x="234.6" y="716.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">v2.32.261 · DB v2.32.199</text>
+<text x="234.6" y="716.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">v2.32.340 · DB v2.32.338</text>
 <text x="10" y="738.6" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#71717a" text-anchor="start">Updated just now</text>
 <g transform="translate(10 750) scale(0.0729)"><mask id="dlcDrv-a" width="168" height="154" x="12" y="18" maskUnits="userSpaceOnUse" style="mask-type:alpha"><path fill="#b43333" d="M63.09 37c14.626-25.333 51.193-25.334 65.819 0l45.033 78c14.626 25.334-3.657 57.001-32.91 57.001H50.967c-29.253 0-47.536-31.667-32.91-57.001z"/></mask><g mask="url(#dlcDrv-a)"><path fill="url(#dlcDrv-b)" d="M206.905 172.02h-91.888l-19.015-32.934 45.944-79.578z"/><path fill="url(#dlcDrv-c)" d="M-14.919 172.006 50.04 59.494v.002L31.032 92.422h38.02L115 172.004l-129.918.001z"/><path fill="url(#dlcDrv-d)" d="M96.007-20.085 141.954 59.5l-19.011 32.928H31.048z"/></g><defs><linearGradient id="dlcDrv-b" x1="193.6" x2="103.09" y1="165.6" y2="111.21" gradientUnits="userSpaceOnUse"><stop offset=".09" stop-color="#ffe921"/><stop offset="1" stop-color="#fec700"/></linearGradient><linearGradient id="dlcDrv-c" x1="114.4" x2="15.53" y1="181.61" y2="121.8" gradientUnits="userSpaceOnUse"><stop offset=".15" stop-color="#a9a8ff"/><stop offset=".33" stop-color="#6d97ff"/><stop offset=".48" stop-color="#3186ff"/></linearGradient><linearGradient id="dlcDrv-d" x1="128.88" x2="28.7" y1="37.88" y2="84.64" gradientUnits="userSpaceOnUse"><stop offset=".55" stop-color="#0ebc5f"/><stop offset=".85" stop-color="#78c9ff"/></linearGradient></defs></g>
 <text x="29" y="760.4" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2" font-weight="400" fill="#71717a" text-anchor="start" letter-spacing="0.2">Google Drive</text>

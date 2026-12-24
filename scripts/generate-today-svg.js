@@ -31,6 +31,14 @@
 // bottom and the scroll-edge shadow is painted, as at rest in the
 // app.
 //
+// Privacy masking has to hold on every surface this page aggregates,
+// or hiding something in its own tab would just move the leak here:
+// focus TODOs and due habits paint the placeholder and their eye
+// (attachment chips and group name gone, dates kept), the strip's
+// chips mask without an eye as calendar chips do, and a masked
+// birthday loses its name and turning age while the day label stays.
+// Titles are emptied at strip collection, as collectRangeEvents does.
+//
 // Usage:
 //   node scripts/generate-today-svg.js
 //   node scripts/generate-today-svg.js --dataset showcase --out /tmp/x.svg
@@ -46,14 +54,15 @@ const path = require('path');
 
 const kit = require('./svg-kit.js');
 const {
-  escXml, mixSrgb, onColorFor, oklchToHex,
+  escXml, hexToRgb, mixSrgb, onColorFor, oklchToHex,
   textWidth, wrapText,
   loadLucideColors, iconSvg,
-  THEME: T, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
+  THEME: T, TAB_DEFS, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss,
   textEl, baseline, roundRectPath, rect, pathEl,
   paintBackground, paintChromeShell, paintFooter, FOOTER_H, formatFileSize,
   stormLogoSvg, chromeHeights, footerHeight, viewOpts, scrollClipDef, scrollAnimEl,
-  evalModule, makeFrozenDate, parseCli, phoneFrame,
+  evalModule, makeFrozenDate, parseCli, phoneFrame, makePrivacy, paintMaskedLabel, paintPrivacyMask, maskedLabelWidth,
+  CAL_CHIP_GAP, calChipLeadReservedWidth, calChipTrailingReservedWidth, paintCalChipArrow, paintCalChipLead, calChipTitleBoxWidth,
 } = kit;
 
 const REPO = path.join(__dirname, '..');
@@ -72,6 +81,7 @@ const REF_STR = '2026-12-07';
 const CAL = evalModule('js/calendar-pure.js', { Date: FrozenDate });
 const FREQ = evalModule('js/frequency-rule.js', { parseLocalDate: CAL.parseLocalDate, Date: FrozenDate });
 const SCENE = evalModule('js/scene-parse.js', { Date: FrozenDate });
+const PAO = evalModule('js/pao-pure.js', {});
 const DEMO = evalModule('js/demo-data.js', {
   computeNextDue: FREQ.computeNextDue,
   parseSceneContent: SCENE.parseSceneContent,
@@ -80,6 +90,21 @@ const DEMO = evalModule('js/demo-data.js', {
   wallTimeToInstant: CAL.wallTimeToInstant,
   Date: FrozenDate,
 });
+
+// flashcards.js's retrievability (FSRS power curve), sliced verbatim
+// as generate-memory-svg does, Math.pow rewritten to exact forms so
+// node and bun render identically. Welcome reads the same function.
+const RETR = (() => {
+  const src = fs.readFileSync(path.join(REPO, 'js', 'flashcards.js'), 'utf-8');
+  const start = src.indexOf('const DECAY');
+  const end = src.indexOf('// Interval ≈ stability');
+  if (start < 0 || end < 0) throw new Error('generate-today-svg: retrievability block not found in js/flashcards.js');
+  const b = src.slice(start, end)
+    .replace('Math.pow(0.9, 1 / -DECAY) - 1', '1 / (0.9 * 0.9) - 1')
+    .replace('Math.pow(t / S * FACTOR + 1, -DECAY)', '1 / Math.sqrt(t / S * FACTOR + 1)');
+  if (b.includes('Math.pow')) throw new Error('generate-today-svg: retrievability block changed');
+  return new Function(`${b}\nreturn { retrievability };`)();
+})();
 
 function fail(msg) { throw new Error('generate-today-svg: ' + msg); }
 
@@ -182,6 +207,8 @@ const S = {
   revisedToday: n => `Revised today (${n} chunks)`,
   chunksStillDue: n => `${n} chunks still due`,
   textsUpToDate: 'Texts up to date',
+  paoReflexesDue: n => `${n} PAO reflexes due`, paoNewReflexes: n => `${n} new reflexes`,
+  paoUpToDate: 'PAO reflexes up to date', trainPao: 'Train PAO',
   todayBirthday: 'Today!',
   tomorrowBirthday: 'Tomorrow',
   inDays: n => `in ${n} days`,
@@ -211,6 +238,7 @@ const PINK = '#ec4899'; // --pink (birthday chips)
 const GREEN = '#22c55e';
 const YELLOW = '#eab308';
 const RED = '#ef4444';
+const tabBand = key => TAB_DEFS.find(tab => tab.view === key).bandColor;
 
 // ── Markdown (port of renderMd's visible structure, from the other
 // generators): **bold**, *italic*, [label](url) links in the accent,
@@ -243,7 +271,7 @@ function mdPlain(text) {
 // Wrap md segments into lines of { segs: [{ text, ...flags, w }] } at
 // (size, weight) — same word-wrap contract as the kit's wrapText but
 // style-aware (bold words measure at 600, links at 500).
-function wrapSegments(segs, maxW, size, baseWeight = 500) {
+function wrapSegments(segs, maxW, size, baseWeight = 500, firstW = maxW) {
   const lines = [];
   let line = [];
   let lineW = 0;
@@ -256,7 +284,7 @@ function wrapSegments(segs, maxW, size, baseWeight = 500) {
       if (word === '' && wi !== 0 && wi !== words.length - 1) return;
       const w = textWidth(word, size, weight);
       const add = (line.length ? spaceW : 0) + w;
-      if (lineW + add > maxW && line.length) flush();
+      if (lineW + add > (lines.length ? maxW : firstW) && line.length) flush();
       if (line.length) { line.push({ text: ' ', w: spaceW, seg }); lineW += spaceW; }
       line.push({ text: word, w, seg });
       lineW += w;
@@ -266,9 +294,9 @@ function wrapSegments(segs, maxW, size, baseWeight = 500) {
   return lines;
 }
 // Paint wrapped lines; returns the y after the last line.
-function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, baseWeight = 500) {
+function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, baseWeight = 500, firstX = x) {
   lines.forEach((words, li) => {
-    let cx = x;
+    let cx = li === 0 ? firstX : x;
     for (const word of words) {
       if (word.text !== ' ') {
         out.push(textEl(cx, firstBaseline + li * lineH, word.text, {
@@ -292,7 +320,7 @@ function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, base
 function normalizeData(data) {
   if (!data || typeof data !== 'object') fail('input must be a table-set object');
   const out = {};
-  for (const key of ['todos', 'habits', 'habit_completions', 'flashcards', 'birthdays', 'events', 'texts', 'text_line_progress']) {
+  for (const key of ['todos', 'habits', 'habit_completions', 'flashcards', 'birthdays', 'events', 'texts', 'text_line_progress', 'flashcard_decks', 'pao_entries', 'pao_stats']) {
     const rows = data[key];
     if (rows !== undefined && !Array.isArray(rows)) fail(key + ' must be an array');
     out[key] = rows || [];
@@ -308,6 +336,12 @@ function normalizeData(data) {
     if (!h || typeof h.id !== 'string' || typeof h.name !== 'string') fail('habit row needs string id and name');
     if (seen.has(h.id)) fail('duplicate habit id ' + h.id);
     seen.add(h.id);
+  }
+  // Privacy through the app's own chains (svg-kit), decided once on
+  // the rows so every aggregated surface reads the same verdict.
+  const privacy = makePrivacy(null, []);
+  for (const [table, rows] of [['todos', out.todos], ['habits', out.habits], ['birthdays', out.birthdays], ['events', out.events]]) {
+    for (const row of rows) row.masked = privacy.rowMasked(table, row);
   }
   return out;
 }
@@ -384,7 +418,11 @@ function derive(data) {
     return startOfDayMs(nd.getFullYear(), nd.getMonth(), nd.getDate()) <= TODAY_START_MS;
   }).length;
 
-  // 3. Flashcards + texts.
+  // 3. Flashcards + texts. The app counts the root practice scope
+  // only (a card or text whose deck is gone counts nowhere); this
+  // seed shape cannot carry such an orphan — demo boot derives every
+  // deck from the item strings and remaps deck_id by name
+  // (setDemoCategoriesFromData) — so the arrays here are that scope.
   const fcDayStartMs = TODAY_START_MS + 6 * 3600000; // 06:00
   const dueCards = data.flashcards.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
   const newCards = data.flashcards.filter(c => !c.last_review);
@@ -393,11 +431,19 @@ function derive(data) {
   const reviewedCards = data.flashcards.filter(c => c.last_review && c.stability);
   let avgR = 0;
   if (reviewedCards.length) {
-    avgR = reviewedCards.reduce((acc, c) => acc + Math.pow(0.9, ((REFERENCE_DATE - new Date(c.last_review)) / 86400000) / c.stability), 0) / reviewedCards.length;
+    avgR = reviewedCards.reduce((acc, c) => acc + RETR.retrievability(c.stability, c.last_review, REFERENCE_DATE.toISOString()), 0) / reviewedCards.length;
   }
-  const textDueChunks = data.text_line_progress.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
-  const textNewChunks = data.text_line_progress.filter(c => !c.last_review);
-  const textReviewedToday = data.text_line_progress.filter(c => c.last_review && new Date(c.last_review) >= new Date(fcDayStartMs));
+  // Welcome counts only chunks a picker can serve: scene chunks
+  // with none of the focus role's lines stay out.
+  const textProgress = data.texts.flatMap(tx => {
+    const rows = data.text_line_progress.filter(c => c.text_id === tx.id);
+    if (!tx.focus_role) return rows;
+    const chunks = SCENE.getTextChunks(tx);
+    return rows.filter(c => (chunks[c.chunk_index] || []).some(ln => SCENE.sceneSpeakersEqual(ln.speaker, tx.focus_role)));
+  });
+  const textDueChunks = textProgress.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
+  const textNewChunks = textProgress.filter(c => !c.last_review);
+  const textReviewedToday = textProgress.filter(c => c.last_review && new Date(c.last_review) >= new Date(fcDayStartMs));
   const flash = {
     due: dueCards.length, newCount: newCards.length,
     practicedToday, practicedCount: reviewedToday.length,
@@ -407,8 +453,25 @@ function derive(data) {
     textTotalDue: textDueChunks.length + textNewChunks.length,
     textPracticedToday: textReviewedToday.length >= 1,
     textRevisedCount: textReviewedToday.length,
-    textTotal: data.text_line_progress.length,
+    textTotal: textProgress.length,
     hasTexts: data.texts.length > 0,
+    ...(() => {
+      // PAO grids with cells only (js/welcome.js): reflex counts are
+      // the training menu's own pure counts, summed over the grids.
+      const decks = data.flashcard_decks.filter(d => d.deck_type === 'pao'
+        || data.pao_entries.some(e => e.deck_id === d.id));
+      const filled = decks.map(d => {
+        const entries = data.pao_entries.filter(e => e.deck_id === d.id);
+        const stats = data.pao_stats.filter(r => entries.some(e => e.id === r.entry_id));
+        return { filled: entries.length, ...PAO.paoReflexCounts(PAO.paoReflexItems(entries, stats), REFERENCE_DATE) };
+      }).filter(d => d.filled > 0);
+      return {
+        hasPao: filled.length > 0,
+        paoDue: filled.reduce((a, d) => a + d.due, 0),
+        paoNew: filled.reduce((a, d) => a + d.fresh, 0),
+        paoTotal: filled.reduce((a, d) => a + d.total, 0),
+      };
+    })(),
   };
 
   // 4. Birthdays in the next 7 days.
@@ -463,17 +526,17 @@ function collectStrip(data, ctx) {
     const d = (td.due_date || '').slice(0, 10);
     if (!d) continue;
     const node = catNode(ctx.todoCats, td);
-    const base = { type: 'todo', id: td.id, title: td.text || '', catColor: node.color };
-    const overdue = d < today;
+    const base = { type: 'todo', id: td.id, title: td.masked ? '' : (td.text || ''), masked: !!td.masked, catColor: node.color };
+    const { overdue, mirrorToday } = CAL.todoCalendarPlacement(d, today, td.snooze_until, REFERENCE_DATE);
     if (d >= start && d <= end) push(d, { ...base, ...(overdue ? { overdue: true } : {}) });
-    if (overdue && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
+    if (mirrorToday && today >= start && today <= end) push(today, { ...base, overdue: true, dueToday: true });
   }
 
   for (const h of ctx.habits) {
     if (h.is_draft || h.is_finished) continue;
     const rule = FREQ.normalizeFrequencyRule(h.frequency_rule || '');
     const node = catNode(ctx.habitCats, h);
-    const base = { type: 'habit', id: h.id, title: h.name || '', catColor: node.color };
+    const base = { type: 'habit', id: h.id, title: h.masked ? '' : (h.name || ''), masked: !!h.masked, catColor: node.color };
     const snoozed = CAL.isHabitSnoozed(h, today);
     const ndStr = (h.next_due || '').slice(0, 10);
     const habitOverdue = !!ndStr && ndStr < today;
@@ -505,7 +568,7 @@ function collectStrip(data, ctx) {
 
   for (const b of data.birthdays) {
     for (const occ of CAL.birthdaysInRange(b.birthday, start, end)) {
-      push(occ.date, { type: 'birthday', id: b.id, title: b.name || '', avatar: b.avatar_url || null, catColor: PINK });
+      push(occ.date, { type: 'birthday', id: b.id, title: b.masked ? '' : (b.name || ''), masked: !!b.masked, avatar: b.masked ? null : (b.avatar_url || null), catColor: PINK });
     }
   }
 
@@ -513,9 +576,10 @@ function collectStrip(data, ctx) {
     const placements = CAL.eventDatesInRange(ev, start, end, VIEWER_TZ);
     if (!placements.length) continue;
     const base = {
-      type: 'event', id: ev.id, title: ev.title || '', catColor: EVENT_COLOR,
+      type: 'event', id: ev.id, title: ev.masked ? '' : (ev.title || ''), masked: !!ev.masked, catColor: EVENT_COLOR,
       allDay: !!ev.all_day,
       startTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.start_ts, VIEWER_TZ),
+      endTimeLabel: ev.all_day ? '' : CAL.instantToTimeStr(ev.end_ts, VIEWER_TZ),
     };
     for (const p of placements) push(p.date, { ...base, startsHere: p.startsHere, endsHere: p.endsHere });
   }
@@ -543,7 +607,7 @@ const G = {
   metaH: 17, metaGap: 8, blockGap: 4,
   chipH: 22, chipGap: 4,
   stripMarginTop: 6, stripGap: 6, cellPad: 6, cellHeadH: 22, cellHeadGap: 3,
-  chipLine: 17.68, chipTextPad: 12 + 6 + 5, moreH: 13,
+  chipLine: 17.68, moreH: 13,
   flashCountsH: 18, flashDetailH: 17, flashBtnH: 32.4,
   birthdayMainH: 30, birthdayMetaH: 17,
   statCardPadTop: 14, statCardPadBottom: 12, statTopH: 25.6, statLabelH: 16, statGap: 10,
@@ -556,13 +620,13 @@ const G = {
 // under the header and 15px above the section foot, item rows use
 // the 44px touch row, and the strip days stack full-width.
 const G_PHONE = {
-  containerPadX: 8, containerPadTop: 0, greetingH: 25,
+  containerPadX: 4, containerPadTop: 0, greetingH: 25, gridGap: 10,
   sectionHeaderH: 38, sectionHeaderNavH: 42, sectionPadX: 10,
   contentMargin: 10, bottomPad: 15, todoRowMinH: 44, habitRowMinH: 44,
   mainPadY: 6,
 };
 const G_DESKTOP = {
-  containerPadX: 16, containerPadTop: 16, greetingH: 31,
+  containerPadX: 16, containerPadTop: 16, greetingH: 31, gridGap: 14,
   sectionHeaderH: 46, sectionHeaderNavH: 50, sectionPadX: 20,
   contentMargin: 12, bottomPad: 19, todoRowMinH: 49.4, habitRowMinH: 77.4,
   mainPadY: 16,
@@ -694,7 +758,7 @@ function paintSpanLine(out, spans, x, yTop, lineH) {
 // ── Attachment chips (the Welcome variant: no remove button, 22px) ─
 function chipLayout(item, contentW) {
   const atts = Array.isArray(item.attachments) ? item.attachments : [];
-  if (!atts.length) return null;
+  if (item.masked || !atts.length) return null; // filenames leak
   const chips = atts.map(a => {
     const name = a.name || '';
     const size = formatFileSize(a.size || 0);
@@ -728,8 +792,8 @@ function paintChips(out, layout, x, y, contentW) {
 }
 
 // ── Shared badge (same component as the other tabs) ────────────────
-function paintSharedBadge(out, x, y, groupName) {
-  const label = groupName || S.shared;
+function paintSharedBadge(out, x, y, groupName, masked) {
+  const label = masked ? '' : (groupName || S.shared); // badge stays, group name goes
   const w = 8 + 12 + 4 + textWidth(label, 10.88, 500) + 8;
   out.push(pathEl(roundRectPath(x, y, w, 21.2, 9, 9, 9, 9), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
   out.push(iconSvg('users', 12, LC['users'], x + 8, y + (21.2 - 12) / 2));
@@ -807,8 +871,8 @@ function todoItemLayout(td, itemW) {
   const contentXOff = borderLeft + 12;
   const contentW = itemW - contentXOff - (1 + 12);
   const textW = contentW - 32 - 10; // flag + the row's two flex gaps
-  const truncated = isTruncated(td.text);
-  const lines = wrapSegments(mdSegments(truncateText(td.text)), textW, G.todoTextSize);
+  const truncated = !td.masked && isTruncated(td.text);
+  const lines = td.masked ? [[]] : wrapSegments(mdSegments(truncateText(td.text)), textW, G.todoTextSize);
   const rowH = Math.max(G.todoRowMinH, lines.length * G.todoTextLine);
   const chips = chipLayout(td, contentW);
   const due = todoDueInfo(td);
@@ -829,9 +893,12 @@ function habitItemLayout(h, itemW, ctx) {
   const contentXOff = borderLeft + 12;
   const contentW = itemW - contentXOff - (1 + 12);
   const infoW = contentW - 10;
-  const names = wrapSegments(mdSegments(h.name), infoW, G.habitNameSize);
-  const freqText = formatFrequency(FREQ.normalizeFrequencyRule(h.frequency_rule || ''));
-  const freqLines = freqText ? wrapText(freqText, infoW, G.habitFreqSize, 400) : [];
+  const names = h.masked ? [[]] : wrapSegments(mdSegments(h.name), infoW, G.habitNameSize);
+  const rule = FREQ.normalizeFrequencyRule(h.frequency_rule || '');
+  // A structured rule is schedule and stays; a free-text one masks.
+  const freqMasked = !!(h.masked && rule && !FREQ.isStructuredRule(rule));
+  const freqText = formatFrequency(rule);
+  const freqLines = freqMasked ? [null] : (freqText ? wrapText(freqText, infoW, G.habitFreqSize, 400) : []);
   const infoH = names.length * G.habitNameLine + 2 + freqLines.length * G.habitFreqLine;
   const rowH = Math.max(infoH, G.habitRowMinH); // 7 action buttons → 3 grid rows
   const chips = chipLayout(h, contentW);
@@ -872,7 +939,7 @@ function paintTodoItem(out, lay, x, y) {
   paintItemBody(out, x, y, lay.itemW, lay.height, lay.bar);
   let cy = y + 1 + G.itemPadY;
   const contentX = x + lay.contentXOff;
-  if (td.shared_group) { paintSharedBadge(out, contentX, cy, td.shared_group); cy += 21.2 + 4; }
+  if (td.shared_group) { paintSharedBadge(out, contentX, cy, td.shared_group, td.masked); cy += 21.2 + 4; }
   const rowY = cy;
   // Flag button (centred in the row)
   const flagged = td.priority && td.priority !== 'normal';
@@ -882,7 +949,8 @@ function paintTodoItem(out, lay, x, y) {
   const textX = contentX + 32;
   const textTop = rowY + (lay.rowH - lay.lines.length * G.todoTextLine) / 2;
   const firstBase = baseline(textTop, G.todoTextLine, G.todoTextSize);
-  paintWrappedLines(out, lay.lines, textX, firstBase, G.todoTextLine, G.todoTextSize, T.text);
+  if (td.masked) paintMaskedLabel(out, textX, textTop, G.todoTextLine, { size: G.todoTextSize, weight: 500, fill: T.text });
+  else paintWrappedLines(out, lay.lines, textX, firstBase, G.todoTextLine, G.todoTextSize, T.text);
   if (lay.truncated) {
     const lastLine = lay.lines[lay.lines.length - 1].slice();
     if (lastLine.length && lastLine[lastLine.length - 1].text === ' ') lastLine.pop();
@@ -907,13 +975,16 @@ function paintHabitItem(out, lay, x, y) {
   paintItemBody(out, x, y, lay.itemW, lay.height, lay.bar);
   let cy = y + 1 + G.itemPadY;
   const contentX = x + lay.contentXOff;
-  if (h.shared_group) { paintSharedBadge(out, contentX, cy, h.shared_group); cy += 21.2 + 4; }
+  if (h.shared_group) { paintSharedBadge(out, contentX, cy, h.shared_group, h.masked); cy += 21.2 + 4; }
   const rowY = cy;
   const infoY = rowY + (lay.rowH - lay.infoH) / 2;
   const nameBase = baseline(infoY, G.habitNameLine, G.habitNameSize);
-  paintNameLines(out, lay.names, contentX, nameBase, G.habitNameLine, G.habitNameSize, T.text);
+  if (h.masked) paintMaskedLabel(out, contentX, infoY, G.habitNameLine, { size: G.habitNameSize, weight: 600, fill: T.text });
+  else paintNameLines(out, lay.names, contentX, nameBase, G.habitNameLine, G.habitNameSize, T.text);
   lay.freqLines.forEach((line, i) => {
-    out.push(textEl(contentX, baseline(infoY + lay.names.length * G.habitNameLine + 2 + i * G.habitFreqLine, G.habitFreqLine, G.habitFreqSize), line, { size: G.habitFreqSize, fill: T.muted, italic: true }));
+    const top = infoY + lay.names.length * G.habitNameLine + 2 + i * G.habitFreqLine;
+    if (line === null) paintPrivacyMask(out, contentX, baseline(top, G.habitFreqLine, G.habitFreqSize), { size: G.habitFreqSize, fill: T.muted });
+    else out.push(textEl(contentX, baseline(top, G.habitFreqLine, G.habitFreqSize), line, { size: G.habitFreqSize, fill: T.muted, italic: true }));
   });
   cy += lay.rowH;
   if (lay.chips) { cy += G.blockGap; paintChips(out, lay.chips, contentX, cy, lay.contentW); cy += lay.chips.height; }
@@ -948,13 +1019,15 @@ function paintSectionFrame(out, x, y, w, h, color, headerH) {
   out.push(pathEl(roundRectPath(x, y, w, h, 11, 11, 11, 11), mixSrgb(color, T.surface, 6), `stroke="${T.border}"`));
   out.push(pathEl(roundRectPath(x, y, w, headerH, 11, 11, 0, 0), color));
 }
-function paintSectionTitle(out, x, y, headerH, icon, title) {
-  out.push(iconSvg(icon, 18, '#ffffff', x + 21, y + (headerH - 18) / 2));
-  out.push(textEl(x + 47, baseline(y, headerH, 15.2), title, { size: 15.2, weight: 600, fill: '#ffffff' }));
+function paintSectionTitle(out, x, y, headerH, icon, title, color) {
+  const on = onColorFor(color);
+  out.push(iconSvg(icon, 18, on, x + 21, y + (headerH - 18) / 2));
+  out.push(textEl(x + 47, baseline(y, headerH, 15.2), title, { size: 15.2, weight: 600, fill: on }));
   return x + 47 + textWidth(title, 15.2, 600);
 }
-function paintNavButton(out, x, y, w, painter) {
-  out.push(pathEl(roundRectPath(x, y, w, 24, 8, 8, 8, 8), 'none', 'stroke="rgba(255,255,255,0.45)"'));
+function paintNavButton(out, x, y, w, on, painter) {
+  const [r, g, b] = hexToRgb(on);
+  out.push(pathEl(roundRectPath(x, y, w, 24, 8, 8, 8, 8), 'none', `stroke="rgba(${r},${g},${b},0.45)"`));
   painter(x, y, w);
 }
 function paintQuickAdd(out, x, y, w, kind, catName) {
@@ -1012,7 +1085,7 @@ function paintItemsSection(out, x, y, w, color, icon, title, kind, groups, paint
   const headerH = G.sectionHeaderH;
   const sectionH = Math.max(itemsSectionHeight(groups.map(g => ({ layouts: g.layouts })), headerH), stretchH || 0);
   paintSectionFrame(out, x, y, w, sectionH, color, headerH);
-  paintSectionTitle(out, x, y, headerH, icon, title);
+  paintSectionTitle(out, x, y, headerH, icon, title, color);
   paintQuickAdd(out, x + G.sectionPadX + 1, y + headerH + G.quickAddMarginTop, w - 2 * (G.sectionPadX + 1), kind, firstCatName);
   const itemsY = y + headerH + 42.3;
   const contentW = w - 2 * (G.sectionPadX + 1);
@@ -1033,16 +1106,40 @@ function firstCatName(cats) {
 // ── Calendar strip ──────────────────────────────────────────────────
 const DOWS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 function chipTitleSegs(e) {
-  let title = e.title;
-  if (e.type === 'event' && !e.allDay && e.startsHere && e.startTimeLabel) title = `${e.startTimeLabel} ${title}`;
-  if (e.type === 'birthday' || e.type === 'event') return [{ text: title, bold: false, italic: false, link: false, code: false }];
-  return mdSegments(title);
+  // The title alone: an event's time and continuation arrows are
+  // their own flex items in the app (chipHTML), so the painter
+  // places them beside the wrapped title rather than inside it.
+  if (e.type === 'birthday' || e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
+  return mdSegments(e.title);
+}
+function chipParts(e) {
+  return e.type === 'event' ? CAL.eventChipParts(e) : { leadingArrow: false, time: '', trailingArrow: false };
+}
+// A strip chip's text, phone and desktop alike. The strip paints the
+// calendar's own day cells, so a multi-day event carries the same
+// symmetric arrows and times here. Masked chips keep those marks and
+// their colour, with no eye — the cell opens the day panel, and the
+// eye lives there (js/calendar.js).
+function paintStripChipText(out, chip, chipX, chipY) {
+  const base = baseline(chipY + 1, G.chipLine, 13.6);
+  let mx = chipX + 8; // 3px edge + 5px padding
+  const leadPainted = paintCalChipLead(out, chip.parts, mx, base, { size: 13.6, fill: T.text });
+  const firstX = mx + (leadPainted ? leadPainted + CAL_CHIP_GAP : 0);
+  let titleBoxW;
+  if (chip.e.masked) {
+    paintPrivacyMask(out, firstX, base, { size: 13.6, fill: T.text });
+    titleBoxW = chip.titleW;
+  } else {
+    paintWrappedLines(out, chip.lines, mx, base, G.chipLine, 13.6, T.text, 400, firstX);
+    titleBoxW = calChipTitleBoxWidth(chip.lines, chip.titleW);
+  }
+  if (chip.parts.trailingArrow) paintCalChipArrow(out, mx + titleBoxW + CAL_CHIP_GAP, base, { size: 13.6, fill: T.text });
 }
 function buildStripCells(ctx) {
   const cellW = PHONE ? SECTION_CONTENT_W : (SECTION_CONTENT_W - 6 * G.stripGap) / 7;
   // Available text width: cell minus its border (2) and padding,
-  // minus the chip's padding + dot + gap (23).
-  const textW = cellW - 2 - 2 * G.cellPad - 23;
+  // minus the chip's edge + padding (3+5 left, 3+3 right — the reserved overdue edge).
+  const textW = cellW - 2 - 2 * G.cellPad - 14;
   const cells = [];
   for (let i = 0; i < 7; i++) {
     const dateStr = CAL.addDays(REF_STR, i);
@@ -1051,8 +1148,11 @@ function buildStripCells(ctx) {
       // Chip text is weight 400 in the app (.cal-chip inherits the
       // body weight); at 500 borderline titles wrap that the browser
       // keeps on one line.
-      const lines = wrapSegments(chipTitleSegs(e), textW, 13.6, 400).slice(0, 2);
-      return { e, lines, h: 2 + lines.length * G.chipLine };
+      const parts = chipParts(e);
+      const titleW = Math.max(8, textW - calChipTrailingReservedWidth(parts));
+      const leadW = calChipLeadReservedWidth(parts, 13.6);
+      const lines = e.masked ? [[]] : wrapSegments(chipTitleSegs(e), titleW, 13.6, 400, Math.max(8, titleW - leadW)).slice(0, 2);
+      return { e, lines, parts, titleW, h: 2 + lines.length * G.chipLine };
     });
     let chipsH = chips.reduce((a, c) => a + c.h, 0) + 2 * Math.max(0, chips.length - 1);
     if (entries.length > 3) chipsH += 2 + G.moreH;
@@ -1072,15 +1172,15 @@ function paintStripSection(out, x, y, w, sc) {
     const natural = headerH + G.contentMargin + G.stripMarginTop + sc.stackH + G.bottomPad;
     const sectionH = Math.min(natural, G.sectionCapH);
     paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-    const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp);
+    const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp, T.accent);
     const contentRight = x + w - (G.sectionPadX + 1);
     const todayBtnW = textWidth(S.today, 12.48, 500) + 20;
     const navW = 28 + 4 + todayBtnW + 4 + 28;
     const navX = contentRight - navW;
     const navY = y + (headerH - 24) / 2;
-    paintNavButton(out, navX, navY, 28, (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
-    paintNavButton(out, navX + 32, navY, todayBtnW, (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
-    paintNavButton(out, navX + 36 + todayBtnW, navY, 28, (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
+    paintNavButton(out, navX, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
+    paintNavButton(out, navX + 32, navY, todayBtnW, onColorFor(T.accent), (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
+    paintNavButton(out, navX + 36 + todayBtnW, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
     // The strip scrolls inside the capped section on phone; the
     // replica shows the unscrolled top, clipped at the section foot.
     const stripY = y + headerH + G.contentMargin + G.stripMarginTop;
@@ -1105,9 +1205,11 @@ function paintStripSection(out, x, y, w, sc) {
         const chipX = cx + G.cellPad;
         const chipW = sc.cellW - 2 * G.cellPad;
         const bg = mixSrgb(chip.e.catColor, T.surface, 14);
-        out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
-        out.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
-        paintWrappedLines(out, chip.lines, chipX + 17, baseline(chipY + 1, G.chipLine, 13.6), G.chipLine, 13.6, T.text, 400);
+        out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg));
+        // Category edge, not a dot (.cal-chip); overdue is the red right edge.
+        out.push(pathEl(roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2), chip.e.catColor));
+        if (chip.e.overdue) out.push(pathEl(roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED));
+        paintStripChipText(out, chip, chipX, chipY);
         chipY += chip.h + 2;
       }
       if (cell.entries.length > 3) {
@@ -1120,7 +1222,7 @@ function paintStripSection(out, x, y, w, sc) {
   }
   const sectionH = stripSectionHeight(sc);
   paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-  const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp);
+  const titleEnd = paintSectionTitle(out, x, y, headerH, 'calendar-days', S.comingUp, T.accent);
   const contentRight = x + w - (G.sectionPadX + 1);
   const todayBtnW = textWidth(S.today, 12.48, 500) + 20;
   const navW = 28 + 4 + todayBtnW + 4 + 28;
@@ -1128,9 +1230,9 @@ function paintStripSection(out, x, y, w, sc) {
   const monthText = REFERENCE_DATE.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   out.push(textEl((titleEnd + navX) / 2, baseline(y, headerH, 15.2), monthText, { size: 15.2, fill: '#ffffff', anchor: 'middle' }));
   const navY = y + (headerH - 24) / 2;
-  paintNavButton(out, navX, navY, 28, (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
-  paintNavButton(out, navX + 32, navY, todayBtnW, (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
-  paintNavButton(out, navX + 36 + todayBtnW, navY, 28, (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
+  paintNavButton(out, navX, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-left', 14, '#ffffff', bx + 7, by + 5)));
+  paintNavButton(out, navX + 32, navY, todayBtnW, onColorFor(T.accent), (bx, by, bw) => out.push(textEl(bx + bw / 2, baseline(by, 24, 12.48), S.today, { size: 12.48, weight: 500, fill: '#ffffff', anchor: 'middle' })));
+  paintNavButton(out, navX + 36 + todayBtnW, navY, 28, onColorFor(T.accent), (bx, by) => out.push(iconSvg('chevron-right', 14, '#ffffff', bx + 7, by + 5)));
   const stripY = y + headerH + G.contentMargin + G.stripMarginTop;
   sc.cells.forEach((cell, i) => {
     const cx = x + 21 + i * (sc.cellW + G.stripGap);
@@ -1148,9 +1250,11 @@ function paintStripSection(out, x, y, w, sc) {
       const chipX = cx + G.cellPad;
       const chipW = sc.cellW - 2 * G.cellPad;
       const bg = mixSrgb(chip.e.catColor, T.surface, 14);
-      out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg, chip.e.overdue ? `stroke="${RED}" stroke-dasharray="3 2"` : undefined));
-      out.push(pathEl(roundRectPath(chipX + 6, chipY + 5, 6, 6, 1, 1, 1, 1), chip.e.catColor));
-      paintWrappedLines(out, chip.lines, chipX + 17, baseline(chipY + 1, G.chipLine, 13.6), G.chipLine, 13.6, T.text, 400);
+      out.push(pathEl(roundRectPath(chipX, chipY, chipW, chip.h, 2, 2, 2, 2), bg));
+      // Category edge, not a dot (.cal-chip); overdue is the red right edge.
+      out.push(pathEl(roundRectPath(chipX, chipY, 3, chip.h, 2, 0, 0, 2), chip.e.catColor));
+      if (chip.e.overdue) out.push(pathEl(roundRectPath(chipX + chipW - 3, chipY, 3, chip.h, 0, 2, 2, 0), RED));
+      paintStripChipText(out, chip, chipX, chipY);
       chipY += chip.h + 2;
     }
     if (cell.entries.length > 3) {
@@ -1169,14 +1273,14 @@ function flashBlocks(f) {
     out.push(textEl(x + 22, baseline(y, 18.7, 14.4), text, { size: 14.4, weight: 500, fill: GREEN }));
   } });
   const counts = (dueText, newText) => ({ h: 18, mt: 0, mb: 4, paint: (out, x, y) => {
-    out.push(textEl(x, baseline(y, 18, 14.4), dueText, { size: 14.4, weight: 500, fill: YELLOW }));
-    out.push(textEl(x + textWidth(dueText, 14.4, 500) + 10, baseline(y, 18, 14.4), newText, { size: 14.4, fill: T.muted }));
+    if (dueText) out.push(textEl(x, baseline(y, 18, 14.4), dueText, { size: 14.4, weight: 500, fill: YELLOW }));
+    if (newText) out.push(textEl(x + (dueText ? textWidth(dueText, 14.4, 500) + 10 : 0), baseline(y, 18, 14.4), newText, { size: 14.4, fill: T.muted }));
   } });
   const emptyLine = (text) => ({ h: 26.3, mt: 0, mb: 0, paint: (out, x, y, w) => paintEmptyText(out, x, y, w, text) });
-  const btn = (label, primary) => ({ h: G.flashBtnH, mt: 8, mb: 0, paint: (out, x, y, w) => {
+  const btn = (label, primary, icon = 'play') => ({ h: G.flashBtnH, mt: 8, mb: 0, paint: (out, x, y, w) => {
     if (primary) out.push(pathEl(roundRectPath(x, y, w, G.flashBtnH, 8, 8, 8, 8), T.accent));
     else out.push(pathEl(roundRectPath(x, y, w, G.flashBtnH, 8, 8, 8, 8), T.surface, `stroke="${T.border}"`));
-    out.push(iconSvg('play', 14, primary ? '#ffffff' : LC['play'], x + 16, y + (G.flashBtnH - 14) / 2));
+    out.push(iconSvg(icon, 14, primary ? '#ffffff' : LC[icon] || T.text, x + 16, y + (G.flashBtnH - 14) / 2));
     out.push(textEl(x + 36, baseline(y, G.flashBtnH, 13.12), label, { size: 13.12, weight: 600, fill: primary ? '#ffffff' : T.text }));
   } });
   const avg = f.avgR != null ? detail(`${S.avgRetrievability}: ${Math.round(f.avgR * 100)}%`) : null;
@@ -1198,13 +1302,24 @@ function flashBlocks(f) {
     if (f.textPracticedToday) {
       blocks.push(doneLine(S.revisedToday(f.textRevisedCount)));
       if (f.textDue > 0) blocks.push(detail(S.chunksStillDue(f.textDue)));
-      blocks.push(btn(S.continueRevising, false));
+      blocks.push(btn(S.continueRevising, false, 'book-open'));
     } else if (f.textTotalDue > 0) {
       blocks.push(counts(S.chunksDue(f.textDue), S.newChunks(f.textNew)));
-      blocks.push(btn(S.reviseNow, true));
+      blocks.push(btn(S.reviseNow, true, 'book-open'));
     } else {
       blocks.push(emptyLine(S.textsUpToDate));
     }
+  }
+  if (f.hasPao) {
+    blocks.push({ h: 1, mt: 8, mb: 8, paint: (out, x, y, w) => out.push(rect(x, y, w, 1, T.border)) });
+    if (f.paoDue + f.paoNew > 0) {
+      blocks.push(counts(f.paoDue ? S.paoReflexesDue(f.paoDue) : '', f.paoNew ? S.paoNewReflexes(f.paoNew) : ''));
+    } else {
+      blocks.push(doneLine(S.paoUpToDate));
+    }
+    // The button stays caught up (scenes and long numbers train
+    // whatever the schedule says), secondary then, like the app.
+    blocks.push(btn(S.trainPao, f.paoDue + f.paoNew > 0, 'layout-grid'));
   }
   return blocks;
 }
@@ -1212,8 +1327,8 @@ function blocksHeight(blocks) { return blocks.reduce((a, b) => a + b.mt + b.h + 
 function paintFlashSection(out, x, y, w, blocks, stretchH) {
   const headerH = G.sectionHeaderH;
   const sectionH = Math.max(headerH + G.contentMargin + blocksHeight(blocks) + G.bottomPad, stretchH || 0);
-  paintSectionFrame(out, x, y, w, sectionH, '#06b6d4', headerH);
-  paintSectionTitle(out, x, y, headerH, 'brain', S.flashcards);
+  paintSectionFrame(out, x, y, w, sectionH, tabBand('flashcards'), headerH);
+  paintSectionTitle(out, x, y, headerH, 'brain', S.flashcards, tabBand('flashcards'));
   let cy = y + headerH + G.contentMargin;
   const contentW = w - 2 * (G.sectionPadX + 1);
   for (const b of blocks) { cy += b.mt; b.paint(out, x + G.sectionPadX + 1, cy, contentW); cy += b.h + b.mb; }
@@ -1225,9 +1340,9 @@ function birthdayItemLayout(b) {
   const badgeText = b.daysUntil === 0 ? S.todayBirthday : b.daysUntil === 1 ? S.tomorrowBirthday : S.inDays(b.daysUntil);
   return {
     b, badgeText,
-    nameW: textWidth(b.row.name || '', 14.4, 400),
+    nameW: b.row.masked ? maskedLabelWidth(14.4, 400) : textWidth(b.row.name || '', 14.4, 400),
     badgeW: textWidth(badgeText, 12, 400) + 14,
-    height: 8 + G.birthdayMainH + (b.showAge ? 2 + G.birthdayMetaH : 0) + 8,
+    height: 8 + G.birthdayMainH + (b.showAge && !b.row.masked ? 2 + G.birthdayMetaH : 0) + 8,
   };
 }
 function paintBirthdayItem(out, lay, x, y, sectionBg) {
@@ -1236,12 +1351,15 @@ function paintBirthdayItem(out, lay, x, y, sectionBg) {
   out.push(`<circle cx="${r1(x + 25)}" cy="${r1(y + 8 + 15)}" r="15" fill="${grad}"/>`);
   out.push(iconSvg('user', 16, '#ffffff', x + 25 - 8, y + 8 + 15 - 8));
   const nameX = x + 10 + 38;
-  out.push(textEl(nameX, baseline(y + 8, G.birthdayMainH, 14.4), b.row.name || '', { size: 14.4, fill: T.text }));
+  // Masked, the name and the turning age go; the generic user disc
+  // the replica already paints (never a photo) and the day label stay.
+  if (b.row.masked) paintMaskedLabel(out, nameX, y + 8, G.birthdayMainH, { size: 14.4, fill: T.text });
+  else out.push(textEl(nameX, baseline(y + 8, G.birthdayMainH, 14.4), b.row.name || '', { size: 14.4, fill: T.text }));
   const badgeX = nameX + lay.nameW + 8;
   const badgeY = y + 8 + (G.birthdayMainH - 17.6) / 2;
   out.push(pathEl(roundRectPath(badgeX, badgeY, lay.badgeW, 17.6, 4, 4, 4, 4), mixSrgb(T.accent, sectionBg, 12)));
   out.push(textEl(badgeX + lay.badgeW / 2, baseline(badgeY, 17.6, 12), lay.badgeText, { size: 12, fill: T.muted, anchor: 'middle' }));
-  if (b.showAge) {
+  if (b.showAge && !b.row.masked) {
     out.push(textEl(nameX, baseline(y + 8 + G.birthdayMainH + 2, G.birthdayMetaH, 12.48), S.turning(b.turningAge), { size: 12.48, fill: T.muted }));
   }
   return lay.height;
@@ -1254,10 +1372,10 @@ function birthdaysSectionHeight(layouts) {
 function paintBirthdaysSection(out, x, y, w, layouts, stretchH) {
   const headerH = G.sectionHeaderNavH;
   const sectionH = Math.max(birthdaysSectionHeight(layouts), stretchH || 0);
-  const color = '#f97316';
+  const color = tabBand('calendar');
   paintSectionFrame(out, x, y, w, sectionH, color, headerH);
-  paintSectionTitle(out, x, y, headerH, 'cake', S.upcomingBirthdays);
-  paintNavButton(out, x + w - (G.sectionPadX + 1) - 32, y + (headerH - 24) / 2, 32, (bx, by) => out.push(iconSvg('plus', 14, '#ffffff', bx + 9, by + 5)));
+  paintSectionTitle(out, x, y, headerH, 'cake', S.upcomingBirthdays, color);
+  paintNavButton(out, x + w - (G.sectionPadX + 1) - 32, y + (headerH - 24) / 2, 32, onColorFor(color), (bx, by) => out.push(iconSvg('plus', 14, onColorFor(color), bx + 9, by + 5)));
   const itemsY = y + headerH + G.contentMargin;
   const contentW = w - 2 * (G.sectionPadX + 1);
   if (!layouts.length) { paintEmptyText(out, x + G.sectionPadX + 1, itemsY, contentW, S.noBirthdays); return sectionH; }
@@ -1286,11 +1404,14 @@ function paintSimpleStat(out, x, y, w, h, card) {
   });
 }
 function paintMemoryStat(out, x, y, w, h, f) {
-  const color = '#f97316';
+  const color = tabBand('flashcards');
   paintStatCard(out, x, y, w, h, color, (cx, cy, cw, cardBg) => {
+    // Due means due, all three rows: new material keeps its own
+    // line in Memory Review, never the overview's due count.
     const rows = [
-      { icon: 'brain', value: f.due + f.newCount, total: f.total },
-      { icon: 'book-open', value: f.textDue + f.textNew, total: f.textTotal },
+      { icon: 'brain', value: f.due, total: f.total },
+      ...(f.hasTexts ? [{ icon: 'book-open', value: f.textDue, total: f.textTotal }] : []),
+      ...(f.hasPao ? [{ icon: 'layout-grid', value: f.paoDue, total: f.paoTotal }] : []),
     ];
     rows.forEach((row, ri) => {
       const rowY = cy + 15 + ri * (G.memRowH + G.memRowGap);
@@ -1306,10 +1427,16 @@ function paintMemoryStat(out, x, y, w, h, f) {
       gx += textWidth(S.dueWord, 12.48, 400) + 6;
       out.push(textEl(gx, baseline(rowY + 2.4, 16, 12.48), totalStr, { size: 12.48, fill: T.muted }));
     });
-    const rowsH = 2 * G.memRowH + G.memRowGap;
+    const rowsH = rows.length * G.memRowH + (rows.length - 1) * G.memRowGap;
     out.push(textEl(cx + cw / 2, baseline(cy + 15 + rowsH + 6, 16, 12.48), S.totalFlashcards, { size: 12.48, weight: 500, fill: mixSrgb(T.text, cardBg, 75), anchor: 'middle' }));
   });
 }
+// The Memory overview card is as tall as its rows: cards, plus texts
+// and PAO when they exist.
+const memCardH = (f) => {
+  const n = 1 + (f.hasTexts ? 1 : 0) + (f.hasPao ? 1 : 0);
+  return 15 + (n * G.memRowH + (n - 1) * G.memRowGap) + 6 + 16 + 12 + 1;
+};
 function paintStatsSection(out, x, y, w, ctx) {
   const headerH = G.sectionHeaderH;
   if (PHONE) {
@@ -1317,12 +1444,12 @@ function paintStatsSection(out, x, y, w, ctx) {
     // each row as tall as its tallest card.
     const cardW = (SECTION_CONTENT_W - G.statGap) / 2;
     const simpleH = 15 + 25.6 + 6 + 16 + 12 + 1;
-    const memH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
+    const memH = memCardH(ctx.flash);
     const s = ctx.stats;
     const cards = [
-      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'list-checks', color: '#22c55e', value: s.todosPending, label: S.todosPending }) },
+      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'list-checks', color: tabBand('todos'), value: s.todosPending, label: S.todosPending }) },
       { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'circle-check', color: '#10b981', value: s.todosDoneWeek, label: S.todosDoneWeek }) },
-      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'repeat', color: PINK, value: s.habitCompletionsWeek, label: S.habitsDoneWeek }) },
+      { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'repeat', color: tabBand('habits'), value: s.habitCompletionsWeek, label: S.habitsDoneWeek }) },
       { h: memH, paint: (cx, cy, ch) => paintMemoryStat(out, cx, cy, cardW, ch, ctx.flash) },
       { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'calendar-days', color: EVENT_COLOR, value: s.eventsNext7, label: S.eventsNext7 }) },
     ];
@@ -1331,7 +1458,7 @@ function paintStatsSection(out, x, y, w, ctx) {
     const rowHs = rows.map(r => Math.max(...r.map(c => c.h)));
     const sectionH = headerH + G.contentMargin + rowHs.reduce((a, b) => a + b, 0) + G.statGap * (rows.length - 1) + G.bottomPad;
     paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-    paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats);
+    paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats, T.accent);
     let cy = y + headerH + G.contentMargin;
     rows.forEach((r, ri) => {
       r.forEach((c, ci) => c.paint(x + G.sectionPadX + 1 + ci * (cardW + G.statGap), cy, rowHs[ri]));
@@ -1341,17 +1468,17 @@ function paintStatsSection(out, x, y, w, ctx) {
   }
   const cardW = (SECTION_CONTENT_W - 2 * G.statGap) / 3;
   const simpleH = 15 + 25.6 + 6 + 16 + 12 + 1;
-  const memH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
+  const memH = memCardH(ctx.flash);
   const row1H = simpleH, row2H = Math.max(memH, simpleH);
   const sectionH = headerH + G.contentMargin + row1H + G.statGap + row2H + G.bottomPad;
   paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
-  paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats);
+  paintSectionTitle(out, x, y, headerH, 'bar-chart-3', S.stats, T.accent);
   const gridY = y + headerH + G.contentMargin;
   const gx = x + G.sectionPadX + 1;
   const s = ctx.stats;
-  paintSimpleStat(out, gx, gridY, cardW, simpleH, { icon: 'list-checks', color: '#22c55e', value: s.todosPending, label: S.todosPending });
+  paintSimpleStat(out, gx, gridY, cardW, simpleH, { icon: 'list-checks', color: tabBand('todos'), value: s.todosPending, label: S.todosPending });
   paintSimpleStat(out, gx + cardW + G.statGap, gridY, cardW, simpleH, { icon: 'circle-check', color: '#10b981', value: s.todosDoneWeek, label: S.todosDoneWeek });
-  paintSimpleStat(out, gx + 2 * (cardW + G.statGap), gridY, cardW, simpleH, { icon: 'repeat', color: PINK, value: s.habitCompletionsWeek, label: S.habitsDoneWeek });
+  paintSimpleStat(out, gx + 2 * (cardW + G.statGap), gridY, cardW, simpleH, { icon: 'repeat', color: tabBand('habits'), value: s.habitCompletionsWeek, label: S.habitsDoneWeek });
   const row2Y = gridY + row1H + G.statGap;
   paintMemoryStat(out, gx, row2Y, cardW, memH, ctx.flash);
   paintSimpleStat(out, gx + cardW + G.statGap, row2Y, cardW, row2H, { icon: 'calendar-days', color: EVENT_COLOR, value: s.eventsNext7, label: S.eventsNext7 });
@@ -1375,10 +1502,10 @@ function paintGreeting(out, y) {
 function shortcutChips(ctx) {
   const f = ctx.flash;
   return [
-    { icon: 'list-checks', color: '#22c55e', label: S.focusTodos + (ctx.stats.todosPending ? ` (${ctx.stats.todosPending})` : '') },
-    { icon: 'repeat', color: PINK, label: S.habitsDue + (ctx.habitsDueNavCount ? ` (${ctx.habitsDueNavCount})` : '') },
-    { icon: 'brain', color: '#06b6d4', label: S.flashcards + ((f.due + f.newCount) ? ` (${f.due + f.newCount})` : '') },
-    { icon: 'cake', color: '#f97316', label: S.upcomingBirthdays + (ctx.upcomingBirthdays.length ? ` (${ctx.upcomingBirthdays.length})` : '') },
+    { icon: 'list-checks', color: tabBand('todos'), label: S.focusTodos + (ctx.stats.todosPending ? ` (${ctx.stats.todosPending})` : '') },
+    { icon: 'repeat', color: tabBand('habits'), label: S.habitsDue + (ctx.habitsDueNavCount ? ` (${ctx.habitsDueNavCount})` : '') },
+    { icon: 'brain', color: tabBand('flashcards'), label: S.flashcards + ((f.due + f.newCount) ? ` (${f.due + f.newCount})` : '') },
+    { icon: 'cake', color: tabBand('calendar'), label: S.upcomingBirthdays + (ctx.upcomingBirthdays.length ? ` (${ctx.upcomingBirthdays.length})` : '') },
     { icon: 'bar-chart-3', color: T.accent, label: S.stats },
     { icon: 'calendar-days', color: T.accent, label: S.comingUp },
   ];
@@ -1420,7 +1547,7 @@ function renderTodaySvg(rawData, opts = {}) {
   PHONE = phone;
   Object.assign(G, phone ? G_PHONE : G_DESKTOP);
   CANVAS_W = width;
-  G.containerW = phone ? width - 8 : Math.min(1200, width);
+  G.containerW = phone ? width : Math.min(1200, width);
   G.containerX = (width - G.containerW) / 2;
   G.contentW = G.containerW - 2 * G.containerPadX;
   G.colW = phone ? G.contentW : (G.contentW - G.gridGap) / 2;
@@ -1439,7 +1566,7 @@ function renderTodaySvg(rawData, opts = {}) {
   const stripH = stripSectionHeight(sc);
   const grid2H = Math.max(G.sectionHeaderH + G.contentMargin + blocksHeight(blocks) + G.bottomPad, birthdaysSectionHeight(bdLayouts));
   const simpleStatH = 15 + 25.6 + 6 + 16 + 12 + 1;
-  const memStatH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
+  const memStatH = memCardH(ctx.flash);
   const statsH = G.sectionHeaderH + G.contentMargin + simpleStatH + G.statGap + Math.max(memStatH, simpleStatH) + G.bottomPad;
   const sRows = shortcutRows(ctx).length;
   const shortcutsZoneH = phone ? sRows * G.shortcutsH + (sRows - 1) * 6 : G.shortcutsH;
@@ -1499,9 +1626,9 @@ function renderTodaySvg(rawData, opts = {}) {
   paintShortcuts(out, y, ctx);
   y += shortcutsZoneH + G.shortcutsMargin;
   if (phone) {
-    paintItemsSection(out, CONTENT_X, y, G.contentW, '#22c55e', 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), phoneStack.todoH);
+    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), phoneStack.todoH);
     y += phoneStack.todoH + G.gridGap;
-    paintItemsSection(out, CONTENT_X, y, G.contentW, PINK, 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), phoneStack.habitH);
+    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), phoneStack.habitH);
     y += phoneStack.habitH + G.gridGap;
     paintStripSection(out, CONTENT_X, y, G.contentW, sc);
     y += phoneStack.stripH + G.gridGap;
@@ -1511,8 +1638,8 @@ function renderTodaySvg(rawData, opts = {}) {
     y += phoneStack.bdH + G.gridGap;
     paintStatsSection(out, CONTENT_X, y, G.contentW, ctx);
   } else {
-    paintItemsSection(out, CONTENT_X, y, G.colW, '#22c55e', 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), grid1H);
-    paintItemsSection(out, CONTENT_X + G.colW + G.gridGap, y, G.colW, PINK, 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), grid1H);
+    paintItemsSection(out, CONTENT_X, y, G.colW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), grid1H);
+    paintItemsSection(out, CONTENT_X + G.colW + G.gridGap, y, G.colW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), grid1H);
     y += grid1H + G.gridGap;
     paintStripSection(out, CONTENT_X, y, G.contentW, sc);
     y += stripH + G.gridGap;

@@ -1,6 +1,6 @@
 # Third-Party Attributions
 
-DeLaClaw uses the following third-party software and assets. No npm dependencies are installed at runtime. No external libraries are vendored; only Google Identity and the Google API client must remain on CDN per Google ToS (no SRI allowed).
+DeLaClaw uses the following third-party software and assets. No npm dependencies are installed at runtime and no external libraries are vendored into the app. The app itself loads four things from outside its own origin: Google Identity Services and the Google API client, which must remain on Google's CDN per Google ToS (no SRI allowed); DM Sans from Google Fonts (`fonts.googleapis.com`, font files from `fonts.gstatic.com`); and the Cloudflare Web Analytics beacon (`static.cloudflareinsights.com`). Everything else in the app is self-hosted or embedded. The documentation site is separate and loads its libraries from jsDelivr and its fonts from Google Fonts (see Docs Site below).
 
 ## Libraries
 
@@ -24,14 +24,15 @@ DeLaClaw uses the following third-party software and assets. No npm dependencies
 - **License**: SIL Open Font License 1.1
 - **Source**: https://fonts.google.com/specimen/DM+Sans
 - **Designers**: Colophon Foundry, Jonny Pinhorn, Indian Type Foundry
-- **Loaded from**: `fonts.googleapis.com`
-- **Purpose**: primary typeface throughout the app. A subset of the variable font is also embedded (data-URI) in the generated tab replicas (`screenshots/lists.svg`, `screenshots/todos.svg`, `screenshots/habits.svg`, `screenshots/today.svg`, `screenshots/calendar.svg`, `screenshots/memory.svg`, `screenshots/settings.svg`, `screenshots/revision.svg`, `screenshots/revision-text.svg`, `screenshots/revision-text-plain.svg`) and their iPhone counterparts (`screenshots/lists-iphone.svg`, `screenshots/todos-iphone.svg`, `screenshots/habits-iphone.svg`, `screenshots/today-iphone.svg`, `screenshots/calendar-iphone.svg`, `screenshots/memory-iphone.svg`, `screenshots/settings-iphone.svg`, `screenshots/revision-iphone.svg`, `screenshots/revision-text-iphone.svg`, `screenshots/revision-text-plain-iphone.svg`, rendered at 402×874 in the app's narrow-screen layout), plus scrolling variants of the six page replicas (`screenshots/lists-scroll.svg`, `screenshots/todos-scroll.svg`, `screenshots/habits-scroll.svg`, `screenshots/today-scroll.svg`, `screenshots/calendar-scroll.svg`, `screenshots/memory-scroll.svg`, SMIL-animated on a 1440×900 viewport with the header pinned) and a phone-viewport scrolling variant of the Today replica (`screenshots/today-scroll-iphone.svg`, 402×874), guided tours (`screenshots/tour.svg` and `screenshots/tour-iphone.svg`, the page replicas composed by a scripted action list) and an animated text-revision replica (`screenshots/revision-text-anim.svg` and `screenshots/revision-text-anim-iphone.svg`, the masked lines revealing in order on a loop) so they render in the real typeface on any machine
+- **Loaded from**: `fonts.googleapis.com` (stylesheet; font files from `fonts.gstatic.com`) in both the app and the docs site
+- **Purpose**: primary typeface throughout the app. A subset of the variable font is also embedded (data-URI) in the generated tab replicas (`screenshots/lists.svg`, `screenshots/todos.svg`, `screenshots/habits.svg`, `screenshots/today.svg`, `screenshots/calendar.svg`, `screenshots/memory.svg`, `screenshots/settings.svg`, `screenshots/revision.svg`, `screenshots/revision-text.svg`, `screenshots/revision-text-plain.svg`) and their iPhone counterparts (`screenshots/lists-iphone.svg`, `screenshots/todos-iphone.svg`, `screenshots/habits-iphone.svg`, `screenshots/today-iphone.svg`, `screenshots/calendar-iphone.svg`, `screenshots/memory-iphone.svg`, `screenshots/settings-iphone.svg`, `screenshots/revision-iphone.svg`, `screenshots/revision-text-iphone.svg`, `screenshots/revision-text-plain-iphone.svg`, rendered at 402×874 in the app's narrow-screen layout), plus scrolling variants of the six page replicas (`screenshots/lists-scroll.svg`, `screenshots/todos-scroll.svg`, `screenshots/habits-scroll.svg`, `screenshots/today-scroll.svg`, `screenshots/calendar-scroll.svg`, `screenshots/memory-scroll.svg`, SMIL-animated on a 1440×900 viewport with the header pinned, except the calendar, whose month fits the screen and so has nowhere to travel) and a phone-viewport scrolling variant of the Today replica (`screenshots/today-scroll-iphone.svg`, 402×874), guided tours (`screenshots/tour.svg` and `screenshots/tour-iphone.svg`, the page replicas composed by a scripted action list) and an animated text-revision replica (`screenshots/revision-text-anim.svg` and `screenshots/revision-text-anim-iphone.svg`, the masked lines revealing in order on a loop) so they render in the real typeface on any machine
 
 ### DM Mono
 - **License**: SIL Open Font License 1.1
 - **Source**: https://fonts.google.com/specimen/DM+Mono
 - **Designers**: Colophon Foundry, Jonny Pinhorn
-- **Purpose**: monospace typeface for code/paste areas (referenced in CSS font stack, falls back to system monospace)
+- **Loaded from**: not loaded by the app at all — `index.html` requests DM Sans only, so the `'DM Mono', monospace` stacks in `style.css` (setup fields, code and paste areas, the environment badge) use a locally installed DM Mono if the device has one and otherwise fall back to system monospace. The documentation site does load it, from `fonts.googleapis.com` (`docs-site/index.html`, alongside DM Sans)
+- **Purpose**: monospace typeface for code/paste areas
 
 ## Icons
 
@@ -54,6 +55,12 @@ DeLaClaw uses the following third-party software and assets. No npm dependencies
 - **Purpose**: brand SVG icon for NanoClaw agent pill
 - **Loaded from**: `icons/brand/nanoclaw.svg` (self-hosted, sourced from dashboard-icons collection)
 
+### LLM service brand marks
+- **Marks**: ChatGPT (OpenAI), Claude (Anthropic), Mistral, Muse (Meta)
+- **License**: trademarks of their respective owners; used only to label links to those services, with no affiliation or endorsement implied
+- **Loaded from**: embedded — inline SVG path data in `js/llm-services.js`, not fetched from the services and not in `icons/brand/`
+- **Purpose**: the service buttons in the batch/AI import flows, where the user copies a prompt to an external LLM chat and pastes the result back. No API is called and no key is involved
+
 ## Analytics
 
 ### Cloudflare Web Analytics
@@ -65,7 +72,7 @@ DeLaClaw uses the following third-party software and assets. No npm dependencies
 
 ## Docs Site
 
-The documentation site (`docs-site/`) uses the following libraries loaded from CDN:
+The documentation site (`docs-site/`) uses the following libraries loaded from the jsDelivr CDN (`cdn.jsdelivr.net`), plus DM Sans and DM Mono from Google Fonts. None of this is loaded by the app:
 
 ### Docsify
 - **Package**: `docsify` v4

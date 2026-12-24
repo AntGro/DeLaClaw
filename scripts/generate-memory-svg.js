@@ -29,9 +29,9 @@
 // page at x16, three 406.7px columns. Deck cards share the
 // .project-card frame: a 62px header in the deck colour (name,
 // 'N cards/texts' line with the new/due chips, the practice button),
-// then the item list — padding 14/8, gap 4, capped at 400px, growing
-// to fill the row when a taller sibling stretches the card (any
-// slack beyond the cap stays empty at the card's bottom). Items are
+// then the item list — padding 14/8, gap 4, with no cap of its own:
+// the card's max-height governs. Cards stretch to their row's
+// height at every level, root included, stopping at the cap. Items are
 // .bucket-item rows whose height is driven by the taller of the text
 // and the (invisible, max-width:0) actions grid: one row of buttons
 // is 23.7px, two rows 49.4px — which is why a plain draft (4 buttons
@@ -40,12 +40,28 @@
 // quick-add textarea under its header and proposal blocks inside
 // ready drafts. The study session, the day-style modals and every
 // hover state are out of scope, like every replica.
+//
+// A PAO deck is the third deck type: its card spans its whole grid
+// row (grid-column: 1/-1, no height cap) and paints the 00-99 grid
+// instead of items — ten columns, five when the card itself is
+// 680px or narrower (the app's container query, so phone and a
+// section-nested grid both drop to five), each cell its number and
+// the initials the deck's letter code asks for (js/pao-pure.js,
+// evaluated whole), filled cells tinted with the person and their
+// three reflex dots (person, action, object, each split left from
+// the number and right back to it, hollow when unfilled) under a
+// wrapping legend,
+// empty ones dashed. Rows are as tall as their tallest cell: the
+// dots sit under the person, so a two-line name makes its row
+// taller than an empty one. Explicit deck rows in the dataset (the demo's PAO
+// deck, which no item deck string can derive) are kept like
+// js/main.js keeps them.
 
 const fs = require('fs');
 const path = require('path');
 const kit = require('./svg-kit.js');
 const {
-  THEME: T, escXml, r1, textEl, pathEl, roundRectPath, iconSvg, textWidth,
+  THEME: T, escXml, r1, textEl, pathEl, roundRectPath, iconSvg, paintHeaderActions, textWidth,
   baseline, mixSrgb, onColorFor,
   FONT_WOFF2_B64, FONT_SUBSET, paintBackground, paintChromeShell, paintFooter, FOOTER_H, loadLucideColors, viewOpts,
   chromeHeights, footerHeight, scrollClipDef, scrollAnimEl,
@@ -133,6 +149,7 @@ const NOW_ISO = NOW.toISOString();
 
 const SCENE = evalModule(path.join(REPO, 'js', 'scene-parse.js'), { Date: FrozenDate });
 const SECT = evalModule(path.join(REPO, 'js', 'sections-pure.js'), {});
+const PAO = evalModule(path.join(REPO, 'js', 'pao-pure.js'), {});
 
 // ── Geometry (px, measured with DM Sans) ────────────────────────────
 
@@ -141,13 +158,13 @@ const G = {
   cardRadius: 12, headerH: 62, headerPadX: 16,
   strongSize: 15.2, techSize: 12,
   addTaskH: 58.8,
-  listPadTop: 14, listPadBottom: 8, listPadX: 16, listCap: 400, itemGap: 4,
+  listPadTop: 14, listPadBottom: 8, listPadX: 16, cardCap: 750, itemGap: 4,
   itemPadX: 12, itemPadTop: 8, textSize: 13.76, textLine: 18.58,
   actRowH: 23.7, act2RowH: 49.4,
   chipFont: 12.48, chipH: 23, navRowH: 31,
   fcChipSize: 11.2, fcChipH: 18,
   badgeSize: 10.88, badgeH: 18,
-  sectionHeaderH: 42.5,
+  sectionHeaderH: 42.5, sectionPadX: 10,
   rootGap: 14,            // root row gap (10 on phone, as .project-grid)
 };
 let PHONE = false;
@@ -158,7 +175,7 @@ function fail(msg) { throw new Error(`generate-memory-svg: ${msg}`); }
 
 function normalizeData(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('input must be an object');
-  const data = { flashcards: [], flashcard_notes: [], texts: [], text_line_progress: [] };
+  const data = { flashcards: [], flashcard_notes: [], texts: [], text_line_progress: [], flashcard_decks: [], pao_entries: [], pao_stats: [] };
   for (const key of Object.keys(data)) {
     const v = input[key];
     if (v === undefined) continue;
@@ -175,6 +192,11 @@ function normalizeData(input) {
   for (const c of data.flashcards) need(c, 'flashcards', ['id', 'front']);
   for (const d of data.flashcard_notes) need(d, 'flashcard_notes', ['id', 'content']);
   for (const tx of data.texts) need(tx, 'texts', ['id', 'title']);
+  for (const d of data.flashcard_decks) need(d, 'flashcard_decks', ['id']);
+  for (const e of data.pao_entries) {
+    need(e, 'pao_entries', ['id', 'deck_id', 'person']);
+    if (!Number.isInteger(e.number) || e.number < 0 || e.number > 99) fail(`pao_entries row ${e.id} needs a number 0-99`);
+  }
   for (const p of data.text_line_progress) {
     if (!p || p.text_id === undefined || p.chunk_index === undefined) fail('text_line_progress rows need text_id and chunk_index');
   }
@@ -313,6 +335,11 @@ function parseScores(v) {
 function buildModel(input) {
   const data = normalizeData(input);
   const { rows: deckRows, lookup } = buildDeckRows([...data.flashcards, ...data.texts]);
+  // Explicit rows no item string derived (a PAO deck points at its
+  // entries by id), kept as js/main.js setDemoCategoriesFromData does.
+  for (const row of data.flashcard_decks) {
+    if (!deckRows.some(r => r.id === row.id)) deckRows.push({ kind: 'bucket', parent_id: null, ...row });
+  }
   const deckById = new Map(deckRows.map(r => [r.id, r]));
   const deckByName = new Map();
   for (const r of [...deckRows].sort((a, b) => a.sort_order - b.sort_order)) {
@@ -328,14 +355,17 @@ function buildModel(input) {
 
   const cardsOf = id => data.flashcards.filter(c => c.deck_id === id);
   const textsOf = id => data.texts.filter(tx => tx.deck_id === id);
+  const paoOf = id => data.pao_entries.filter(e => e.deck_id === id);
   function deckType(id) {
     const row = deckById.get(id);
-    if (row && (row.deck_type === 'text' || row.deck_type === 'flashcard')) return row.deck_type;
+    if (row && ['text', 'flashcard', 'pao'].includes(row.deck_type)) return row.deck_type;
     if (cardsOf(id).length) return 'flashcard';
     if (textsOf(id).length) return 'text';
+    if (paoOf(id).length) return 'pao';
     return 'flashcard';
   }
-  const itemCount = id => deckType(id) === 'text' ? textsOf(id).length : cardsOf(id).length;
+  const itemCount = id => deckType(id) === 'text' ? textsOf(id).length
+    : deckType(id) === 'pao' ? paoOf(id).length : cardsOf(id).length;
   const sectionCount = node => SECT.descendantBucketIds(node).reduce((s, id) => s + itemCount(id), 0);
   const displayName = id => {
     const row = deckById.get(id);
@@ -343,7 +373,7 @@ function buildModel(input) {
     if (row.name === '__shared__') return 'Shared';
     return row.name;
   };
-  const hasSharedItems = cardsOf(sharedDeckId).length > 0 || textsOf(sharedDeckId).length > 0;
+  const hasSharedItems = cardsOf(sharedDeckId).length > 0 || textsOf(sharedDeckId).length > 0 || paoOf(sharedDeckId).length > 0;
 
   // Card status (renderFlashcardItem): new / due / ok + days + the
   // retrievability border ramp.
@@ -369,8 +399,15 @@ function buildModel(input) {
   const sortKey = c => (c.last_review && c.stability ? RETR.retrievability(c.stability, c.last_review, NOW_ISO) : 2);
 
   function deckCounts(id) {
+    if (deckType(id) === 'pao') {
+      // Scheduling is per reflex, not per cell: the header is the
+      // filled count and the letter code, no new/due chips, and the
+      // Train pill a filled grid carries (flashcards.js renderPaoDeck).
+      const code = PAO.paoCodeOrDefault(deckById.get(id)?.pao_code);
+      return { total: paoOf(id).length, unit: `of 100 filled · ${code}`, newCount: 0, dueCount: 0, code };
+    }
     if (deckType(id) === 'text') {
-      const chunks = textsOf(id).flatMap(tx => chunkStates(tx));
+      const chunks = textsOf(id).flatMap(tx => chunkStates(tx).filter(ch => ch.revisable));
       return {
         total: textsOf(id).length, unit: 'texts',
         newCount: chunks.filter(ch => ch.isNew).length,
@@ -389,7 +426,8 @@ function buildModel(input) {
   // from scene-parse's getTextChunks; progress rows join by index,
   // a missing row is a blank (new) chunk, as after auto-repair.
   function chunkStates(tx) {
-    const total = SCENE.getTextChunks(tx).length;
+    const chunks = SCENE.getTextChunks(tx);
+    const total = chunks.length;
     const rows = data.text_line_progress.filter(p => p.text_id === tx.id);
     const states = [];
     for (let i = 0; i < total; i++) {
@@ -398,9 +436,34 @@ function buildModel(input) {
       const isDue = !isNew && (!ch.next_review || new RealDate(ch.next_review) <= NOW);
       const cls = isNew ? 'new' : isDue ? 'due' : (ch.stability >= 21 ? 'mastered' : 'ok');
       const scores = parseScores(ch.recent_scores);
-      states.push({ isNew, isDue, cls, stability: ch.stability || 0, last_review: ch.last_review || null, next_review: ch.next_review || null, latest: scores.length ? scores[scores.length - 1] : null });
+      const revisable = !tx.focus_role || (chunks[i] || []).some(ln => SCENE.sceneSpeakersEqual(ln.speaker, tx.focus_role));
+      states.push({ isNew, isDue, revisable, cls, stability: ch.stability || 0, last_review: ch.last_review || null, next_review: ch.next_review || null, latest: scores.length ? scores[scores.length - 1] : null });
     }
     return states;
+  }
+
+  // One section practice pill per deck type anywhere below it, even
+  // at zero; counts are the decks' due+new totals.
+  function sectionPractice(node) {
+    const ids = SECT.descendantBucketIds(node);
+    return ['flashcard', 'text', 'pao'].flatMap(type => {
+      const decks = ids.filter(id => deckType(id) === type);
+      if (!decks.length) return [];
+      // PAO counts reflexes (due + new, the training menu's own pure
+      // counts), never cells; its pill is the grid icon, not the
+      // Train pill's brain.
+      const count = decks.reduce((sum, id) => {
+        if (type === 'pao') {
+          const entries = paoOf(id);
+          const stats = data.pao_stats.filter(r => entries.some(e => e.id === r.entry_id));
+          const c = PAO.paoReflexCounts(PAO.paoReflexItems(entries, stats), NOW);
+          return sum + c.due + c.fresh;
+        }
+        const c = deckCounts(id);
+        return sum + c.newCount + c.dueCount;
+      }, 0);
+      return [{ type, count, icon: type === 'pao' ? 'layout-grid' : undefined }];
+    });
   }
 
   // Buckets in render order (tree roots, drafts spliced first — the
@@ -416,10 +479,16 @@ function buildModel(input) {
 
   return {
     data, deckById, treeById, defaultDeckId, sharedDeckId,
-    cardsOf, textsOf, deckType, itemCount, sectionCount, displayName,
-    cardStatus, sortKey, deckCounts, chunkStates, nodes, drafts,
+    cardsOf, textsOf, paoOf, deckType, itemCount, sectionCount, displayName,
+    cardStatus, sortKey, deckCounts, chunkStates, sectionPractice, nodes, drafts,
+    // Footer Cards (flashcards.js getFlashcardCounts): the root
+    // practice scope only — a card whose deck is gone counts nowhere.
+    cardCount: SECT.bucketIdsInScope(tree, '__all')
+      .filter(id => deckType(id) === 'flashcard')
+      .reduce((s, id) => s + cardsOf(id).length, 0),
+    hasPao: deckRows.some(r => r.kind !== 'section' && deckType(r.id) === 'pao'),
     proposalPaths: SECT.flattenTree(tree.roots)
-      .filter(n => n.kind === 'bucket' && n.id !== sharedDeckId)
+      .filter(n => n.kind === 'bucket' && n.id !== sharedDeckId && deckType(n.id) !== 'pao')
       .map(n => SECT.pathLabelOf(n, treeById)),
   };
 }
@@ -507,8 +576,13 @@ function measureTextItem(model, tx, itemW) {
   const titleLines = wrapSegs(segs, infoW, G.textSize, 400);
   const states = model.chunkStates(tx);
   const total = states.length;
-  const mastered = states.filter(s => s.cls === 'mastered').length;
-  const dueCount = states.filter(s => s.isNew || s.isDue).length;
+  // The label counts revisable chunks only, as renderTextItem does:
+  // hatched role-less chunks hold neither the total nor a legacy mastery.
+  const revisable = states.filter(s => s.revisable);
+  const mastered = revisable.filter(s => s.cls === 'mastered').length;
+  const chunksTxt = total > 0 && revisable.length === 0
+    ? 'no chunks for your role' : `${mastered}/${revisable.length} chunks`;
+  const dueCount = states.filter(s => s.revisable && (s.isNew || s.isDue)).length;
   const metaH = tx.focus_role ? 19 : 16;
   const infoH = titleLines.length * LINE + 2 + metaH;
   const rowH = Math.max(infoH, G.act2RowH);
@@ -519,12 +593,12 @@ function measureTextItem(model, tx, itemW) {
   // Majority border (renderTextItem's reduce order: mastered, ok, due, new).
   let border = model.deckById.get(tx.deck_id)?.color || FLASH_DEFAULT_COLOR;
   if (total > 0) {
-    const counts = ['mastered', 'ok', 'due', 'new'].map(cls => ({ cls, n: states.filter(s => s.cls === cls).length }));
+    const counts = ['mastered', 'ok', 'due', 'new'].map(cls => ({ cls, n: states.filter(s => s.revisable && s.cls === cls).length }));
     border = counts.reduce((a, b) => (b.n > a.n ? b : a)).cls;
     border = { mastered: FC.mastered, ok: mixSrgb(FC.ok, T.surface, 60), due: FC.due, new: FC.new }[border];
   }
   const lineCount = String(tx.content || '').split('\n').length;
-  return { kind: 'text', tx, titleLines, states, total, shown, hidden, mastered, dueCount, metaH, rowH, lineCount, border, h };
+  return { kind: 'text', tx, titleLines, states, total, shown, hidden, mastered, chunksTxt, dueCount, metaH, rowH, lineCount, border, h };
 }
 
 function measureItem(model, kind, row, itemW) {
@@ -556,6 +630,67 @@ function measureBucket(model, node, w) {
       ready: model.drafts.filter(d => d.proposal_status === 'ready').length,
     };
     unit = 'items';
+  } else if (model.deckType(node.id) === 'pao') {
+    // The 00-99 grid: columns follow the card's own width (the app's
+    // container query) and the card has no height cap.
+    counts = model.deckCounts(node.id);
+    const cols = w <= 680 ? 5 : 10;
+    const cellW = (listW - 4 * (cols - 1)) / cols;
+    const entries = model.paoOf(node.id);
+    const byNumber = new Map(entries.map(e => [e.number, e]));
+    // Rows as tall as their tallest cell (.pao-cell): the empty
+    // minimum, or a filled cell's number, person lines and dot row
+    // under them — 62.4px for a one-line name, 76.8 for two, the
+    // measured 56.4/70.8 of the 8px dots plus the split dots' 14px
+    // (both replica widths carry 14px: the app's 12px is for cards
+    // narrower than the phone replica's, and the ten-column band
+    // just above its switch).
+    const minH = cols === 5 ? 58 : 54;
+    const personLines = (e) => Math.min(2,
+      wrapSegs([{ text: e.person }], cellW - 14, 12.48, 400).length || 1);
+    const rowHs = Array.from({ length: 100 / cols }, (_, r) => Math.max(minH,
+      ...Array.from({ length: cols }, (_, c) => byNumber.get(r * cols + c))
+        .filter(Boolean).map(e => 48 + personLines(e) * 14.4)));
+    // The dots legend (.pao-legend): one muted wrapping flex line,
+    // only once a cell is filled. The lead names the halves and is
+    // long enough to wrap inside its own flex item on a phone, so a
+    // row is as tall as its tallest item, like the browser's. At this
+    // length the kit's advances run 2.5% narrow of the embedded
+    // subset as Chromium renders it (489.9 vs a measured 502px), so
+    // the lead is measured and wrapped with that correction or the
+    // first swatch lands on its full stop.
+    const lead = 'Dots: person, action, object. Left half from the number, right back to it. A hollow half sits out.';
+    const leadLines = wrapSegs([{ text: lead }], (listW - 4) / 1.025, 11.52, 400)
+      .map(line => line.map(wd => wd.text).join('').trim());
+    const legendItems = entries.length ? [
+      { text: lead, lines: leadLines, state: undefined, h: leadLines.length * 14,
+        w: Math.min(textWidth(lead, 11.52, 400) * 1.025, listW - 4) },
+      ...[['New', 'new'], ['Due', 'due'], ['On track', 'ok'], ['Mastered', 'mastered'], ['Empty', null]]
+        .map(([text, state]) => ({ text, state, h: 14 })),
+    ] : [];
+    const legendRows = [];
+    let lx = 2, lrow = [];
+    const flushLegend = () => {
+      if (lrow.length) legendRows.push({ items: lrow, h: Math.max(...lrow.map(i => i.h)) });
+      lrow = []; lx = 2;
+    };
+    for (const item of legendItems) {
+      const iw = item.state === undefined ? item.w : 19 + textWidth(item.text, 11.52, 400);
+      if (lrow.length && lx + iw > listW - 2) flushLegend();
+      lrow.push({ ...item, x: lx }); lx += iw + 12;
+    }
+    flushLegend();
+    const legendH = legendRows.length
+      ? 6 + legendRows.reduce((a, r) => a + r.h, 0) + (legendRows.length - 1) * 4 : 0;
+    const stats = model.data.pao_stats.filter(r => entries.some(e => e.id === r.entry_id));
+    const listContentH = G.listPadTop + (legendH ? legendH + 4 : 0)
+      + rowHs.reduce((a, h) => a + h, 0) + 4 * (rowHs.length - 1) + G.listPadBottom;
+    return {
+      node, w, items: [], counts, unit: counts.unit, listContentH,
+      listH: listContentH, natural: G.headerH + listContentH + 1, addH: 0,
+      pao: { cols, cellW, rowHs, code: counts.code, byNumber, legendRows, legendH,
+        states: PAO.paoGridStates(entries, stats, NOW) },
+    };
   } else {
     const type = model.deckType(node.id);
     const rows = type === 'text' ? model.textsOf(node.id) : [...model.cardsOf(node.id)].sort((a, b) => model.sortKey(a) - model.sortKey(b));
@@ -566,7 +701,7 @@ function measureBucket(model, node, w) {
   const listContentH = items.length === 0
     ? G.listPadTop + emptyStateH(listW, 'This deck is empty. Add your first item to get started.') + G.listPadBottom
     : G.listPadTop + items.reduce((s, i) => s + i.h, 0) + G.itemGap * (items.length - 1) + G.listPadBottom;
-  const listH = Math.min(listContentH, G.listCap);
+  const listH = Math.min(listContentH, G.cardCap - G.headerH - addH - 1); // the card caps, the list doesn't
   const natural = G.headerH + (node.kind === 'drafts' && PHONE ? 0.5 : 0) + addH + listH + 1;
   return { node, w, items, counts, unit, listContentH, listH, natural, addH };
 }
@@ -580,7 +715,7 @@ function abstractNode(model, node) {
 }
 
 function measureSection(model, node, w, spanCols) {
-  const levelW = w - 30;
+  const levelW = w - 2 * (5 + G.sectionPadX);
   const abs = node.children.map(ch => abstractNode(model, ch));
   const lay = SECT.layoutLevel(abs, Math.max(1, spanCols));
   const m = Math.max(1, lay.maxBlocks);
@@ -593,6 +728,12 @@ function measureSection(model, node, w, spanCols) {
   node.children.forEach((child, i) => {
     const p = lay.placements[i];
     if (p.rows > 1) fail('a section needing a multi-row span is outside the replica\'s envelope');
+    if (child.kind === 'bucket' && model.deckType(child.id) === 'pao') {
+      // grid-column: 1/-1 — the grid takes its level's whole width.
+      if (cur.length) { rows.push(cur); cur = []; col = 0; }
+      rows.push([{ child, meas: measureBucket(model, child, usedW), cols: m, x: xOff, w: usedW }]);
+      return;
+    }
     if (col > 0 && col + p.cols > m) { rows.push(cur); cur = []; col = 0; }
     const cw = p.cols * colW + (p.cols - 1) * G.colGap;
     const meas = child.kind === 'section' ? measureSection(model, child, cw, p.cols) : measureBucket(model, child, cw);
@@ -603,8 +744,10 @@ function measureSection(model, node, w, spanCols) {
   const rowHs = rows.map(r => Math.max(...r.map(c => c.meas.natural)));
   const levelH = rowHs.reduce((s, h) => s + h, 0) + G.colGap * (rows.length - 1);
   const chipsZone = 10 + (node.children.length > 1 ? G.chipH : 0) + 10;
-  const natural = 5 + G.sectionHeaderH + chipsZone + levelH + 15;
-  return { node, w, rows, rowHs, levelH, natural, isSection: true };
+  const practice = model.sectionPractice(node);
+  const headerH = practice.length ? 46 : G.sectionHeaderH;
+  const natural = 5 + headerH + chipsZone + levelH + 15;
+  return { node, w, rows, rowHs, levelH, natural, practice, headerH, isSection: true };
 }
 
 function measureNode(model, node, w, spanCols) {
@@ -613,12 +756,13 @@ function measureNode(model, node, w, spanCols) {
 
 // ── Painting: toolbar ───────────────────────────────────────────────
 
-function paintToolbar(out, ty) {
+function paintToolbar(out, ty, hasPao) {
   if (PHONE) {
     // Phone toolbar (86px): filter pills (36px) + the sort select
     // under them at the left; the right cluster wraps — practice
-    // buttons as icon-only circles + import on row 1, new-deck and
-    // search on row 2.
+    // buttons as icon-only circles + import on row 1 (four circles
+    // with a PAO grid, measured live at 390), new-deck and search
+    // on row 2.
     let x = 6;
     const filters = [['All', true], ['Due', false], ['New', false], ['Mastered', false]];
     for (const [label, active] of filters) {
@@ -631,9 +775,10 @@ function paintToolbar(out, ty) {
     out.push(textEl(16, baseline(ty + 44, 36, 13.12), 'Default', { size: 13.12, weight: 500, fill: T.muted }));
     out.push(iconSvg('chevron-down', 12, T.muted, 6 + 126 - 24, ty + 44 + 12));
     const W = CANVAS_W;
-    const row1 = [['play', LC['play']], ['book-open', LC['book-open']], ['upload', T.text]];
+    const row1 = [['play', LC['play']], ['book-open', LC['book-open']],
+      ...(hasPao ? [['layout-grid', '#14b8a6']] : []), ['upload', T.text]];
     row1.forEach(([icon, col], i) => {
-      const bx = W - 6 - 34 - (2 - i) * 36;
+      const bx = W - 6 - 34 - (row1.length - 1 - i) * 36;
       if (icon !== 'upload') out.push(`<circle cx="${r1(bx + 17)}" cy="${r1(ty + 8 + 17)}" r="17" fill="${escXml(mixSrgb(col, T.surface, 12))}"/>`);
       out.push(iconSvg(icon, 16, col, bx + 9, ty + 8 + 9));
     });
@@ -653,11 +798,13 @@ function paintToolbar(out, ty) {
   // Sort select ('Default'), native width measured live.
   out.push(textEl(x + 10, baseline(ty + 4, 29, 13.12), 'Default', { size: 13.12, weight: 500, fill: T.muted }));
   out.push(iconSvg('chevron-down', 12, T.muted, x + 126 - 24, ty + 4 + 8.5));
-  // Right: two labelled practice buttons, import, new deck, search.
+  // Right: labelled practice buttons (PAO only with a grid, like the
+  // app), import, new deck, search.
   const right = [];
   const lab = (icon, label) => 12 + 14 + 5 + textWidth(label, G.chipFont, 500) + 12 + 2;
   right.push({ w: lab('play', 'Flashcards'), icon: 'play', label: 'Flashcards' });
   right.push({ w: lab('book-open', 'Texts'), icon: 'book-open', label: 'Texts' });
+  if (hasPao) right.push({ w: lab('layout-grid', 'PAO'), icon: 'layout-grid', label: 'PAO', color: '#14b8a6' });
   right.push({ w: 34, icon: 'upload' });
   right.push({ w: 34, icon: 'folder-plus' });
   right.push({ w: 34, icon: 'search' });
@@ -665,7 +812,7 @@ function paintToolbar(out, ty) {
   for (const b of right) {
     if (b.label) {
       out.push(pathEl(roundRectPath(rx, ty + 6, b.w, 30, 8, 8, 8, 8), T.surface, `stroke="${T.border}"`));
-      out.push(iconSvg(b.icon, 14, LC[b.icon] || T.muted, rx + 13, ty + 6 + 8));
+      out.push(iconSvg(b.icon, 14, b.color || LC[b.icon] || T.muted, rx + 13, ty + 6 + 8));
       out.push(textEl(rx + 13 + 14 + 5, baseline(ty + 6, 30, G.chipFont), b.label, { size: G.chipFont, weight: 500, fill: T.muted }));
     } else {
       out.push(pathEl(roundRectPath(rx, ty + 4, 34, 34, 8, 8, 8, 8), T.surface, `stroke="${T.border}"`));
@@ -694,7 +841,7 @@ function buildNavChips(model) {
       chips.push({
         label: row.shortname || model.displayName(n.id),
         count: model.itemCount(n.id),
-        icon: model.deckType(n.id) === 'text' ? 'book-open' : 'layers', iconSize: 12, color,
+        icon: model.deckType(n.id) === 'text' ? 'book-open' : model.deckType(n.id) === 'pao' ? 'layout-grid' : 'layers', iconSize: 12, color,
       });
     }
   }
@@ -834,7 +981,7 @@ function paintTextItem(out, m, x, y, w) {
   mx += textWidth(`${m.lineCount} lines`, 12, 400) + 4;
   out.push(iconSvg('layers', 12, LC['layers'] || T.muted, mx, metaY + (m.metaH - 12) / 2));
   mx += 12 + 4;
-  const chunksTxt = `${m.mastered}/${m.total} chunks`;
+  const chunksTxt = m.chunksTxt;
   out.push(textEl(mx, metaBase, chunksTxt, { size: 12, fill: T.muted }));
   mx += textWidth(chunksTxt, 12, 400) + 4;
   if (m.dueCount > 0) {
@@ -864,6 +1011,19 @@ function paintTextItem(out, m, x, y, w) {
     for (let i = 0; i < m.shown; i++) {
       const s = m.states[i];
       const sx = ix + i * (segW + 3);
+      if (!s.revisable) {
+        // .tr-seg-no-role: green hatching (45deg, 6px pitch, 2.5px
+        // stripes on an 18% tint), no score fill — fine as it is.
+        const cid = `trHatch-${Math.round(sx * 10)}-${Math.round(barY * 10)}-${i}`;
+        out.push(pathEl(roundRectPath(sx, barY, segW, 16, 2, 2, 2, 2), mixSrgb(FC.mastered, T.surface, 18)));
+        out.push(`<clipPath id="${cid}"><path d="${roundRectPath(sx, barY, segW, 16, 2, 2, 2, 2)}"/></clipPath>`);
+        const stripes = [];
+        for (let d = -16; d < segW + 16; d += 6 * Math.SQRT2) {
+          stripes.push(`<line x1="${r1(sx + d)}" y1="${r1(barY)}" x2="${r1(sx + d + 16)}" y2="${r1(barY + 16)}" stroke="${FC.mastered}" stroke-width="2.5"/>`);
+        }
+        out.push(`<g clip-path="url(#${cid})">${stripes.join('')}</g>`);
+        continue;
+      }
       out.push(pathEl(roundRectPath(sx, barY, segW, 16, 2, 2, 2, 2), segFill[s.cls]));
       if (s.latest !== null && s.latest > 0) {
         out.push(pathEl(roundRectPath(sx, barY, Math.max(2, segW * Math.min(1, s.latest)), 16, 2, 0, 0, 2), mixSrgb(T.text, segFill[s.cls], 32)));
@@ -891,6 +1051,16 @@ function paintItem(out, m, x, y, w) {
 
 const RED = '#ef4444';
 
+function paintPracticePill(out, type, count, right, top, on, color, icon) {
+  const label = String(count);
+  const bw = 28 + 14 + 4 + textWidth(label, G.chipFont, 600);
+  const bx = right - bw;
+  out.push(pathEl(roundRectPath(bx, top, bw, 26, 8, 8, 8, 8), mixSrgb(on, color, 20)));
+  out.push(iconSvg(icon || (type === 'text' ? 'book-open' : type === 'pao' ? 'brain' : 'play'), 14, on, bx + 14, top + 6));
+  out.push(textEl(bx + 14 + 14 + 4, baseline(top, 26, G.chipFont), label, { size: G.chipFont, weight: 600, fill: on }));
+  return bw;
+}
+
 function paintBucketHeader(out, model, meas, x, y, w) {
   const node = meas.node;
   const isDrafts = node.kind === 'drafts';
@@ -899,7 +1069,7 @@ function paintBucketHeader(out, model, meas, x, y, w) {
   const on = onColorFor(color);
   out.push(pathEl(roundRectPath(x + 1, y, w - 2, G.headerH, 11, 11, 0, 0), color));
   const type = isDrafts ? null : model.deckType(node.id);
-  const icon = isDrafts ? 'file-edit' : type === 'text' ? 'book-open' : 'layers';
+  const icon = isDrafts ? 'file-edit' : type === 'text' ? 'book-open' : type === 'pao' ? 'layout-grid' : 'layers';
   const iconSize = isDrafts ? 16 : 14;
   const name = isDrafts ? 'Card Drafts' : model.displayName(node.id);
   const ix = x + 17;
@@ -927,20 +1097,118 @@ function paintBucketHeader(out, model, meas, x, y, w) {
     if (meas.counts.newCount > 0) chip(`${meas.counts.newCount} new`, 'new');
     if (meas.counts.dueCount > 0) chip(`${meas.counts.dueCount} due`, 'due');
   }
-  // Practice button (or the all-done check) at the right.
+  // Practice button (or the all-done check), then the management
+  // cluster: add item + edit + kebab, or the fewer actions a default
+  // deck or Drafts has. Desktop reserves the cluster's width
+  // while hover-hidden; touch paints it.
   const practice = meas.counts.newCount + meas.counts.dueCount;
-  if (!isDrafts && practice > 0) {
-    const label = String(practice);
-    const bw = 28 + 14 + 4 + textWidth(label, G.chipFont, 600);
-    const bx = x + w - 17 - bw;
-    out.push(pathEl(roundRectPath(bx, y + 14, bw, 26, 8, 8, 8, 8), mixSrgb(on, color, 20)));
-    out.push(iconSvg(type === 'text' ? 'book-open' : 'play', 14, '#ffffff', bx + 14, y + 14 + 6));
-    out.push(textEl(bx + 14 + 14 + 4, baseline(y + 14, 26, G.chipFont), label, { size: G.chipFont, weight: 600, fill: '#ffffff' }));
-  } else if (!isDrafts && meas.counts.total > 0) {
-    out.push(iconSvg('circle-check', 14, mixSrgb(on, color, 85), x + w - 17 - 14, y + 14 + 6));
+  const acts = isDrafts ? [['link', 14]]
+    : type === 'pao' ? [['upload', 14], ['pencil', 14], ['more-vertical', 16]]
+      : node.id === model.defaultDeckId ? [['plus', 16], ['link', 14]]
+        : [['plus', 16], ['pencil', 14], ['more-vertical', 16]];
+  const actsW = acts.reduce((sum, [, size]) => sum + size + 12, 0) + 6 * (acts.length - 1);
+  const right = x + w - (PHONE ? 13 : 17);
+  const paoTrain = type === 'pao' && meas.counts.total > 0;
+  if (PHONE) paintHeaderActions(out, acts, right, y + (!isDrafts && (practice > 0 || paoTrain) ? 27 : 24.5), on, 6);
+  const practiceRight = right - actsW - 6;
+  if (!isDrafts && paoTrain) {
+    paintPracticePill(out, type, 'Train', practiceRight, y + 14, on, color);
+  } else if (!isDrafts && practice > 0) {
+    paintPracticePill(out, type, practice, practiceRight, y + 14, on, color);
+  } else if (!isDrafts && type !== 'pao' && meas.counts.total > 0) {
+    out.push(iconSvg('circle-check', 14, mixSrgb(on, color, 85), practiceRight - 14, y + 17.5));
   }
 }
 
+// The PAO grid (.pao-grid / .pao-cell): number + the initials the
+// letter code asks for, the person under them on a filled cell
+// (two lines at most, ellipsised like the line clamp) and the three
+// reflex dots on its floor under the legend, dashed and muted when
+// empty, the deck colour as the filled cell's left edge. A 14px dot
+// is two halves with the app's 1px seam between them: left the
+// forward reflex, right the reverse, each its own state; a reverse
+// sitting out ('off') stays hollow inside the dot's muted outline,
+// and an unfilled field is the hollow dot. Dot colours are the chunk
+// bar's: ok is the mastered green at 60% (--fc-ok).
+function paintPaoDot(out, cx, cy, role, bg) {
+  if (!role) {
+    out.push(`<circle cx="${r1(cx)}" cy="${r1(cy)}" r="6.25" fill="none" stroke="${T.muted}" stroke-width="1.5" opacity="0.65"/>`);
+    return;
+  }
+  if (role.reverse === 'off') {
+    out.push(`<circle cx="${r1(cx)}" cy="${r1(cy)}" r="6.25" fill="none" stroke="${T.muted}" stroke-width="1.5" opacity="0.65"/>`);
+  }
+  // The chord 0.5px from the centre, so the seam is the 1px the CSS
+  // gap leaves; its half-height is sqrt(7^2 - 0.5^2).
+  const dy = 6.98;
+  const half = (state, side) => {
+    if (!state || state === 'off') return;
+    const x = cx + side * 0.5;
+    const fill = state === 'ok' ? mixSrgb(FC.ok, bg, 60) : FC[state];
+    out.push(`<path d="M ${r1(x)} ${r1(cy - dy)} A 7 7 0 0 ${side < 0 ? 0 : 1} ${r1(x)} ${r1(cy + dy)} Z" fill="${fill}"/>`);
+  };
+  half(role.forward, -1);
+  half(role.reverse, 1);
+}
+function paintPaoGrid(out, meas, color, x, y, w) {
+  const { cols, cellW, rowHs, code, byNumber, legendRows, legendH, states } = meas.pao;
+  const body = mixSrgb(color, T.surface, 6);
+  let legendY = y + 2;
+  for (const row of legendRows) {
+    for (const item of row.items) {
+      let tx = x + item.x;
+      // The flex line centres its items, so a swatch beside a
+      // wrapped lead sits at the row's middle, not its top.
+      const iy = legendY + (row.h - item.h) / 2;
+      if (item.state !== undefined) {
+        paintPaoDot(out, tx + 7, iy + 7,
+          item.state ? { forward: item.state, reverse: item.state } : null, body);
+        tx += 19;
+      }
+      (item.lines || [item.text]).forEach((line, i) =>
+        out.push(textEl(tx, baseline(iy + i * 14, 14, 11.52), line, { size: 11.52, fill: T.muted })));
+    }
+    legendY += row.h + 4;
+  }
+  if (legendH) y += legendH + 4;
+  const rowYs = []; let acc = y;
+  for (const h of rowHs) { rowYs.push(acc); acc += h + 4; }
+  for (let n = 0; n < 100; n++) {
+    const cx = x + (n % cols) * (cellW + 4);
+    const cy = rowYs[Math.floor(n / cols)];
+    const cellH = rowHs[Math.floor(n / cols)];
+    const entry = byNumber.get(n);
+    if (entry) {
+      out.push(pathEl(roundRectPath(cx, cy, cellW, cellH, 8, 8, 8, 8), mixSrgb(color, body, 10),
+        `stroke="${mixSrgb(color, body, 45)}"`));
+      out.push(`<path d="${roundRectPath(cx, cy, 3, cellH, 8, 0, 0, 8)}" fill="${color}"/>`);
+    } else {
+      out.push(pathEl(roundRectPath(cx, cy, cellW, cellH, 8, 8, 8, 8), mixSrgb(T.surface, body, 55),
+        `stroke="${T.border}" stroke-dasharray="3 3"`));
+    }
+    out.push(textEl(cx + 7, baseline(cy + 6, 15, 12.48), PAO.paoNumberLabel(n),
+      { size: 12.48, weight: 700, fill: entry ? T.text : T.muted }));
+    out.push(textEl(cx + cellW - 7, baseline(cy + 6, 15, 11.2), PAO.paoInitials(n, code),
+      { size: 11.2, weight: 700, anchor: 'end', fill: entry ? mixSrgb(color, T.text, 65) : T.muted })); // .pao-cell-filled .pao-cell-initials: cat colour 65% + text
+    if (entry) {
+      const maxW = cellW - 14;
+      let lines = wrapSegs([{ text: entry.person }], maxW, 12.48, 400)
+        .map(line => line.map(wd => wd.text).join('').trim());
+      if (lines.length > 2) lines = [lines[0], lines[1] + '…'];
+      lines = lines.map(line => {
+        let t = line;
+        while (t.length > 1 && textWidth(t, 12.48, 400) > maxW) t = t.slice(0, -2) + '…';
+        return t;
+      });
+      lines.forEach((line, i) => out.push(textEl(cx + 7, baseline(cy + 23 + i * 15.6, 15.6, 12.48), line,
+        { size: 12.48, fill: T.text })));
+      // The three dots, person / action / object, on the cell's floor.
+      const roles = states.get(entry.id) || {};
+      PAO.PAO_ROLES.forEach((role, i) =>
+        paintPaoDot(out, cx + 14 + i * 19, cy + cellH - 13, roles[role], mixSrgb(color, body, 10)));
+    }
+  }
+}
 function paintBucket(out, model, meas, x, y, w, stretchH) {
   const node = meas.node;
   const isDrafts = node.kind === 'drafts';
@@ -963,6 +1231,10 @@ function paintBucket(out, model, meas, x, y, w, stretchH) {
   const listH = h - G.headerH - meas.addH - 1;
   const itemsX = x + 1 + G.listPadX, itemsW = w - 2 - G.listPadX * 2;
   const clipped = meas.listContentH > listH + 0.05;
+  if (meas.pao) {
+    paintPaoGrid(out, meas, color, itemsX, listY + G.listPadTop, itemsW);
+    return;
+  }
   if (meas.items.length === 0) {
     if (isDrafts) {
       const hint = 'Jot down topics to learn — generate flashcard proposals from them.';
@@ -1017,21 +1289,30 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   // around the 6%-tinted body (inner radius 6).
   out.push(pathEl(roundRectPath(x, y, w, h, 11, 11, 11, 11), color));
   out.push(pathEl(roundRectPath(x + 5, y + 5, w - 10, h - 10, 6, 6, 6, 6), mixSrgb(color, T.surface, 6)));
-  out.push(pathEl(roundRectPath(x + 5, y + 5, w - 10, G.sectionHeaderH, 6, 6, 6, 6), color));
+  out.push(pathEl(roundRectPath(x + 5, y + 5, w - 10, meas.headerH, 6, 6, 6, 6), color));
   out.push(iconSvg('folder', 16, on, x + 5 + 14, y + 5 + (G.sectionHeaderH - 16) / 2));
   const name = row.name || '';
   out.push(textEl(x + 5 + 14 + 16 + 8, baseline(y + 5, G.sectionHeaderH, 16), name, { size: 16, weight: 700, fill: on }));
   out.push(textEl(x + 5 + 14 + 16 + 8 + textWidth(name, 16, 700) + 6, baseline(y + 5, G.sectionHeaderH, G.chipFont), `(${model.sectionCount(node)})`, { size: G.chipFont, fill: on, opacity: 0.75 }));
-  let cy = y + 5 + G.sectionHeaderH + 10;
+  // Practice pills stay visible; add deck + edit + kebab are hover-hidden
+  // on desktop (their width reserved) and painted on touch.
+  const acts = [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]];
+  const right = x + w - 5 - 14;
+  if (PHONE) paintHeaderActions(out, acts, right, y + 5 + (meas.practice.length ? 23 : 20.5), on);
+  let practiceRight = right - 88 - 6;
+  for (const pill of [...meas.practice].reverse()) {
+    practiceRight -= paintPracticePill(out, pill.type, pill.count, practiceRight, y + 15, on, color, pill.icon) + 6;
+  }
+  let cy = y + 5 + meas.headerH + 10;
   if (node.children.length > 1) {
     // Chips row: one chip per child, left-aligned at the level inset.
-    let cx = x + 15;
+    let cx = x + 5 + G.sectionPadX;
     for (const child of node.children) {
       const crow = model.deckById.get(child.id);
       const ccolor = crow?.color || FLASH_DEFAULT_COLOR;
       const label = crow.shortname || crow.name || '';
       const count = child.kind === 'section' ? model.sectionCount(child) : model.itemCount(child.id);
-      const icon = child.kind === 'section' ? 'folder' : model.deckType(child.id) === 'text' ? 'book-open' : 'layers';
+      const icon = child.kind === 'section' ? 'folder' : model.deckType(child.id) === 'text' ? 'book-open' : model.deckType(child.id) === 'pao' ? 'layout-grid' : 'layers';
       const text = `${label} (${count})`;
       const cw = 8 + 12 + 5 + textWidth(text, G.chipFont, 600) + 8;
       out.push(pathEl(roundRectPath(cx, cy, cw, G.chipH, 11.5, 11.5, 11.5, 11.5), mixSrgb(ccolor, T.surface, 12)));
@@ -1045,9 +1326,9 @@ function paintSection(out, model, meas, x, y, w, stretchH) {
   // Level rows.
   for (let r = 0; r < meas.rows.length; r++) {
     for (const cell of meas.rows[r]) {
-      const cx = x + 15 + cell.x;
-      if (cell.meas.isSection) paintSection(out, model, cell.meas, cx, cy, cell.w, cell.meas.natural);
-      else paintBucket(out, model, cell.meas, cx, cy, cell.w, cell.meas.natural);
+      const cx = x + 5 + G.sectionPadX + cell.x;
+      if (cell.meas.isSection) paintSection(out, model, cell.meas, cx, cy, cell.w, meas.rowHs[r]);
+      else paintBucket(out, model, cell.meas, cx, cy, cell.w, cell.meas.pao ? meas.rowHs[r] : Math.min(meas.rowHs[r], G.cardCap));
     }
     cy += meas.rowHs[r] + G.colGap;
   }
@@ -1077,6 +1358,8 @@ function renderMemorySvg(input, opts = {}) {
   G.listPadX = phone ? 12 : 16;
   G.gridX = phone ? 4 : 16;
   G.rootGap = phone ? 10 : 14;
+  G.colGap = phone ? 10 : 14;
+  G.sectionPadX = phone ? 4 : 10;
   G.gridW = width - 2 * G.gridX;
   itemFrame.n = 0;
   paintBucket.n = 0;
@@ -1095,6 +1378,13 @@ function renderMemorySvg(input, opts = {}) {
   model.nodes.forEach((node, i) => {
     const p = lay.placements[i];
     if (p.rows > 1) fail('a section needing a multi-row span is outside the replica\'s envelope');
+    if (node.kind === 'bucket' && model.deckType(node.id) === 'pao') {
+      // grid-column: 1/-1 — a PAO grid is its own full-width row,
+      // the buckets before it keeping the row they were in.
+      if (cur.length) { rows.push(cur); cur = []; col = 0; }
+      rows.push([{ node, meas: measureBucket(model, node, usedW), x: xOff, w: usedW }]);
+      return;
+    }
     if (col > 0 && col + p.cols > m) { rows.push(cur); cur = []; col = 0; }
     const w = p.cols * colW + (p.cols - 1) * G.colGap;
     const meas = measureNode(model, node, w, p.cols);
@@ -1113,7 +1403,7 @@ function renderMemorySvg(input, opts = {}) {
   const footerOpts = {
     mode, width, year: 2026,
     stats: [
-      { icon: 'book-open', text: `Cards: ${input.flashcards.length}` },
+      { icon: 'book-open', text: `Cards: ${model.cardCount}` },
       { icon: 'file-text', text: `Drafts: ${model.drafts.length}` },
     ],
   };
@@ -1144,14 +1434,14 @@ function renderMemorySvg(input, opts = {}) {
   // toolbar: in the app only the header is sticky, the toolbar
   // scrolls with the page.
   const chromeLines = [], toolbarLines = [];
-  paintChromeShell(chromeLines, 'flashcards', (o, ty) => paintToolbar(toolbarLines, ty), { mode, width });
+  paintChromeShell(chromeLines, 'flashcards', (o, ty) => paintToolbar(toolbarLines, ty, model.hasPao), { mode, width });
   out.push(...(scrolling ? toolbarLines : [...chromeLines, ...toolbarLines]));
   paintNavChips(out, model, topOff + toolbarZone + 8);
   let y = topOff + toolbarZone + navZone + mainPadY;
   rows.forEach((row, ri) => {
     for (const cell of row) {
       if (cell.meas.isSection) paintSection(out, model, cell.meas, cell.x, y, cell.w, rowHs[ri]);
-      else paintBucket(out, model, cell.meas, cell.x, y, cell.w, rowHs[ri]);
+      else paintBucket(out, model, cell.meas, cell.x, y, cell.w, cell.meas.pao ? rowHs[ri] : Math.min(rowHs[ri], G.cardCap));
     }
     y += rowHs[ri] + G.rootGap;
   });
@@ -1174,6 +1464,9 @@ function extractDemoMemory() {
     flashcard_notes: d.flashcard_notes || [],
     texts: d.texts || [],
     text_line_progress: d.text_line_progress || [],
+    flashcard_decks: d.flashcard_decks || [],
+    pao_entries: d.pao_entries || [],
+    pao_stats: d.pao_stats || [],
   };
 }
 

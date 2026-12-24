@@ -3,7 +3,15 @@
 ## Purpose
 Allow external AI agents (Claude Code, Codex CLI, OpenClaw…) to access the user's DeLaClaw data via API tokens. Multi-token, hashed-at-rest, revocable, scoped to owner.
 
-The agent *connection method* (how an external agent reaches the data) is being reworked and is currently TBD. The token lifecycle in Settings (create / copy setup prompt / revoke / list) is kept and functional.
+**Gated off, and nothing behind it connects.** `COMING_SOON.agents`
+(state.js) makes the pane a coming-soon empty state — no early-access
+phrase, unlike Groups — so no token can be created, listed or revoked
+from the UI today. The lifecycle code below is kept and unreachable,
+not functional. And a token grants nothing: no code in this repo
+validates one, writes `last_used_at`, or reads `scope` (always
+`'full'`), and the setup prompt says the connection method is being
+reworked. Ungating the pane without a connection method would hand
+users a secret that opens nothing; the two ship together or not at all.
 
 User jobs:
 - create named agent token → get ready-to-paste prompt for Claude/Codex
@@ -17,9 +25,6 @@ User jobs:
 - **Tables:** `agent_grants` (id, owner_id, display_name, token_hash UNIQUE, scope='full', last_used_at, expires_at, revoked_at, created_at) — local SQLite via `server/schema.sql` + `2.0.10` local migration; Drive via `DRIVE_TABLES` + `agent_grants.json` store + `2.0.10` drive migration
 - **CODEMAP:** `core[agents-ui]` — see CODEMAP.json for current loc, esc_count, i18n_count, guards
 
-## Dependencies
-- **Depends on:** `db` (proxy), `i18n` (t()), `icons` (lucideIcon + brandFileIcon for agent brand SVGs), `utils` (esc, toast, confirm action)
-- **Dependents (blast radius):** `main.js` → `switchSettingsPane()` + `applyAgentsI18n()`; `index.html` settings nav/pane; `sw.js` precache
 
 ## UI / UX
 - **Settings nav:** `settingsNavAgentsBtn data-pane="agents"` with `bot` icon (Lucide)
@@ -30,10 +35,10 @@ User jobs:
   - `.setting-group-label`, `.setting-hint` for explainer
 - **Known-agent quick-select:** clicking a known agent (Claude Code, Codex CLI, OpenClaw, Hermes, NanoClaw, Grok Bot, Cursor, Aider) prefills the display name input via `agentsPrefillName`
 - **Copy UX:** readonly textarea, selected on render, two buttons: Copy setup + Copy token only
-- **Demo guard:** if `localStorage.claw_cc_active_mode==='demo'` → show empty state, no token creation
+- **Demo guard** (behind the gate): demo mode shows an empty state, no token creation
 
 ## Interaction Guards
-- **Create:** manual disable (`disabled=true` + `opacity:0.5`) on button until fulfilled — no `guard()` or pendingSet in agents-ui itself
+- **Create:** the button disables itself (`disabled` + `is-pending`) until settlement; no `guard()`, no pending set, and Enter in the name field calls `agentsCreate` directly — the disabled button is the only thing between a double Enter and two grants
 - **Revoke:** via `showConfirmAction` → `executeConfirmAction` which is `guard()`'d in `main.js` (global inFlight)
 - **Button contract:** `data-action="agents-create"` / `data-action="agents-revoke" data-id` / `data-action="agents-copy-prompt"` / `data-action="agents-copy-last-token"` / `data-action="agents-prefill-name"` routed via `delegation.js` default camelCase fallback (`window.agentsCreate`, etc.)
 
@@ -69,7 +74,8 @@ User jobs:
 ## Risks / Gotchas
 - Token shown once — no recovery
 - Double create without guard → duplicate display_name allowed (hash unique)
-- Global `guard()` on `executeDeleteConfirm` serializes revokes — add per-ID pendingSet for parity
+- Revoke runs through `executeConfirmAction` (utils.js, `guard()`-wrapped in main.js); there is no `executeDeleteConfirm`. One confirmation at a time is the serialization, and it is enough
+- `agent_grants` is not in `BACKUP_TABLES`: a restore carries no tokens, which is the right default for secrets and must stay a decision, not an oversight
 - PWA cache: `sw.js` PRECACHE_URLS must include `js/agents-ui.js`
 - Do not invent a connection method in the prompt — wiring is an explicit open decision
 
@@ -79,7 +85,7 @@ User jobs:
   - `All lucideIcon() calls reference defined icons` — agents-ui uses `bot,check-circle,copy,key,plus,shield,info,trash-2,git-branch`
   - `No HTML entities in JS files`
   - CODEMAP freshness
-- Manual: create token → copy prompt → revoke → confirm row shows revoked
+- Manual, only with the gate flipped locally: create token → copy prompt → revoke → row shows revoked; with the gate on, the pane is the coming-soon state in every mode
 
 ## References
 - `CODEMAP.json:core[agents-ui]`

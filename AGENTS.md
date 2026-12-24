@@ -9,7 +9,7 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 ## 1. Core Product Principles
 
 **1.1 Reuse components for unified style**
-- Never create one-off buttons, cards, modals, or inputs. Reuse existing CSS: `.view-tab`, `.page-empty-state`, `.modal`, `.settings-data-btn`, `.bucket-card`, `.usage-stats-container`, etc.
+- Never create one-off buttons, cards, modals, or inputs. Reuse existing CSS: `.view-tab`, `.page-empty-state`, `.modal`, `.settings-data-btn`, `.project-card` (+ `.project-card-header`), `.category-nav-btn`, `.usage-stats-container`, etc.
 - Icons: Lucide only, via `js/icons.js` (`data-icon`), never emoji in UI.
 - I18n: all user strings via `t()` in `js/i18n.js`, with EN/FR/ES keys. No hardcoded UI text in JS/HTML.
 - Styles: reuse CSS variables (`--cat-color`, `--bg`, `--text`, `--muted`). Solid header backgrounds with 6% tinted body (color-mix) since v1.348 overhaul.
@@ -24,26 +24,26 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 - Enforced from v1.346. Tests guard existence of debounce/pending logic.
 
 **1.3 Event delegation**
-- `js/delegation.js` owns all click/change/input/keydown handling via 4 document-level listeners. Elements declare their action with `data-action="do-something"`.
+- `js/delegation.js` owns `data-action` dispatch via 4 document-level listeners (click/change/input/keydown). It is not the only listener in the app — drag-drop, hover, search, keyboard shortcuts and lifecycle handlers register their own document listeners in their modules. Elements declare their action with `data-action="do-something"`.
 - Explicit `case` entries in the switch handle actions that need specific argument mapping. The `default` fallback camelCases the action name and calls the matching `window` function.
 - **Never add `.onclick` or `addEventListener('click')` on an element that has `data-action`** — delegation already fires the handler, and the duplicate will call it twice (the calendar-sync double-toggle bug, v1.884).
 - Dynamic elements without `data-action` (modals, overlays, one-time dismiss handlers) can use direct handlers safely.
 
 **1.4 Modular & abstract-first**
-- Adapter pattern: all business logic talks to `db.js` proxy, never directly to any backend. Each backend in `js/adapters/` must implement the same surface: `.from(table).select/insert/update/delete`, plus auth helpers.
-- Sharing protocols: all sharing goes through an adapter interface (`js/sharing-interface.js`), validated at init by `validateSharingAdapter()`. Views (`todos.js`, `habits.js`, `lists.js`) talk to `state.sharing` abstraction, never to a backend directly.
-- Don't add backend-specific conditionals in views. Add a method to the adapter interface instead.
+- Adapter pattern: business logic talks to the `db.js` proxy, never directly to any backend. Each backend in `js/adapters/` must implement the same surface: `.from(table).select/insert/update/delete`, plus auth helpers. One carve-out, by design: attachments are Drive-only, so `js/attachments.js` and the views that offer them probe `state.driveAdapter` (`typeof state.driveAdapter?.uploadAttachment === 'function'`) and hide the affordance where it is absent (Demo/Local). Capability probe, not a backend branch — don't generalise it.
+- Sharing protocols: all sharing goes through an adapter interface (`js/sharing-interface.js`), validated at init by `validateSharingAdapter()`, whose `SHARING_ITEM_TYPES` is the only enumeration of the shared types (todo, habit, list_item, event). Every surface that reads shared items — the item views plus `calendar.js`, `groups.js`, `welcome.js`, `events.js`, `calendar-sync.js` — talks to the `state.sharing` abstraction, never to a backend directly.
+- Don't add backend-specific conditionals in views beyond the attachment probe above. Add a method to the adapter interface instead.
 - Single responsibility: `utils.js` = generic helpers, `item-utils.js` = drag-drop + inline edit, `db.js` = activity tracking proxy only. Abstract first, implement second.
 
 **1.5 AI-native dependency index (CODEMAP) + Feature contracts — mandatory for agents**
 - Generated: `.agents/CODEMAP.json` + `.agents/CODEMAP.md` (human-readable matrix). Source: `scripts/generate-codemap.js`. Do not hand-edit. Sizes and counts live in CODEMAP itself — do not restate them here.
 - Contains per `js/*.js`: `entry`, `loc`, `tables`, `state`, `depends_on`, `dependents` (blast radius), `ui_components` (reusable CSS), `i18n_prefix`, `guards` (`guard`/`pendingSet`), `esc_count`, `window_exposed`.
-- Features, core modules and adapters are enumerated in CODEMAP itself — it is the source of truth, so they are not listed here. `welcome` aggregates todos, habits, flashcards and birthdays (birthdays and events via calendar) — not lists.
+- Features, core modules and adapters are enumerated in CODEMAP itself — it is the source of truth, so they are not listed here. `features` covers the `ALL_TABS` tabs plus birthdays, events and privacy; `tables` is a usage index (tables queried through `.from()` in `js/`), not the schema. `welcome` aggregates todos, habits, flashcards/texts/PAO and stats, plus a calendar strip carrying birthdays, events, todos and habits — not lists or groups.
 - Feature contracts: `.agents/contracts/*.md` — agent-only, NOT in `docs-site`. Captures invariants CODEMAP can't: single source of truth (`isStructuredRule()`), guard patterns, XSS fields, welcome edges, business rules. BEFORE editing a feature, agents MUST read `CODEMAP.json:features[feature]` + `contracts/<feature>.md` if present.
 - Rule: BEFORE editing any `js/*.js`, agents MUST read `.agents/CODEMAP.json` → `features[feature]` and relevant `core` entries. Reuse `depends_on` + `ui_components`, check `dependents` for impact scope, follow `guards` per AGENTS 1.2, verify `esc_count`/`tables` for XSS/schema impact.
-- Freshness: pre-commit auto-regenerates JSON+MD and stages them. `tests/tests.js` will fail if JSON is out-of-date (CODEMAP freshness test). No manual sync.
-- Impact: `scripts/impact.js` reads staged diff + CODEMAP `dependents` to suggest `Checked:` trailer (e.g. `todos` change → `welcome [x]` + `xss [x]` — todos' dependents are calendar-sync.js, calendar.js, main.js, welcome.js). Pre-commit prints `[impact] Checked: …` hint; commit-msg prints full blast-radius report on failure.
-- Keep it small: exclude `demo-data.js`, don't index function bodies. If it grows >50KB, trim `window_exposed` to 8.
+- Freshness: pre-commit regenerates JSON+MD and stages them, best-effort (a generator failure does not block the commit). The gate is `tests/tests.js`, which regenerates and fails if the committed JSON differs. No manual sync.
+- Impact: `scripts/impact.js` reads staged diff + CODEMAP `dependents` to suggest `Checked:` trailer (e.g. a `todos` change → `welcome [x]` + `xss [x]`, from todos' `dependents` in CODEMAP — read them there, dynamic imports included, never from memory). Pre-commit prints `[impact] Checked: …` hint; commit-msg prints full blast-radius report on failure.
+- Keep it small: exclude `demo-data.js`, don't index function bodies. The suite caps the JSON at 100KB; nothing is truncated to fit (`depends_on`, `dependents`, `state` and `window_exposed` are complete lists — a silently capped blast radius is worse than a bigger file). If the cap ever bites, cut a field, don't slice one.
 
 **1.6 Architecture Decision Records (ADRs) — public context, SHOULD read**
 - Location: `docs-site/adrs/` — numbered `0001-*.md`, `0002-*.md` …
@@ -52,10 +52,21 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 - If a change introduces a significant architectural decision (new pattern, trade-off, cost model, security boundary), agents MUST surface a proposal for a new ADR in chat/review rather than silently pushing an ADR alongside the code. ADR creation is a discussion, not an implementation detail.
 - Not enforced on every edit like CODEMAP/contracts, but provides rationale to avoid re-litigating past decisions.
 
+**1.7 Single sources — reuse, never re-derive**
+Pointers only; the module comments and `.agents/contracts/` carry the detail.
+- `ALL_TABS` (`js/state.js`) — every tab's key, element, icon, colour and label: nav, tab order/visibility, Settings rows, Welcome bands, Group index cards, SVG replicas.
+- `js/calendar-pure.js` — `itemEdgeColor()` (row edge = state, never category), `todoDueState()` / `todoCalendarPlacement()` / `habitDueStatus()` / `isHabitSnoozed()` (snooze, below), `fitChipCount()` (day-cell chip overflow). A new surface painting an item reads these; it does not restate what "overdue" or "soon" means.
+- `SHARING_ITEM_TYPES` (`js/sharing-interface.js`) — the shared types and their file, pointer table and getter. File lists, offline snapshot and pointer sweeps derive from it; a hand-written list elsewhere is how shared events once vanished offline.
+- `todoActionsHtml()` (`js/todos.js`) / `habitActionsHtml()` (`js/habits.js`) — the item action rows, reused by the tabs and the calendar day panel. New item action = new button there, not a second row builder.
+- `chunkHasRoleLines()` (`js/flashcards.js`) — whether a text chunk carries the focus role's lines; revision pickers, counts and the progress bar all ask it, so they cannot disagree. Chunking itself is `js/scene-parse.js`.
+- PAO is a Memory deck type, not a tab: `deck_type='pao'` on `flashcard_decks`, grid in `pao_entries`, reflex stats in `pao_stats`, pure helpers in `js/pao-pure.js`, UI and training in `js/flashcards.js`, due counts on Welcome. A deck starts empty; the letter code is per-deck and the user's.
+- Privacy masking (`js/privacy-pure.js` + `js/privacy.js`): on-screen only, never synced, no reveal-all. `privacy` lives on the personal row of the todo/habit/list item and bucket tables plus `birthdays` and `events`; Memory (decks, cards, texts, PAO) is deliberately out. A new surface rendering any of those must resolve the item's chain and mask — including search, tooltips, counts that would leak a name, and confirm dialogs.
+- Snooze defers, never moves the deadline. TODO: `snooze_until` is an instant (timed presets exist); while active the row and calendar chip stay on the real due date with the nag dropped — no overdue flag, no mirror onto today — and overdue returns in full at expiry. Habit: `snoozed_until` is a date, the habit wakes on it, occurrences inside the window are hidden outright, `next_due` untouched.
+
 ## 2. UI / UX System
 
-- Welcome / Today aggregates focus TODOs, due habits, flashcard reviews, birthdays, plus a rolling 7-day Coming Up calendar strip.
-- All pages share: search + clear button (CSS `:not(:placeholder-shown)`), drag-drop reorder, inline edit with note field, keyboard shortcuts.
+- Welcome / Today aggregates focus TODOs, due habits, Memory reviews (flashcards, texts, PAO training), stats, plus a rolling 7-day Coming Up strip reusing the Calendar tab's day cells (birthdays, events, TODOs, habits). Lists and Groups are not on it.
+- Shared where they apply, not everywhere: search + clear button (CSS `:not(:placeholder-shown)`) on TODOs, Habits, Calendar, Memory and Lists — Welcome and Groups have none; drag-drop reorder on the item views (TODOs, Habits, Memory, Lists) — Calendar, Welcome and Groups have no drag; inline edit with note field where items are editable in place; keyboard shortcuts are global.
 - Empty states use shared `.page-empty-state` (icon + title + hint + CTA) with i18n keys.
 
 ## 3. Security
@@ -67,8 +78,8 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 
 ## 4. Backend & Data
 
-- Tables: canonical list lives in `server/schema.sql` (Local SQLite). Personal tables, category/deck tables, and the cross-backend table `daily_visits` exist on all backends. Sharing runs on Drive files, not SQL tables: the joined-group list is the Drive adapter's file-backed `groups` table (no Local equivalent). The legacy `sharing_groups` / `sharing_members` / `sharing_items` table names are gone entirely (removed from the backup enumeration in v2.32.215) — no adapter stores or reads them.
-- **Category integrity**: each category/deck table has one protected default row (`name=''`, `is_protected=1`). per-table triggers (`trg_protect_todo_categories`, `trg_protect_habit_categories`, `trg_protect_flashcard_decks`, each with a `_upd` variant) prevent DELETE/UPDATE on protected rows. Item FKs (`category_id` / `deck_id`) use **CASCADE** on delete — deleting a user category deletes its items. App-level sharing cleanup runs before CASCADE to propagate shared-item deletion to all group members.
+- Tables: canonical list lives in `server/schema.sql` (Local SQLite). Personal tables, category/deck tables, and the cross-backend table `daily_visits` exist on all backends. Sharing runs on Drive files, not SQL tables: the joined-group list is the Drive adapter's file-backed `groups` table (no Local equivalent). No adapter stores or reads the legacy `sharing_groups` / `sharing_members` / `sharing_items` tables (out of the backup enumeration since v2.32.215); the names survive in exactly one place, the restore skip-list in `js/main.js` (`LEGACY_BACKUP_TABLES`), so an old backup carrying them restores without resurrecting them. Storage-only legacy tables no module queries (`projects`, `tasks`, `prompts`) likewise remain in `server/schema.sql` and the Drive file list — present, not used; don't build on them.
+- **Category integrity**: each category/deck table has two protected rows (`is_protected=1`): the default (`name=''`) and the shared bucket (`name='__shared__'`). Per-table triggers (`trg_protect_todo_categories`, `trg_protect_habit_categories`, `trg_protect_flashcard_decks`, each with a `_upd` variant) prevent DELETE/UPDATE on protected rows in Local SQLite; the other backends rely on the app never offering it. Item FKs (`category_id` / `deck_id`) are **CASCADE** in the Local schema only — Drive and Demo enforce no FKs, so CASCADE is a Local backstop and elsewhere nothing at all — never the mechanism. TODO/habit category delete is local-first and explicit (items deleted one by one so calendar sync fires, then the category, UI unblocked), with shared-item deletion propagated to the group in the background and the local rows restored if that fails.
 - Schema version in `settings` key `schema_version`, migrations in `migrations/`.
 - Base schema + migrations must be runnable in local SQLite (`server/schema.sql`).
 - Vendor: none since three.js was dropped (Nov 2026) — the `vendor/` directory, `scripts/update-vendor.sh`, and the weekly `vendor-check.yml` action were all removed with it.
@@ -77,6 +88,8 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 ## 5. Git, Versioning, Commit
 
 - **Target branch**: `dev` (preview at `dev.delaclaw.pages.dev`). `main` only when stable + user-approved. All PRs (including bot) target `dev`.
+- **CI is main-only**: `.github/workflows/test.yml` triggers on `main` push and PRs into `main`, nothing else. `dev` gets no CI at all — the local suite run before pushing is the dev gate, and CI first sees the code at the `main` PR or merge. Never cite CI as evidence a `dev` commit is green.
+- **Release steps, every commit**: bump `VERSION` by hand → `node extension/package.mjs` and stage `extension/dist/` (pre-commit does not run it, and the suite asserts both stamped manifests equal `VERSION` and the copied pure modules are verbatim, so skipping it is a red suite; packaging mechanics only — the extension is not a documented feature) → regenerate the Gallery replicas if the rendered UI changed (§7) → run the full suite on that exact tree → commit with the `Checked:` trailer.
 - **Hooks**: ALWAYS `git config core.hooksPath .githooks` on fresh clone/subagent. Bump `latest` in `VERSION` by hand and stage it — pre-commit rejects the commit if `VERSION` isn't staged, then regenerates `js/version.js`, updates `sw.js` CACHE_VERSION, `.agents/CODEMAP.json/.md` (via `scripts/generate-codemap.js`) and `privacy.html` (via `scripts/generate-privacy.js`, from `docs-site/privacy.md` — the policy's single source; never hand-edit the HTML), prints the `[impact] Checked: …` hint and blocks emoji. Commit-msg enforces `Checked:` trailer and on failure runs `scripts/impact.js --staged` to show blast radius from CODEMAP dependents and suggested trailer.
 - **VERSION file**: `latest` bumped every commit (X.Y.Z — patch per commit, minor on features, major on breaking schema). See `COMMIT_CHECKLIST.md`.
 - **Checked trailer**: Format `Checked: versioning [x], i18n [~], docs [~], readme [~], checklist [~], tests [~], welcome [~], prompts [~], xss [x]` — decide each individually, no batch-marking. `[x]` = diff touches area, `[~]` = does not. Bare item = rejected. Lesson v1.145: tests + xss left unmarked by inertia. Use CODEMAP `dependents` to assess `welcome` impact.
@@ -85,9 +98,9 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 
 ## 6. Testing
 
-- `bun tests/tests.js` (or `node`). All tests must pass before pushing. Covers: unit logic, adapter compliance, import/export, window-assignment guard, XSS esc usage, CODEMAP freshness (`.agents/CODEMAP.json` matches regenerated output).
+- `node tests/tests.js` (or `bun`). All tests must pass before pushing — on `dev` this local run is the only gate there is (CI is main-only, §5). Package the extension first, or the manifest tests fail on the version alone. Covers: unit logic, adapter compliance, import/export, window-assignment guard, XSS esc usage, CODEMAP freshness (`.agents/CODEMAP.json` matches regenerated output).
 - PWA: `CACHE_VERSION` + `PRECACHE_URLS` in `sw.js` — `cache.addAll` fails entire install if any entry 404, so list must be exact. Include new `js/*.js` files.
-- CODEMAP: `scripts/generate-codemap.js` must be idempotent. CI fails if committed JSON differs from regenerated.
+- CODEMAP: `scripts/generate-codemap.js` is deterministic and carries no timestamp, so regenerating an unchanged tree is a no-op diff. The suite fails if the committed JSON differs from a fresh regeneration — locally on `dev`, in CI only once the code reaches `main`.
 
 ## 7. Docs
 
@@ -95,5 +108,6 @@ DeLaClaw is an anti-SaaS personal life OS. Single-page app, no build step, no fr
 - `docs-site/setup.md`, `architecture.md`, `sharing.md` must stay in sync with adapter changes.
 - No personal info, workspace config, memory files in public repo.
 - **Mermaid diagrams** (`docs-site/`): read `.agents/skills/mermaid-diagrams.md` before creating or editing Mermaid diagrams. Validate every touched block with the Mermaid v10 parser (`mermaid.parse`, node + jsdom shim) before committing — a block missing its `sequenceDiagram` header fails to render with no useful error (lesson v2.9.6).
+- **README replicas**: the Gallery SVGs are generated (`scripts/generate-*-svg.js` on `scripts/svg-kit.js`) and byte-pinned by freshness tests, which enforce generator↔SVG sync only. A change that alters the rendered UI of a replicated tab or session (layout, text, colours, components) must update the affected generator and regenerate (`scripts/regen-screenshots.sh`) in the same commit — app↔generator sync is a reviewer duty, not a test.
 
 Keep this file short, accurate, and alive. When you learn a durable lesson that prevents a bug, add it here.

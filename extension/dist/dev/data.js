@@ -7,9 +7,14 @@
 //   js/frequency-rule.js  — computeNextDue, isStructuredRule,
 //                           normalizeFrequencyRule, localDateStr
 //   js/calendar-pure.js   — isHabitSnoozed, instantToDateStr
+//   js/privacy-pure.js    — privacy chains, isMasked, session reveals
+//   js/sections-pure.js   — buildSectionTree (the app's tree, so a
+//                           corrupt parent link degrades the same way)
 //   migrations/version-compare.js — compareVersions
-// The packaging script copies those three files next to this one; there
-// is no second maintained copy.
+// The packaging script copies those files next to this one; there is no
+// second maintained copy. sections-pure copies cleanly: it imports
+// nothing, and its two migration runners take a db handle as an
+// argument rather than reaching for one.
 // ===================================================================
 
 import {
@@ -19,6 +24,8 @@ import {
   localDateStr,
 } from './frequency-rule.js';
 import { isHabitSnoozed, instantToDateStr } from './calendar-pure.js';
+import { isMasked, privacyChainForItem, privacyChainForNode } from './privacy-pure.js';
+import { buildSectionTree } from './sections-pure.js';
 import { compareVersions } from './version-compare.js';
 
 export const TODO_PRIORITIES = ['normal', 'low', 'medium', 'high', 'urgent'];
@@ -175,6 +182,65 @@ export function filterDueHabits(habits, completions, todayStr) {
     if (last && instantToDateStr(last.completed_at) === todayStr) return false;
     return true;
   });
+}
+
+
+// --- Privacy masking -------------------------------------------------
+//
+// The app masks on screen, and the popup is a screen: a habit the user
+// hid must not read out in a browser toolbar either. Inheritance is
+// the app's own (privacy-pure over sections-pure's tree), so a hidden
+// section hides what's under it here exactly as it does there, and an
+// explicit 'visible' still wins over a hidden ancestor.
+//
+// The worker does this work because only the worker sees the category
+// rows. Its privacy-pure instance never holds a reveal — reveals live
+// in the popup's own copy and die with its document.
+
+// Fixed width on purpose, matching PRIVACY_MASK in js/privacy.js (that
+// module is the DOM half, so it can't be copied here): the placeholder
+// must not leak how long the hidden name is.
+export const PRIVACY_MASK = '••••••••';
+
+// The TODO picker's options, masked. A hidden category or section
+// keeps its place and stays selectable — quick-add re-reads the
+// category rows in the worker, so the row it writes still carries the
+// real name — but the name itself never leaves the worker. Labels stay
+// flat, as they were: with no section path in the label, a bucket the
+// user marked visible inside a hidden section shows its own name and
+// gives nothing away about what's above it.
+export function popupCategoryOptions(categories) {
+  const { byId } = buildSectionTree(categories || []);
+  return userCategories(categories).map((c) => {
+    const masked = isMasked(privacyChainForNode('todo_categories', c.id, byId));
+    return { id: c.id, name: masked ? PRIVACY_MASK : (c.name ?? ''), masked };
+  });
+}
+
+// The due list, with each habit's masking decided against the habit
+// categories. Only personal habits reach the popup (filterDueHabits
+// drops shared_id), so there's no pointer-versus-payload question
+// here: the row in hand is the row that carries the flag.
+//
+// Unlike a category option, a masked habit's name does travel to the
+// popup, in memory and nowhere else. That's what lets the eye reveal
+// it on the spot instead of going back to Drive, and it's the same
+// bargain the app makes — masking keeps hidden text out of the DOM,
+// not out of the data the user already loaded.
+export function popupDueHabits(habits, completions, todayStr, habitCategories) {
+  const { byId } = buildSectionTree(habitCategories || []);
+  return filterDueHabits(habits, completions, todayStr).map((h) => ({
+    id: h.id,
+    name: h.name || '',
+    next_due: h.next_due,
+    masked: isMasked(privacyChainForItem({
+      table: 'habits',
+      row: h,
+      bucketTable: 'habit_categories',
+      bucketId: h.category_id,
+      byId,
+    })),
+  }));
 }
 
 // --- Schema-version guard --------------------------------------------

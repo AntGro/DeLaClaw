@@ -32,3 +32,9 @@ Sections are real objects in the existing category tables, not a naming conventi
 - Drill-down folders — rejected: hides buckets, breaks the see-everything page model.
 - Path-prefix naming on flat buckets (display-only grouping) — rejected: grouping would be cosmetic; ordering, deletion and conversion semantics would stay ambiguous.
 - A separate sections table — rejected: two sources of truth for ordering and naming; the kind column keeps one row space per page, which the per-parent name uniqueness rule relies on.
+
+## Amendment (2026-12-24)
+
+- **Memory has sections too.** This ADR covers TODOs, Habits and Lists; `flashcard_decks` rows gained the same `kind` and `parent_id` afterwards, on the same `sections-pure.js` tree, so a section can hold card, text and PAO decks together and the protected default, shared and Drafts entries stay top-level. "All three pages" and "one row space per page" should read four.
+- **Sharing stays per item, not per bucket.** The sentence above was already loose: no bucket is a shared object, a bulk share is a batch of item shares, and each member files a shared item under their own containers. Sections being purely local follows from that rather than from a bucket-level rule.
+- **Layout, since settled:** every level is its own even grid of strictly rectangular blocks, a section's width chosen bottom-up as the smallest that gives its minimal internal row count. Delete behaviour is as decided — empty sections delete directly, non-empty ones ask move-up or subtree, on all four pages.

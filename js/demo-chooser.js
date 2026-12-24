@@ -3,9 +3,10 @@
 // ===================================================================
 import { t, getLang } from './i18n.js';
 import { lucideIcon } from './icons.js';
-import { isMobileUA } from './utils.js';
+import { llmServiceButtons } from './llm-services.js';
 import { computeNextDue, isStructuredRule, normalizeFrequencyRule } from './habits.js';
-import { localTimeZone, wallTimeToInstant } from './calendar-pure.js';
+import { addDays, localTimeZone, wallTimeToInstant } from './calendar-pure.js';
+import { parsePaoCode } from './pao-pure.js';
 
 // ── Prompt generators (EN / FR / ES) ──────────────────────────────
 
@@ -21,12 +22,20 @@ function buildPrompt(lang) {
   "flashcards": [
     { "deck": "Deck Name", "front": "Question", "back": "Answer" }
   ],
+  "texts": [
+    { "deck": "Poetry", "title": "Text title", "author": "optional", "content": "first line\\nsecond line\\n..." }
+  ],
+  "pao": [
+    { "name": "PAO — numbers", "code": "optional, exactly 10 letters, 0 first, e.g. OABCDESGHN", "entries": [
+      { "number": 49, "person": "Dana Norton", "action": "juggling", "object": "a teapot" }
+    ] }
+  ],
   "birthdays": [
     { "name": "Person Name", "birthday": "YYYY-MM-DD", "note": "optional" }
   ],
   "events": [
     { "title": "Event title", "note": "optional", "all_day": true, "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD" },
-    { "title": "Timed event", "note": "optional", "all_day": false, "date": "YYYY-MM-DD", "start_time": "HH:MM", "end_time": "HH:MM", "timezone": "IANA timezone, e.g. Europe/London" }
+    { "title": "Timed event", "note": "optional", "all_day": false, "date": "YYYY-MM-DD", "start_time": "HH:MM", "end_date": "YYYY-MM-DD (optional, defaults to date)", "end_time": "HH:MM", "timezone": "IANA timezone, e.g. Europe/London" }
   ],
   "lists": [
     { "name": "List Name", "color": "#hex", "kind": "bucket", "parent": null }
@@ -51,9 +60,13 @@ Generate 3–5 items per category. Use today (${today}) as reference for dates. 
 **Habits & chores.** Habits aren't just personal development — include household chores, especially infrequent ones where a reminder is essential (e.g. descaling the washing machine every 3 months, changing pillowcases every 2 weeks, cleaning windows every 4 months, vacuuming behind furniture monthly).
 ${freqRules}
 
-**Events.** Include a few calendar events around today — a mix of timed events (date, start/end times, timezone) and full-day events (start/end dates, e.g. a weekend trip). Give each a short note.
+**Events.** Include a few calendar events around today — a mix of timed events (date, start/end times, timezone; add end_date when one runs past midnight, e.g. a party 22:00 to 02:00 next day) and full-day events (start/end dates, e.g. a weekend trip). Give each a short note.
 
 **Flashcards.** Generate smart, educational flashcards tailored to my interests or knowledge areas. Each card: one precise question → one concise factual answer (1–2 sentences). Avoid trivially obvious questions. Vary the decks (e.g. general knowledge, vocabulary, history, science, professional topics). For non-English terms or cultural topics, keep question and answer in the relevant language.
+
+**Texts.** Include 1–2 short texts to memorise (instead of 3–5): a public-domain poem or speech, or an original passage, 8–16 lines, with real line breaks in "content", in its own deck, tailored to my tastes. Plain text only — no markup, no stage directions.
+
+**PAO grid.** Include one PAO (Person-Action-Object) number grid with 8–12 filled cells only (instead of 3–5) — the demo shows the shape; choosing the hundred people is the user's own work, so never fill all 100. Each entry: a unique "number" from 0 to 99, a "person", a vivid "action" and an "object", all distinct across the grid. The letter code gives one letter per digit, 0 first: the default is OABCDESGHN, so 49 asks for the initials DN and 53 for EC, and the person's first- and last-name initials must match their number. Omit "code" to use the default, or give your own code of exactly 10 letters and follow it for every person. Invent the people or pick famous ones I would know — never claim they are my real list. No scores or review dates: the app adds sample training state itself.
 
 Return the JSON in a \`\`\`json fenced code block and nothing else.
 
@@ -70,9 +83,13 @@ Génère 3 à 5 éléments par catégorie. Utilise la date du jour (${today}) co
 **Habitudes & tâches ménagères.** Les habitudes ne sont pas que du développement personnel — inclus des corvées ménagères, surtout les peu fréquentes où un rappel est indispensable (ex. détartrer le lave-linge tous les 3 mois, changer les taies d'oreiller toutes les 2 semaines, nettoyer les vitres tous les 4 mois, aspirer derrière les meubles tous les mois).
 ${freqRules}
 
-**Événements.** Inclus quelques événements du calendrier autour d'aujourd'hui — un mélange d'événements avec heure (date, heures de début/fin, fuseau horaire) et d'événements à la journée (dates de début/fin, ex. un week-end). Donne à chacun une courte note.
+**Événements.** Inclus quelques événements du calendrier autour d'aujourd'hui — un mélange d'événements avec heure (date, heures de début/fin, fuseau horaire ; ajoute end_date quand l'un d'eux passe minuit, ex. une soirée 22:00 à 02:00 le lendemain) et d'événements à la journée (dates de début/fin, ex. un week-end). Donne à chacun une courte note.
 
 **Flashcards.** Génère des flashcards éducatives et adaptées à mes centres d'intérêt. Chaque carte : une question précise → une réponse factuelle concise (1–2 phrases). Évite les questions triviales. Varie les decks (culture générale, vocabulaire, histoire, sciences, sujets professionnels). Pour les termes ou sujets culturels français, garde question et réponse en français.
+
+**Textes.** Inclus 1 à 2 textes courts à mémoriser (au lieu de 3 à 5) : un poème ou un discours du domaine public, ou un passage original, de 8 à 16 lignes, avec de vrais retours à la ligne dans "content", dans leur propre deck, selon mes goûts. Texte brut uniquement — pas de balisage, pas de didascalies.
+
+**Grille PAO.** Inclus une grille PAO (Personne-Action-Objet) avec 8 à 12 cellules remplies seulement (au lieu de 3 à 5) — la démo montre la forme ; choisir les cent personnes est le travail de l'utilisateur, ne remplis donc jamais les 100. Chaque entrée : un "number" unique de 0 à 99, une "person", une "action" visuelle et un "object", tous distincts dans la grille. Le code de lettres donne une lettre par chiffre, 0 en premier : le défaut est OABCDESGHN, donc 49 demande les initiales DN et 53 les initiales EC, et les initiales du prénom et du nom de la personne doivent correspondre à son numéro. Omets "code" pour le défaut, ou donne ton propre code d'exactement 10 lettres et suis-le pour chaque personne. Invente les personnes ou choisis des gens célèbres que je connaîtrais — ne prétends jamais que c'est ma vraie liste. Ni scores ni dates de révision : l'application ajoute elle-même un état d'entraînement d'exemple.
 
 Renvoie le JSON dans un bloc de code \`\`\`json, et rien d'autre.
 
@@ -89,9 +106,13 @@ Genera 3–5 elementos por categoría. Usa la fecha de hoy (${today}) como refer
 **Hábitos y tareas del hogar.** Los hábitos no son solo desarrollo personal — incluye tareas domésticas, especialmente las poco frecuentes donde un recordatorio es esencial (ej. descalcificar la lavadora cada 3 meses, cambiar fundas de almohada cada 2 semanas, limpiar ventanas cada 4 meses, aspirar detrás de los muebles mensualmente).
 ${freqRules}
 
-**Eventos.** Incluye algunos eventos del calendario alrededor de hoy — una mezcla de eventos con hora (fecha, horas de inicio/fin, zona horaria) y eventos de día completo (fechas de inicio/fin, ej. un fin de semana). Dale a cada uno una nota corta.
+**Eventos.** Incluye algunos eventos del calendario alrededor de hoy — una mezcla de eventos con hora (fecha, horas de inicio/fin, zona horaria; añade end_date cuando uno pase de medianoche, ej. una fiesta de 22:00 a 02:00 del día siguiente) y eventos de día completo (fechas de inicio/fin, ej. un fin de semana). Dale a cada uno una nota corta.
 
 **Flashcards.** Genera flashcards educativas adaptadas a mis intereses o áreas de conocimiento. Cada tarjeta: una pregunta precisa → una respuesta factual concisa (1–2 frases). Evita preguntas triviales. Varía los mazos (cultura general, vocabulario, historia, ciencia, temas profesionales). Para términos o temas culturales en español, mantén pregunta y respuesta en español.
+
+**Textos.** Incluye 1–2 textos cortos para memorizar (en lugar de 3–5): un poema o discurso de dominio público, o un pasaje original, de 8–16 líneas, con saltos de línea reales en "content", en su propio mazo, según mis gustos. Solo texto plano — sin marcado, sin acotaciones.
+
+**Cuadrícula PAO.** Incluye una cuadrícula PAO (Persona-Acción-Objeto) con solo 8–12 celdas rellenas (en lugar de 3–5) — la demo muestra la forma; elegir a las cien personas es trabajo del usuario, así que nunca rellenes las 100. Cada entrada: un "number" único de 0 a 99, una "person", una "action" vívida y un "object", todos distintos en la cuadrícula. El código de letras da una letra por dígito, el 0 primero: el predeterminado es OABCDESGHN, así que 49 pide las iniciales DN y 53 las EC, y las iniciales del nombre y el apellido de la persona deben coincidir con su número. Omite "code" para usar el predeterminado, o da tu propio código de exactamente 10 letras y síguelo para cada persona. Inventa a las personas o elige gente famosa que yo conocería — nunca afirmes que es mi lista real. Sin puntuaciones ni fechas de repaso: la app añade ella misma un estado de entrenamiento de ejemplo.
 
 Devuelve el JSON en un bloque de código \`\`\`json, y nada más.
 
@@ -110,7 +131,7 @@ function parseCustomJSON(raw) {
   cleaned = cleaned.trim();
   const data = JSON.parse(cleaned);
   // Validate: must be an object with at least one recognised key
-  const validKeys = ['todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items'];
+  const validKeys = ['todos', 'habits', 'flashcards', 'texts', 'pao', 'birthdays', 'events', 'lists', 'list_items'];
   const found = Object.keys(data).filter(k => validKeys.includes(k));
   if (found.length === 0) throw new Error('No recognised data tables found');
   return data;
@@ -192,7 +213,12 @@ function normalizeCustomData(data) {
       } else {
         if (!r.timezone) r.timezone = localTimeZone();
         if (r.date && r.start_time) r.start_ts = wallTimeToInstant(r.date, r.start_time, r.timezone);
-        if (r.date && r.end_time) r.end_ts = wallTimeToInstant(r.date, r.end_time, r.timezone);
+        if (r.date && r.end_time) r.end_ts = wallTimeToInstant(r.end_date || r.date, r.end_time, r.timezone);
+        // No end_date but the end time sits behind the start: an
+        // overnight event, not a broken one — roll it to next day.
+        if (r.start_ts && r.end_ts && r.end_ts <= r.start_ts && !r.end_date) {
+          r.end_ts = wallTimeToInstant(addDays(r.date, 1), r.end_time, r.timezone);
+        }
         // A timed event with no usable times degrades to a full-day
         // event on its date instead of vanishing from the calendar.
         if (!r.start_ts || !r.end_ts || r.end_ts <= r.start_ts) {
@@ -259,37 +285,132 @@ function normalizeCustomData(data) {
     });
   }
 
+  // Texts: plain texts only, as the prompt asks — a scene needs the
+  // block format the app's own import teaches, and a half-formed one
+  // would render as a broken deck, so focus_role never rides in here.
+  // Chunk progress is not synthesized: the Memory load's delta
+  // auto-repair inserts blank rows for the real chunking, exactly as
+  // it does for a text created any other way, so a custom demo text
+  // starts new rather than pretending to a review history.
+  if (data.texts != null && !Array.isArray(data.texts)) data.texts = [];
+  if (Array.isArray(data.texts)) {
+    data.texts = data.texts
+      .filter(r => r && typeof r.content === 'string' && r.content.trim())
+      .map((r, i) => {
+        base(r, 'text', i);
+        if (typeof r.title !== 'string' || !r.title.trim()) {
+          r.title = r.content.trim().split('\n')[0].trim().slice(0, 80);
+        } else r.title = r.title.trim();
+        r.deck = (typeof r.deck === 'string' && r.deck.trim()) ? r.deck.trim() : 'Texts';
+        r.author = (typeof r.author === 'string' && r.author.trim()) ? r.author.trim() : null;
+        const clampInt = (v, lo, hi, fallback) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback;
+        };
+        r.blocks_per_chunk = clampInt(r.blocks_per_chunk, 1, 20, 4);
+        r.context_blocks = clampInt(r.context_blocks, 0, 10, 1);
+        delete r.focus_role;
+        return r;
+      });
+  }
+
+  // PAO grids: the prompt's friendly shape (one grid, its code, its
+  // entries) becomes the real rows — an explicit flashcard_decks row
+  // (main.js keeps explicit demo deck rows when it derives the rest
+  // from item deck strings), one pao_entries row per filled number,
+  // and synthesized pao_stats. Validation is the demo's lenient kind,
+  // like the events above: a bad entry drops out instead of failing
+  // the whole paste, a code that is not ten letters falls back to the
+  // default (null), and a repeated number keeps the last entry, the
+  // PAO import's own rule. Stats are invented here, never asked of
+  // the LLM: the first cells carry the generic demo's mixed language
+  // (mastered, on track, due beside on track, one pulled forward) so
+  // the split dots and the Train pill show something, the rest stay
+  // new. Only filled roles get reflexes.
+  if (data.pao != null) {
+    const grids = Array.isArray(data.pao) ? data.pao : [data.pao];
+    delete data.pao;
+    const dayOff = (n) => new Date(Date.parse(now) + n * 86400000).toISOString();
+    // [stability, last-review offset, next-review offset, latency ms]
+    const MASTERED = [30, -9, 21, 1100], OK = [6, -2, 4, 2400],
+      DUE = [2, -3, -1, 5200], PULLED = [0, null, -1, null];
+    // Per entry index: role -> [forward, reverse] states (absent = new).
+    const statPlan = [
+      { person: [MASTERED, MASTERED], action: [MASTERED, MASTERED], object: [MASTERED, MASTERED] },
+      { person: [OK, OK], action: [DUE, OK] },
+      { person: [MASTERED, OK], action: [OK, OK], object: [DUE, OK] },
+      { person: [OK, OK], object: [MASTERED, MASTERED] },
+      { person: [PULLED, null] },
+      { person: [OK, OK], action: [MASTERED, MASTERED] },
+    ];
+    // A grid name colliding with a card/text deck (or an earlier grid)
+    // would leave two same-named siblings in the nav; keep them apart.
+    const takenNames = new Set([...(data.flashcards || []), ...(data.texts || [])]
+      .map(r => String(r.deck || '').split('>').pop().trim().toLowerCase()).filter(Boolean));
+    let gridIdx = 0;
+    for (const grid of grids) {
+      if (!grid || typeof grid !== 'object') continue;
+      const byNumber = new Map();
+      for (const e of (Array.isArray(grid.entries) ? grid.entries : [])) {
+        if (!e || typeof e !== 'object') continue;
+        const number = (typeof e.number === 'string' && /^\d+$/.test(e.number.trim()))
+          ? Number(e.number.trim()) : e.number;
+        if (!Number.isInteger(number) || number < 0 || number > 99) continue;
+        const person = typeof e.person === 'string' ? e.person.trim() : '';
+        if (!person) continue;
+        byNumber.set(number, {
+          number, person,
+          action: typeof e.action === 'string' ? e.action.trim() : '',
+          object: typeof e.object === 'string' ? e.object.trim() : '',
+        }); // last entry wins
+      }
+      if (!byNumber.size) continue; // an empty grid shows nothing
+      let name = (typeof grid.name === 'string' && grid.name.trim()) ? grid.name.trim() : 'PAO';
+      if (takenNames.has(name.toLowerCase())) {
+        let n = 2;
+        while (takenNames.has(`${name} ${n}`.toLowerCase())) n++;
+        name = `${name} ${n}`;
+      }
+      takenNames.add(name.toLowerCase());
+      const deckId = gid('pao-deck');
+      (data.flashcard_decks ||= []).push({
+        id: deckId, name, shortname: 'PAO',
+        color: /^#[0-9a-fA-F]{6}$/.test(grid.color || '') ? grid.color : '#14b8a6',
+        sort_order: 90 + gridIdx++, is_protected: false, kind: 'bucket', parent_id: null,
+        deck_type: 'pao', pao_code: parsePaoCode(grid.code ?? grid.pao_code),
+        created_at: now, updated_at: now,
+      });
+      const entries = [...byNumber.values()].sort((a, b) => a.number - b.number);
+      entries.forEach((e, i) => {
+        const entryId = gid('pao');
+        (data.pao_entries ||= []).push({
+          id: entryId, deck_id: deckId, ...e, created_at: now, updated_at: now,
+        });
+        for (const [role, states] of Object.entries(statPlan[i] || {})) {
+          if (!e[role]) continue;
+          states.forEach((st, dirIdx) => {
+            if (!st) return;
+            const [stability, lastOff, nextOff, ms] = st;
+            (data.pao_stats ||= []).push({
+              id: gid('pao-stat'), entry_id: entryId,
+              direction: dirIdx === 0 ? `number_${role}` : `${role}_number`,
+              wording: e[role], // stamped like a real write, never legacy
+              stability, difficulty: 5,
+              last_review: lastOff === null ? null : dayOff(lastOff),
+              next_review: dayOff(nextOff),
+              review_count: lastOff === null ? 0 : 6, relearning: 0,
+              last_latency_ms: ms,
+              recent_latencies: ms ? JSON.stringify([ms + 900, ms + 400, ms]) : null,
+              created_at: now, updated_at: now,
+            });
+          });
+        }
+      });
+    }
+  }
+
   return data;
 }
-
-// ── LLM service buttons ──────────────────────────────────────────
-
-export const LLM_SERVICES = [
-  {
-    name: 'ChatGPT',
-    url: 'https://chatgpt.com',
-    appUrl: 'https://chatgpt.com',
-    svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="#10a37f"><path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.141-.081 4.779-2.758a.795.795 0 0 0 .392-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.494 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071.005l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071-.006l4.83 2.791a4.494 4.494 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.66zm2.01-3.023l-.141-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.597 1.5-2.607-1.5z"/></svg>',
-  },
-  {
-    name: 'Claude',
-    url: 'https://claude.ai/new',
-    appUrl: 'https://claude.ai/new',
-    svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="#da7756"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>',
-  },
-  {
-    name: 'Mistral',
-    url: 'https://chat.mistral.ai/chat',
-    appUrl: 'https://chat.mistral.ai/chat',
-    svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="#FF7000"><path d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z"/></svg>',
-  },
-  {
-    name: 'Meta AI',
-    url: 'https://www.meta.ai',
-    appUrl: 'https://www.meta.ai',
-    svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="#0668E1"><path d="M6.915 4.03c-1.968 0-3.683 1.28-4.871 3.113C.704 9.208 0 11.883 0 14.449c0 .706.07 1.369.21 1.973a6.624 6.624 0 0 0 .265.86 5.297 5.297 0 0 0 .371.761c.696 1.159 1.818 1.927 3.593 1.927 1.497 0 2.633-.671 3.965-2.444.76-1.012 1.144-1.626 2.663-4.32l.756-1.339.186-.325c.061.1.121.196.183.3l2.152 3.595c.724 1.21 1.665 2.556 2.47 3.314 1.046.987 1.992 1.22 3.06 1.22 1.075 0 1.876-.355 2.455-.843a3.743 3.743 0 0 0 .81-.973c.542-.939.861-2.127.861-3.745 0-2.72-.681-5.357-2.084-7.45-1.282-1.912-2.957-2.93-4.716-2.93-1.047 0-2.088.467-3.053 1.308-.652.57-1.257 1.29-1.82 2.05-.69-.875-1.335-1.547-1.958-2.056-1.182-.966-2.315-1.303-3.454-1.303zm10.16 2.053c1.147 0 2.188.758 2.992 1.999 1.132 1.748 1.647 4.195 1.647 6.4 0 1.548-.368 2.9-1.839 2.9-.58 0-1.027-.23-1.664-1.004-.496-.601-1.343-1.878-2.832-4.358l-.617-1.028a44.908 44.908 0 0 0-1.255-1.98c.07-.109.141-.224.211-.327 1.12-1.667 2.118-2.602 3.358-2.602zm-10.201.553c1.265 0 2.058.791 2.675 1.446.307.327.737.871 1.234 1.579l-1.02 1.566c-.757 1.163-1.882 3.017-2.837 4.338-1.191 1.649-1.81 1.817-2.486 1.817-.524 0-1.038-.237-1.383-.794-.263-.426-.464-1.13-.464-2.046 0-2.221.63-4.535 1.66-6.088.454-.687.964-1.226 1.533-1.533a2.264 2.264 0 0 1 1.088-.285z"/></svg>',
-  },
-];
 
 // ── Escape helper (avoids HTML entity literals in source) ─────────
 
@@ -325,11 +446,7 @@ export function showDemoChooser(lang) {
     overlay.id = 'demoChooserOverlay';
 
     const prompt = buildPrompt(lang);
-    const isMobile = isMobileUA();
-    const serviceButtons = LLM_SERVICES.map(s => {
-      const href = isMobile && s.appUrl ? s.appUrl : s.url;
-      return `<a href="${href}" target="_blank" rel="noopener" class="dc-llm-btn">${s.svg}<span>${s.name}</span></a>`;
-    }).join('');
+    const serviceButtons = llmServiceButtons();
 
     overlay.innerHTML = `
       <div class="dc-container">

@@ -30,7 +30,13 @@
  * the collapsed "Done (N)" toggle; snoozed todos are hidden by the
  * filter but still counted as pending in the stats, as in the app.
  * Hover-only controls (item actions, header actions, the done row's
- * delete-all button) are absent, as the app looks untouched.
+ * delete-all button) are absent, as the app looks untouched. A TODO
+ * the data marks hidden paints the app's privacy placeholder and its
+ * eye instead of its text, attachment chips and group name, while
+ * the flag, dates and counts stay. Categories here are derived from
+ * the rows' category strings, as the demo seed derives them, so they
+ * carry no stored privacy flag to mask — Lists, whose rows are
+ * stored, is where a masked bucket and section paint.
  *
  * Run: node scripts/generate-todos-svg.js [--dataset showcase] [--out <path>]
  *   [--mode demo|gdrive|local] [--width N] [--height N]
@@ -43,7 +49,7 @@ const path = require('path');
 const kit = require('./svg-kit.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
+const { escXml, escAttr, isSafeUrl, mixSrgb, onColorFor, textWidth, iconSvg, paintHeaderActions, r1, formatFileSize, loadLucideColors, THEME, CHROME, FONT_SUBSET, FONT_WOFF2_B64, fontFaceCss, textEl, baseline, roundRectPath, rect, pathEl, paintBackground, paintChromeShell, paintFooter, FOOTER_H, viewOpts, footerHeight, scrollClipDef, scrollAnimEl, parseCli, phoneFrame, makePrivacy, paintMaskedLabel, loadLayoutEngine: kitLoadLayoutEngine, loadCategoryPalette: kitLoadCategoryPalette, sliceArrayLiteral: kitSliceArrayLiteral } = kit;
 
 const LC = loadLucideColors();
 const T = THEME;
@@ -83,7 +89,7 @@ const G = {
   gridGap: 14,            // .project-grid gap
   gridMin: 400,           // applySectionGrid min block width
   gridMax: 700,           // applySectionGrid max block width
-  cardRadius: 11,         // .project-card[style*="--cat-color"] radius
+  cardRadius: 11, cardCap: 750, // .project-card radius; max-height at replica viewports
   cardHeaderH: 57,        // .todo-cat-header: padding 14 16 5, name line 20 + stats 16 (DM Sans)
   quickAddH: 56.8,        // .todo-cat-add (measured)
   quickInputH: 36.8,      // .todo-cat-input (measured)
@@ -104,7 +110,8 @@ const G = {
   badgeGap: 4,
   archiveH: 39,           // .archive-toggle (measured)
   sectionBorder: 5,       // .section-block border
-  sectionPad: 10,         // .section-block padding
+  sectionPad: 10,         // .section-block vertical padding
+  sectionPadX: 10,        // .section-block side padding (4 on phone)
   sectionHeaderH: 42.5,   // .section-header (measured with DM Sans)
   sectionGap: 10,         // .section-block flex gap
   filterH: 29,            // .filter-btn / .page-sort (measured with DM Sans)
@@ -117,8 +124,8 @@ const G = {
 // and main padding shrink, the todo row's min height drops to 44
 // (smaller touch action buttons), quick-add buttons are 32px and
 // the meta row indents 38px instead of 56.
-const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, rowMinH: 44, quickBtn: 32, quickPadX: 12 };
-const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, rowMinH: 49.4, quickBtn: 34, quickPadX: 16 };
+const G_PHONE = { mainPad: 4, mainPadY: 6, gridGap: 10, sectionPadX: 4, rowMinH: 44, quickBtn: 32, quickPadX: 12 };
+const G_DESKTOP = { mainPad: 16, mainPadY: 16, gridGap: 14, sectionPadX: 10, rowMinH: 49.4, quickBtn: 34, quickPadX: 16 };
 let PHONE = false;
 
 // ── The app's own level-layout engine + category palette, sliced
@@ -185,8 +192,13 @@ function normalizeData(data) {
       sort_order: Number(row.sort_order) || 0,
       attachments: normalizeAttachments(row.attachments),
       shared_group: row.shared_group ? String(row.shared_group) : null,
+      privacy: row.privacy ?? null,
     });
   }
+  // Privacy through the app's own chains (svg-kit). The derived
+  // categories hold no flag, so a TODO's chain is its own row here.
+  const privacy = makePrivacy('todo_categories', []);
+  for (const td of todos) td.masked = privacy.rowMasked('todos', td);
   return todos;
 }
 
@@ -439,6 +451,8 @@ function itemTextAvail(itemW) {
 }
 
 function itemBlock(todo, itemW) {
+  // Masked: one placeholder line, no attachment chips (filenames leak).
+  if (todo.masked) return { masked: true, lines: [], truncated: false, textH: G.textLine, chipRows: 0 };
   const avail = itemTextAvail(itemW);
   const { segs, truncated } = truncateSegments(todo.text, 150);
   const lines = wrapSegments(segs, avail, G.textSize, 400);
@@ -488,7 +502,7 @@ function paintItem(out, todo, x, y, w) {
   const contentX = x + 3 + G.itemPadX;
   let cy = y + 1 + G.itemPadY;
   if (todo.shared_group) {
-    const label = todo.shared_group;
+    const label = todo.masked ? '' : todo.shared_group; // badge stays, group name goes
     const bw = 8 + 12 + 4 + textWidth(label, 10.88, 400) + 8;
     out.push(pathEl(roundRectPath(contentX, cy, bw, G.badgeH, 4, 4, 4, 4), mixSrgb(T.accent, T.surface, 12), `stroke="${mixSrgb(T.accent, T.surface, 25)}"`));
     out.push(iconSvg('users', 12, LC['users'], contentX + 8, cy + (G.badgeH - 12) / 2));
@@ -505,6 +519,7 @@ function paintItem(out, todo, x, y, w) {
   out.push(`<g${flagged ? '' : ' opacity="0.45"'}>${iconSvg(flagName, 14, flagColor, contentX + 4, cy + (rowH - 20) / 2 + 3)}</g>`);
   const textX = contentX + 22 + 10;
   const textTop = cy + (rowH - b.textH) / 2;
+  if (b.masked) paintMaskedLabel(out, textX, textTop, G.textLine, { size: G.textSize, fill: T.text });
   b.lines.forEach((line, li) => {
     const lineTop = textTop + li * G.textLine;
     const endX = paintSegmentsLine(out, textX, baseline(lineTop, G.textLine, G.textSize), line, { size: G.textSize });
@@ -584,7 +599,7 @@ function measureBucket(node, w) {
 function paintBucket(out, node, x, y, w, stretchH) {
   const color = nodeColor(node);
   const on = onColorFor(color);
-  const h = stretchH || measureBucket(node, w);
+  const h = Math.min(stretchH || measureBucket(node, w), G.cardCap); // stretch stops at the card cap
   const name = nodeDisplayName(node);
   out.push(pathEl(roundRectPath(x, y, w, h, G.cardRadius, G.cardRadius, G.cardRadius, G.cardRadius), mixSrgb(color, T.surface, 6), `stroke="${T.border}"`));
   out.push(pathEl(roundRectPath(x + 1, y + 1, w - 2, G.cardHeaderH, 10, 10, 0, 0), color));
@@ -592,13 +607,11 @@ function paintBucket(out, node, x, y, w, stretchH) {
   out.push(textEl(x + 17, baseline(y + 14, 20, 15.2), name, { size: 15.2, weight: 600, fill: on }));
   out.push(textEl(x + 17, baseline(y + 36, 16, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
   if (PHONE) {
-    // Touch layouts always show the card-header actions.
-    const acts = [['share', 14], ['link', 14], ['pencil', 14], ['trash-2', 16]];
-    let ax = x + w - 12 - acts.length * 28 + 6;
-    for (const [a, sz] of acts) {
-      out.push(iconSvg(a, sz, on, ax + (28 - sz) / 2, y + (G.cardHeaderH - sz) / 2));
-      ax += 28;
-    }
+    // Touch shows two management actions plus the kebab for extras.
+    const acts = node.name === SHARED_CATEGORY || (node.name === '' && node.pending === 0) ? [['link', 14]]
+      : node.name === '' ? [['share', 14], ['link', 14]]
+        : [['share', 14], ['pencil', 14], ['more-vertical', 16]];
+    paintHeaderActions(out, acts, x + w - 17, y + 24.5, on);
   }
   // Quick-add row: input + priority / deadline / add / share buttons.
   const inputX = x + 1 + G.quickPadX, inputW = w - 2 - G.quickPadX * 2 - G.quickBtn * 4 - 6 * 4;
@@ -639,7 +652,7 @@ function sectionChromeH(node) {
 }
 
 function measureSection(node, w, engine) {
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   let levelH;
   if (node.children.length === 0) {
     levelH = 8 + 18.4 + 8; // .empty-msg
@@ -663,9 +676,10 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   out.push(textEl(nameX, baseline(y + G.sectionBorder, G.sectionHeaderH, 16), node.name, { size: 16, weight: 700, fill: on }));
   const stats = `${node.pending} ${S.pending.toLowerCase()} · ${node.total}`;
   out.push(textEl(nameX + textWidth(node.name, 16, 700) + 8, baseline(y + G.sectionBorder, G.sectionHeaderH, 12), stats, { size: 12, fill: on, opacity: 0.75 }));
+  if (PHONE) paintHeaderActions(out, [['folder-plus', 14], ['pencil', 14], ['more-vertical', 16]], hx + hw - 14, y + G.sectionBorder + 20.5, on);
   let cy = y + G.sectionBorder + G.sectionHeaderH + G.sectionGap;
-  const innerX = x + G.sectionBorder + G.sectionPad;
-  const innerW = w - (G.sectionBorder + G.sectionPad) * 2;
+  const innerX = x + G.sectionBorder + G.sectionPadX;
+  const innerW = w - (G.sectionBorder + G.sectionPadX) * 2;
   if (node.children.length > 1) {
     paintChipRow(out, node.children.map(c => ({ label: nodeDisplayName(c), count: c.total, color: nodeColor(c) })), innerX, cy, innerW);
     cy += G.chipH + G.sectionGap;
@@ -675,7 +689,7 @@ function paintSection(out, node, x, y, w, stretchH, engine) {
   } else {
     layoutLevelPx(node.children, innerW, node.spanCols || 1, engine, (child, cx, cyy, cw, stretch) => {
       paintNode(out, child, cx, cyy, cw, stretch, engine);
-    }, innerX, cy);
+    }, innerX, cy, true);
   }
   return h;
 }
@@ -693,7 +707,7 @@ function layoutLevelPx(nodes, W, cap, engine, paint, ox = 0, oy = 0, stretchRows
   const abstract = nodes.map(n => ({ id: n.id, kind: n.kind, children: n.children }));
   const lay = engine.layoutLevel(abstract, Math.max(1, cap));
   const m = Math.max(1, lay.maxBlocks);
-  const gap = isRoot ? G.gridGap : 14;
+  const gap = G.gridGap;
   let colW, gridW;
   if (m <= 1 && isRoot) { colW = W; gridW = W; }
   else { colW = Math.min(G.gridMax, (W - (m - 1) * gap) / m); gridW = m * colW + (m - 1) * gap; }

@@ -2,7 +2,7 @@
 // SHARED ITEM UTILITIES — used by todos.js, habits.js, lists.js and flashcards.js
 // ===================================================================
 
-import { showToast, isTouchDevice } from './utils.js';
+import { esc, showToast, isTouchDevice } from './utils.js';
 import { t } from './i18n.js';
 import { lucideIcon } from './icons.js';
 import db from './db.js';
@@ -79,6 +79,17 @@ export function registerDragCleanup(cleanup) {
   return () => dragCleanupCallbacks.delete(cleanup);
 }
 
+// A browser's native long-press contextmenu can arrive after a drag has
+// armed. Cancel that menu and keep the event from the document cleanup
+// above; with no drag active, an ordinary right-click stays untouched.
+export function suppressContextMenuWhileDragging(el, isDragActive, options) {
+  el.addEventListener('contextmenu', e => {
+    if (!isDragActive()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, options);
+}
+
 export function cleanupDragArtifacts() {
   runDragCleanups({ complete: false });
 }
@@ -95,15 +106,18 @@ export function resetDragVisuals() {
 // everything else goes behind the menu. Keys are a button's data-action
 // value, or 'tr-expand-toggle' for the text expand button (which carries
 // no data-action). Welcome rows use welcome-* variants of the same
-// actions, so both spellings are listed. Returns indices, so the caller
+// actions, and calendar day rows calendar-* ones, so every spelling
+// is listed. Returns indices, so the caller
 // applies the split positionally even when two buttons share a key.
 const TOUCH_PRIMARY_ACTIONS = {
-  todo: ['toggle-todo', 'welcome-toggle-todo', 'edit-todo-inline'],
-  habit: ['mark-habit-done', 'welcome-mark-habit-done', 'open-edit-habit-modal', 'edit-habit-inline'],
+  todo: ['toggle-todo', 'welcome-toggle-todo', 'calendar-toggle-todo', 'edit-todo-inline', 'calendar-edit-row'],
+  habit: ['mark-habit-done', 'welcome-mark-habit-done', 'calendar-habit-done', 'open-edit-habit-modal', 'edit-habit-inline', 'calendar-edit-row'],
   list: ['attach-to-list-item', 'edit-list-item-inline'],
   card: ['open-edit-flashcard', 'delete-flashcard'],
   text: ['start-text-practice-for-text', 'start-text-practice-all-chunks'],
   draft: ['request-proposal', 'start-inline-edit-draft', 'delete-draft'],
+  event: ['calendar-event-edit'],
+  birthday: ['calendar-birthday-edit'],
 };
 function splitRowActions(keys, primarySelectors) {
   const primary = [];
@@ -125,15 +139,20 @@ function splitRowActions(keys, primarySelectors) {
 // two primary actions plus a kebab menu with the rest (see
 // TOUCH_PRIMARY_ACTIONS). Runs inside initItemHoverDelay's touch branch,
 // so every surface using it is covered (TODOs, Habits, Lists,
-// Memory cards/texts/drafts, and the Welcome focus rows, which use the
-// welcome-* action variants). Unknown rows (calendar) are left alone.
+// Memory cards/texts/drafts, the Welcome focus rows, which use the
+// welcome-* action variants, and calendar day rows, recognised by
+// data-cal-type, events and birthdays included: their edit stays
+// primary and the rest goes behind the kebab). A row with no config
+// is left alone.
 function touchPrimaryConfigFor(item) {
   const d = (item && item.dataset) || {};
   if (d.cardId) return TOUCH_PRIMARY_ACTIONS.card;
   if (d.draftId) return TOUCH_PRIMARY_ACTIONS.draft;
   if (d.textId) return TOUCH_PRIMARY_ACTIONS.text;
-  if (d.todoId) return TOUCH_PRIMARY_ACTIONS.todo;
-  if (d.habitId) return TOUCH_PRIMARY_ACTIONS.habit;
+  if (d.todoId || d.calType === 'todo') return TOUCH_PRIMARY_ACTIONS.todo;
+  if (d.habitId || d.calType === 'habit') return TOUCH_PRIMARY_ACTIONS.habit;
+  if (d.calType === 'event') return TOUCH_PRIMARY_ACTIONS.event;
+  if (d.calType === 'birthday') return TOUCH_PRIMARY_ACTIONS.birthday;
   if (d.itemId) return TOUCH_PRIMARY_ACTIONS.list;
   if (d.taskId) return TOUCH_PRIMARY_ACTIONS.task;
   return null;
@@ -166,8 +185,23 @@ function compactRowActionsForTouch(item, actions) {
   kebab.setAttribute('aria-expanded', 'false');
   kebab.setAttribute('aria-controls', 'rowActionsMenu');
   kebab.innerHTML = lucideIcon('more-vertical', 16);
-  kebab.addEventListener('click', () => openRowActionsMenu(kebab, actions));
+  // stopPropagation: an event/birthday day row edits on row click via
+  // delegation, and the kebab carries no data-action of its own — the
+  // bubble would open the edit modal under the menu.
+  kebab.addEventListener('click', (e) => { e.stopPropagation(); openRowActionsMenu(kebab, actions); });
   actions.appendChild(kebab);
+}
+
+// Header actions, in priority order: the first two present stay in
+// the header and any extras sit behind one kebab. Hidden buttons keep
+// their original data-action and ids; the shared menu clones them.
+export function overflowActionsHtml(buttons) {
+  const present = (buttons || []).filter(Boolean);
+  const visible = present.slice(0, 2).join('');
+  const overflow = present.slice(2);
+  if (!overflow.length) return visible;
+  const label = esc(t('common.more_actions'));
+  return `${visible}<span class="actions-overflow" hidden>${overflow.join('')}</span><button type="button" class="todo-cat-shortname-btn actions-kebab" data-action="open-actions-menu" title="${label}" aria-label="${label}" aria-haspopup="menu" aria-expanded="false" aria-controls="rowActionsMenu">${lucideIcon('more-vertical', 16)}</button>`;
 }
 
 // Single shared kebab menu (same popover pattern as the chunk panel in
@@ -211,7 +245,7 @@ function closeRowActionsMenu(restoreFocus = false) {
 
 function openRowActionsMenu(kebab, actions) {
   const menu = getRowActionsMenu();
-  const overflowBtns = [...actions.querySelectorAll(':scope > button.row-action-overflow')];
+  const overflowBtns = [...actions.querySelectorAll(':scope > button.row-action-overflow, :scope > .actions-overflow > button')];
   if (!overflowBtns.length) return;
   // Tapping the kebab again closes the menu.
   if (menu.classList.contains('open') && menu._forActions === actions) {
@@ -226,6 +260,9 @@ function openRowActionsMenu(kebab, actions) {
     const clone = btn.cloneNode(true);
     clone.classList.remove('row-action-overflow', 'todo-done-btn', 'habit-done-btn', 'habit-history-btn');
     clone.classList.add('header-menu-item');
+    // A handler that opens its own popover must anchor to the visible
+    // kebab, not this clone inside a menu that closes on choice.
+    clone._actionsAnchor = kebab;
     clone.setAttribute('role', 'menuitem');
     // Roving tabindex: only the first item is tabbable; arrows move focus.
     clone.tabIndex = i === 0 ? 0 : -1;
@@ -283,6 +320,11 @@ function openRowActionsMenu(kebab, actions) {
   // pointer users alike (a button takes focus without opening a keyboard).
   menu.querySelector('[role="menuitem"]')?.focus();
 }
+
+export function openActionsMenu(kebab) {
+  if (kebab?.parentElement) openRowActionsMenu(kebab, kebab.parentElement);
+}
+window.openActionsMenu = openActionsMenu;
 
 
 // ===================================================================
@@ -424,9 +466,11 @@ export function initItemDragDrop(container, {
   container._itemDragAC = ac;
   const sig = { signal: ac.signal };
 
-  const itemsIn = (c) => Array.from(c.querySelectorAll(itemSelector));
+  // Draggable rows are direct children. Descendant matches would make
+  // insertBefore targets the container does not actually own.
+  const itemsIn = (c) => Array.from(c.children).filter(el => el.matches(itemSelector));
 
-  container.querySelectorAll(itemSelector).forEach(item => {
+  itemsIn(container).forEach(item => {
     if (skipInsideSelector && item.closest(skipInsideSelector)) return;
     item.style.touchAction = 'pan-y';
     item.setAttribute('draggable', 'false');
@@ -435,6 +479,15 @@ export function initItemDragDrop(container, {
     let activated = false;
     let preventScroll = null;
     let unregisterCleanup = null;
+    // A cross-container drop moves this same DOM row before the async
+    // save/refresh replaces it, so the bound container can go stale.
+    // Resolve the row's current valid parent for every press instead.
+    let sourceContainer = container;
+    const currentContainer = () => {
+      const parent = item.parentElement;
+      if (!item.isConnected || !parent) return null;
+      return parent === container || (crossContainerSelector && parent.matches(crossContainerSelector)) ? parent : null;
+    };
 
     const unregisterGlobalCleanup = () => {
       if (unregisterCleanup) {
@@ -458,13 +511,14 @@ export function initItemDragDrop(container, {
       if (!active) { cleanup(false); return; }
 
       const ph = active.placeholder;
+      if (!item.isConnected || !ph?.parentNode) complete = false;
 
       // Stop auto-scroll loop
       if (active.scrollRAF) { cancelAnimationFrame(active.scrollRAF); active.scrollRAF = null; }
 
       // The placeholder may have moved to a different container
       const dropContainer = (ph?.parentNode?.matches?.(crossContainerSelector || '____'))
-        ? ph.parentNode : container;
+        ? ph.parentNode : active.sourceContainer;
 
       // Build final order from the drop container
       let finalOrder = null;
@@ -493,7 +547,7 @@ export function initItemDragDrop(container, {
           itemsIn(c).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
         });
       } else {
-        itemsIn(container).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
+        itemsIn(active.sourceContainer).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
       }
 
       try {
@@ -501,7 +555,7 @@ export function initItemDragDrop(container, {
       } catch (_) {}
 
       // Detect change: either order changed within same container, or container changed
-      const sourceId = getContainerId ? getContainerId(container) : null;
+      const sourceId = getContainerId ? getContainerId(active.sourceContainer) : null;
       const targetId = getContainerId ? getContainerId(dropContainer) : null;
       const crossMove = sourceId != null && targetId != null && sourceId !== targetId;
       const orderChanged = complete && finalOrder && finalOrder.join('\x00') !== active.initialOrder.join('\x00');
@@ -518,7 +572,7 @@ export function initItemDragDrop(container, {
             draggedId: active.id,
             sourceContainerId: sourceId,
             targetContainerId: targetId,
-            sourceContainer: container,
+            sourceContainer: active.sourceContainer,
             targetContainer: dropContainer,
           });
         } catch (e) { console.error('Item reorder failed:', e); }
@@ -533,12 +587,15 @@ export function initItemDragDrop(container, {
 
     // Prevent native drag ghost
     item.addEventListener('dragstart', e => e.preventDefault(), sig);
+    suppressContextMenuWhileDragging(item, () => dragState?.el === item, sig);
 
     item.addEventListener('pointerdown', e => {
       if (state.readOnlyMode) return; // read-only: no drag / move
       if (e.target.closest(excludeSelector)) return;
       if (dragState) return;
       if (e.button !== 0) return;
+      sourceContainer = currentContainer();
+      if (!sourceContainer) return;
       startX = e.clientX;
       startY = e.clientY;
       activated = false;
@@ -552,6 +609,9 @@ export function initItemDragDrop(container, {
       item.addEventListener('touchmove', preventScroll, { passive: false });
 
       pressTimer = setTimeout(() => {
+        // A refresh may have replaced the row during the long press.
+        sourceContainer = currentContainer();
+        if (!sourceContainer) { pressTimer = null; cleanup(false); return; }
         activated = true;
         e.preventDefault();
         setDragging(true);
@@ -560,14 +620,14 @@ export function initItemDragDrop(container, {
         document.body.style.webkitUserSelect = 'none';
 
         const rect = item.getBoundingClientRect();
-        const initialOrder = itemsIn(container).map(el => el.dataset[idAttr]).filter(Boolean);
+        const initialOrder = itemsIn(sourceContainer).map(el => el.dataset[idAttr]).filter(Boolean);
         const originalCssText = item.style.cssText;
 
         // Placeholder holds the gap
         const placeholder = document.createElement('div');
         placeholder.className = 'item-drag-placeholder';
         placeholder.style.cssText = `height:${rect.height}px;`;
-        container.insertBefore(placeholder, item);
+        sourceContainer.insertBefore(placeholder, item);
 
         // Real item goes position:fixed
         item.style.position = 'fixed';
@@ -591,7 +651,8 @@ export function initItemDragDrop(container, {
           originalCssText,
           lastClientX: e.clientX,
           lastClientY: e.clientY,
-          activeContainer: container,
+          sourceContainer,
+          activeContainer: sourceContainer,
           scrollRAF: null,
         };
 
@@ -600,7 +661,7 @@ export function initItemDragDrop(container, {
           if (!dragState || dragState.el !== item) return;
           const y = dragState.lastClientY;
           const edgeSize = 40;
-          const ac = dragState.activeContainer || container;
+          const ac = dragState.activeContainer || dragState.sourceContainer;
           const scrollable = ac.scrollHeight > ac.clientHeight;
           if (scrollable) {
             const cRect = ac.getBoundingClientRect();
@@ -631,6 +692,7 @@ export function initItemDragDrop(container, {
         return;
       }
       if (!dragState || dragState.el !== item) return;
+      if (!item.isConnected || !dragState.placeholder.parentNode) { cancelDrag(); return; }
       e.preventDefault();
 
       // Move the fixed item with cursor
@@ -656,7 +718,7 @@ export function initItemDragDrop(container, {
         // if it's within the parent card's bounds — use that card's list container
         if (activeContainer === dragState.activeContainer) {
           for (const c of allContainers) {
-            const card = c.closest('.project-card, .list-bucket, .bucket-card');
+            const card = c.closest('.project-card, .list-bucket');
             if (card) {
               const r = card.getBoundingClientRect();
               if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
@@ -677,8 +739,8 @@ export function initItemDragDrop(container, {
 
         // Move placeholder to new container
         // crossOnly returning home: restore placeholder next to the fixed item
-        if (crossOnly && activeContainer === container) {
-          container.insertBefore(ph, item);
+        if (crossOnly && activeContainer === dragState.sourceContainer) {
+          dragState.sourceContainer.insertBefore(ph, item);
         } else {
           activeContainer.appendChild(ph);
         }
@@ -700,7 +762,7 @@ export function initItemDragDrop(container, {
       }
 
       // crossOnly: skip within-container reorder when still in the original container
-      if (crossOnly && activeContainer === container) return;
+      if (crossOnly && activeContainer === dragState.sourceContainer) return;
 
       // Find insertion point within active container — vertical only
       // Clamp to the container's visible scroll area so the placeholder
@@ -809,7 +871,7 @@ export async function bulkSortOrder(tableName, updates) {
 // todo-cat-list, list-item-list, birthday-bucket-list)
 // lose their scrollTop. Capture before innerHTML, restore after.
 
-const SCROLLABLE_LIST_SELECTOR = '.task-list, .todo-cat-list, .list-item-list, .birthday-bucket-list, .welcome-items, .cal-day-list';
+const SCROLLABLE_LIST_SELECTOR = '.task-list, .todo-cat-list, .list-item-list, .birthday-bucket-list, .welcome-items, .cal-day-list, .cal-week-page .cal-chips';
 
 function scrollContainerKey(el) {
   // Key by the container's own identity (same attributes as bucketKey):
@@ -817,7 +879,7 @@ function scrollContainerKey(el) {
   // the grid id, so one tick snapped all lists to a single scroll
   // position. The ancestor id stays only as a fallback for containers
   // with no identity of their own.
-  const own = bucketKey(el);
+  const own = bucketKey(el) || (el.dataset.date ? 'date:' + el.dataset.date : null);
   if (own) return own;
   const card = el.closest('[id]');
   if (card?.id) return 'id:' + card.id;
@@ -1365,8 +1427,7 @@ export function initNavBtnReorder(containerId, { idAttr, onReorder, skipIds, cro
 
     // Prevent native HTML drag ghost on touch/mouse
     btn.addEventListener('dragstart', e => e.preventDefault());
-    // Prevent long-press context menu on mobile
-    btn.addEventListener('contextmenu', e => { if (activated) e.preventDefault(); });
+    suppressContextMenuWhileDragging(btn, () => dragState?.el === btn);
 
     btn.addEventListener('pointerdown', e => {
       if (state.readOnlyMode) return; // read-only: no nav reorder
@@ -1385,6 +1446,7 @@ export function initNavBtnReorder(containerId, { idAttr, onReorder, skipIds, cro
       btn.addEventListener('touchmove', preventScroll, { passive: false });
 
       pressTimer = setTimeout(() => {
+        if (!btn.isConnected || btn.parentElement !== container) { pressTimer = null; cleanup(false); return; }
         activated = true;
         e.preventDefault();
         setDragging(true);

@@ -54,7 +54,7 @@ These versions are determined by the most demanding features used (see below). O
 | `clamp()` | Chrome 79, Firefox 75, Safari 13.1 | Responsive typography |
 | CSS Custom Properties | All modern | Theme system |
 | `gap` in Flexbox | Chrome 84, Firefox 63, Safari 14.1 | Layout spacing |
-| `container-type` | Chrome 105, Firefox 110, Safari 16 | Used on `.project-card` for inline-size containment |
+| `container-type` / `@container` | Chrome 105, Firefox 110, Safari 16 | Inline-size containment on `.project-card` (card-internal layouts, including the PAO grid's column count) and on `#calendarGrid`, where container queries step the week view's day columns 7 / 4 / 3 / 2 / 1 by the grid's own width — see [Calendar](calendar.md) |
 | `position: sticky` | All modern | Header |
 
 ### Bottleneck analysis
@@ -68,7 +68,7 @@ The most demanding features that determine the minimum browser versions:
 
 ### Safari
 
-- `backdrop-filter` requires the `-webkit-` prefix. Most usages include it, but two rules are currently missing the prefix (`.header-actions .btn` and `.project-card-header .fc-practice-btn`). These cause no visible breakage because one is `backdrop-filter: none` and the other is a minor blur on a button overlay.
+- `backdrop-filter` requires the `-webkit-` prefix. Most usages include it, but three rules are currently missing the prefix (`.header-actions .btn`, `.project-card-header .fc-practice-btn` and `.section-header .fc-practice-btn`). These cause no visible breakage because one is `backdrop-filter: none` and the others are a minor blur on a button overlay.
 - `PasswordCredential` API is not supported; login auto-fill falls back to browser password manager.
 
 ### Firefox
@@ -94,5 +94,5 @@ The PWA (installable app) works on:
 ## Recommendations for future work
 
 1. **Add fallback values for `oklch()`**: where `oklch()` is used, add a preceding `color:` rule with an `rgb()` fallback for older browsers.
-2. **Add missing `-webkit-backdrop-filter` prefixes**: two rules are missing the vendor prefix.
+2. **Add missing `-webkit-backdrop-filter` prefixes**: three rules are missing the vendor prefix.
 3. **Test matrix**: set up automated cross-browser testing (e.g., BrowserStack or Playwright with multiple browsers) as part of CI/CD.

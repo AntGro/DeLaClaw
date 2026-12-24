@@ -753,4 +753,61 @@ export const DRIVE_MIGRATIONS = {
       if (Array.isArray(row.attachments)) row.attachments = JSON.stringify(row.attachments);
     }
   },
+
+  '2.32.305': async (store) => {
+    // 2.32.305: on-screen privacy masking — the eight maskable tables
+    // gain `privacy` (null/missing = inherit, 'hidden', 'visible';
+    // js/privacy-pure.js owns the inheritance). Drive rows need no
+    // column added, so this only scrubs a store that somehow already
+    // carries a value the app cannot mean: anything present that isn't
+    // 'hidden' or 'visible' becomes null, which is exactly how
+    // normalizePrivacy would have read it. Missing stays missing, so
+    // an untouched account's rows don't change at all, and a sparse
+    // store (a table absent entirely, or not an array) is skipped
+    // rather than thrown on.
+    for (const table of ['todo_categories', 'habit_categories', 'todos', 'habits',
+      'birthdays', 'events', 'lists', 'list_items']) {
+      const rows = Array.isArray(store[table]) ? store[table] : [];
+      for (const row of rows) {
+        if (!row || !('privacy' in row)) continue;
+        if (row.privacy !== 'hidden' && row.privacy !== 'visible' && row.privacy !== null) {
+          row.privacy = null;
+        }
+      }
+    }
+  },
+
+  '2.32.328': async (store) => {
+    // 2.32.328: PAO decks — flashcard_decks gains deck_type='pao' and a
+    // nullable pao_code (null/missing reads as the default letter code,
+    // js/pao-pure.js), and the pao_entries table appears. Drive rows need
+    // no column added, so this only seeds the empty table when it is
+    // absent; an existing array (a store already written by a newer
+    // build) is left exactly as it is.
+    if (!Array.isArray(store.pao_entries)) store.pao_entries = [];
+  },
+
+  '2.32.329': async (store) => {
+    // 2.32.329: PAO training — the pao_stats table appears (one row per
+    // entry + direction, js/pao-pure.js). As with pao_entries this only
+    // seeds the empty table when it is absent; an existing array is left
+    // exactly as it is.
+    if (!Array.isArray(store.pao_stats)) store.pao_stats = [];
+  },
+
+  '2.32.338': async (store) => {
+    // 2.32.338: the PAO wording fingerprint — pao_stats gains `wording`,
+    // the role text a row was trained on; a row that no longer matches
+    // its cell is ignored on every read (js/pao-pure.js), so a rewording
+    // deletes nothing. Drive rows need no column added and there is no
+    // backfill: missing or null is a row written before the column,
+    // which matches and is stamped on its next write. This only scrubs
+    // a value the app cannot mean (anything present that is neither a
+    // string nor null becomes null, the legacy reading), and a sparse
+    // store is skipped rather than thrown on.
+    for (const row of (Array.isArray(store.pao_stats) ? store.pao_stats : [])) {
+      if (!row || !('wording' in row)) continue;
+      if (typeof row.wording !== 'string' && row.wording !== null) row.wording = null;
+    }
+  },
 };

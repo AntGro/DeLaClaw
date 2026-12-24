@@ -186,6 +186,12 @@ function setDemoCategoriesFromData(data) {
   for (const h of (store.habits || [])) { h.category_id = habitLookup.get(h.category) || habitLookup.get('') || null; h.category = leafName(h.category); }
   for (const f of (store.flashcards || [])) f.deck_id = deckLookup.get(f.deck) || deckLookup.get('') || null;
   for (const tx of (store.texts || [])) tx.deck_id = deckLookup.get(tx.deck) || deckLookup.get('') || null;
+  // Explicit demo deck rows survive the derivation: a PAO grid carries
+  // its type and letter code on the row, and its entries point at the
+  // row by id — there is no item deck string to build it from.
+  for (const row of (data.flashcard_decks || [])) {
+    if (!store.flashcard_decks.some(r => r.id === row.id)) store.flashcard_decks.push({ ...row });
+  }
 }
 
 // ===================================================================
@@ -738,7 +744,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'saveNewEvent', 'saveEditEvent',
     'saveNewDraft', 'saveEditedProposal', 'saveNewFlashcard', 'saveEditFlashcard',
     'saveNewText', 'saveEditText', 'saveEditChunk', 'submitFeedback', 'submitTextReview',
-    'saveEditDeck',
+    'saveEditDeck', 'savePaoEntry', 'applyPaoImport',
     'saveNewHabit', 'saveEditHabit', 'saveHabitCompletion', 'addHabitFromInput',
     'saveNewHabitCategory', 'saveEditHabitCategory',
     'promoteHabit',
@@ -2902,7 +2908,7 @@ const BACKUP_TABLES = [
   'habits', 'texts', 'lists',
   // child / independent tables
   'todos', 'habit_completions', 'flashcards', 'flashcard_notes',
-  'text_line_progress', 'birthdays', 'events', 'list_items',
+  'text_line_progress', 'pao_entries', 'pao_stats', 'birthdays', 'events', 'list_items',
   'settings', 'daily_visits',
   // sharing: the Drive file-backed groups table (created + joined
   // group rows: metadata and file ids — shared item payloads live in
@@ -3573,7 +3579,7 @@ function switchView(view, skipHash) {
   } else if (view === 'flashcards') {
     if (flashcardsView) flashcardsView.style.display = '';
     if (tabFlashcards) tabFlashcards.classList.add('active');
-    renderFlashcards(); if (window._pendingPracticeStart) { delete window._pendingPracticeStart; if (typeof window.startPractice === 'function') window.startPractice('__all'); } if (window._pendingTextPracticeStart) { delete window._pendingTextPracticeStart; if (typeof window.startTextPractice === 'function') window.startTextPractice('__all'); }
+    renderFlashcards(); if (window._pendingPracticeStart) { delete window._pendingPracticeStart; if (typeof window.startPractice === 'function') window.startPractice('__all'); } if (window._pendingTextPracticeStart) { delete window._pendingTextPracticeStart; if (typeof window.startTextPractice === 'function') window.startTextPractice('__all'); } if (window._pendingPaoTrainingStart) { delete window._pendingPaoTrainingStart; if (typeof window.openPaoTrainingEntry === 'function') window.openPaoTrainingEntry('__all'); }
   } else if (view === 'lists') {
     if (listsView) listsView.style.display = '';
     if (tabLists) tabLists.classList.add('active');

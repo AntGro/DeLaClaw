@@ -9,7 +9,7 @@ DeLaClaw is a no-build, self-hosted personal dashboard. It runs entirely in the 
 - **Today** — Aggregated daily view: focus TODOs, due habits, memory reviews, upcoming birthdays, and a rolling 7-day Coming Up calendar
 - **TODOs** — Categorised to-do lists with snooze, priority, deadlines, file attachments, and sharing
 - **Habits** — Recurring habit tracker with calendar view, streak stats, file attachments, and sharing
-- **Memory** — Spaced-repetition flashcards and text revision decks
+- **Memory** — Spaced-repetition flashcards, text revision decks, and [PAO number grids](memory.md) with a per-deck letter code
 - **Lists** — Shareable lists for anything that doesn't fit elsewhere, with file attachments (Google Drive)
 - **Calendar** — Month, week, day and year views of TODOs, habits, birthdays and your own events (events with file attachments; birthday reminders with avatar photos)
 - **Sharing** — Share TODOs, habits, lists, and events with groups via shared Drive folders

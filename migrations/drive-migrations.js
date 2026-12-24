@@ -776,4 +776,22 @@ export const DRIVE_MIGRATIONS = {
       }
     }
   },
+
+  '2.32.328': async (store) => {
+    // 2.32.328: PAO decks — flashcard_decks gains deck_type='pao' and a
+    // nullable pao_code (null/missing reads as the default letter code,
+    // js/pao-pure.js), and the pao_entries table appears. Drive rows need
+    // no column added, so this only seeds the empty table when it is
+    // absent; an existing array (a store already written by a newer
+    // build) is left exactly as it is.
+    if (!Array.isArray(store.pao_entries)) store.pao_entries = [];
+  },
+
+  '2.32.329': async (store) => {
+    // 2.32.329: PAO training — the pao_stats table appears (one row per
+    // entry + direction, js/pao-pure.js). As with pao_entries this only
+    // seeds the empty table when it is absent; an existing array is left
+    // exactly as it is.
+    if (!Array.isArray(store.pao_stats)) store.pao_stats = [];
+  },
 };

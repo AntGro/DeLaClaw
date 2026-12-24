@@ -1,7 +1,7 @@
 import { lucideIcon } from './icons.js';
 import state, { LIST_NOTE_MAX_LEN, MAX_META_DISPLAY } from './state.js';
 import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, truncateWithShowMore, fetchAll, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
-import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration } from './sections-pure.js';
+import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, starBucketCarriedFields } from './sections-pure.js';
 import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t } from './i18n.js';
 import { sharedBadge, assigneeDots, openSharePopover } from './sharing-ui.js';
@@ -131,11 +131,16 @@ function nextListSortOrder(parentId) {
   return max + 1;
 }
 
-/** Convert a bucket list into a section: its items move to a '*' list. */
+/** Convert a bucket list into a section: its items move to a '*' list.
+ *  The star carries the list's icon — the section header always wears
+ *  the folder, so the icon would otherwise be stranded on a row that
+ *  never renders it. Privacy stays on the section, which the star
+ *  inherits from. */
 async function convertListBucketToSection(list) {
   const { data, error } = await state.db.from('lists').insert({
     name: '*', shortname: null, color: list.color || SECTION_DEFAULT_COLOR,
     sort_order: 0, kind: 'bucket', parent_id: list.id,
+    ...starBucketCarriedFields(list, ['icon']),
   }).select();
   if (error) throw error;
   const starId = data?.[0]?.id;

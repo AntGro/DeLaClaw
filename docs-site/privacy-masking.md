@@ -55,7 +55,7 @@ Masking is **on-screen only**. It's for screen shares, open-plan offices and sho
 - **Your data is untouched.** Hidden content sits in your Drive (or your local database) in the same form as everything else. There's no encryption and no password on the eye — anyone holding your unlocked device can tap it.
 - **Agents, exports and backups see everything.** Delegated agent access, data exports and backup files all carry real names and real text, masked or not.
 - **Google Calendar sync is untouched.** A hidden event still syncs under its real title, and so do synced TODOs, habits and birthdays. If the synced calendar is visible to other people, masking in DeLaClaw won't protect what's on it.
-- **Memory isn't covered yet.** Decks, cards and texts have no privacy setting in this pass.
+- **Memory isn't covered yet.** Decks, cards, texts and PAO grids have no privacy setting in this pass.
 - **Structure still shows.** Counts, dates, colours and the shape of your sections remain visible. Masking hides what things say, not that they exist.
 
 ## Data model

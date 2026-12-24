@@ -921,12 +921,15 @@ test('Habit done button calls markHabitDone directly (no modal)', () => {
 // ===================================================================
 test('No emoji characters in JS files (use Lucide icons instead)', () => {
   const emojiPattern = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}\u{20E3}\u{E0020}-\u{E007F}]/u;
-  // Specific known emojis to catch
-  const knownEmojis = ['🎉', '🕰', '⚠️', '💪', '📚', '🎂', '⏳', '✅', '🪶', '↩️', '👔', '🔥'];
-  for (const [name, content] of Object.entries(jsFiles)) {
-    for (const emoji of knownEmojis) {
-      assert(!content.includes(emoji), `${name} contains emoji ${emoji} — use Lucide icon instead`);
-    }
+  // The broad pattern itself, not a list of remembered offenders:
+  // it sat defined-but-unused while only a known list was checked, so
+  // a fresh emoji (or a dingbat standing in for an icon) sailed
+  // through. Escapes are the same character by another spelling.
+  const escapedEmoji = /\\u\{1F[0-9A-F]{3}\}|\\u(?:26|27)[0-9A-F]{2}\b|String\.fromCodePoint\(0x1F/i;
+  for (const [name, content] of [...Object.entries(jsFiles), ['index.html', indexHtml]]) {
+    const m = content.match(emojiPattern);
+    assert(!m, `${name} contains U+${m ? m[0].codePointAt(0).toString(16).toUpperCase() : ''} — use a Lucide icon instead`);
+    assert(!escapedEmoji.test(content), `${name} spells an emoji as an escape — use a Lucide icon instead`);
   }
 });
 
@@ -1267,7 +1270,7 @@ test('Header actions: two actions plus one shared kebab, hover on desktop and vi
   assert(delegation.includes("case 'open-actions-menu': callWindow('openActionsMenu', [el]);")
       && delegation.includes("'open-actions-menu': 1"),
     'the header kebab must route through delegation and stay available read-only');
-  for (const [name, count] of [['todos.js', 2], ['habits.js', 2], ['lists.js', 2], ['flashcards.js', 3]]) {
+  for (const [name, count] of [['todos.js', 2], ['habits.js', 2], ['lists.js', 2], ['flashcards.js', 4]]) {
     assert((jsFiles[name].match(/overflowActionsHtml\(\[/g) || []).length === count,
       `${name}: section and bucket headers must use the shared overflow helper`);
   }
@@ -4937,8 +4940,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // 1440 default canvas only moves it sideways — both item columns
     // cap at 750, the strip cells at 152.3 (one chip line shorter since
     // the category edge replaced the dot — live strip 152.4 at 1280), the flash/birthday row at
-    // 239.8 and Overview at 258.2.
-    assert(first.includes('viewBox="0 0 1440 1801.5"'), 'the default render must match the measured live height');
+    // 319.2 and Overview at 283 — the PAO entry (2.32.330) adds its
+    // separator, counts and button to the row (79.4, the texts
+    // block's own constants) and one Memory overview row (24.8).
+    assert(first.includes('viewBox="0 0 1440 1905.7"'), 'the default render must match the measured live height');
     assert(first.includes('Good afternoon'), 'the greeting freezes at the noon reference');
     assert(first.includes('Monday, 7 December 2026'), 'the header date is the frozen reference date');
   });
@@ -5102,7 +5107,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'memory.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/memory.svg is stale — run node scripts/generate-memory-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1344.6"'), 'the golden canvas is 1440×1344.6');
+    assert(first.includes('viewBox="0 0 1440 2110.8"'), 'the golden canvas is 1440×2110.8 (the PAO grid, its legend and dot rows, is its own full-width row; the 14px split dots make each of its eight filled rows 4px taller than the 10px dots did, the legend no taller — its text line was already 14px)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
   });
@@ -5136,7 +5141,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(model.drafts.map(d => d.proposal_status || 'plain').join(',') === 'ready,pending,plain',
       'the three demo drafts render in seed order with their statuses');
     assert(model.proposalPaths.join('|') === '|Geography > World Capitals|Vocabulary|History|Poetry|Theatre',
-      'the proposal deck options are the flattened bucket paths (the default deck is the empty path, labelled General)');
+      'the proposal deck options are the flattened bucket paths, PAO excluded (the default deck is the empty path, labelled General)');
+    // The explicit PAO deck survives derivation with its entries and code.
+    const pao = byName('PAO — numbers');
+    assert(pao && model.deckType(pao.id) === 'pao' && model.paoOf(pao.id).length === 8
+      && model.deckCounts(pao.id).unit === 'of 100 filled · OABCDESGHN',
+      'the demo PAO grid derives with 8 fictional cells and the default letter code');
     // Text chunks: Ozymandias opens ok/ok then two new chunks (border
     // follows the majority state); The Rehearsal is a single due chunk.
     const ozy = model.data.texts.find(t => t.title === 'Ozymandias');
@@ -9627,7 +9637,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const flashJs = jsFiles['flashcards.js'];
       assert(/deck_type: type/.test(flashJs),
         'saveNewFlashDeck must persist deck_type');
-      assert(/if \(row\?\.deck_type === 'text' \|\| row\?\.deck_type === 'flashcard'\) return row\.deck_type;/.test(flashJs),
+      assert(flashJs.includes("['text', 'flashcard', 'pao'].includes(row?.deck_type)"),
         'getDeckType must prefer the stored deck_type');
     });
 
@@ -11046,9 +11056,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           `${g} replica stretches rows at every level, stopping buckets at the card cap`);
       }
       const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
-      assert(!mem.includes('packLevel') && mem.includes('cell.w, Math.min(meas.rowHs[r], G.cardCap))')
-        && mem.includes('cell.w, Math.min(rowHs[ri], G.cardCap))') && mem.includes('cell.w, rowHs[ri])'),
-        'memory replica stretches rows at every level, stopping buckets at the card cap');
+      assert(!mem.includes('packLevel')
+        && mem.includes('cell.meas.pao ? meas.rowHs[r] : Math.min(meas.rowHs[r], G.cardCap)')
+        && mem.includes('cell.meas.pao ? rowHs[ri] : Math.min(rowHs[ri], G.cardCap)'),
+        'memory replica stretches rows at every level, stopping buckets at the card cap — a PAO grid has no cap, as in the app');
     });
 
     test('sections: schema + migrations carry kind/parent_id on all four tables', () => {
@@ -11672,10 +11683,128 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       ]) {
         assert(chooser.includes(text), `demo chooser prompt must ask for events in ${lang}`);
       }
-      assert(chooser.includes("['todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items']"),
+      assert(chooser.includes("['todos', 'habits', 'flashcards', 'texts', 'pao', 'birthdays', 'events', 'lists', 'list_items']"),
         'parseCustomJSON must recognise the events table');
       assert(chooser.includes('wallTimeToInstant(r.date, r.start_time, r.timezone)') && chooser.includes('wallTimeToInstant(r.end_date || r.date, r.end_time, r.timezone)') && chooser.includes('wallTimeToInstant(addDays(r.date, 1), r.end_time, r.timezone)') && chooser.includes('r.all_day = r.all_day ? 1 : 0'),
         'normalizeCustomData must convert LLM event times to UTC instants, roll an overnight end to the next day, and coerce all_day to 0/1');
+    });
+
+    test('demo chooser: the personalised prompt teaches PAO grids and texts, the parser builds the real rows', async () => {
+      const chooser = fs.readFileSync(path.join(JS_DIR, 'demo-chooser.js'), 'utf-8');
+      const paoPure = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+      // Behavioural: evaluate the chooser's pure span (prompt, parser,
+      // normalizer) with the habit/calendar helpers stubbed — the PAO
+      // code parser is the real one.
+      const span = chooser.slice(chooser.indexOf('function buildPrompt'), chooser.indexOf('// ── Escape helper'));
+      assert(span.includes('function parseCustomJSON') && span.includes('function normalizeCustomData'),
+        'demo-chooser pure span not found');
+      const { buildPrompt, parseCustomJSON, normalizeCustomData } = new Function(
+        'normalizeFrequencyRule', 'isStructuredRule', 'computeNextDue', 'localTimeZone', 'wallTimeToInstant', 'addDays', 'parsePaoCode',
+        span + '\nreturn { buildPrompt, parseCustomJSON, normalizeCustomData };')(
+        (x) => x, () => false, () => null, () => 'Europe/London', () => null, (d) => d, paoPure.parsePaoCode);
+
+      // The prompt asks for both, in every language, with the schema and
+      // the rules that keep a grid honest (few cells, unique numbers,
+      // initials following the code, no invented scores).
+      for (const [lang, paoHead, textHead] of [
+        ['en', '**PAO grid.**', '**Texts.**'],
+        ['fr', '**Grille PAO.**', '**Textes.**'],
+        ['es', '**Cuadrícula PAO.**', '**Textos.**'],
+      ]) {
+        const prompt = buildPrompt(lang);
+        assert(prompt.includes(paoHead) && prompt.includes(textHead), `${lang} prompt must ask for a PAO grid and texts`);
+        assert(prompt.includes('"pao": [') && prompt.includes('"entries": [') && prompt.includes('"texts": [')
+          && prompt.includes('"number": 49'), `${lang} prompt schema must describe texts and PAO entries`);
+        assert(prompt.includes('OABCDESGHN') && prompt.includes('DN') && prompt.includes('100'),
+          `${lang} prompt must teach the letter code and refuse a full hundred`);
+      }
+
+      // A fenced paste holding only texts + PAO is recognised, and the
+      // friendly shape becomes deck + entries + stats.
+      const data = normalizeCustomData(parseCustomJSON('```json\n' + JSON.stringify({
+        flashcards: [{ deck: 'History', front: 'Q', back: 'A' }],
+        texts: [
+          { deck: 'Poetry', title: 'Ode', author: ' Anon ', content: 'line one\nline two\nline three\nline four\nline five', focus_role: 'ELENA', blocks_per_chunk: 99 },
+          { deck: 'Poetry', content: 'untitled first line\nsecond' },
+          { title: 'Empty', content: '   ' },
+        ],
+        pao: [
+          { name: 'PAO — numbers', code: 'qwertyuiop', entries: [
+            { number: 0, person: 'Quinn Quinn', action: 'balancing', object: 'a bubble' },
+            { number: '07', person: 'Wanda Ines', action: '', object: 'a kite' },
+            { number: 12, person: 'Wanda Eric', action: 'inflating', object: 'a hose' },
+            { number: 27, person: 'Edda Ines', action: 'polishing', object: 'a lighthouse' },
+            { number: 49, person: 'Wrong First', action: 'x', object: 'y' },
+            { number: 49, person: 'Tess Pike', action: 'juggling', object: 'a teapot' },
+            { number: 53, person: 'Yara Rosa', action: 'watering', object: 'a piano' },
+            { number: 66, person: 'Uma Uma', action: 'knitting', object: 'a parachute' },
+            { number: 81, person: 'Omar Wren', action: 'hoisting', object: 'a cake' },
+            { number: 100, person: 'Too Far', action: 'a', object: 'b' },
+            { number: -1, person: 'Below Zero', action: 'a', object: 'b' },
+            { number: 3.5, person: 'Half Cell', action: 'a', object: 'b' },
+            { number: 30, person: '  ', action: 'a', object: 'b' },
+            { number: 'zz', person: 'No Number', action: 'a', object: 'b' },
+          ] },
+          { name: 'History', code: 'ABC', entries: [{ number: 1, person: 'Ada Ada', action: 'rowing', object: 'a boat' }] },
+          { name: 'Empty grid', entries: [] },
+        ],
+      }) + '\n```'));
+
+      assert(!('pao' in data), 'the friendly pao key must not ride into the demo store');
+      assert(data.flashcard_decks.length === 2, 'one explicit deck row per non-empty grid');
+      const [grid, second] = data.flashcard_decks;
+      assert(grid.deck_type === 'pao' && grid.kind === 'bucket' && grid.parent_id === null
+        && grid.pao_code === 'QWERTYUIOP',
+        'a valid custom code is kept, folded by the real code parser');
+      assert(second.pao_code === null, 'a code that is not ten letters falls back to the default, not a failed paste');
+      assert(second.name === 'History 2', 'a grid name colliding with a card deck is kept apart in the nav');
+      const entries = data.pao_entries.filter(e => e.deck_id === grid.id);
+      assert(entries.map(e => e.number).join(',') === '0,7,12,27,49,53,66,81',
+        'numbers are unique integers 0-99 (string numbers forgiven, the rest dropped), sorted');
+      assert(entries.find(e => e.number === 49).person === 'Tess Pike',
+        'a repeated number keeps the last entry, the PAO import rule');
+      assert(entries.every(e => e.person && e.id && e.created_at), 'a person is required and rows carry ids and stamps');
+
+      // Stats are synthesized, mixed, filled roles only, rest new.
+      const statsOf = (n) => data.pao_stats.filter(st => st.entry_id === entries.find(e => e.number === n).id);
+      assert(statsOf(0).length === 6 && statsOf(0).every(st => st.stability >= 21 && st.next_review > st.last_review),
+        'the first cell is mastered both ways in all three roles');
+      assert(!statsOf(7).some(st => st.direction.includes('action')),
+        'an empty role gets no reflexes');
+      assert(statsOf(12).some(st => st.direction === 'number_object' && st.next_review < new Date().toISOString())
+        && statsOf(12).some(st => st.direction === 'object_number' && st.next_review > new Date().toISOString()),
+        'a due forward reflex sits beside an on-track reverse, halves included');
+      const pulled = statsOf(49).find(st => st.direction === 'number_person');
+      assert(pulled && pulled.last_review === null && pulled.review_count === 0 && pulled.next_review < new Date().toISOString(),
+        'one cell is pulled forward: due, never reviewed');
+      assert(statsOf(66).length === 0 && statsOf(81).length === 0, 'later cells stay new');
+      assert(new Set(data.pao_stats.map(st => st.entry_id + '|' + st.direction)).size === data.pao_stats.length,
+        'one stats row per entry and direction');
+      assert(data.pao_stats.every(st => st.difficulty === 5 && st.relearning === 0
+        && (st.last_latency_ms === null || JSON.parse(st.recent_latencies).length === 3)),
+        'synthesized stats carry the real row shape');
+
+      // Texts: plain only, clamped, progress left to auto-repair.
+      assert(data.texts.length === 2, 'a text with no content drops out');
+      assert(data.texts[0].author === 'Anon' && data.texts[0].blocks_per_chunk === 20
+        && data.texts[0].context_blocks === 1 && !('focus_role' in data.texts[0]),
+        'plain texts only — no scene role rides in, chunking is clamped');
+      assert(data.texts[1].title === 'untitled first line' && data.texts[1].deck === 'Poetry',
+        'an untitled text takes its first line');
+      assert(!data.text_line_progress, 'chunk progress is not synthesized; the Memory auto-repair builds it');
+
+      // A single grid object (not a list) and a PAO-only paste both work.
+      const solo = normalizeCustomData(parseCustomJSON(JSON.stringify({
+        pao: { entries: [{ number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' }] },
+      })));
+      assert(solo.flashcard_decks.length === 1 && solo.flashcard_decks[0].name === 'PAO'
+        && solo.flashcard_decks[0].pao_code === null && solo.pao_entries.length === 1,
+        'a lone grid object with no name or code still builds a default-coded deck');
+
+      // Explicit deck rows must survive main.js deriving the rest.
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      assert(mainSrc.includes('for (const row of (data.flashcard_decks || []))'),
+        'setDemoCategoriesFromData must keep explicit demo deck rows (the PAO grid)');
     });
 
     test('sections: section chips navigate via explicit delegation cases, sections have copy-link', () => {
@@ -12724,15 +12853,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           }),
         };
       };
-      // Success: two bulk moves, flip last — exactly three writes, in order.
+      // Success: one bulk move per item table, flip last — exactly four writes, in order.
       let db = fakeDb(0);
       await m.runDeckToSectionMigration(db, spec);
-      assert(db.calls.length === 3, 'success path must be exactly three calls');
+      assert(db.calls.length === 4, 'success path must be exactly four calls');
       assert(db.calls[0].table === 'flashcards' && db.calls[0].col === 'deck_id' && db.calls[0].val === 'DECK'
         && db.calls[0].patch.deck_id === 'STAR' && db.calls[0].patch.deck === '*', 'first call bulk-moves the cards into the * bucket');
       assert(db.calls[1].table === 'texts' && db.calls[1].patch.deck_id === 'STAR' && db.calls[1].patch.deck === '*',
         'second call bulk-moves the texts into the * bucket');
-      assert(db.calls[2].table === 'flashcard_decks' && db.calls[2].patch.kind === 'section',
+      assert(db.calls[2].table === 'pao_entries' && db.calls[2].patch.deck_id === 'STAR' && !('deck' in db.calls[2].patch),
+        'third call bulk-moves the PAO entries, FK only — the table has no deck-name cache');
+      assert(db.calls[3].table === 'flashcard_decks' && db.calls[3].patch.kind === 'section',
         'the kind flip is the last write');
       // A failed card move aborts: both tables are rolled back (the
       // move may have committed while its response was lost, so never
@@ -12741,14 +12872,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db = fakeDb(1);
       let threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && threw.message === 'injected-1' && db.calls.length === 4,
-        'a failed card move must roll back both tables and delete the * bucket before rethrowing the original error');
+      assert(threw && threw.message === 'injected-1' && db.calls.length === 5,
+        'a failed card move must roll back every table and delete the * bucket before rethrowing the original error');
       assert(db.calls[1].table === 'flashcards' && db.calls[1].col === 'deck_id' && db.calls[1].val === 'STAR'
         && db.calls[1].patch.deck_id === 'DECK', 'abort rolls the cards back first, by destination');
       assert(db.calls[2].table === 'texts' && db.calls[2].col === 'deck_id' && db.calls[2].val === 'STAR',
         'abort rolls the texts back too, even though their move never ran');
-      assert(db.calls[3].op === 'delete' && db.calls[3].table === 'flashcard_decks' && db.calls[3].col === 'id'
-        && db.calls[3].val === 'STAR', 'the * bucket is deleted once both rollbacks succeeded');
+      assert(db.calls[3].table === 'pao_entries' && db.calls[3].val === 'STAR',
+        'abort rolls the PAO entries back too');
+      assert(db.calls[4].op === 'delete' && db.calls[4].table === 'flashcard_decks' && db.calls[4].col === 'id'
+        && db.calls[4].val === 'STAR', 'the * bucket is deleted once every rollback succeeded');
       assert(!db.calls.some(c => c.table === 'flashcard_decks' && c.op === 'update'),
         'a failed card move must never reach the kind flip');
       // A failed text move aborts the same way: both tables rolled back,
@@ -12756,14 +12889,15 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db = fakeDb(2);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && threw.message === 'injected-2' && db.calls.length === 5,
-        'a failed text move must roll back both tables and delete the * bucket before rethrowing');
+      assert(threw && threw.message === 'injected-2' && db.calls.length === 6,
+        'a failed text move must roll back every table and delete the * bucket before rethrowing');
       assert(db.calls[2].table === 'flashcards' && db.calls[2].col === 'deck_id' && db.calls[2].val === 'STAR',
         'abort rolls the cards back first, by destination');
       assert(db.calls[3].table === 'texts' && db.calls[3].col === 'deck_id' && db.calls[3].val === 'STAR',
         'abort rolls the texts back too');
-      assert(db.calls[4].op === 'delete' && db.calls[4].val === 'STAR',
-        'the * bucket is deleted once both rollbacks succeeded');
+      assert(db.calls[4].table === 'pao_entries' && db.calls[4].val === 'STAR', 'abort rolls the PAO entries back too');
+      assert(db.calls[5].op === 'delete' && db.calls[5].val === 'STAR',
+        'the * bucket is deleted once every rollback succeeded');
       assert(!db.calls.some(c => c.table === 'flashcard_decks' && c.op === 'update'),
         'a failed text move must never reach the kind flip');
       // A failed text move whose card rollback also fails: the text
@@ -12772,7 +12906,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db = fakeDb([2, 3]);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && db.calls.length === 4, 'a failed rollback must not delete the * bucket');
+      assert(threw && db.calls.length === 5, 'a failed rollback must not delete the * bucket');
       assert(db.calls[3].table === 'texts' && db.calls[3].col === 'deck_id' && db.calls[3].val === 'STAR',
         'the text rollback is still attempted after a failed card rollback');
       assert(!db.calls.some(c => c.op === 'delete'),
@@ -12781,27 +12915,29 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // A failed flip is read back first: the read says the flip did
       // not commit, so the abort runs — both tables rolled back, cards
       // first, then the * bucket deleted.
-      db = fakeDb(3);
+      db = fakeDb(4);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && threw.message === 'injected-3' && db.calls.length === 7,
-        'a failed flip must read the kind back, roll both tables back and delete the * bucket before rethrowing');
-      assert(db.calls[3].op === 'select' && db.calls[3].table === 'flashcard_decks' && db.calls[3].cols === 'kind'
-        && db.calls[3].col === 'id' && db.calls[3].val === 'DECK',
+      assert(threw && threw.message === 'injected-4' && db.calls.length === 9,
+        'a failed flip must read the kind back, roll every table back and delete the * bucket before rethrowing');
+      assert(db.calls[4].op === 'select' && db.calls[4].table === 'flashcard_decks' && db.calls[4].cols === 'kind'
+        && db.calls[4].col === 'id' && db.calls[4].val === 'DECK',
         'a failed flip reads the kind back before deciding whether to abort');
-      assert(db.calls[4].table === 'flashcards' && db.calls[4].col === 'deck_id' && db.calls[4].val === 'STAR',
+      assert(db.calls[5].table === 'flashcards' && db.calls[5].col === 'deck_id' && db.calls[5].val === 'STAR',
         'flip abort moves the cards back first, by destination');
-      assert(db.calls[5].table === 'texts' && db.calls[5].col === 'deck_id' && db.calls[5].val === 'STAR'
-        && db.calls[5].patch.deck_id === 'DECK', 'flip abort moves the texts back last, by destination');
-      assert(db.calls[6].op === 'delete' && db.calls[6].table === 'flashcard_decks' && db.calls[6].col === 'id'
-        && db.calls[6].val === 'STAR', 'flip abort deletes the * bucket once every row moved back');
+      assert(db.calls[6].table === 'texts' && db.calls[6].col === 'deck_id' && db.calls[6].val === 'STAR'
+        && db.calls[6].patch.deck_id === 'DECK', 'flip abort moves the texts back, by destination');
+      assert(db.calls[7].table === 'pao_entries' && db.calls[7].val === 'STAR' && !('deck' in db.calls[7].patch),
+        'flip abort moves the PAO entries back last, FK only');
+      assert(db.calls[8].op === 'delete' && db.calls[8].table === 'flashcard_decks' && db.calls[8].col === 'id'
+        && db.calls[8].val === 'STAR', 'flip abort deletes the * bucket once every row moved back');
       // A failed flip whose read-back also fails: state unknown — no
       // rollback is attempted, the * bucket is kept, and the thrown
       // error says the flip could not be verified.
-      db = fakeDb([3, 4]);
+      db = fakeDb([4, 5]);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && db.calls.length === 4, 'a failed read-back must not abort blindly');
+      assert(threw && db.calls.length === 5, 'a failed read-back must not abort blindly');
       assert(!db.calls.some(c => c.op === 'delete'), 'a failed read-back must leave the * bucket in place');
       assert(!db.calls.some(c => c.op === 'update' && c.val === 'STAR'),
         'a failed read-back must not roll anything back while the flip state is unknown');
@@ -12810,12 +12946,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // is still attempted, the * bucket is NOT deleted while items may
       // still point at it, and the thrown error reports the rollback
       // failure alongside the flip failure.
-      db = fakeDb([3, 5]);
+      db = fakeDb([4, 6]);
       threw = null;
       try { await m.runDeckToSectionMigration(db, spec); } catch (e) { threw = e; }
-      assert(threw && db.calls.length === 6, 'a failed rollback must not cut the remaining rollback rows short');
-      assert(db.calls[5].table === 'texts' && db.calls[5].col === 'deck_id' && db.calls[5].val === 'STAR',
+      assert(threw && db.calls.length === 8, 'a failed rollback must not cut the remaining rollback rows short');
+      assert(db.calls[6].table === 'texts' && db.calls[6].col === 'deck_id' && db.calls[6].val === 'STAR',
         'the text rollback is still attempted after a failed card rollback');
+      assert(db.calls[7].table === 'pao_entries', 'the PAO rollback is still attempted too');
       assert(!db.calls.some(c => c.op === 'delete'),
         'a failed rollback must leave the * bucket in place');
       assert(String(threw.message).includes('rollback'), 'the thrown error must report the failed rollback, not just the flip');
@@ -12848,6 +12985,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           { id: 'c2', deck_id: 'DECK', deck: 'Old' },
         ],
         texts: [{ id: 't1', deck_id: 'DECK', deck: 'Old' }],
+        pao_entries: [{ id: 'p1', deck_id: 'DECK', number: 49 }],
         flashcard_decks: [
           { id: 'DECK', kind: 'bucket' },
           { id: 'STAR', kind: 'bucket' },
@@ -12888,6 +13026,67 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!rows.flashcard_decks.some(d => d.id === 'STAR'), 'the star bucket is deleted once the rollback succeeded');
     });
 
+    test('sections: a converted PAO grid keeps its custom letter code with its entries', async () => {
+      const m = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+      // The bug: the '*' bucket copied deck_type but not pao_code, so a
+      // grid converted into a section reverted to the default letters
+      // while its cells had been chosen under the custom ones — entries
+      // and stats survived, the code stayed stranded on the section.
+      const deck = { id: 'DECK', name: 'Grid', kind: 'bucket', parent_id: null, deck_type: 'pao', pao_code: 'QWERTYUIOP', color: '#14b8a6' };
+      const carried = m.starBucketCarriedFields(deck, ['deck_type', 'pao_code']);
+      assert(carried.deck_type === 'pao' && carried.pao_code === 'QWERTYUIOP',
+        'the star bucket must carry the deck type and the custom PAO code');
+      assert(m.starBucketCarriedFields({ deck_type: 'text' }, ['deck_type', 'pao_code']).pao_code === null
+        && m.starBucketCarriedFields(null, ['icon']).icon === null,
+        'absent carried fields become explicit nulls, so a leftover star can be repaired, not just seeded');
+      assert(m.starBucketCarriedFields({ icon: 'film', privacy: 'hidden' }, ['icon']).icon === 'film',
+        "a list's icon follows its items the same way (the section header never renders it)");
+
+      // Stateful conversion: star seeded exactly as convertDeckToSection
+      // seeds it, then the real migration.
+      const rows = {
+        flashcards: [], texts: [],
+        pao_entries: [
+          { id: 'p1', deck_id: 'DECK', number: 49, person: 'Tess Pike', action: 'juggling', object: 'a teapot' },
+          { id: 'p2', deck_id: 'DECK', number: 0, person: 'Quinn Quinn', action: 'balancing', object: 'a bubble' },
+        ],
+        pao_stats: [{ id: 's1', entry_id: 'p1', direction: 'number_person', stability: 30 }],
+        flashcard_decks: [deck,
+          { id: 'STAR', name: '*', shortname: null, color: deck.color, sort_order: 0, kind: 'bucket', parent_id: 'DECK', ...carried }],
+      };
+      const db = { from: (table) => ({
+        update: (patch) => ({ eq: (col, val) => {
+          for (const r of rows[table]) if (r[col] === val) Object.assign(r, patch);
+          return Promise.resolve({ data: null, error: null });
+        } }),
+        delete: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
+      }) };
+      await m.runDeckToSectionMigration(db, { deckId: 'DECK', deckName: 'Grid', starId: 'STAR' });
+      const star = rows.flashcard_decks.find(d => d.id === 'STAR');
+      assert(deck.kind === 'section' && star.kind === 'bucket' && star.parent_id === 'DECK',
+        'the original row becomes the section, the star its bucket');
+      assert(star.deck_type === 'pao' && star.pao_code === 'QWERTYUIOP',
+        'the grid holding the entries must still read the custom code, not the default');
+      assert(rows.pao_entries.every(e => e.deck_id === 'STAR')
+        && rows.pao_stats[0].entry_id === 'p1' && rows.pao_stats[0].stability === 30,
+        'entries move into the star and their stats ride the entry FK untouched');
+
+      // Wiring: both converters use the helper, and a leftover deck star
+      // is synced (checked) before anything moves — a retry after an
+      // edit, or after the pre-fix bug, must not keep stale letters.
+      const flashSrc = fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8');
+      const conv = flashSrc.slice(flashSrc.indexOf('async function convertDeckToSection'));
+      const convBody = conv.slice(0, conv.indexOf('async function ', 10));
+      assert(convBody.includes("starBucketCarriedFields(row, ['deck_type', 'pao_code'])")
+        && convBody.includes('...carried'),
+        'convertDeckToSection must seed the star with the carried type and code');
+      assert(convBody.includes("update(carried).eq('id', starId)") && convBody.includes('if (error) throw error;'),
+        'a reused leftover star must be synced with the carried fields, checked, before the migration');
+      const listsSrc = fs.readFileSync(path.join(JS_DIR, 'lists.js'), 'utf-8');
+      assert(listsSrc.includes("starBucketCarriedFields(list, ['icon'])"),
+        "convertListBucketToSection must carry the list's icon into the star");
+    });
+
     test('sections-pure: runDeckToSectionMigration — a move that reports an error after committing is still rolled back', async () => {
       const m = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
       // Stateful fake: the card PATCH commits server-side, but its
@@ -12897,6 +13096,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const rows = {
         flashcards: [{ id: 'c1', deck_id: 'DECK', deck: 'Old' }],
         texts: [{ id: 't1', deck_id: 'DECK', deck: 'Old' }],
+        pao_entries: [{ id: 'p1', deck_id: 'DECK', number: 49 }],
         flashcard_decks: [
           { id: 'DECK', kind: 'bucket' },
           { id: 'STAR', kind: 'bucket' },
@@ -12940,6 +13140,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         const rows = {
           flashcards: [{ id: 'c1', deck_id: 'DECK', deck: 'Old' }],
           texts: [{ id: 't1', deck_id: 'DECK', deck: 'Old' }],
+          pao_entries: [{ id: 'p1', deck_id: 'DECK', number: 49 }],
           flashcard_decks: [
             { id: 'DECK', kind: 'bucket' },
             { id: 'STAR', kind: 'bucket' },
@@ -16012,6 +16213,606 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
     assert(sw.includes("'js/shared-pointers.js'"), 'sw.js PRECACHE_URLS must list shared-pointers.js');
   });
+
+  // ===================================================================
+  // PAO GRID (2.32.328)
+  // ===================================================================
+
+  test('pao-pure: the default letter code, initials, and a personal code', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    assert(m.PAO_DEFAULT_CODE === 'OABCDESGHN',
+      'the default code is O for 0, A-E for 1-5, then S G H N — V for the Roman five is the user edit, not the default');
+    assert(m.paoInitials(49, null) === 'DN' && m.paoInitials(0, null) === 'OO' && m.paoInitials(99, null) === 'NN',
+      'a cell asks for the initials of its two digits');
+    assert(m.paoInitials(58, 'OABCDVSGHN') === 'VH',
+      'a personal code (5=V) changes the initials the grid asks for');
+    assert(m.paoInitials(100, null) === '' && m.paoInitials(-1, null) === '', 'out-of-grid numbers have no initials');
+    assert(m.paoCodeOrDefault(null) === m.PAO_DEFAULT_CODE && m.paoCodeOrDefault('nonsense!') === m.PAO_DEFAULT_CODE,
+      'a null or corrupt stored code reads as the default, so an untouched deck stores nothing');
+    assert(m.parsePaoCode(' oabcd esghn ') === 'OABCDESGHN' && m.parsePaoCode('OABCDESGH') === null
+      && m.parsePaoCode('OABCDESGHNN') === null && m.parsePaoCode('OABCDESGH1') === null,
+      'a code is exactly ten letters, case and spacing forgiven');
+    assert(m.parsePaoCode('OÀBCDESGHN') === 'OABCDESGHN', 'accented letters fold to their base letter');
+    assert(m.paoCodeDuplicates('OABCDESGHN').length === 0
+      && m.paoCodeDuplicates('OABCDESGHB').join('') === 'B',
+      'duplicates are found for the warning, in code order');
+    assert(m.paoNumberLabel(0) === '00' && m.paoNumberLabel(7) === '07' && m.paoNumberLabel(49) === '49',
+      'numbers display padded to two digits');
+  });
+
+  test('pao-pure: import parsing — format, tolerance, errors, duplicates, code header', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const parsed = m.parsePaoImport([
+      '# code: OABCDVSGHN',
+      '# my grid, work in progress',
+      '',
+      '49 | Dana Norton | juggling | a teapot',
+      '00 | Olga Ozone | balancing | a soap bubble',
+      '7\tGus Gardener\tpruning\ta ladder',
+      '12; Ada Balloon; inflating; a hose',
+      '53 | Elsie Cactus',
+      '66 | Sacha Socks | knitting |',
+    ].join('\n'));
+    assert(parsed.code === 'OABCDVSGHN' && parsed.codeLine === 1, 'the code header is read');
+    assert(parsed.errors.length === 0 && parsed.entries.length === 6,
+      'comments and blank lines are skipped, pipe/tab/semicolon all separate, action and object may be empty');
+    assert(parsed.entries[0].number === 0 && parsed.entries[1].number === 7,
+      'padded and bare numbers both parse, entries come out in number order');
+    assert(parsed.entries.find(e => e.number === 53).action === ''
+      && parsed.entries.find(e => e.number === 66).object === '',
+      'a people-first line keeps its empty action and object');
+    const bad = m.parsePaoImport([
+      '100 | Too Far | x | y',
+      'abc | No Number | x | y',
+      '49',
+      '49 |  | juggling | a teapot',
+      '49 | Dana | juggling | a teapot | extra',
+      '# code: SHORT',
+      '12 | Ada Balloon | inflating | a hose',
+    ].join('\n'));
+    assert(bad.entries.length === 1 && bad.entries[0].number === 12, 'valid lines survive the bad ones');
+    assert(bad.errors.map(e => `${e.line}:${e.kind}`).join(' ')
+      === '1:bad-number 2:bad-number 3:missing-fields 4:missing-fields 5:too-many-fields 6:bad-code',
+      'every bad line is reported with its line number and reason, for the preview');
+    const dup = m.parsePaoImport('49 | First Person | a | b\n12 | Ada | x | y\n49 | Last Person | c | d');
+    assert(dup.entries.length === 2 && dup.entries.find(e => e.number === 49).person === 'Last Person',
+      'a repeated number keeps the last line');
+    assert(dup.duplicates.length === 1 && dup.duplicates[0].number === 49
+      && dup.duplicates[0].lines.join(',') === '1,3',
+      'the duplicate is reported with its lines so the preview can say so');
+    const twoCodes = m.parsePaoImport('# code: OABCDESGHN\n# code: OABCDVSGHN\n49 | Dana | j | t');
+    assert(twoCodes.code === 'OABCDESGHN' && twoCodes.errors[0].kind === 'duplicate-code',
+      'only the first code header counts, the second is an error line');
+    assert(m.parsePaoImport('').entries.length === 0 && m.parsePaoImport(null).code === null,
+      'empty input parses to nothing, never throws');
+  });
+
+  test('pao-pure: import planning and export round-trip', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const existing = [
+      { id: 'a', number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' },
+      { id: 'b', number: 12, person: 'Old Person', action: 'x', object: 'y' },
+    ];
+    const plan = m.planPaoImport(m.parsePaoImport([
+      '49 | Dana Norton | juggling | a teapot',
+      '12 | Ada Balloon | inflating | a hose',
+      '99 | Nina Noodle | twirling | a lamp',
+    ].join('\n')).entries, existing);
+    assert(plan.unchanged.length === 1 && plan.overwrites.length === 1 && plan.creates.length === 1,
+      'the preview separates new cells, overwrites and unchanged cells');
+    assert(plan.overwrites[0].row.id === 'b' && plan.overwrites[0].entry.person === 'Ada Balloon',
+      'an overwrite names the row it replaces');
+    const text = m.formatPaoExport([
+      { number: 99, person: 'Nina Noodle', action: 'twirling', object: 'a lamp' },
+      { number: 0, person: 'Olga Ozone', action: '', object: '' },
+      { number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' },
+    ], 'OABCDVSGHN');
+    assert(text.startsWith('# code: OABCDVSGHN\n00 | Olga Ozone |  | \n49 |'),
+      'the export carries the code first, then padded lines in number order, empty cells absent');
+    const back = m.parsePaoImport(text);
+    assert(back.code === 'OABCDVSGHN' && back.errors.length === 0 && back.entries.length === 3
+      && back.entries[2].person === 'Nina Noodle' && back.entries[0].action === '',
+      'an export re-imports to exactly the same grid and code');
+  });
+
+  test('pao: table and code wired through schema, migrations, adapters, backup and demo', async () => {
+    const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+    const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+    const driveMig = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+    for (const [name, src] of [['schema', schema], ['local migration', local]]) {
+      assert(src.includes('CREATE TABLE IF NOT EXISTS pao_entries')
+        && src.includes('deck_id TEXT NOT NULL REFERENCES flashcard_decks(id) ON DELETE CASCADE')
+        && src.includes('number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 99)')
+        && src.includes('UNIQUE (deck_id, number)'),
+        `${name}: pao_entries is one row per filled number, cascading with its deck`);
+      assert(!/pao_entries \([^)]*(stability|review_count|next_review)/s.test(src),
+        `${name}: no stats columns — per-direction revision state gets its own table later`);
+    }
+    assert(schema.includes('pao_code TEXT') && local.includes("'2.32.328':")
+      && local.includes('ALTER TABLE flashcard_decks ADD COLUMN pao_code TEXT'),
+      'the per-deck letter code is a nullable flashcard_decks column on Local');
+    assert(driveMig.includes("'2.32.328':") && driveMig.includes('store.pao_entries = []'),
+      'the Drive migration seeds the empty table and leaves an existing one alone');
+    const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+    const fresh = {}; await DRIVE_MIGRATIONS['2.32.328'](fresh);
+    const kept = { pao_entries: [{ id: 'x' }] }; await DRIVE_MIGRATIONS['2.32.328'](kept);
+    assert(Array.isArray(fresh.pao_entries) && fresh.pao_entries.length === 0 && kept.pao_entries.length === 1,
+      'the Drive migration is idempotent and never wipes entries');
+    assert(read('js/adapters/drive.js').includes("'pao_entries'"),
+      'DRIVE_TABLES must list pao_entries so the grid loads and flushes like every table');
+    assert(/const BACKUP_TABLES = \[[\s\S]*?'pao_entries'/.test(jsFiles['main.js']),
+      'backup enumeration must carry pao_entries (after flashcard_decks, which it FKs into)');
+    assert(jsFiles['main.js'].indexOf("'flashcard_decks',") < jsFiles['main.js'].indexOf("'pao_entries',"),
+      'the deck parents restore before the entries that point at them');
+    assert(read('sw.js').includes("'js/pao-pure.js'"), 'sw.js must precache js/pao-pure.js');
+    assert(read('scripts/generate-codemap.js').includes("'pao_entries'"), 'CODEMAP must know the table');
+    // Offline cache includes new tables automatically; only prompts is excluded.
+    assert(read('js/adapters/offline-cache.js').includes("new Set(['prompts'])"),
+      'the offline cache exclusion list must not grow to cover pao_entries');
+    const demo = read('js/demo-data.js');
+    assert(demo.includes("deck_type: 'pao'") && demo.includes('data.pao_entries')
+      && demo.includes('pao_entries: []'),
+      'the demo shows a PAO deck and the empty dataset carries the table');
+    assert(jsFiles['main.js'].includes('data.flashcard_decks'),
+      'explicit demo deck rows must survive the category derivation');
+  });
+
+  test('pao: grid surface — deck type, guards, practice exclusion, deletes, delegation', () => {
+    const flash = jsFiles['flashcards.js'];
+    assert(flash.includes('data-type="pao"') && flash.includes("['text', 'flashcard', 'pao']"),
+      'the new-deck modal offers PAO and the stored type is honoured');
+    assert(flash.includes('function renderPaoDeck') && flash.includes('for (let n = 0; n < 100; n++)')
+      && flash.includes('paoInitials(n, code)'),
+      'the bucket renders all hundred cells with the initials the code asks for');
+    assert(flash.includes("if (type === 'pao') return;")
+      && flash.includes("getDeckType(targetContainerId) === 'pao' ? 'pao.drag_refused'"),
+      'PAO cells are never drag sources and the grid refuses dragged cards and texts');
+    assert(flash.includes("const ids = new Set(practiceDeckIds(scope, 'flashcard'));")
+      && flash.includes("const ids = new Set(practiceDeckIds(scope, 'text'));"),
+      'card and text pools are type-filtered, so no such session ever serves a PAO deck');
+    assert(flash.includes("await state.db.from('pao_entries').delete().eq('deck_id', deckId)")
+      && flash.includes("await state.db.from('pao_entries').delete().eq('deck_id', bid)"),
+      'deck delete and section subtree delete remove entries explicitly, cross-backend');
+    assert(flash.includes("getDeckType(n.id) !== 'pao'"),
+      'card import and proposal pickers never target a grid');
+    assert(flash.includes('esc(row.person)') && flash.includes('esc(e.raw)')
+      && flash.includes('esc(t(\'pao.overwrite_list\','),
+      'people and pasted lines are escaped wherever they render');
+    const delegation = jsFiles['delegation.js'];
+    for (const action of ['open-pao-entry', 'save-pao-entry', 'clear-pao-entry', 'open-pao-import',
+      'preview-pao-import', 'apply-pao-import', 'open-pao-export', 'copy-pao-export',
+      'download-pao-export', 'pao-import-file', 'pao-import-text', 'pao-code-field']) {
+      assert(delegation.includes(`case '${action}':`), `delegation must route ${action} explicitly`);
+    }
+    assert(jsFiles['main.js'].includes("'savePaoEntry', 'applyPaoImport'"),
+      'the entry save and the import confirm are double-submit guarded');
+    assert(flash.includes('if (apply) apply.disabled = parsed.entries.length === 0;')
+      && flash.includes('window.paoImportTextChanged'),
+      'nothing applies without a preview of the exact text being confirmed');
+    const style = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(style.includes('.project-card.pao-card{grid-column:1/-1')
+      && style.includes('grid-template-columns:repeat(10,1fr)')
+      && style.includes('@container (max-width:680px)'),
+      'the card spans its row, ten columns wide, five when the card itself is narrow');
+    assert(!/\.pao-[^{]*\{[^}]*#[0-9a-fA-F]{3,6}/.test(style),
+      'PAO colours derive from theme vars and the deck colour, never hardcoded hex');
+    for (const key of ['type', 'code_label', 'import_hint', 'error_bad_number', 'drag_refused']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
+
+  test('pao training: six directions, partial grids, ambiguous reverses sit out', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const entries = [
+      { id: 'a', number: 49, person: 'Dana', action: 'juggling', object: 'a teapot' },
+      { id: 'b', number: 53, person: 'Elsie', action: 'Juggling', object: 'a piano' },
+      { id: 'c', number: 0, person: 'Olga', action: '', object: null },
+    ];
+    const items = m.paoReflexItems(entries, []);
+    assert(m.PAO_DIRECTIONS.length === 6, 'six reflexes per entry');
+    assert(items.filter(i => i.entry.id === 'a').map(i => i.direction).join(',') ===
+      'number_person,person_number,number_action,number_object,object_number',
+      'a duplicated action loses only its reverse; forward never sits out');
+    assert(items.filter(i => i.entry.id === 'c').length === 2,
+      'a people-first cell trains its person both ways and nothing else');
+    assert(m.paoReflexItems([], []).length === 0 && !m.paoScenesPossible([entries[2]]),
+      'an empty or person-only grid cannot make scenes');
+    assert(!m.paoScenesPossible(entries), 'every action duplicated means no decodable action, no scenes');
+    assert(m.paoScenesPossible([...entries, { id: 'd', number: 6, person: 'Oscar', action: 'balancing', object: 'a bubble' }]),
+      'one unique field per role is enough for scenes');
+    const stats = [{ id: 's1', entry_id: 'a', direction: 'number_person', last_review: '2026-12-01T00:00:00Z', next_review: '2026-12-02T00:00:00Z', stability: 1 }];
+    const joined = m.paoReflexItems(entries, stats).find(i => i.entry.id === 'a' && i.direction === 'number_person');
+    assert(joined.stats.id === 's1', 'stats join by entry + direction');
+  });
+
+  test('pao training: queue — due first, no new while due, pulled counts as due', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const now = new Date('2026-12-23T12:00:00Z');
+    const entry = (n) => ({ id: 'e' + n, number: n, person: 'P' + n, action: '', object: '' });
+    const entries = [entry(1), entry(2), entry(3), entry(4)];
+    const stats = [
+      // failed/short, due
+      { id: 's1', entry_id: 'e1', direction: 'number_person', last_review: '2026-12-22T00:00:00Z', next_review: '2026-12-23T00:00:00Z', stability: 0.5 },
+      // overdue, long interval
+      { id: 's2', entry_id: 'e2', direction: 'number_person', last_review: '2026-11-01T00:00:00Z', next_review: '2026-12-01T00:00:00Z', stability: 30 },
+      // pulled before any review
+      { id: 's3', entry_id: 'e3', direction: 'number_person', last_review: null, next_review: '2026-12-23T11:00:00Z', stability: 0 },
+      // scheduled ahead
+      { id: 's4', entry_id: 'e4', direction: 'number_person', last_review: '2026-12-22T00:00:00Z', next_review: '2027-01-20T00:00:00Z', stability: 30 },
+    ];
+    const items = m.paoReflexItems(entries, stats);
+    const counts = m.paoReflexCounts(items, now);
+    assert(counts.due === 3, `failed + overdue + pulled are due (got ${counts.due})`);
+    const queue = m.planPaoReflexQueue(items, now, 20, () => 0.5);
+    assert(queue.length === 3 && queue.every(i => m.paoReflexIsDue(i, now)),
+      'no new reflex while anything is due, and nothing scheduled ahead is served');
+    assert(queue[0].entry.id === 'e1', 'the short-interval reflex comes first');
+    assert(queue.some(i => i.entry.id === 'e3'), 'a pulled never-reviewed reflex is due, not held back as new');
+    const freshOnly = m.planPaoReflexQueue(m.paoReflexItems(entries, []), now, 3, () => 0.5);
+    assert(freshOnly.length === 3 && freshOnly.every(m.paoReflexIsNew),
+      'with nothing due, new reflexes serve under the session cap');
+  });
+
+  test('pao training: latency suggestion and history', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    assert(m.paoSuggestedRating(400) === 4 && m.paoSuggestedRating(1999) === 4
+      && m.paoSuggestedRating(2000) === 3 && m.paoSuggestedRating(4999) === 3
+      && m.paoSuggestedRating(5000) === 2 && m.paoSuggestedRating(60000) === 2,
+      'under 2s Easy, under 5s Good, slower Hard');
+    assert(![0, 100, 3000, 9000, NaN].some(ms => m.paoSuggestedRating(ms) === 1),
+      'Again is never suggested — only the user knows the answer did not come');
+    assert(m.paoAppendLatency(null, 1234.6).join() === '1235'
+      && m.paoAppendLatency('[100,200]', 300).join() === '100,200,300'
+      && m.paoAppendLatency('nonsense', 50).join() === '50'
+      && m.paoAppendLatency(Array.from({ length: 25 }, (_, i) => i), 99).length === 20,
+      'latency history is the recent_scores shape: JSON, last twenty, rounded');
+  });
+
+  test('pao training: scenes, scoring at position, long numbers, pulled reflexes', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const entries = [
+      { id: 'a', number: 49, person: 'Dana', action: 'juggling', object: 'a teapot' },
+      { id: 'b', number: 53, person: 'Elsie', action: 'watering', object: 'a piano' },
+      { id: 'c', number: 6, person: 'Oscar', action: 'balancing', object: 'a bubble' },
+    ];
+    let seed = 7; const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const scene = m.makePaoScene(entries, rng);
+    assert(new Set(m.PAO_ROLES.map(r => scene[r].number)).size === 3,
+      'a scene avoids repeating a number while the pools allow it');
+    const fixed = { person: entries[0], action: entries[1], object: entries[2] };
+    assert(m.paoSceneDigits(fixed) === '495306', 'six digits, pairs padded, person-action-object');
+    assert(m.scorePaoScene(fixed, '49 53 06').exact, 'separators are forgiven');
+    const swapped = m.scorePaoScene(fixed, '534906');
+    assert(!swapped.exact && swapped.missed.map(p => p.role).join() === 'person,action',
+      'the right pair in the wrong slot is a miss — the digits are the point');
+    assert(m.scorePaoScene(fixed, '4953').missed.map(p => p.role).join() === 'object'
+      && m.scorePaoScene(fixed, '').digitsOk === 0, 'a blank scene misses every pair, scores no digits');
+    assert(m.makePaoLong(entries, 12, rng).length === 2
+      && m.makePaoLong(entries, 30, rng).length === 5
+      && m.makePaoLong(entries, 60, rng).length === 10, '12/30/60 digits as scenes of six');
+    assert(m.makePaoLong([entries[0]], 12, rng).length === 2,
+      'one complete cell still trains, repetitively but honestly');
+    const pulled = m.paoPulledReflexes([m.scorePaoScene(fixed, '495300'), m.scorePaoScene(fixed, '495300')]);
+    assert(pulled.map(p => p.direction).sort().join() === 'number_object,object_number'
+      && pulled.every(p => p.entry.id === 'c'),
+      'a missed pair pulls both directions of its role, once however often missed');
+    assert(m.paoPulledReflexes([m.scorePaoScene(fixed, '495306')]).length === 0,
+      'an exact recall pulls nothing');
+  });
+
+  test('pao training: digit fields hold six digits and nothing else', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const cap = m.paoCapDigits;
+    assert(m.PAO_SCENE_DIGITS === 6, 'one scene is six digits, the cap every field carries');
+    // The reported bug: eleven digits typed into Scene 1.
+    assert(cap('12345678999', 6, 11).digits === '123456', 'a seventh digit at the end never lands');
+    assert(cap('1239456', 6, 4).digits === '123456' && cap('1239456', 6, 4).caret === 3,
+      'nor mid-field: a full field is unchanged wherever the caret is, caret put back');
+    assert(cap('12a34', 6, 5).digits === '1234' && cap('1a2', 6, 2).caret === 1,
+      'non-digits never land, typed or pasted, and the caret stays with its digits');
+    assert(cap('12 34 56 78', 6, 11).digits === '123456',
+      'an overlong paste with separators gives its first six digits, not six characters');
+    assert(cap('12349999', 6, 8).digits === '123499' && cap('12999934', 6, 6).digits === '129934',
+      'a paste fills the field without pushing out digits already there');
+    assert(cap('99', 6, 2).digits === '99' && cap('', 6, 0).digits === ''
+      && cap(null).digits === '' && cap('495306').caret === 6,
+      'short, blank and caret-less values pass through; no caret means the end');
+    assert(cap('123456789012', 12, 12).digits.length === 12,
+      'the cap is the field\'s own, so a differently-sized field would cap at its size');
+    // Wiring: the only typed PAO fields are decode and the shared
+    // encode/long recall (a long number is a field per scene of six,
+    // never one 12/30/60 field), and both carry the cap.
+    const flash = jsFiles['flashcards.js'];
+    assert((flash.match(/class="pao-digits-input/g) || []).length === 2
+      && (flash.match(/data-pao-digits="\$\{PAO_SCENE_DIGITS\}"/g) || []).length === 2,
+      'decode and recall are the digit fields, and each declares the six-digit cap');
+    assert(flash.includes('data-action="pao-decode-input"')
+      && flash.includes('data-action="pao-recall-input"')
+      && !flash.includes('maxlength="12"'),
+      'both route through delegation; no maxlength truncating a paste by characters first');
+    assert(flash.includes('window.paoDigitsChanged = function(el, e)')
+      && flash.includes('paoCapDigits(el.value, cap, el.selectionStart)')
+      && flash.includes("e.inputType.startsWith('insert')")
+      && flash.includes('before.length >= cap'),
+      'one handler caps every field; focus advances only on reaching six by inserting at the end');
+    assert(flash.includes('window.paoDigitsBackspace = function(el, e)')
+      && flash.includes('el.selectionStart !== 0'),
+      'backspace at a scene\'s start steps back a scene, eating nothing');
+    const delegation = jsFiles['delegation.js'];
+    const inputAt = delegation.indexOf("callWindow('paoDigitsChanged'");
+    assert(inputAt > -1 && inputAt < delegation.indexOf('if (isReadOnly()) return; // non-filter'),
+      'the cap runs on the input event, read-only included — training runs read-only');
+    assert(delegation.includes("'pao-decode-input': 1, 'pao-recall-input': 1")
+      && delegation.includes("action === 'pao-recall-input' && e.key === 'Backspace'"),
+      'tapping a digit field never trips the read-only notice; backspace is routed');
+    assert(!flash.includes('window.paoDecodeInput') && !flash.includes('window.paoRecallInput'),
+      'no camelCase window names the click fallback could fire by accident');
+  });
+
+  test('pao training: stats table wired through schema, migrations, adapters, backup, demo', async () => {
+    const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
+    for (const [name, src] of [['schema', read('server/schema.sql')], ['local migration', read('migrations/local-migrations.js')]]) {
+      assert(src.includes('CREATE TABLE IF NOT EXISTS pao_stats')
+        && src.includes('entry_id TEXT NOT NULL REFERENCES pao_entries(id) ON DELETE CASCADE')
+        && src.includes('UNIQUE (entry_id, direction)')
+        && src.includes('last_latency_ms INTEGER') && src.includes('recent_latencies TEXT')
+        && src.includes('stability REAL') && src.includes('relearning INTEGER'),
+        `${name}: pao_stats is entry + direction, shared FSRS fields plus latency, cascading with its entry`);
+    }
+    assert(read('migrations/local-migrations.js').includes("'2.32.329':")
+      && read('migrations/drive-migrations.js').includes("'2.32.329':"),
+      'both backends migrate at 2.32.329');
+    const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+    const fresh = {}; await DRIVE_MIGRATIONS['2.32.329'](fresh);
+    const kept = { pao_stats: [{ id: 'x' }] }; await DRIVE_MIGRATIONS['2.32.329'](kept);
+    assert(Array.isArray(fresh.pao_stats) && fresh.pao_stats.length === 0 && kept.pao_stats.length === 1,
+      'the Drive migration seeds the table and never wipes stats');
+    assert(read('js/adapters/drive.js').includes("'pao_stats'"), 'DRIVE_TABLES must list pao_stats');
+    assert(/const BACKUP_TABLES = \[[\s\S]*?'pao_entries', 'pao_stats'/.test(jsFiles['main.js']),
+      'backup carries pao_stats right after the entries it FKs into');
+    assert(read('scripts/generate-codemap.js').includes("'pao_stats'"), 'CODEMAP must know the table');
+    assert(read('js/adapters/offline-cache.js').includes("new Set(['prompts'])"),
+      'the offline cache exclusion list must not grow to cover pao_stats');
+    const demo = read('js/demo-data.js');
+    assert(demo.includes('data.pao_stats = [') && demo.includes('pao_stats: []'),
+      'the demo carries invented mixed reflex state; the empty dataset carries the table');
+  });
+
+  test('pao training: surface — Train pill, guards, read-only, deletes, delegation, replica', () => {
+    const flash = jsFiles['flashcards.js'];
+    assert(flash.includes('data-action="open-pao-training"') && flash.includes("entries.length ? `<button class=\"fc-practice-btn\""),
+      'a filled grid carries the Train pill; an empty one has nothing to train');
+    assert(flash.includes('...fsrsUpdate(base, rating, now)'),
+      'reflexes go through the shared FSRS core, never a second scheduler');
+    assert(flash.includes('_paoTrainPending') && flash.includes("document.querySelectorAll('#paoRatingButtons .rating-btn')")
+      && flash.includes("if (btn) btn.disabled = true;"),
+      'ratings and recall submits are pending-guarded against a double tap');
+    assert(flash.includes('if (!state.readOnlyMode) await persistPaoReflex')
+      && flash.includes("s.mode === 'long' && !state.readOnlyMode ? await pullPaoReflexes(scores) : null"),
+      'read-only sessions record nothing, and only a long number moves a schedule');
+    assert(flash.includes('if (row?.next_review && new Date(row.next_review) <= now) continue;'),
+      'pulling a reflex due must never postpone one already due');
+    assert(flash.includes('await deletePaoStatsFor(paoEntries.map(r => r.id))')
+      && flash.includes('await deletePaoStatsFor(paoEntriesOf(bid).map(r => r.id))')
+      && flash.includes('await deletePaoStatsFor([row.id]);'),
+      'deck, subtree and cell deletes remove stats explicitly, cross-backend');
+    assert((flash.match(/deletePaoStatsFor\(\[row\.id\], changed\)/g) || []).length === 2,
+      'rewording by cell save or import overwrite resets only the changed roles');
+    assert(flash.includes('esc(item.entry[item.role])') && flash.includes('esc(scene[role][role])')
+      && flash.includes('esc(PAO_ROLES.map(r => s.scenes[i][r][r]).join'),
+      'people, actions and objects are escaped wherever training renders them');
+    assert(flash.includes("const ids = new Set(practiceDeckIds(scope, 'flashcard'));")
+      && flash.includes('window.openPaoTraining = function(deckId)'),
+      'training is per deck; no card/text scope serves a grid');
+    const delegation = jsFiles['delegation.js'];
+    for (const action of ['open-pao-training', 'close-pao-training', 'pao-train-menu', 'pao-train-mode',
+      'pao-reflex-reveal', 'pao-reflex-rate', 'pao-encode-done', 'pao-decode-check',
+      'pao-decode-next', 'pao-long-done', 'pao-recall-submit']) {
+      assert(delegation.includes(`case '${action}':`), `delegation must route ${action} explicitly`);
+    }
+    assert(delegation.includes("'open-pao-training': 1") && delegation.includes("action === 'pao-decode-input'"),
+      'training is read-only allowed, Enter checks a decoded scene');
+    const style = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(style.includes('.pao-train-modes{') && style.includes('.pao-rating-suggested{')
+      && !/\.pao-[^{]*\{[^}]*#[0-9a-fA-F]{3,6}/.test(style),
+      'training styles exist and derive from theme vars, never hardcoded hex');
+    const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+    assert(mem.includes("paintPracticePill(out, type, 'Train'") && mem.includes("type === 'pao' ? 'brain'"),
+      'the Memory replica paints the Train pill the app shows');
+    for (const key of ['train', 'reflexes', 'scenes_encode', 'long_number', 'pulled_reflexes', 'scenes_unavailable']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
+  test('pao entry points: toolbar, section pill, picker, Welcome — only with a grid', () => {
+    const flash = jsFiles['flashcards.js'];
+    const welcome = jsFiles['welcome.js'];
+    const delegation = jsFiles['delegation.js'];
+    // One summary feeds every surface, from the menu's own pure counts.
+    assert(flash.includes('function paoTrainingDecks(')
+      && flash.includes('paoReflexCounts(paoReflexItems(entries, paoStatsOf(id)), now)')
+      && flash.includes('getPaoTrainingDecks,'),
+      'toolbar, section, picker and Welcome read the training menu counts, never a second count');
+    // Toolbar: static markup hidden, shown only when a grid exists.
+    assert(indexHtml.includes('id="flashcardPaoPracticeBtn"')
+      && indexHtml.includes('data-action="open-pao-training-entry" data-scope="__all"')
+      && /id="flashcardPaoPracticeBtn"[^>]*style="display:none;"/.test(indexHtml),
+      'the PAO toolbar button starts hidden in the markup, beside Flashcards and Texts');
+    assert(flash.includes("btn.style.display = paoTrainingDecks().length ? '' : 'none';")
+      && flash.includes('updatePaoToolbarButton();'),
+      'no PAO grid anywhere, no button; an empty grid still shows it');
+    assert(flash.includes("showAllCaughtUp('pao-empty', anchorEl)")
+      && flash.includes("kind === 'pao-empty' ? t('pao.empty_grid_hint')"),
+      'all-empty grids get the anchored notice, not a dead or disabled button');
+    // Section pill in the same scope language, counts like its siblings.
+    assert(flash.includes('const paoDecks = paoTrainingDecks(sectionId, now);')
+      && flash.includes('data-action="open-pao-training-entry" data-scope="${esc(sectionId)}"'),
+      'a section with a grid below it carries a PAO pill beside cards and texts');
+    // One filled grid opens directly; several ask which — never merged.
+    assert(flash.includes('if (decks.length === 1) { window.openPaoTraining(decks[0].id); return; }')
+      && flash.includes("t('pao.choose_deck')") && flash.includes('esc(d.name)')
+      && flash.includes('data-action="open-pao-training" data-deck="${esc(d.id)}"'),
+      'several filled grids pick a deck by name (escaped); scenes never mix two letter codes');
+    assert(flash.includes(".filter(d => d.filled > 0)"),
+      'the picker and Welcome only offer grids with cells in them');
+    // Welcome: same bucket and shape as texts, counts, stats row.
+    assert(welcome.includes('const paoDecks = wPaoDecks.filter(d => d.filled > 0);')
+      && welcome.includes('if (paoDecks.length > 0) {')
+      && welcome.includes("t('welcome.pao_reflexes_due', paoDue)")
+      && welcome.includes("t('welcome.pao_new_reflexes', paoNew)")
+      && welcome.includes('data-action="go-to-pao-training"'),
+      'Welcome shows reflex counts and Train PAO only with a filled grid');
+    assert(welcome.includes("lucideIcon('layout-grid', 18, s.color)")
+      && welcome.includes('paoDecks.reduce((a, d) => a + d.total, 0)'),
+      'the Memory overview card carries a PAO row like texts');
+    assert(welcome.includes("window['_pendingPaoTrainingStart'] = 1;")
+      && jsFiles['main.js'].includes('window.openPaoTrainingEntry'),
+      'Welcome switches to Memory and opens training, like Practice and Revise');
+    for (const action of ['open-pao-training-entry', 'go-to-pao-training']) {
+      assert(delegation.includes(`case '${action}':`) && delegation.includes(`'${action}': 1`),
+        `delegation routes ${action} explicitly and allows it read-only`);
+    }
+    // The training menu is Lucide, named icons and all (the broad
+    // no-emoji test above covers the characters themselves).
+    for (const icon of ['zap', 'eye', 'pencil', 'layers']) {
+      assert(flash.includes(`mode(`) && flash.includes(`'${icon}', t('pao.`),
+        `the ${icon} mode icon is a Lucide name`);
+    }
+    for (const key of ['toolbar', 'choose_deck', 'empty_grid_hint', 'reflexes_up_to_date']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`(?:^| )${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+    for (const key of ['pao_reflexes_due', 'pao_new_reflexes', 'pao_up_to_date', 'train_pao']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`(?:^| )${key}:`, 'gm')) || []).length >= 3,
+        `welcome.${key} must exist in EN/FR/ES`);
+    }
+    const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+    const today = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-today-svg.js'), 'utf-8');
+    assert(mem.includes("'PAO'") && mem.includes('layout-grid'),
+      'the Memory replica paints the toolbar PAO button its dataset earns');
+    assert(today.includes('paoNew') && today.includes('Train PAO'),
+      'the Today replica paints the PAO counts and button its dataset earns');
+  });
+
+
+  test('pao split dots: each direction its own half, empty and sitting-out roles', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const now = new Date('2026-12-23T12:00:00Z');
+    assert(m.paoReflexState(null, now) === 'new', 'no stats row is new');
+    assert(m.paoReflexState({ last_review: null, next_review: '2026-12-22T12:00:00Z', stability: 0 }, now) === 'due',
+      'a pulled never-reviewed reflex is due, not new');
+    assert(m.paoReflexState({ last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z', stability: 6 }, now) === 'ok',
+      'reviewed, ahead, under 21 days is on track');
+    assert(m.paoReflexState({ last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z', stability: 21 }, now) === 'mastered',
+      'stability 21 with the review ahead is mastered, the chunk bar line');
+    assert(m.paoReflexState({ last_review: '2026-11-01T12:00:00Z', next_review: '2026-12-22T12:00:00Z', stability: 40 }, now) === 'due',
+      'a mastered reflex that has come round is due');
+    assert(m.paoReflexState({ last_review: '2026-12-20T12:00:00Z', next_review: null, stability: 6 }, now) === 'ok',
+      'no next_review is never a due the queue would not serve');
+    assert(!('paoWeakestState' in m) && !('PAO_STATE_ORDER' in m),
+      'no weakest-wins aggregation is left to hide a lagging direction behind');
+    const entries = [
+      { id: 'a', number: 49, person: 'Dana', action: 'juggling', object: '' },
+      { id: 'b', number: 12, person: 'Ada', action: 'juggling', object: 'a hose' },
+      { id: 'c', number: 53, person: 'Elsie', action: 'watering', object: 'a piano' },
+    ];
+    const stats = [
+      { entry_id: 'a', direction: 'number_person', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z' },
+      { entry_id: 'a', direction: 'number_action', stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z' },
+      // A stale reverse row for the shared action: the direction sits
+      // out, so its half must not come back due.
+      { entry_id: 'a', direction: 'action_number', stability: 2, last_review: '2026-12-10T12:00:00Z', next_review: '2026-12-12T12:00:00Z' },
+      { entry_id: 'b', direction: 'number_object', stability: 3, last_review: '2026-12-19T12:00:00Z', next_review: '2026-12-22T12:00:00Z' },
+      { entry_id: 'b', direction: 'object_number', stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z' },
+      { entry_id: 'c', direction: 'number_person', stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z' },
+      { entry_id: 'c', direction: 'number_object', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z' },
+      { entry_id: 'c', direction: 'object_number', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z' },
+      // A reverse pulled forward by a long number before its first
+      // review: due on the right half, its forward still new.
+      { entry_id: 'c', direction: 'action_number', stability: 0, last_review: null, next_review: '2026-12-22T12:00:00Z' },
+    ];
+    const grid = m.paoGridStates(entries, stats, now);
+    const halves = (id, role) => `${grid.get(id)[role].forward}/${grid.get(id)[role].reverse}`;
+    assert(halves('a', 'person') === 'mastered/new',
+      'a mastered forward beside a never-seen reverse, not one weakest colour');
+    assert(halves('c', 'person') === 'ok/new', 'one direction trained: green half, indigo half');
+    assert(halves('b', 'object') === 'due/ok', 'a due forward does not paint its on-track reverse amber');
+    assert(halves('c', 'action') === 'new/due', 'a pulled reverse is due on the right, the forward still new');
+    assert(halves('c', 'object') === 'mastered/mastered', 'both directions mastered stay mastered');
+    assert(halves('a', 'action') === 'ok/off' && halves('b', 'action') === 'new/off',
+      'a reverse sitting out for shared wording is off on both cells, stale row or not');
+    assert(grid.get('a').object === null, 'an unfilled field has no halves (the hollow dot)');
+    assert(halves('b', 'person') === 'new/new', 'an untrained filled role is new both ways');
+    // Telling the shared actions apart brings the reverse back.
+    const told = m.paoGridStates(entries.map(e => e.id === 'b' ? { ...e, action: 'inflating' } : e), stats, now);
+    assert(`${told.get('a').action.forward}/${told.get('a').action.reverse}` === 'ok/due',
+      'a unique wording trains again, and its old row is due');
+  });
+
+  test('pao split dots: grid, legend, tooltip, modal detail, overview due means due', () => {
+    const flash = jsFiles['flashcards.js'];
+    const welcome = jsFiles['welcome.js'];
+    const style = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(flash.includes('paoGridStates(entries, paoStatsOf(deckId), new Date())')
+      && flash.includes('class="pao-cell-dots"')
+      && flash.includes('PAO_ROLES.map(r => paoDotHtml(roles?.[r]))'),
+      'filled cells carry person, action, object dots from the pure states');
+    assert(flash.includes("entries.length ? paoDotsLegendHtml() : ''")
+      && flash.includes("t('pao.dots_legend')"),
+      'the legend sits above a filled grid only, never nagging an empty one');
+    assert(flash.includes('paoHalfHtml(role.forward)') && flash.includes('paoHalfHtml(role.reverse)')
+      && flash.indexOf('paoHalfHtml(role.forward)') < flash.indexOf('paoHalfHtml(role.reverse)')
+      && flash.includes("role.reverse === 'off' ? ' pao-dot-off'"),
+      'left half forward, right half reverse, a sitting-out reverse marked off');
+    assert(flash.includes('const paoRoleTitle = (role, state) =>')
+      && flash.includes('pao.direction_number_${role}') && flash.includes('pao.direction_${role}_number')
+      && flash.includes('PAO_ROLES.map(r => paoRoleTitle(r, roles?.[r]))'),
+      'the tooltip spells out both directions of every role, off included');
+    for (const cls of ['new', 'due', 'ok', 'mastered']) {
+      assert(style.includes(`.pao-half-${cls}{background:var(--fc-${cls});}`),
+        `the ${cls} half is the chunk bar colour var, no new palette`);
+    }
+    assert(style.includes('.pao-dot-empty{border:1.5px solid var(--muted)')
+      && style.includes('.pao-dot{width:14px;height:14px')
+      && style.includes('@container (max-width:368px){\n  .pao-dot{width:12px;height:12px;}')
+      && style.includes('@container (min-width:681px) and (max-width:728px){\n  .pao-dot{width:12px;height:12px;}')
+      && style.includes('display:flex;gap:1px;overflow:hidden;}')
+      && style.includes('.pao-half-off{background:transparent;}')
+      && style.includes('.pao-dot-off{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--muted)'),
+      '14px dots (12px only where a cell cannot carry three of them), a 1px seam, a hollow dot unfilled and a hollow half sitting out');
+    assert(flash.includes('function paoReflexDetailHtml(deckId, row)')
+      && flash.includes('paoReflexDetailHtml(deckId, row)')
+      && flash.includes("t('pao.reflex_sits_out')") && flash.includes("t('pao.reflex_empty')")
+      && flash.includes('paoSeconds(item.stats.last_latency_ms)')
+      && flash.includes('chunkFmtDate(item.stats.next_review)'),
+      'the cell modal lists the six directions with state, last time, next review, or why untrainable');
+    assert(welcome.includes('const fcDue = dueCards.length;')
+      && welcome.includes('const textDue = textDueChunks.length;')
+      && welcome.includes('welcome-stat-value">${paoDue}</span>')
+      && !welcome.includes('welcome-stat-value">${paoDue + paoNew}</span>'),
+      'the overview counts due only for cards, chunks and reflexes — a fresh grid is never 600 due');
+    const today = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-today-svg.js'), 'utf-8');
+    assert(today.includes('value: f.paoDue,') && !today.includes('value: f.paoDue + f.paoNew'),
+      'the Today replica overview is due only too');
+    const mem = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'generate-memory-svg.js'), 'utf-8');
+    assert(mem.includes('PAO.paoGridStates(entries, stats, NOW)')
+      && mem.includes('Left half from the number, right back to it')
+      && mem.includes('half(role.forward, -1)') && mem.includes('half(role.reverse, 1)')
+      && mem.includes("role.reverse === 'off'"),
+      'the Memory replica paints the legend and both halves from the pure states');
+    assert(jsFiles['i18n.js'].includes('Left half from the number, right back to it')
+      && !mem.includes('left half number'),
+      'the replica legend is the app legend, word for word');
+    for (const key of ['dots_legend', 'state_new', 'state_mastered', 'state_off', 'reflex_sits_out', 'last_time']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`(?:^| )${key}:`, 'gm')) || []).length >= 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
 
   // ===================================================================
   // SUMMARY

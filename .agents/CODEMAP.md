@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated 2026-12-23T15:40:57.555Z from 54 modules (v2.32.327). Total LOC 44042. Do not hand-edit.
+> Generated 2026-12-23T23:51:43.056Z from 55 modules (v2.32.336). Total LOC 46136. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -15,19 +15,19 @@
 | Feature | LOC | Tables | State | Depends | Dependents | UI | Guards | esc | i18n |
 |---------|-----|--------|-------|---------|------------|----|--------|-----|------|
 | birthdays | 631 | birthdays | allBirthdays,currentView,db,js | calendar-pure,i18n,icons,privacy,state,utils | main.js | modal,btn,toast | - | 9 | 32 |
-| flashcards | 4659 | flashcard_decks,flashcard_notes,flashcards,settings,text_line_progress,texts | currentView,db,js,readOnlyMode | i18n,icons,item-utils,logo,scene-parse,sections-pure,state,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,card-header,empty-state,toast,pill | pendingSet | 137 | 193 |
+| flashcards | 5725 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,js,readOnlyMode,reverse | i18n,icons,item-utils,logo,pao-pure,scene-parse,sections-pure,state,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,card-header,empty-state,toast,pill | pendingSet | 203 | 257 |
 | habits | 3929 | habit_categories,habit_completions,habits | _historyHabitId,allHabitCompletions,allHabits,currentView,db,driveAdapter,js,markCalDirty | attachments,calendar-pure,frequency-rule,i18n,icons,item-utils,pending-next-due,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | calendar-sync.js,calendar.js,demo-chooser.js,main.js,welcome.js | page-empty-state,modal,btn,project-card,empty-state,toast | pendingSet | 61 | 139 |
-| lists | 2135 | list_items,lists | allListItems,allLists,currentView,db,driveAdapter,js,sharing | attachments,i18n,icons,item-utils,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | main.js | page-empty-state,modal,bucket-card,btn,project-card,card-header,empty-state,toast | pendingSet | 43 | 54 |
+| lists | 2140 | list_items,lists | allListItems,allLists,currentView,db,driveAdapter,js,sharing | attachments,i18n,icons,item-utils,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | main.js | page-empty-state,modal,bucket-card,btn,project-card,card-header,empty-state,toast | pendingSet | 43 | 54 |
 | todos | 2971 | todo_categories,todos | currentView,db,driveAdapter,js,markCalDirty,sharing,syncCalendarTable | attachments,calendar-pure,i18n,icons,item-utils,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | calendar-sync.js,calendar.js,main.js,welcome.js | page-empty-state,modal,btn,project-card,empty-state,toast | pendingSet | 59 | 110 |
-| welcome | 882 | - | allBirthdays,allHabitCompletions,allHabits,currentView,db,js,sharing | attachments,calendar,calendar-pure,flashcards,habits,i18n,icons,item-utils,privacy,sections-pure,sharing-ui,state,todos,utils | main.js | modal,app-header,btn | pendingSet | 82 | 52 |
+| welcome | 927 | - | allBirthdays,allHabitCompletions,allHabits,currentView,db,js,sharing | attachments,calendar,calendar-pure,flashcards,habits,i18n,icons,item-utils,privacy,sections-pure,sharing-ui,state,todos,utils | main.js | modal,app-header,btn | pendingSet | 87 | 54 |
 
-## Core modules (48)
+## Core modules (49)
 
 | Module | LOC | Tables | Depends | Dependents | Risks |
 |--------|-----|--------|---------|------------|-------|
-| main | 4340 | daily_visits,settings,todos | ./migrations/version-compare,agents-ui,backend-logos,birthdays | - | esc:12,guard+pendingSet,window:8 |
+| main | 4346 | daily_visits,settings,todos | ./migrations/version-compare,agents-ui,backend-logos,birthdays | - | esc:12,guard+pendingSet,window:8 |
+| i18n | 2940 | - |  | agents-ui.js,attachments.js,birthdays.js,calendar-sync.js | pendingSet |
 | sharing-drive | 2777 | groups | drive-folders,i18n,sharing-envelope,sharing-file-reconcile | main.js,sharing.js | - |
-| i18n | 2654 | - |  | agents-ui.js,attachments.js,birthdays.js,calendar-sync.js | pendingSet |
 | drive | 2063 | - | ../migrations/drive-migrations.js,../migrations/version-compare.js,./../migrations/drive-migrations,./../migrations/version-compare | - | pendingSet |
 | item-utils | 1817 | - | db,i18n,icons,state | agents-ui.js,attachments.js,batch-import.js,birthdays.js | esc:1,window:1 |
 | sharing-ui | 1340 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,backend-logos,i18n,icons | batch-import.js,calendar.js,events.js,groups.js | esc:44,pendingSet,window:8 |
@@ -37,11 +37,12 @@
 | events | 986 | events | attachments,calendar-pure,i18n,icons | calendar.js,main.js | esc:13,pendingSet,window:8 |
 | groups | 819 | - | calendar-pure,i18n,icons,privacy | main.js | esc:14,window:6 |
 | calendar-pure | 717 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js | - |
+| sections-pure | 617 | flashcard_decks |  | calendar.js,flashcards.js,groups.js,habits.js | - |
+| demo-chooser | 604 | - | calendar-pure,habits,i18n,icons | - | - |
+| delegation | 596 | - |  | - | window:1 |
 | attachments | 586 | - | i18n,icons,state,utils | calendar.js,events.js,habits.js,lists.js | esc:15,pendingSet |
-| sections-pure | 580 | flashcard_decks,flashcards,texts |  | calendar.js,flashcards.js,groups.js,habits.js | - |
 | batch-import | 568 | - | calendar-pure,icons,import-pure,sharing-ui | - | esc:10 |
-| delegation | 551 | - |  | - | window:1 |
-| demo-chooser | 460 | - | calendar-pure,habits,i18n,icons | - | - |
+| pao-pure | 460 | - |  | demo-chooser.js,flashcards.js | - |
 | hero | 448 | - | logo | main.js | - |
 | offline-cache | 439 | - | ./i18n,./state,i18n.js,state.js | drive.js,main.js,sharing.js | - |
 | scene-parse | 403 | text_line_progress,texts |  | flashcards.js | - |
@@ -81,18 +82,20 @@
 | birthdays | birthdays, calendar-sync |
 | daily_visits | main |
 | flashcard_notes | flashcards |
-| flashcards | flashcards, sections-pure, utils |
+| flashcards | flashcards, utils |
 | groups | sharing-drive |
 | habit_completions | habits, sharing-ui |
 | habits | calendar-sync, habits, sharing-ui |
 | list_items | lists, sharing-ui |
 | lists | lists |
+| pao_entries | flashcards |
+| pao_stats | flashcards |
 | projects | - |
 | prompts | - |
 | settings | calendar-sync, flashcards, main |
 | tasks | - |
 | text_line_progress | flashcards, scene-parse |
-| texts | flashcards, scene-parse, sections-pure |
+| texts | flashcards, scene-parse |
 | todos | calendar-sync, db, main, sharing-ui, todos |
 
 ## Adapters

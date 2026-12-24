@@ -532,6 +532,10 @@ input,select,button{font-family:inherit;}
 [data-theme="light"] #flashcardPracticeAllBtn:hover{background:rgba(21,128,61,0.14);border-color:#15803d;color:#15803d;}
 [data-theme="light"] #flashcardTextPracticeAllBtn{background:rgba(79,70,229,0.08);border-color:rgba(79,70,229,0.2);color:#4f46e5;}
 [data-theme="light"] #flashcardTextPracticeAllBtn:hover{background:rgba(79,70,229,0.14);border-color:#4f46e5;color:#4f46e5;}
+#flashcardPaoPracticeBtn{background:rgba(20,184,166,0.08);border-color:rgba(20,184,166,0.3);color:#14b8a6;}
+#flashcardPaoPracticeBtn:hover{background:rgba(20,184,166,0.16);border-color:#14b8a6;color:#14b8a6;}
+[data-theme="light"] #flashcardPaoPracticeBtn{background:rgba(13,148,136,0.08);border-color:rgba(13,148,136,0.25);color:#0d9488;}
+[data-theme="light"] #flashcardPaoPracticeBtn:hover{background:rgba(13,148,136,0.14);border-color:#0d9488;color:#0d9488;}
 .page-filters{display:flex;gap:4px;flex-wrap:wrap;}
 .page-sort{padding:5px 10px;background:transparent;border:none;border-radius:20px;color:var(--muted);font-size:0.82rem;outline:none;font-family:inherit;font-weight:500;cursor:pointer;transition:color 0.15s ease,background 0.15s ease;width:max-content;flex-shrink:0;}
 .page-sort:hover{color:var(--text);background:color-mix(in srgb,var(--border) 30%,transparent);}
@@ -1489,6 +1493,165 @@ h2 .lucide-icon{vertical-align:middle;margin-right:6px;position:relative;top:-1p
 .fc-empty-state h3 { font-family:'DM Sans',sans-serif; color:var(--text); margin-bottom:8px; }
 .fc-empty-state p { font-size:0.85rem; }
 
+
+/* ── PAO grid ──
+   A PAO deck spans its whole row and carries no height cap: the grid
+   is the deck, ten columns of it, and an internally scrolling card
+   would hide half the numbers. Columns follow the card's own width
+   (the card is a container), not the viewport, so a phone and a
+   PAO deck inside a one-column section get the same five tappable
+   columns instead of ten number-only chips. Colours derive from the
+   deck colour and the theme vars, so both themes keep the contrast:
+   filled cells wear a tint, empty cells are dashed and muted. */
+.project-card.pao-card{grid-column:1/-1;max-width:none;max-height:none;}
+.pao-list{overflow-y:visible;}
+.pao-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;}
+.pao-cell{display:flex;flex-direction:column;align-items:stretch;gap:2px;min-height:54px;padding:5px 6px;border:1px dashed var(--border);border-radius:8px;background:transparent;color:var(--muted);font-family:inherit;text-align:left;cursor:pointer;min-width:0;transition:border-color 0.15s,background 0.15s;}
+.pao-cell:hover{border-color:var(--cat-color);background:color-mix(in srgb,var(--cat-color) 8%,var(--surface));}
+.pao-cell:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.pao-cell-filled{border-style:solid;border-color:color-mix(in srgb,var(--cat-color) 35%,var(--border));border-left:3px solid var(--cat-color);background:color-mix(in srgb,var(--cat-color) 10%,var(--surface));color:var(--text);}
+.pao-cell-match{outline:2px solid var(--accent);outline-offset:-1px;}
+.pao-cell-top{display:flex;justify-content:space-between;align-items:baseline;gap:4px;}
+.pao-cell-number{font-size:0.82rem;font-weight:700;font-variant-numeric:tabular-nums;}
+.pao-cell-initials{font-size:0.66rem;font-weight:600;letter-spacing:0.06em;color:var(--muted);}
+.pao-cell-filled .pao-cell-initials{color:color-mix(in srgb,var(--cat-color) 65%,var(--text));}
+.pao-cell-person{font-size:0.72rem;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}
+@container (max-width:680px){
+  .pao-grid{grid-template-columns:repeat(5,1fr);}
+  .pao-cell{min-height:58px;}
+}
+/* Three dots per filled cell (person, action, object), each split
+   in two halves — left number -> role, right role -> number — in
+   the chunk bar's state colours, solid: a small dot cannot carry a
+   segment's tint and stay legible at 320px. 14px, so each half is
+   wide enough to read as a colour of its own (his call, Dec 24:
+   the 10px halves were a bit small); 12px only where a cell cannot
+   carry three 14px dots — a very narrow five-column card, and the
+   ten-column card just above its switch, whose cells are the
+   narrowest the grid makes. The legend swatches are the same dot,
+   so they follow; the cell modal is outside the card and keeps
+   14px. Filled rows grow by the dots' extra height, empty rows
+   keep their minimum. A 1px seam (the gap,
+   cell showing through) keeps the halves readable when they agree,
+   and the dot's own radius clips both. Hollow dot = field not
+   filled yet, so the positions never move; a hollow half inside a
+   muted outline = a reverse sitting out for shared wording. The
+   inset shadow paints under the halves, so the outline only shows
+   where the hollow half lets it through. The legend is one muted
+   wrapping line above the grid, only once a cell is filled. */
+.pao-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:0.72rem;color:var(--muted);padding:2px 2px 4px;}
+.pao-legend-item{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;}
+.pao-cell-dots{display:flex;gap:5px;margin-top:auto;padding-top:3px;}
+.pao-dot{width:14px;height:14px;border-radius:50%;flex:none;box-sizing:border-box;display:flex;gap:1px;overflow:hidden;}
+.pao-half{flex:1;min-width:0;}
+.pao-half-new{background:var(--fc-new);}
+.pao-half-due{background:var(--fc-due);}
+.pao-half-ok{background:var(--fc-ok);}
+.pao-half-mastered{background:var(--fc-mastered);}
+.pao-half-off{background:transparent;}
+.pao-dot-off{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--muted) 65%,transparent);}
+.pao-dot-empty{border:1.5px solid var(--muted);opacity:0.65;}
+@container (max-width:368px){
+  .pao-dot{width:12px;height:12px;}
+  .pao-cell-dots{gap:3px;}
+}
+@container (min-width:681px) and (max-width:728px){
+  .pao-dot{width:12px;height:12px;}
+  .pao-cell-dots{gap:3px;}
+}
+/* Cell modal: the six directions behind the dots. Rows wrap rather
+   than squeeze, so a long French direction and its date keep their
+   room on a phone. */
+.pao-reflex-detail{margin-top:16px;border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:7px;}
+.pao-reflex-detail-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:0.82rem;}
+.pao-reflex-detail-head span{font-size:0.72rem;color:var(--muted);}
+.pao-reflex-row{display:flex;align-items:center;flex-wrap:wrap;gap:3px 12px;font-size:0.8rem;}
+.pao-reflex-dir{flex:1 1 132px;min-width:0;}
+.pao-reflex-meta{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.pao-reflex-row-off{color:var(--muted);}
+.pao-reflex-why{font-size:0.76rem;}
+@media (max-width:480px){
+  /* One direction and its state per line, the time and date under
+     them: squeezing all three in would only wrap some rows. */
+  .pao-reflex-meta{flex-basis:100%;}
+}
+/* PAO modals: letter code, import preview, export */
+.pao-modal-hint{font-size:0.8rem;color:var(--muted);line-height:1.45;margin:6px 0 10px;}
+.pao-code-fields{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;margin-top:4px;}
+.pao-code-field{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;}
+.pao-code-field span{font-size:0.7rem;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;}
+.modal .pao-code-field input{padding:7px 2px;text-align:center;font-weight:700;text-transform:uppercase;}
+.pao-code-warning{font-size:0.8rem;color:var(--fc-due);line-height:1.4;margin-top:6px;}
+.modal.pao-import-modal{max-width:580px;}
+.modal.pao-import-modal textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.8rem;}
+.pao-import-file{margin-top:8px;}
+.modal label.pao-file-btn{display:inline-flex;align-items:center;gap:6px;cursor:pointer;margin:0;color:var(--text);font-size:0.82rem;}
+.pao-preview-summary{font-size:0.85rem;margin-top:12px;}
+.pao-preview-line{font-size:0.8rem;color:var(--muted);line-height:1.45;margin-top:6px;overflow-wrap:anywhere;}
+.pao-preview-code{display:flex;align-items:center;gap:8px;font-size:0.85rem;margin-top:10px;cursor:pointer;}
+.modal .pao-preview-code input{width:auto;}
+.pao-preview-errors{margin-top:10px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--red) 40%,var(--border));border-radius:8px;background:color-mix(in srgb,var(--red) 7%,var(--surface));font-size:0.8rem;}
+.pao-preview-errors ul{margin:6px 0 0 16px;line-height:1.5;}
+.pao-preview-errors code{color:var(--muted);overflow-wrap:anywhere;}
+@media (max-width:480px){
+  .pao-code-fields{grid-template-columns:repeat(5,1fr);}
+}
+
+/* PAO training: menu, reflex card, scenes, long number. Lives in the
+   practice overlay; colours from theme vars only, both themes. */
+.pao-train{width:100%;max-width:720px;display:flex;flex-direction:column;align-items:center;gap:16px;color:var(--text);box-sizing:border-box;}
+.pao-train-title{display:flex;align-items:center;gap:8px;margin:0;font-size:1.3rem;}
+.pao-train-note{color:var(--muted);font-size:0.85rem;line-height:1.45;text-align:center;margin:0;max-width:560px;}
+.pao-train-modes{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;width:100%;}
+.pao-train-mode{display:flex;flex-direction:column;gap:8px;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-sizing:border-box;}
+.pao-train-mode p{color:var(--muted);font-size:0.82rem;line-height:1.45;margin:0;flex:1;}
+.pao-train-mode .pao-train-count{color:var(--text);font-weight:600;flex:none;}
+.pao-train-mode-head{display:flex;align-items:center;gap:8px;}
+.pao-train-mode-off{opacity:0.55;}
+.pao-train-start{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;}
+.pao-train-lengths{display:flex;gap:8px;flex-wrap:wrap;}
+.pao-reflex-card{width:100%;max-width:520px;min-height:240px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:28px;box-sizing:border-box;border:1px solid var(--border);border-radius:16px;background:var(--surface);color:var(--text);font-family:inherit;text-align:center;}
+button.pao-reflex-card{cursor:pointer;}
+button.pao-reflex-card:hover{border-color:var(--accent);}
+button.pao-reflex-card:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}
+.pao-reflex-revealed{background:color-mix(in srgb,var(--accent) 8%,var(--surface));border-color:color-mix(in srgb,var(--accent) 25%,var(--border));}
+.pao-train-digits{font-size:2.6rem;font-weight:700;letter-spacing:0.08em;font-variant-numeric:tabular-nums;line-height:1.15;overflow-wrap:anywhere;}
+.pao-train-initials{font-size:0.85rem;font-weight:600;letter-spacing:0.2em;color:var(--muted);}
+.pao-train-word{font-size:1.5rem;font-weight:600;line-height:1.35;overflow-wrap:anywhere;}
+.pao-train-context{color:var(--muted);font-size:0.85rem;line-height:1.45;overflow-wrap:anywhere;}
+.pao-train-time{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-variant-numeric:tabular-nums;font-weight:600;}
+.pao-rating-suggested{outline:3px solid var(--text);outline-offset:3px;}
+.pao-scene-text{display:flex;flex-direction:column;gap:10px;width:100%;}
+.pao-scene-role{display:flex;flex-direction:column;gap:2px;}
+.pao-scene-role span{font-size:0.68rem;text-transform:uppercase;letter-spacing:0.1em;color:var(--muted);}
+.pao-scene-role strong{font-size:1.15rem;line-height:1.35;overflow-wrap:anywhere;}
+.pao-train-answer{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;}
+.pao-digits-input{padding:11px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text);font-family:inherit;font-size:1.1rem;font-weight:600;letter-spacing:0.12em;text-align:center;font-variant-numeric:tabular-nums;width:190px;box-sizing:border-box;}
+.pao-digits-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.pao-train-verdict{display:inline-flex;align-items:center;gap:7px;font-weight:700;font-variant-numeric:tabular-nums;}
+.pao-scene-ok{border-color:color-mix(in srgb,var(--green) 55%,var(--border));}
+.pao-scene-missed{border-color:color-mix(in srgb,var(--red) 55%,var(--border));}
+.pao-long-clock{font-size:1.2rem;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums;}
+.pao-long-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;width:100%;}
+.pao-long-chunk{display:flex;align-items:baseline;gap:12px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-sizing:border-box;}
+.pao-long-chunk span{color:var(--muted);font-size:0.75rem;font-weight:700;font-variant-numeric:tabular-nums;}
+.pao-long-chunk strong{font-size:1.45rem;letter-spacing:0.06em;font-variant-numeric:tabular-nums;}
+.pao-recall-list{display:flex;flex-direction:column;gap:10px;width:100%;max-width:420px;}
+.pao-recall-row{display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:0.85rem;color:var(--muted);font-weight:600;}
+.pao-train-results{width:100%;}
+.pao-train .practice-summary-stats{flex-wrap:wrap;gap:20px;}
+.pao-result-list{display:flex;flex-direction:column;gap:8px;width:100%;max-width:560px;margin:0 auto 24px;text-align:left;}
+.pao-result-row{padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface);}
+.pao-result-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums;}
+.pao-result-head span{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:0.8rem;font-weight:600;}
+.pao-result-typed{text-decoration:line-through;}
+@media (max-width:600px){
+  .pao-train-modes{grid-template-columns:1fr;}
+  .pao-long-grid{grid-template-columns:1fr;}
+  .pao-train-digits{font-size:2.1rem;}
+  .pao-reflex-card{min-height:200px;padding:20px;}
+}
+
 /* ═══════ Draft Proposal ═══════ */
 .draft-ready{border-left:3px solid var(--fc-mastered);}
 .draft-pending{border-left:3px solid var(--fc-due);}
@@ -1701,7 +1864,7 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   40%, 60% { transform:translateX(var(--marquee-offset)); }
   80%, 100% { transform:translateX(0); }
 }
-.practice-close { background:none; border:none; color:var(--muted); font-size:1.4rem; cursor:pointer; padding:4px 8px; flex-shrink:0; }
+.practice-close { display:inline-flex; align-items:center; background:none; border:none; color:var(--muted); font-size:1.4rem; cursor:pointer; padding:4px 8px; flex-shrink:0; }
 .practice-close:hover { color:var(--text); }
 
 .practice-card-area { perspective:1000px; cursor:pointer; width:100%; max-width:520px; }

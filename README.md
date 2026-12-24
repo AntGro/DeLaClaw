@@ -28,7 +28,7 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 | **Today** | Daily briefing: focus TODOs, due habits, memory reviews, upcoming birthdays, stats |
 | **TODOs** | Categorized tasks with 5 priority levels, due dates, snooze, drag-and-drop reordering, file attachments |
 | **Habits** | Recurring habits with flexible scheduling (structured rules + free text), completion tracking, streaks, file attachments |
-| **Memory** | Spaced repetition (FSRS algorithm) with deck organization and text memorization mode |
+| **Memory** | Spaced repetition (FSRS algorithm) with deck organization, text memorization, and PAO number grids with a per-deck letter code and reflex/scene/long-number training |
 | **Calendar** | Month, week, day and year views bringing together TODOs, habits, birthdays and your own events (timed events can run past midnight, with file attachments), with per-type filters |
 | **Lists** | General-purpose checklists with file attachments (Google Drive) |
 | **Group** | [COMING] Sharing-group management: members, invites, shared-item counts |
@@ -104,7 +104,8 @@ js/
   habits.js             Habit tracking
   frequency-rule.js     Pure habit scheduling rules (next-due computation)
   pending-next-due.js   Per-habit in-flight next-due publish tracking (pure)
-  flashcards.js         Flashcard SRS + text memorization
+  flashcards.js         Flashcard SRS, text memorization, PAO grids
+  pao-pure.js           PAO letter code, import/export, training planning (pure)
   scene-parse.js        Scene script parsing for text memorization (pure)
   birthdays.js          Birthday views and modals (Calendar and Today)
   lists.js              Checklists

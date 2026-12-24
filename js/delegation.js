@@ -73,7 +73,16 @@
     'start-text-practice': 1, 'start-text-practice-for-text': 1, 'start-text-practice-all-chunks': 1, 'handle-line-click': 1,
     'submit-text-review': 1, 'submit-all-chunks-review': 1, 'stop-all-chunks-review': 1, 'continue-text-same-text': 1,
     'toggle-chunk-summary-stats': 1, 'revise-from-chunk': 1,
-    'open-chunk-panel': 1, 'show-chunk-stats': 1, 'back-to-chunk-panel': 1, 'toggle-chunk-bar': 1, 'revise-chunk': 1
+    'open-chunk-panel': 1, 'show-chunk-stats': 1, 'back-to-chunk-panel': 1, 'toggle-chunk-bar': 1, 'revise-chunk': 1,
+    // A PAO export only reads the grid, like export-backup; editing a
+    // cell and importing stay blocked in read-only.
+    'open-pao-export': 1, 'copy-pao-export': 1, 'download-pao-export': 1,
+    // PAO training runs read-only like the other study sessions: the
+    // overlay works, reflex ratings and long-number pulls are skipped.
+    'open-pao-training': 1, 'open-pao-training-entry': 1, 'go-to-pao-training': 1, 'pao-train-mode': 1, 'pao-train-menu': 1,
+    'pao-reflex-reveal': 1, 'pao-reflex-rate': 1, 'pao-encode-done': 1,
+    'pao-decode-check': 1, 'pao-decode-next': 1, 'pao-long-done': 1,
+    'pao-recall-submit': 1, 'pao-decode-input': 1, 'pao-recall-input': 1
   };
   function readOnlyAllows(action) {
     if (action.indexOf('close-') === 0) return true; // closing a modal/view is always safe
@@ -247,6 +256,30 @@
       case 'save-new-flash-deck': callWindow('saveNewFlashDeck', []); break;
       case 'close-edit-deck': if (el.dataset.overlayClose!==undefined && e.target!==el) break; callWindow('closeEditDeckModal', []); break;
       case 'save-edit-deck': callWindow('saveEditDeck', []); break;
+      case 'open-pao-entry': callWindow('openPaoEntryModal', [el.dataset.deck, parseInt(el.dataset.number || '0', 10)]); break;
+      case 'close-pao-entry': if (el.dataset.overlayClose!==undefined && e.target!==el) break; callWindow('closePaoEntryModal', []); break;
+      case 'save-pao-entry': callWindow('savePaoEntry', []); break;
+      case 'clear-pao-entry': callWindow('clearPaoEntry', []); break;
+      case 'open-pao-import': callWindow('openPaoImportModal', [el.dataset.deck]); break;
+      case 'close-pao-import': if (el.dataset.overlayClose!==undefined && e.target!==el) break; callWindow('closePaoImportModal', []); break;
+      case 'preview-pao-import': callWindow('previewPaoImport', []); break;
+      case 'apply-pao-import': callWindow('applyPaoImport', []); break;
+      case 'open-pao-export': callWindow('openPaoExportModal', [el.dataset.deck]); break;
+      case 'close-pao-export': if (el.dataset.overlayClose!==undefined && e.target!==el) break; callWindow('closePaoExportModal', []); break;
+      case 'copy-pao-export': callWindow('copyPaoExport', []); break;
+      case 'download-pao-export': callWindow('downloadPaoExport', []); break;
+      case 'open-pao-training': callWindow('openPaoTraining', [el.dataset.deck]); break;
+      case 'open-pao-training-entry': callWindow('openPaoTrainingEntry', [el.dataset.scope || '__all', el]); break;
+      case 'close-pao-training': callWindow('closePaoTraining', []); break;
+      case 'pao-train-menu': callWindow('paoTrainMenu', []); break;
+      case 'pao-train-mode': callWindow('paoTrainMode', [el.dataset.mode, el.dataset.digits]); break;
+      case 'pao-reflex-reveal': callWindow('paoReflexReveal', []); break;
+      case 'pao-reflex-rate': callWindow('paoReflexRate', [el.dataset.rating]); break;
+      case 'pao-encode-done': callWindow('paoEncodeDone', []); break;
+      case 'pao-decode-check': callWindow('paoDecodeCheck', []); break;
+      case 'pao-decode-next': callWindow('paoDecodeNext', []); break;
+      case 'pao-long-done': callWindow('paoLongDone', []); break;
+      case 'pao-recall-submit': callWindow('paoRecallSubmit', []); break;
       case 'end-practice': callWindow('endPractice', []); break;
       case 'toggle-card': callWindow('toggleCard', []); break;
       case 'rate-card': callWindow('rateCard', [el.dataset.rating]); break;
@@ -418,6 +451,7 @@
       case 'welcome-add-habit-from-quick': { var whInp = el.closest('.welcome-quick-add')?.querySelector('.todo-cat-input'); if (whInp) callWindow('addHabitFromInput', [whInp]); } break;
       case 'go-to-practice': callWindow('goToPractice', []); break;
       case 'go-to-revise': callWindow('goToRevise', []); break;
+      case 'go-to-pao-training': callWindow('goToPaoTraining', []); break;
       case 'expand-meta': callWindow('expandMeta', [el.dataset.metaId||el.dataset.id, el.dataset.metaField||el.dataset.field]); break;
       case 'collapse-meta': callWindow('collapseMeta', [el.dataset.metaId||el.dataset.id, el.dataset.metaField||el.dataset.field]); break;
       case 'dismiss-schema-banner': callWindow('dismissSchemaBanner', []); break;
@@ -455,6 +489,7 @@
       case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix, el]); break;
       case 'birthday-field': callWindow('updateBirthdaySummary', [el.dataset.prefix]); break;
       case 'update-proposed-deck': callWindow('updateProposedDeck', [el.dataset.id||el.dataset.todoId, el.value]); break;
+      case 'pao-import-file': callWindow('paoImportFileChosen', [el]); break;
       default: break;
     }
   }
@@ -497,9 +532,14 @@
     // The Group tab's early-access phrase box is local UI state, not an
     // edit flow — it must also work in read-only mode.
     if (action === 'groups-alpha-phrase') { callWindow('groupsAlphaPhrase', [el]); return; }
+    // PAO digit fields cap and clean themselves per keystroke or paste;
+    // training runs read-only, so this must too.
+    if (action === 'pao-decode-input' || action === 'pao-recall-input') { callWindow('paoDigitsChanged', [el, e]); return; }
     if (isReadOnly()) return; // non-filter inputs are edit flows (silent: fires per keystroke)
     switch (action) {
       case 'update-scene-preview': callWindow('updateScenePreview', [el]); break;
+      case 'pao-import-text': callWindow('paoImportTextChanged', []); break;
+      case 'pao-code-field': callWindow('paoCodeFieldChanged', [el]); break;
       case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix, el]); break;
       case 'birthday-field': callWindow('updateBirthdaySummary', [el.dataset.prefix]); break;
       case 'add-todo-to-category': if (window.updateTodoCharCounter) window.updateTodoCharCounter(el); break;
@@ -511,6 +551,11 @@
     if (!el) return;
     var action = el.dataset.action;
     if (!action) return;
+    // Enter checks a decoded scene; a study session, safe read-only.
+    if (action === 'pao-decode-input' && e.key === 'Enter') { e.preventDefault(); callWindow('paoDecodeCheck', []); return; }
+    // Backspace at a recall scene's start steps back a scene; a study
+    // session, safe read-only like the Enter above.
+    if (action === 'pao-recall-input' && e.key === 'Backspace') { callWindow('paoDigitsBackspace', [el, e]); return; }
     // Read-only: every keydown-handled action is an add/save flow.
     if (isReadOnly()) {
       if (action.slice(-9) === '-on-enter' || ['add-todo-to-category', 'add-habit-from-input', 'handle-draft-input', 'quick-add-input', 'quick-add-list-item'].indexOf(action) !== -1) notifyReadOnly();

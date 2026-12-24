@@ -5,7 +5,8 @@ import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fe
 import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
-import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed } from './sections-pure.js';
+import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
+import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
 // ===================================================================
 // FLASHCARDS — Spaced Repetition (Algo-style intervals)
@@ -127,6 +128,8 @@ let allCards = [];
 let allDrafts = [];
 let allTexts = [];
 let allChunkProgress = [];
+let allPaoEntries = [];
+let allPaoStats = [];
 let sessionActive = false;
 let sessionQueue = [];
 let sessionRelearning = []; // lapsed cards waiting out their 10-min step
@@ -356,11 +359,16 @@ function getDeckTree() {
   return _deckTree;
 }
 
-// Item count for one deck bucket (cards for card decks, texts for text decks).
+// Item count for one deck bucket (cards, texts, or filled PAO cells).
 function deckItemCount(deckId) {
-  return getDeckType(deckId) === 'text'
-    ? allTexts.filter(tx => deckIdForText(tx) === deckId).length
-    : allCards.filter(c => deckIdForCard(c) === deckId).length;
+  const type = getDeckType(deckId);
+  if (type === 'text') return allTexts.filter(tx => deckIdForText(tx) === deckId).length;
+  if (type === 'pao') return paoEntriesOf(deckId).length;
+  return allCards.filter(c => deckIdForCard(c) === deckId).length;
+}
+
+function paoEntriesOf(deckId) {
+  return allPaoEntries.filter(r => r.deck_id === deckId);
 }
 
 // Item count for a section node: the sum over its descendant buckets.
@@ -411,6 +419,12 @@ async function refreshFlashcards() {
   try {
     allTexts = await fetchAll(() => state.db.from('texts').select('*').order('created_at'));
   } catch (e) { allTexts = []; }
+  try {
+    allPaoEntries = await fetchAll(() => state.db.from('pao_entries').select('*').order('number'));
+  } catch (e) { allPaoEntries = []; }
+  try {
+    allPaoStats = await fetchAll(() => state.db.from('pao_stats').select('*'));
+  } catch (e) { allPaoStats = []; }
   // A failed progress read must never be mistaken for an empty progress
   // table: auto-repair only runs when the read actually succeeded, so a
   // transient backend error can't trigger blank inserts that would wipe
@@ -468,17 +482,25 @@ async function refreshFlashcards() {
 
 // ── Deck Nav Buttons ──
 // ── Deck Type helpers ──
-// A deck is either 'flashcard' or 'text', stored on the deck row at creation.
-// Legacy rows without a stored type fall back to inferring from content.
+// A deck is 'flashcard', 'text' or 'pao', stored on the deck row at
+// creation. Legacy rows without a stored type fall back to inferring
+// from content; PAO rows always carry the type (the grid is empty at
+// creation, so content could never say so), and the entry check only
+// covers a row whose type was lost.
 function getDeckType(deckId) {
   const row = _deckMap.get(deckId);
-  if (row?.deck_type === 'text' || row?.deck_type === 'flashcard') return row.deck_type;
+  if (['text', 'flashcard', 'pao'].includes(row?.deck_type)) return row.deck_type;
   const hasCards = allCards.some(c => deckIdForCard(c) === deckId);
   const hasTexts = allTexts.some(tx => deckIdForText(tx) === deckId);
-  // If somehow both (shouldn't happen), prefer flashcard
+  // If somehow several (shouldn't happen), prefer flashcard
   if (hasCards) return 'flashcard';
   if (hasTexts) return 'text';
+  if (allPaoEntries.some(r => r.deck_id === deckId)) return 'pao';
   return 'flashcard'; // default
+}
+
+function deckTypeIcon(type, size, color) {
+  return lucideIcon(type === 'text' ? 'book-open' : type === 'pao' ? 'layout-grid' : 'layers', size, color);
 }
 
 // ── Practice scopes ──
@@ -487,7 +509,10 @@ function getDeckType(deckId) {
 // The toolbar is therefore the root case, not a separate pool. Drafts
 // are not a deck row, so they never enter a scope; the default and
 // shared buckets do. Type filtering also keeps an invisible legacy
-// card in a text deck (or the reverse) out of the session.
+// card in a text deck (or the reverse) out of the session, and PAO
+// decks out of both pools: a grid trains on its own (the entry points
+// below only ever hand training a deck), so no flashcard or text
+// session ever serves it.
 function practiceDeckIds(scope, type) {
   return bucketIdsInScope(getDeckTree(), scope).filter(id => getDeckType(id) === type);
 }
@@ -524,6 +549,36 @@ function textPracticePool(scope, now) {
     .map(chunk => ({ chunk, text: tx })));
 }
 
+// Every PAO grid in a scope with the numbers its entry points show:
+// filled cells and the reflex counts (due / new / total) the training
+// menu itself reads, from the same pure helpers — a toolbar, section
+// or Welcome count can never disagree with the menu it opens. Empty
+// grids are listed too (filled 0): the toolbar button exists because
+// a grid does, and says why there is nothing to train yet, while
+// Welcome only ever shows grids with cells in them.
+function paoTrainingDecks(scope = '__all', now = new Date()) {
+  return practiceDeckIds(scope, 'pao').map(id => {
+    const entries = paoEntriesOf(id);
+    const counts = paoReflexCounts(paoReflexItems(entries, paoStatsOf(id)), now);
+    return { id, name: getDeckDisplayName(id), color: getDeckColorById(id),
+      filled: entries.length, ...counts };
+  });
+}
+function getPaoTrainingDecks() { return paoTrainingDecks(); }
+
+// The Memory toolbar's PAO button, beside Flashcards and Texts and
+// labelled like them (no count — the toolbar never counted). It is
+// in the static markup hidden, and only a PAO grid anywhere in the
+// tree shows it; a page with no grid never mentions PAO.
+function updatePaoToolbarButton() {
+  const btn = document.getElementById('flashcardPaoPracticeBtn');
+  if (!btn) return;
+  btn.style.display = paoTrainingDecks().length ? '' : 'none';
+  const lbl = btn.querySelector('.btn-label');
+  if (lbl) lbl.textContent = t('pao.toolbar');
+  btn.title = t('pao.train');
+}
+
 // A section carries one practice pill per deck type anywhere below
 // it, even at zero: the pill is the section's revision entry point,
 // and zero clicks through to the caught-up notice like the toolbar.
@@ -538,6 +593,11 @@ function sectionPracticeButtons(sectionId) {
     const chunks = textsInPracticeScope(sectionId).flatMap(tx => revisableChunkProgress(tx));
     const counts = practiceCounts(chunks, now);
     buttons.push(`<button class="fc-practice-btn tr-practice-btn" data-action="start-text-practice" data-scope="${esc(sectionId)}" title="${t('text_revision.practice')}">${lucideIcon('book-open', 14, 'currentColor')} ${counts.newCount + counts.dueCount}</button>`);
+  }
+  const paoDecks = paoTrainingDecks(sectionId, now);
+  if (paoDecks.length) {
+    const ready = paoDecks.reduce((a, d) => a + d.due + d.fresh, 0);
+    buttons.push(`<button class="fc-practice-btn" data-action="open-pao-training-entry" data-scope="${esc(sectionId)}" title="${esc(t('pao.train'))}">${lucideIcon('layout-grid', 14, 'currentColor')} ${ready}</button>`);
   }
   return buttons.join('');
 }
@@ -597,7 +657,7 @@ function renderDeckNavButtons() {
     const sn = getDeckShortname(deckId);
     const display = sn || getDeckDisplayName(deckId);
     const type = getDeckType(deckId);
-    const icon = type === 'text' ? lucideIcon('book-open', 12, color) : lucideIcon('layers', 12, color);
+    const icon = deckTypeIcon(type, 12, color);
     return `<button class="category-nav-btn" style="--cat-color:${color}" data-action="navigate-to-flash-deck" data-deck="${esc(deckId)}" title="${esc(getDeckDisplayName(deckId))}">${icon} ${esc(display)} (${deckItemCount(deckId)})</button>`;
   });
   rootBtns.splice(clampDraftNavIndex(_draftNavIndex, rootBtns.length), 0, draftBtn);
@@ -721,6 +781,7 @@ function setFlashcardFilter(filter) {
 }
 
 function renderFlashcards() {
+  updatePaoToolbarButton();
   renderDeckNavButtons();
   initFlashDeckNavBtnReorder();
   renderAllBuckets();
@@ -759,7 +820,7 @@ function renderFlashSection(node, childrenHtml) {
     const label = child.row.shortname || child.row.name || '';
     const title = child.row.name || '';
     const icon = isSec ? lucideIcon('folder', 12, childColor)
-      : (getDeckType(child.id) === 'text' ? lucideIcon('book-open', 12, childColor) : lucideIcon('layers', 12, childColor));
+      : deckTypeIcon(getDeckType(child.id), 12, childColor);
     const action = isSec ? 'navigate-to-flash-section' : 'navigate-to-flash-deck';
     return `<button class="category-nav-btn" style="--cat-color:${childColor}" data-action="${action}" data-deck="${esc(child.id)}" title="${esc(title)}">${icon} ${esc(label)} (${count})</button>`;
   }).join('');
@@ -899,6 +960,10 @@ function initDraftDragDrop(listEl) {
 // control, not manual order.
 function initFlashcardItemDragDrop(listEl, deckId) {
   const type = getDeckType(deckId);
+  // PAO cells are positions, not items: no drag source here. The list
+  // still carries data-deck-id, so a card or text dragged over the grid
+  // is refused by flashcardDragAllowed below instead of vanishing.
+  if (type === 'pao') return;
   initItemDragDrop(listEl, {
     itemSelector: type === 'text' ? '.todo-item[data-text-id]' : '.todo-item[data-card-id]',
     idAttr: type === 'text' ? 'textId' : 'cardId',
@@ -921,6 +986,7 @@ function initFlashcardItemDragDrop(listEl, deckId) {
       if (!allowed) {
         const key = targetContainerId === _sharedDeckId
           ? 'flashcards.drag_shared'
+          : getDeckType(targetContainerId) === 'pao' ? 'pao.drag_refused'
           : (type === 'text' ? 'flashcards.drag_text_to_flashcard' : 'flashcards.drag_card_to_text');
         showToast(t(key), 'error');
         renderAllBuckets();
@@ -1017,7 +1083,112 @@ function renderDraftItem(d) {
 // ── Deck Bucket ──
 function renderDeckBucket(deckId, q) {
   const type = getDeckType(deckId);
+  if (type === 'pao') return renderPaoDeck(deckId, q);
   return type === 'text' ? renderTextDeck(deckId, q) : renderFlashcardDeck(deckId, q);
+}
+
+// The three dots of a filled cell, person / action / object in that
+// order, each dot split in two halves: left the forward reflex
+// (number -> role), right the reverse (role -> number), each half its
+// own state (js/pao-pure.js) in the chunk bar's own colours
+// (--fc-new / --fc-due / --fc-ok / --fc-mastered, solid here where a
+// segment tints, because a small dot cannot carry a 30% wash and stay
+// readable). A 1px seam keeps the halves readable when they agree.
+// A field not filled yet is a hollow dot, so the three positions
+// never move; a reverse sitting out for shared wording is a hollow
+// half inside the dot's outline — the direction that does not exist
+// yet, never a colour.
+const paoHalfHtml = (state) => `<span class="pao-half pao-half-${state}"></span>`;
+const paoDotHtml = (role) => role
+  ? `<span class="pao-dot${role.reverse === 'off' ? ' pao-dot-off' : ''}">${paoHalfHtml(role.forward)}${paoHalfHtml(role.reverse)}</span>`
+  : '<span class="pao-dot pao-dot-empty"></span>';
+// A colour swatch, not a cell: both halves the one state. The legend
+// names the colours with these, and the cell modal's rows are one
+// direction each, already labelled with which.
+const paoStateDotHtml = (state) => paoDotHtml(state ? { forward: state, reverse: state } : null);
+const paoStateLabel = (state) => t(`pao.state_${state || 'empty'}`);
+// One role of a cell's tooltip, directions named in full so the
+// halves never have to be guessed from their colours.
+const paoRoleTitle = (role, state) => state
+  ? `${t(`pao.direction_number_${role}`)}: ${paoStateLabel(state.forward)} · ${t(`pao.direction_${role}_number`)}: ${paoStateLabel(state.reverse)}`
+  : `${t(`pao.${role}`)}: ${paoStateLabel(null)}`;
+function paoDotsLegendHtml() {
+  const items = ['new', 'due', 'ok', 'mastered', null].map(state =>
+    `<span class="pao-legend-item">${paoStateDotHtml(state)}${esc(paoStateLabel(state))}</span>`).join('');
+  return `<div class="pao-legend"><span>${esc(t('pao.dots_legend'))}</span>${items}</div>`;
+}
+
+// ── PAO deck ──
+// The 00-99 grid, empty until the user fills it: choosing the people
+// is the work, so nothing is ever pre-filled. Every cell shows its
+// number and the initials the deck's letter code asks for; a filled
+// cell adds the person, an empty one stays visibly empty. The card
+// spans its whole row (style.css .pao-card) so the ten columns stay
+// readable, and drops to five columns when the card itself is narrow
+// — a phone, or a PAO deck inside a one-column section — so cells
+// stay tappable instead of shrinking to number-only chips. The
+// Due/New/Mastered filters filter items, and a grid's scheduling is
+// per reflex rather than per cell, so a PAO deck sits those out and
+// carries its own Train pill instead; search keeps the
+// whole grid (a cell only means something at its position) and marks
+// the matching cells.
+function renderPaoDeck(deckId, q) {
+  const entries = paoEntriesOf(deckId);
+  const byNumber = new Map(entries.map(r => [Number(r.number), r]));
+  const code = paoCodeOrDefault(_deckMap.get(deckId)?.pao_code);
+  if (flashcardFilter !== 'all') return '';
+  let matches = null;
+  if (q) {
+    matches = new Set(entries
+      .filter(r => [r.person, r.action, r.object, paoNumberLabel(r.number), paoInitials(r.number, code)]
+        .some(v => String(v ?? '').toLowerCase().includes(q)))
+      .map(r => Number(r.number)));
+    const nameMatches = getDeckDisplayName(deckId).toLowerCase().includes(q);
+    if (!matches.size && !nameMatches) return '';
+  }
+  const color = getDeckColorById(deckId);
+  const gridStates = entries.length ? paoGridStates(entries, paoStatsOf(deckId), new Date()) : new Map();
+  let cells = '';
+  for (let n = 0; n < 100; n++) {
+    const row = byNumber.get(n);
+    const label = paoNumberLabel(n);
+    const initials = paoInitials(n, code);
+    const roles = row ? gridStates.get(row.id) : null;
+    const title = row
+      ? `${label} ${initials} — ${row.person}${row.action ? ` · ${row.action}` : ''}${row.object ? ` · ${row.object}` : ''}`
+        + `\n${PAO_ROLES.map(r => paoRoleTitle(r, roles?.[r])).join('\n')}`
+      : `${label} ${initials} — ${t('pao.empty_cell')}`;
+    cells += `<button type="button" class="pao-cell${row ? ' pao-cell-filled' : ''}${matches?.has(n) ? ' pao-cell-match' : ''}" data-action="open-pao-entry" data-deck="${esc(deckId)}" data-number="${n}" title="${esc(title)}" aria-label="${esc(t('pao.edit_entry', label))}">
+      <span class="pao-cell-top"><span class="pao-cell-number">${label}</span><span class="pao-cell-initials">${esc(initials)}</span></span>
+      ${row ? `<span class="pao-cell-person">${esc(row.person)}</span><span class="pao-cell-dots">${PAO_ROLES.map(r => paoDotHtml(roles?.[r])).join('')}</span>` : ''}
+    </button>`;
+  }
+  return `<div class="project-card pao-card" id="flashDeck-${esc(deckId)}" data-node-kind="bucket" data-node-id="${esc(deckId)}" style="--cat-color:${color};--cat-on-color:${onColorFor(color)}">
+    <div class="project-card-header">
+      <div style="display:flex;align-items:flex-start;gap:6px;">
+        <div class="project-info">
+          <strong>${lucideIcon('layout-grid', 14)} ${esc(getDeckDisplayName(deckId))}</strong>
+          <span class="tech">${t('pao.filled', entries.length)} · ${esc(code)}</span>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        ${entries.length ? `<button class="fc-practice-btn" data-action="open-pao-training" data-deck="${esc(deckId)}" title="${t('pao.train')}">${lucideIcon('brain', 14, 'currentColor')} ${t('pao.train')}</button>` : ''}
+        <div class="project-header-actions">
+          ${overflowActionsHtml([
+            `<button class="archive-project-btn" data-action="open-pao-import" data-deck="${esc(deckId)}" title="${esc(t('pao.import'))}">${lucideIcon('upload', 16)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="prompt-flash-shortname" data-deck="${esc(deckId)}" title="${esc(t('flashcards.edit_deck'))}">${lucideIcon('pencil', 14)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="open-pao-export" data-deck="${esc(deckId)}" title="${esc(t('pao.export'))}">${lucideIcon('download', 14)}</button>`,
+            `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="flashdeck" data-id="${esc(deckId)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+            `<button class="todo-cat-delete-btn" data-action="delete-deck" data-deck="${esc(deckId)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>`,
+          ])}
+        </div>
+      </div>
+    </div>
+    <div class="task-list pao-list" data-deck-id="${esc(deckId)}">
+      ${entries.length ? paoDotsLegendHtml() : ''}
+      <div class="pao-grid">${cells}</div>
+    </div>
+  </div>`;
 }
 
 function renderFlashcardDeck(deckId, q) {
@@ -1399,7 +1570,9 @@ window.acceptProposal = async function(id) {
     let deckRow = null;
     const resolvedId = resolveDraftDeckId(proposedName);
     if (resolvedId) deckRow = _deckMap.get(resolvedId);
-    if (!deckRow || isSectionRow(deckRow)) deckRow = _deckMap.get(_defaultDeckId);
+    // A PAO grid never receives a card either — it would be invisible
+    // there, since the bucket renders cells, not items.
+    if (!deckRow || isSectionRow(deckRow) || getDeckType(deckRow.id) === 'pao') deckRow = _deckMap.get(_defaultDeckId);
     const deckName = deckRow?.name ?? '';
     const deckId = deckRow?.id || _defaultDeckId;
     if (state.db.connected) {
@@ -1607,6 +1780,842 @@ window.deleteFlashcard = function(id) {
   });
 };
 
+// ── PAO entry modal ──
+// One cell at a time: person, action, object, with the initials the
+// deck's letter code asks for kept in the title. A person is required
+// to fill a cell (action and object may come later); emptying a cell
+// is its own confirmed action, never a save with blank fields, so a
+// stray clear of the inputs cannot wipe an entry.
+// The cell modal's reflex detail: all six directions, role by role,
+// so a dot can always be opened into what made it — state, the last
+// recall time, the next review. A direction that cannot be trained
+// says why instead (field not filled, or a reverse whose wording
+// another cell shares), never a state the queue would not serve.
+function paoReflexDetailHtml(deckId, row) {
+  if (!row) return '';
+  const now = new Date();
+  const items = new Map(paoReflexItems(paoEntriesOf(deckId), paoStatsOf(deckId))
+    .filter(i => i.entry.id === row.id).map(i => [i.direction, i]));
+  const rows = PAO_ROLES.flatMap(role => [`number_${role}`, `${role}_number`].map(direction => {
+    const label = esc(t(`pao.direction_${direction}`));
+    const item = items.get(direction);
+    if (!item) {
+      const why = String(row[role] ?? '').trim() ? t('pao.reflex_sits_out') : t('pao.reflex_empty');
+      return `<div class="pao-reflex-row pao-reflex-row-off"><span class="pao-reflex-dir">${label}</span><span class="pao-reflex-why">${esc(why)}</span></div>`;
+    }
+    const state = paoReflexState(item.stats, now);
+    const meta = [
+      Number.isFinite(item.stats?.last_latency_ms) ? paoSeconds(item.stats.last_latency_ms) : null,
+      item.stats?.next_review ? chunkFmtDate(item.stats.next_review) : null,
+    ].filter(Boolean).join(' · ') || '—';
+    return `<div class="pao-reflex-row"><span class="pao-reflex-dir">${label}</span>`
+      + `<span class="pao-legend-item">${paoStateDotHtml(state)}${esc(paoStateLabel(state))}</span>`
+      + `<span class="pao-reflex-meta">${esc(meta)}</span></div>`;
+  })).join('');
+  return `<div class="pao-reflex-detail">
+      <div class="pao-reflex-detail-head"><strong>${esc(t('pao.reflexes'))}</strong><span>${esc(t('pao.last_time'))} · ${esc(t('pao.next_review'))}</span></div>
+      ${rows}
+    </div>`;
+}
+
+window.openPaoEntryModal = function(deckId, number) {
+  const deckRow = _deckMap.get(deckId);
+  if (!deckRow || getDeckType(deckId) !== 'pao') return;
+  closeAllFlashModals();
+  const n = Number(number);
+  const row = paoEntriesOf(deckId).find(r => Number(r.number) === n) || null;
+  const code = paoCodeOrDefault(deckRow.pao_code);
+  const label = paoNumberLabel(n);
+  const html = `<div class="modal-overlay" id="paoEntryModal" style="display:flex;" data-action="close-pao-entry" data-overlay-close="true">
+    <div class="modal">
+      <h2>${lucideIcon('layout-grid', 18, getDeckColorById(deckId))} ${t('pao.number', label)} · ${t('pao.initials', esc(paoInitials(n, code)))}</h2>
+      <input type="hidden" id="paoEntryDeck" value="${esc(deckId)}">
+      <input type="hidden" id="paoEntryNumber" value="${n}">
+      <label>${t('pao.person')}</label>
+      <input type="text" id="paoEntryPerson" value="${esc(row?.person || '')}">
+      <label>${t('pao.action')}</label>
+      <input type="text" id="paoEntryAction" value="${esc(row?.action || '')}">
+      <label>${t('pao.object')}</label>
+      <input type="text" id="paoEntryObject" value="${esc(row?.object || '')}">
+      ${paoReflexDetailHtml(deckId, row)}
+      <div class="modal-actions">
+        ${row ? `<button class="modal-delete" data-action="clear-pao-entry">${lucideIcon('trash-2', 14)} ${t('pao.clear_entry')}</button>` : ''}
+        <button class="modal-cancel" data-action="close-pao-entry">${t('common.cancel')}</button>
+        <button class="modal-save" data-action="save-pao-entry">${t('common.save')}</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+  document.getElementById('paoEntryPerson').focus();
+};
+
+window.closePaoEntryModal = function() {
+  const m = document.getElementById('paoEntryModal'); if (m) m.remove();
+};
+
+// Guarded in main.js (one click, disabled until the write settles), and
+// the write itself is checked: a failed insert or update keeps the
+// modal open with what was typed instead of toasting success.
+window.savePaoEntry = async function() {
+  const deckId = document.getElementById('paoEntryDeck')?.value;
+  const n = Number(document.getElementById('paoEntryNumber')?.value);
+  if (!deckId || !Number.isInteger(n)) return;
+  const person = document.getElementById('paoEntryPerson').value.trim();
+  const action = document.getElementById('paoEntryAction').value.trim();
+  const object = document.getElementById('paoEntryObject').value.trim();
+  if (!person) { showToast(t('pao.person_required'), 'error'); return; }
+  const row = paoEntriesOf(deckId).find(r => Number(r.number) === n) || null;
+  if (state.db.connected) {
+    const { error } = row
+      ? await state.db.from('pao_entries').update({ person, action, object, updated_at: new Date().toISOString() }).eq('id', row.id)
+      : await state.db.from('pao_entries').insert({ deck_id: deckId, number: n, person, action, object });
+    if (error) { showToast(t('toast.update_failed') + ': ' + error.message, 'error'); return; }
+    if (row) {
+      // Reworded roles lose the reflexes the old wording carried.
+      const changed = PAO_ROLES.filter(r => String(row[r] ?? '').trim() !== ({ person, action, object })[r]);
+      if (changed.length) await deletePaoStatsFor([row.id], changed);
+    }
+  }
+  window.closePaoEntryModal();
+  await refreshFlashcards();
+  showToast(t('pao.entry_saved'), 'success');
+};
+
+window.clearPaoEntry = function() {
+  const deckId = document.getElementById('paoEntryDeck')?.value;
+  const n = Number(document.getElementById('paoEntryNumber')?.value);
+  const row = paoEntriesOf(deckId).find(r => Number(r.number) === n) || null;
+  if (!row) return;
+  showConfirmAction(t('pao.clear_entry'), t('pao.clear_confirm', paoNumberLabel(n), row.person), async () => {
+    await deletePaoStatsFor([row.id]);
+    const { error } = await state.db.from('pao_entries').delete().eq('id', row.id);
+    if (error) { showToast(t('toast.update_failed') + ': ' + error.message, 'error'); return; }
+    window.closePaoEntryModal();
+    await refreshFlashcards();
+    showToast(t('pao.entry_cleared'), 'info');
+  });
+};
+
+// ── PAO import / export ──
+// Paste (or pick a file), preview, then confirm — the preview is the
+// contract: valid count, what is new, which filled cells would be
+// overwritten, repeated numbers (last line wins), every line that
+// cannot be imported, and the letter code when the text carries one.
+// Editing the text after a preview drops the preview, so what is
+// confirmed is always what was shown. Parsing and planning are pure
+// (js/pao-pure.js); this only renders and writes.
+let _paoImport = null; // { deckId, parsed, plan } from the last preview
+const PAO_IMPORT_ERROR_KEYS = {
+  'bad-number': 'pao.error_bad_number',
+  'missing-fields': 'pao.error_missing_fields',
+  'too-many-fields': 'pao.error_too_many_fields',
+  'bad-code': 'pao.error_bad_code',
+  'duplicate-code': 'pao.error_duplicate_code',
+};
+
+window.openPaoImportModal = function(deckId) {
+  if (!_deckMap.get(deckId) || getDeckType(deckId) !== 'pao') return;
+  closeAllFlashModals();
+  _paoImport = null;
+  const html = `<div class="modal-overlay" id="paoImportModal" style="display:flex;" data-action="close-pao-import" data-overlay-close="true">
+    <div class="modal pao-import-modal">
+      <h2>${lucideIcon('upload', 18, getDeckColorById(deckId))} ${t('pao.import')}</h2>
+      <input type="hidden" id="paoImportDeck" value="${esc(deckId)}">
+      <p class="pao-modal-hint">${t('pao.import_hint')}</p>
+      <textarea id="paoImportText" rows="10" spellcheck="false" data-action="pao-import-text" placeholder="${esc(t('pao.import_placeholder'))}"></textarea>
+      <div class="pao-import-file">
+        <label class="btn pao-file-btn">${lucideIcon('file-text', 14)} ${t('pao.choose_file')}
+          <input type="file" id="paoImportFile" accept=".txt,.csv,.tsv,.md,text/plain" data-action="pao-import-file" hidden>
+        </label>
+      </div>
+      <div id="paoImportPreview"></div>
+      <div class="modal-actions">
+        <button class="modal-cancel" data-action="close-pao-import">${t('common.cancel')}</button>
+        <button class="btn" data-action="preview-pao-import">${t('pao.preview')}</button>
+        <button class="modal-save" id="paoImportApply" data-action="apply-pao-import" disabled>${t('pao.apply')}</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+  document.getElementById('paoImportText').focus();
+};
+
+window.closePaoImportModal = function() {
+  _paoImport = null;
+  const m = document.getElementById('paoImportModal'); if (m) m.remove();
+};
+
+// Any edit invalidates the preview: the confirm button only ever
+// applies the exact text that was previewed.
+window.paoImportTextChanged = function() {
+  if (!_paoImport) return;
+  _paoImport = null;
+  const preview = document.getElementById('paoImportPreview');
+  if (preview) preview.innerHTML = '';
+  const apply = document.getElementById('paoImportApply');
+  if (apply) apply.disabled = true;
+};
+
+window.paoImportFileChosen = async function(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  const area = document.getElementById('paoImportText');
+  if (area) area.value = await file.text();
+  window.paoImportTextChanged();
+  window.previewPaoImport();
+};
+
+window.previewPaoImport = function() {
+  const deckId = document.getElementById('paoImportDeck')?.value;
+  const area = document.getElementById('paoImportText');
+  const preview = document.getElementById('paoImportPreview');
+  if (!deckId || !area || !preview) return;
+  const parsed = parsePaoImport(area.value);
+  const plan = planPaoImport(parsed.entries, paoEntriesOf(deckId));
+  _paoImport = { deckId, parsed, plan };
+  const currentCode = paoCodeOrDefault(_deckMap.get(deckId)?.pao_code);
+  const parts = [];
+  parts.push(`<p class="pao-preview-summary"><strong>${t('pao.valid_count', parsed.entries.length)}</strong>
+    · ${t('pao.creates', plan.creates.length)} · ${t('pao.overwrites', plan.overwrites.length)} · ${t('pao.unchanged', plan.unchanged.length)}</p>`);
+  if (plan.overwrites.length) {
+    parts.push(`<p class="pao-preview-line">${esc(t('pao.overwrite_list',
+      plan.overwrites.map(o => `${paoNumberLabel(o.entry.number)} (${o.row.person} → ${o.entry.person})`).join(', ')))}</p>`);
+  }
+  if (parsed.duplicates.length) {
+    parts.push(`<p class="pao-preview-line">${esc(t('pao.duplicates',
+      parsed.duplicates.map(d => `${paoNumberLabel(d.number)} (${d.lines.join(', ')})`).join(' · ')))}</p>`);
+  }
+  if (parsed.code && parsed.code !== currentCode) {
+    parts.push(`<label class="pao-preview-code"><input type="checkbox" id="paoImportUseCode" checked> ${esc(t('pao.apply_code', parsed.code))}</label>`);
+  }
+  if (parsed.errors.length) {
+    const rows = parsed.errors.map(e =>
+      `<li>${esc(t('pao.line_error', e.line, t(PAO_IMPORT_ERROR_KEYS[e.kind] || 'pao.error_missing_fields')))} — <code>${esc(e.raw)}</code></li>`).join('');
+    parts.push(`<div class="pao-preview-errors"><strong>${t('pao.errors_title', parsed.errors.length)}</strong><ul>${rows}</ul></div>`);
+  }
+  preview.innerHTML = parts.join('');
+  const apply = document.getElementById('paoImportApply');
+  if (apply) apply.disabled = parsed.entries.length === 0;
+  if (!parsed.entries.length) showToast(t('pao.nothing_to_import'), 'error');
+};
+
+// Guarded in main.js against a double confirm. Every write is checked;
+// the first failure stops the import, says so, and drops the preview
+// (the grid may be partly applied, so a fresh preview must recount
+// before anything else is confirmed). Unchanged cells are not
+// rewritten. The letter code goes last, only when its preview
+// checkbox stayed ticked.
+window.applyPaoImport = async function() {
+  if (!_paoImport) return;
+  const { deckId, parsed, plan } = _paoImport;
+  const useCode = document.getElementById('paoImportUseCode')?.checked;
+  const fail = async (error) => {
+    _paoImport = null;
+    const preview = document.getElementById('paoImportPreview');
+    if (preview) preview.innerHTML = '';
+    const apply = document.getElementById('paoImportApply');
+    if (apply) apply.disabled = true;
+    await refreshFlashcards();
+    showToast(t('toast.update_failed') + ': ' + (error?.message || error), 'error');
+  };
+  if (plan.creates.length) {
+    const { error } = await state.db.from('pao_entries').insert(plan.creates.map(e => ({
+      deck_id: deckId, number: e.number, person: e.person, action: e.action, object: e.object,
+    })));
+    if (error) { await fail(error); return; }
+  }
+  for (const { entry, row } of plan.overwrites) {
+    const { error } = await state.db.from('pao_entries')
+      .update({ person: entry.person, action: entry.action, object: entry.object, updated_at: new Date().toISOString() })
+      .eq('id', row.id);
+    if (error) { await fail(error); return; }
+    const changed = PAO_ROLES.filter(r => String(row[r] ?? '').trim() !== String(entry[r] ?? '').trim());
+    if (changed.length) await deletePaoStatsFor([row.id], changed);
+  }
+  if (useCode && parsed.code) {
+    const { error } = await state.db.from('flashcard_decks').update({ pao_code: parsed.code }).eq('id', deckId);
+    if (error) { await fail(error); return; }
+  }
+  window.closePaoImportModal();
+  await refreshFlashcards();
+  showToast(t('pao.imported', plan.creates.length + plan.overwrites.length), 'success');
+};
+
+window.openPaoExportModal = function(deckId) {
+  const deckRow = _deckMap.get(deckId);
+  if (!deckRow || getDeckType(deckId) !== 'pao') return;
+  closeAllFlashModals();
+  const text = formatPaoExport(paoEntriesOf(deckId), deckRow.pao_code);
+  const html = `<div class="modal-overlay" id="paoExportModal" style="display:flex;" data-action="close-pao-export" data-overlay-close="true">
+    <div class="modal pao-import-modal">
+      <h2>${lucideIcon('download', 18, getDeckColorById(deckId))} ${t('pao.export')}</h2>
+      <input type="hidden" id="paoExportDeck" value="${esc(deckId)}">
+      <p class="pao-modal-hint">${t('pao.export_hint')}</p>
+      <textarea id="paoExportText" rows="12" spellcheck="false" readonly>${esc(text)}</textarea>
+      <div class="modal-actions">
+        <button class="modal-cancel" data-action="close-pao-export">${t('common.cancel')}</button>
+        <button class="btn" data-action="download-pao-export">${lucideIcon('download', 14)} ${t('pao.download')}</button>
+        <button class="modal-save" data-action="copy-pao-export">${lucideIcon('copy', 14)} ${t('pao.copy')}</button>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+};
+
+window.closePaoExportModal = function() {
+  const m = document.getElementById('paoExportModal'); if (m) m.remove();
+};
+
+window.copyPaoExport = async function() {
+  const area = document.getElementById('paoExportText');
+  if (!area) return;
+  try {
+    await navigator.clipboard.writeText(area.value);
+    showToast(t('common.copied'), 'success');
+  } catch { area.select(); }
+};
+
+window.downloadPaoExport = function() {
+  const area = document.getElementById('paoExportText');
+  const deckId = document.getElementById('paoExportDeck')?.value;
+  if (!area) return;
+  const name = (getDeckDisplayName(deckId) || 'pao').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'pao';
+  const url = URL.createObjectURL(new Blob([area.value], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${name}-pao.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+
+// ── PAO training ──
+// Three layers over one deck's filled cells, all in the practice
+// overlay the other sessions use: reflexes (one entry, one of its six
+// directions, timed and self-graded through the shared fsrsUpdate —
+// the latency only outlines a suggested grade, any button overrides
+// it), scenes (five six-digit scenes encoded in the head and recalled
+// at the end of the set, or decoded from words into digits), and long
+// numbers (12/30/60 digits as scenes of six, timed encoding, full
+// recall, per-scene scoring). A long number's missed cells pull both
+// directions of the missed role due in Reflexes: the digits failed in
+// the wild, whatever the schedule thought. Scenes store nothing —
+// they are the drill between the reflexes and the long number, and
+// only the long number is consequential enough to move a schedule.
+// Digits only, filled cells only; a partial grid trains what it has
+// and the menu says what it cannot do yet. Read-only sessions run
+// without recording, like rateCard. Pure planning/scoring lives in
+// js/pao-pure.js; this owns the overlay, the clock and the writes.
+const PAO_REFLEX_SESSION = 20; // quick items; the flashcard 10 would end a reflex warm-up as it starts
+const PAO_SCENE_SET = 5;
+let _paoTrain = null;        // the live session, whatever its mode
+let _paoTrainPending = false; // a rating or a recall write is in flight
+let _paoTrainTimer = null;    // the long number's encoding clock
+
+function paoStatsOf(deckId) {
+  const ids = new Set(paoEntriesOf(deckId).map(r => r.id));
+  return allPaoStats.filter(s => ids.has(s.entry_id));
+}
+
+// Stats go explicitly wherever entries do (the FK cascade is Local
+// only). Changed wording resets the reflexes that wording carried —
+// the chunk-edit rule: what was memorised is no longer what the cell
+// says — and only those.
+async function deletePaoStatsFor(entryIds, roles = null) {
+  const directions = roles ? roles.flatMap(r => [`number_${r}`, `${r}_number`]) : null;
+  for (const row of allPaoStats.filter(s => entryIds.includes(s.entry_id)
+      && (!directions || directions.includes(s.direction)))) {
+    await state.db.from('pao_stats').delete().eq('id', row.id);
+  }
+  allPaoStats = allPaoStats.filter(s => !(entryIds.includes(s.entry_id)
+    && (!directions || directions.includes(s.direction))));
+}
+
+const paoSeconds = (ms) => t('pao.latency',
+  new Intl.NumberFormat(getLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(ms / 1000));
+const paoGrouped = (digits) => String(digits).replace(/(\d{2})(?=\d)/g, '$1 ');
+const paoSceneTextHtml = (scene) => `<div class="pao-scene-text">${PAO_ROLES.map(role =>
+  `<div class="pao-scene-role"><span>${t(`pao.${role}`)}</span><strong>${esc(scene[role][role])}</strong></div>`).join('')}</div>`;
+
+function paoTrainStopTimer() {
+  if (_paoTrainTimer) { clearInterval(_paoTrainTimer); _paoTrainTimer = null; }
+}
+
+function paoTrainRender(meta, pct, body) {
+  paoTrainStopTimer();
+  const overlay = document.getElementById('practiceOverlay');
+  if (!overlay) return null;
+  overlay.innerHTML = `
+    <div class="practice-header">
+      ${practiceHeaderLogo()}
+      <div class="practice-progress-bar"><div class="practice-progress-fill" style="width:${pct}%;"></div></div>
+      <div class="practice-meta"><span class="practice-meta-text">${esc(meta)}</span></div>
+      <button class="practice-close" data-action="close-pao-training" aria-label="${esc(t('common.close'))}">${lucideIcon('x', 20, 'currentColor')}</button>
+    </div>
+    <div class="pao-train">${body}</div>`;
+  initMarquee();
+  overlay.scrollTop = 0;
+  return overlay;
+}
+
+const paoTrainMeta = (extra) =>
+  `${getDeckDisplayName(_paoTrain.deckId)}${extra ? ` · ${extra}` : ''}`;
+
+window.openPaoTraining = function(deckId) {
+  if (!_deckMap.get(deckId) || getDeckType(deckId) !== 'pao' || !paoEntriesOf(deckId).length) return;
+  _paoTrain = { deckId, mode: 'menu' };
+  _paoTrainPending = false;
+  showPracticeOverlay();
+  renderPaoTrainMenu();
+};
+
+// The shared entry behind the toolbar button, a section pill and
+// Welcome: training stays per deck, so one filled grid opens its menu
+// straight away and several ask which grid first — never a merged
+// session, whose scenes would mix two letter codes. A scope whose
+// grids are all empty gets the anchored notice a zero practice pill
+// gets, saying cells come first.
+window.openPaoTrainingEntry = function(scope, anchorEl) {
+  const decks = paoTrainingDecks(scope || '__all').filter(d => d.filled > 0);
+  if (!decks.length) { showAllCaughtUp('pao-empty', anchorEl); return; }
+  if (decks.length === 1) { window.openPaoTraining(decks[0].id); return; }
+  _paoTrain = null;
+  showPracticeOverlay();
+  paoTrainRender(t('pao.train'), 0, `
+    <h2 class="pao-train-title">${lucideIcon('layout-grid', 20)} ${t('pao.choose_deck')}</h2>
+    <div class="pao-train-modes">
+      ${decks.map(d => `
+      <div class="pao-train-mode">
+        <div class="pao-train-mode-head">${lucideIcon('layout-grid', 18, esc(d.color))}<strong>${esc(d.name)}</strong></div>
+        <p class="pao-train-count">${t('pao.filled', d.filled)} · ${d.due + d.fresh > 0 ? t('pao.reflex_counts', d.due, d.fresh) : t('pao.reflexes_up_to_date')}</p>
+        <button class="btn pao-train-start" data-action="open-pao-training" data-deck="${esc(d.id)}">${lucideIcon('play', 14)} ${t('pao.train')}</button>
+      </div>`).join('')}
+    </div>`);
+};
+
+window.closePaoTraining = function() {
+  paoTrainStopTimer();
+  _paoTrain = null;
+  hidePracticeOverlay();
+  renderFlashcards();
+};
+
+window.paoTrainMenu = function() {
+  if (!_paoTrain) return;
+  _paoTrain = { deckId: _paoTrain.deckId, mode: 'menu' };
+  renderPaoTrainMenu();
+};
+
+function renderPaoTrainMenu() {
+  const { deckId } = _paoTrain;
+  const entries = paoEntriesOf(deckId);
+  const counts = paoReflexCounts(paoReflexItems(entries, paoStatsOf(deckId)), new Date());
+  const scenes = paoScenesPossible(entries);
+  const reflexReady = counts.due + counts.fresh > 0;
+  const mode = (action, icon, title, hint, extra = '', disabled = false) => `
+    <div class="pao-train-mode${disabled ? ' pao-train-mode-off' : ''}">
+      <div class="pao-train-mode-head">${lucideIcon(icon, 18)}<strong>${title}</strong></div>
+      <p>${hint}</p>${extra}
+      ${action ? `<button class="btn pao-train-start" data-action="pao-train-mode" data-mode="${action}" ${disabled ? 'disabled' : ''}>${lucideIcon('play', 14)} ${t('pao.train')}</button>` : ''}
+    </div>`;
+  paoTrainRender(paoTrainMeta(t('pao.train')), 0, `
+    <h2 class="pao-train-title">${lucideIcon('brain', 20)} ${t('pao.train')}</h2>
+    ${state.readOnlyMode ? `<p class="pao-train-note">${t('pao.read_only_note')}</p>` : ''}
+    <div class="pao-train-modes">
+      ${mode('reflexes', 'zap', t('pao.reflexes'), t('pao.reflexes_hint'),
+        `<p class="pao-train-count">${reflexReady ? t('pao.reflex_counts', counts.due, counts.fresh) : t('pao.reflexes_caught_up')}</p>`, !reflexReady)}
+      ${mode('encode', 'eye', t('pao.scenes_encode'), t('pao.scenes_encode_hint'), '', !scenes)}
+      ${mode('decode', 'pencil', t('pao.scenes_decode'), t('pao.scenes_decode_hint'), '', !scenes)}
+      ${mode('', 'layers', t('pao.long_number'), t('pao.long_hint'), `
+        <div class="pao-train-lengths">${[12, 30, 60].map(n =>
+          `<button class="btn" data-action="pao-train-mode" data-mode="long" data-digits="${n}" ${scenes ? '' : 'disabled'}>${t('pao.digits_count', n)}</button>`).join('')}</div>`, !scenes)}
+    </div>
+    ${scenes ? '' : `<p class="pao-train-note">${t('pao.scenes_unavailable')}</p>`}`);
+}
+
+window.paoTrainMode = function(modeName, digits) {
+  if (!_paoTrain || _paoTrainPending) return;
+  const { deckId } = _paoTrain;
+  const entries = paoEntriesOf(deckId);
+  if (modeName === 'reflexes') {
+    const queue = planPaoReflexQueue(paoReflexItems(entries, paoStatsOf(deckId)), new Date(), PAO_REFLEX_SESSION);
+    if (!queue.length) { renderPaoTrainMenu(); return; }
+    _paoTrain = { deckId, mode: 'reflexes', queue, total: queue.length, done: 0, correct: 0, latencies: [] };
+    showPaoReflex();
+  } else if (modeName === 'encode' || modeName === 'decode') {
+    const scenes = makePaoLong(entries, PAO_SCENE_SET * 6);
+    if (!scenes) { renderPaoTrainMenu(); return; }
+    _paoTrain = { deckId, mode: modeName, scenes, index: 0, times: [], scores: [], shownAt: performance.now() };
+    if (modeName === 'encode') showPaoEncodeScene(); else showPaoDecodeScene();
+  } else if (modeName === 'long') {
+    const scenes = makePaoLong(entries, Number(digits) || 12);
+    if (!scenes) { renderPaoTrainMenu(); return; }
+    _paoTrain = { deckId, mode: 'long', scenes, digits: scenes.length * 6, shownAt: performance.now() };
+    showPaoLongEncode();
+  }
+};
+
+// ── Reflexes ──
+function showPaoReflex() {
+  const s = _paoTrain;
+  const item = s.queue[0];
+  if (!item) { showPaoReflexSummary(); return; }
+  s.shownAt = performance.now();
+  s.latency = null;
+  const code = paoCodeOrDefault(_deckMap.get(s.deckId)?.pao_code);
+  const prompt = item.forward
+    ? `<div class="pao-train-digits">${paoNumberLabel(item.entry.number)}</div>
+       ${item.role === 'person' ? `<div class="pao-train-initials">${esc(paoInitials(item.entry.number, code))}</div>` : ''}`
+    : `<div class="pao-train-word">${esc(item.entry[item.role])}</div>`;
+  paoTrainRender(paoTrainMeta(`${s.done} / ${s.total}`), Math.round(s.done / s.total * 100), `
+    <button type="button" class="pao-reflex-card" data-action="pao-reflex-reveal" aria-label="${esc(t('flashcards.tap_to_reveal'))}">
+      <span class="practice-card-label">${t(`pao.direction_${item.direction}`)}</span>
+      ${prompt}
+      <span class="practice-hint">${t('flashcards.tap_to_reveal')}</span>
+    </button>`);
+}
+
+window.paoReflexReveal = function() {
+  const s = _paoTrain;
+  if (!s || s.mode !== 'reflexes' || s.latency !== null || _paoTrainPending) return;
+  const item = s.queue[0];
+  if (!item) return;
+  s.latency = performance.now() - s.shownAt;
+  const suggested = paoSuggestedRating(s.latency);
+  const answer = item.forward ? esc(item.entry[item.role]) : paoNumberLabel(item.entry.number);
+  const context = PAO_ROLES.map(r => item.entry[r]).filter(Boolean).join(' · ');
+  const ratings = [[1, 'again'], [2, 'hard'], [3, 'good'], [4, 'easy']];
+  paoTrainRender(paoTrainMeta(`${s.done} / ${s.total}`), Math.round(s.done / s.total * 100), `
+    <div class="pao-reflex-card pao-reflex-revealed">
+      <span class="practice-card-label">${t(`pao.direction_${item.direction}`)} · ${paoNumberLabel(item.entry.number)}</span>
+      <div class="pao-train-word">${answer}</div>
+      <div class="pao-train-context">${esc(context)}</div>
+      <div class="pao-train-time">${lucideIcon('clock', 14)} ${paoSeconds(s.latency)}</div>
+    </div>
+    <p class="pao-train-note">${t('pao.suggested_grade')}</p>
+    <div class="practice-buttons" id="paoRatingButtons">
+      ${ratings.map(([n, key]) => `<button class="rating-btn rating-${key}${n === suggested ? ' pao-rating-suggested' : ''}" data-action="pao-reflex-rate" data-rating="${n}">${t(`flashcards.${key}`)}</button>`).join('')}
+    </div>`);
+};
+
+async function persistPaoReflex(item, rating, latency) {
+  const now = new Date();
+  const base = item.stats || { stability: 0, difficulty: 5, review_count: 0, relearning: 0, last_review: null };
+  const fields = {
+    ...fsrsUpdate(base, rating, now),
+    last_latency_ms: Math.round(latency),
+    recent_latencies: JSON.stringify(paoAppendLatency(item.stats?.recent_latencies, latency)),
+    updated_at: now.toISOString(),
+  };
+  if (item.stats?.id) {
+    const { error } = await state.db.from('pao_stats').update(fields).eq('id', item.stats.id);
+    if (error) throw error;
+    Object.assign(item.stats, fields);
+  } else {
+    const { data, error } = await state.db.from('pao_stats')
+      .insert({ entry_id: item.entry.id, direction: item.direction, ...fields }).select('*');
+    if (error) throw error;
+    item.stats = (data && data[0]) || { entry_id: item.entry.id, direction: item.direction, ...fields };
+    allPaoStats.push(item.stats);
+  }
+}
+
+window.paoReflexRate = async function(rating) {
+  const s = _paoTrain;
+  rating = Number(rating);
+  if (!s || s.mode !== 'reflexes' || s.latency === null || _paoTrainPending || !s.queue.length) return;
+  _paoTrainPending = true;
+  document.querySelectorAll('#paoRatingButtons .rating-btn').forEach(b => b.disabled = true);
+  try {
+    const item = s.queue[0];
+    // Read-only: the session advances, the schedule never hears of it.
+    if (!state.readOnlyMode) await persistPaoReflex(item, rating, s.latency);
+    s.queue.shift();
+    s.done++;
+    if (rating >= 3) s.correct++;
+    s.latencies.push(s.latency);
+    showPaoReflex();
+  } catch (e) {
+    showToast(t('toast.update_failed') + ': ' + (e?.message || e), 'error');
+    document.querySelectorAll('#paoRatingButtons .rating-btn').forEach(b => b.disabled = false);
+  } finally {
+    _paoTrainPending = false;
+  }
+};
+
+function paoSummaryActions(againMode, digits = null) {
+  return `<div class="practice-summary-actions">
+    ${againMode ? `<button class="btn practice-continue-btn" data-action="pao-train-mode" data-mode="${againMode}"${digits ? ` data-digits="${digits}"` : ''}>${t('pao.again_session')}</button>` : ''}
+    <button class="btn" data-action="pao-train-menu">${t('pao.back_to_training')}</button>
+    <button class="btn practice-done-btn" data-action="close-pao-training">${t('common.close')}</button>
+  </div>`;
+}
+
+const paoStatHtml = (value, label) =>
+  `<div class="practice-summary-stat"><span class="practice-stat-val">${value}</span><span class="practice-stat-lbl">${label}</span></div>`;
+
+function showPaoReflexSummary() {
+  const s = _paoTrain;
+  const accuracy = s.done ? Math.round(s.correct / s.done * 100) : 0;
+  const mean = s.latencies.length ? s.latencies.reduce((a, b) => a + b, 0) / s.latencies.length : 0;
+  const more = planPaoReflexQueue(paoReflexItems(paoEntriesOf(s.deckId), paoStatsOf(s.deckId)), new Date(), 1).length > 0;
+  paoTrainRender(paoTrainMeta(t('pao.reflexes')), 100, `
+    <div class="practice-summary">
+      ${practiceSummaryLogo()}
+      <h2>${t('flashcards.session_complete')}</h2>
+      <div class="practice-summary-stats">
+        ${paoStatHtml(s.done, t('pao.reflexes_reviewed'))}
+        ${paoStatHtml(s.correct, t('flashcards.good_plus'))}
+        ${paoStatHtml(`${accuracy}%`, t('flashcards.accuracy'))}
+        ${paoStatHtml(paoSeconds(mean), t('pao.mean_time'))}
+      </div>
+      ${paoSummaryActions(more ? 'reflexes' : '')}
+    </div>`);
+}
+
+// Every typed PAO field is one scene: digits only, six at most
+// (paoCapDigits), enforced on the input event so typing, paste, drop
+// and autofill all meet the same cap. No maxlength attribute — the
+// browser would truncate a pasted "12 34 56 78" by characters before
+// the separators could be stripped, losing digits that fit. The
+// previous value is remembered per field only to tell reaching six
+// digits from already having them: filling a recall scene by typing
+// or pasting at its end moves to the next scene, while editing a
+// full field, deleting, or inserting mid-field never steals focus.
+// Decode has no next field; Enter still checks it.
+const _paoDigitFields = new WeakMap();
+window.paoDigitsChanged = function(el, e) {
+  if (!el) return;
+  const cap = Number(el.dataset.paoDigits) || PAO_SCENE_DIGITS;
+  const before = _paoDigitFields.get(el) ?? '';
+  const { digits, caret } = paoCapDigits(el.value, cap, el.selectionStart);
+  if (el.value !== digits) el.value = digits;
+  _paoDigitFields.set(el, digits);
+  try { el.setSelectionRange(caret, caret); } catch { /* no selection to restore */ }
+  const inserted = !e?.inputType || e.inputType.startsWith('insert');
+  if (!inserted || digits.length < cap || before.length >= cap || caret < digits.length) return;
+  if (!el.classList.contains('pao-recall-input')) return;
+  const fields = [...document.querySelectorAll('.pao-recall-input')];
+  const next = fields[fields.indexOf(el) + 1];
+  if (!next) return;
+  next.focus();
+  try { next.setSelectionRange(next.value.length, next.value.length); } catch { /* focus alone is enough */ }
+};
+
+// Backspace with nothing before the caret steps back a scene instead
+// of doing nothing — focus only, so the same keystroke never also
+// eats the previous scene's last digit.
+window.paoDigitsBackspace = function(el, e) {
+  if (!el || el.selectionStart !== 0 || el.selectionEnd !== 0) return;
+  if (!el.classList.contains('pao-recall-input')) return;
+  const fields = [...document.querySelectorAll('.pao-recall-input')];
+  const prev = fields[fields.indexOf(el) - 1];
+  if (!prev) return;
+  e.preventDefault();
+  prev.focus();
+  try { prev.setSelectionRange(prev.value.length, prev.value.length); } catch { /* focus alone is enough */ }
+};
+
+// ── Scenes ──
+function showPaoEncodeScene() {
+  const s = _paoTrain;
+  const scene = s.scenes[s.index];
+  s.shownAt = performance.now();
+  paoTrainRender(paoTrainMeta(t('pao.scene_of', s.index + 1, s.scenes.length)),
+    Math.round(s.index / s.scenes.length * 100), `
+    <div class="pao-reflex-card">
+      <span class="practice-card-label">${t('pao.scene_label', s.index + 1)}</span>
+      <div class="pao-train-digits">${paoGrouped(paoSceneDigits(scene))}</div>
+      <p class="pao-train-note">${t('pao.encode_prompt')}</p>
+    </div>
+    <div class="practice-summary-actions">
+      <button class="btn practice-done-btn" data-action="pao-encode-done">${t('common.done')}</button>
+    </div>`);
+}
+
+window.paoEncodeDone = function() {
+  const s = _paoTrain;
+  if (!s || s.mode !== 'encode') return;
+  s.times.push(performance.now() - s.shownAt);
+  s.index++;
+  if (s.index < s.scenes.length) showPaoEncodeScene();
+  else { s.encodingMs = s.times.reduce((a, b) => a + b, 0); showPaoRecall(); }
+};
+
+function showPaoDecodeScene() {
+  const s = _paoTrain;
+  const scene = s.scenes[s.index];
+  s.shownAt = performance.now();
+  paoTrainRender(paoTrainMeta(t('pao.scene_of', s.index + 1, s.scenes.length)),
+    Math.round(s.index / s.scenes.length * 100), `
+    <div class="pao-reflex-card">
+      <span class="practice-card-label">${t('pao.decode_prompt')}</span>
+      ${paoSceneTextHtml(scene)}
+    </div>
+    <div class="pao-train-answer">
+      <input type="text" id="paoDecodeInput" class="pao-digits-input" data-action="pao-decode-input" data-pao-digits="${PAO_SCENE_DIGITS}"
+        inputmode="numeric" autocomplete="off" placeholder="${esc(t('pao.type_six'))}"
+        aria-label="${esc(t('pao.type_six'))}">
+      <button class="btn practice-done-btn" data-action="pao-decode-check">${t('pao.check')}</button>
+    </div>`);
+  document.getElementById('paoDecodeInput')?.focus();
+}
+
+window.paoDecodeCheck = function() {
+  const s = _paoTrain;
+  if (!s || s.mode !== 'decode' || s.scores.length > s.index) return;
+  const typed = document.getElementById('paoDecodeInput')?.value || '';
+  const score = scorePaoScene(s.scenes[s.index], typed);
+  s.scores.push(score);
+  s.times.push(performance.now() - s.shownAt);
+  const last = s.index + 1 >= s.scenes.length;
+  paoTrainRender(paoTrainMeta(t('pao.scene_of', s.index + 1, s.scenes.length)),
+    Math.round((s.index + 1) / s.scenes.length * 100), `
+    <div class="pao-reflex-card ${score.exact ? 'pao-scene-ok' : 'pao-scene-missed'}">
+      <span class="practice-card-label">${t('pao.scene_label', s.index + 1)}</span>
+      ${paoSceneTextHtml(s.scenes[s.index])}
+      <div class="pao-train-verdict">${lucideIcon(score.exact ? 'check' : 'x', 18)}
+        ${score.exact ? t('pao.scene_correct') : esc(t('pao.scene_wrong', paoGrouped(score.truth)))}</div>
+      ${score.typed && !score.exact ? `<div class="pao-train-context">${esc(paoGrouped(score.typed))}</div>` : ''}
+    </div>
+    <div class="practice-summary-actions">
+      <button class="btn practice-done-btn" data-action="pao-decode-next">${last ? t('common.done') : t('pao.next')}</button>
+    </div>`);
+};
+
+window.paoDecodeNext = function() {
+  const s = _paoTrain;
+  if (!s || s.mode !== 'decode') return;
+  s.index++;
+  if (s.index < s.scenes.length) showPaoDecodeScene();
+  else showPaoSceneResults(s.scores, s.times.reduce((a, b) => a + b, 0), null, 'pao.total_time');
+};
+
+// ── Long numbers, and the recall both long and encode share ──
+function showPaoLongEncode() {
+  const s = _paoTrain;
+  paoTrainRender(paoTrainMeta(t('pao.digits_count', s.digits)), 0, `
+    <p class="pao-train-note">${t('pao.long_encode_hint')}</p>
+    <div class="pao-long-clock" id="paoTrainClock">${paoSeconds(0)}</div>
+    <div class="pao-long-grid">${s.scenes.map((scene, i) => `
+      <div class="pao-long-chunk"><span>${i + 1}</span><strong>${paoGrouped(paoSceneDigits(scene))}</strong></div>`).join('')}
+    </div>
+    <div class="practice-summary-actions">
+      <button class="btn practice-done-btn" data-action="pao-long-done">${t('common.done')}</button>
+    </div>`);
+  _paoTrainTimer = setInterval(() => {
+    const el = document.getElementById('paoTrainClock');
+    if (!el || !_paoTrain) { paoTrainStopTimer(); return; }
+    el.textContent = paoSeconds(performance.now() - _paoTrain.shownAt);
+  }, 100);
+}
+
+window.paoLongDone = function() {
+  const s = _paoTrain;
+  if (!s || s.mode !== 'long' || s.encodingMs !== undefined) return;
+  s.encodingMs = performance.now() - s.shownAt;
+  showPaoRecall();
+};
+
+function showPaoRecall() {
+  const s = _paoTrain;
+  paoTrainRender(paoTrainMeta(t('pao.recall_title')), 50, `
+    <h2 class="pao-train-title">${t('pao.recall_title')}</h2>
+    <p class="pao-train-note">${t('pao.recall_hint')}</p>
+    <div class="pao-recall-list">${s.scenes.map((_, i) => `
+      <label class="pao-recall-row"><span>${t('pao.scene_label', i + 1)}</span>
+        <input type="text" class="pao-digits-input pao-recall-input" data-action="pao-recall-input" data-pao-digits="${PAO_SCENE_DIGITS}" data-scene="${i}"
+          inputmode="numeric" autocomplete="off" placeholder="${esc(t('pao.type_six'))}">
+      </label>`).join('')}
+    </div>
+    <div class="practice-summary-actions">
+      <button class="btn practice-done-btn" id="paoRecallSubmit" data-action="pao-recall-submit">${t('pao.submit_recall')}</button>
+    </div>`);
+  document.querySelector('.pao-recall-input')?.focus();
+}
+
+// Pull a long number's missed reflexes due now. One already due stays
+// as it is (pulling must never postpone), a future one moves to now
+// with its FSRS state intact, and a never-reviewed one gets a row
+// whose next_review alone says it failed before it was ever scheduled.
+async function pullPaoReflexes(scores) {
+  const now = new Date();
+  let pulled = 0;
+  for (const { entry, direction } of paoPulledReflexes(scores)) {
+    const row = allPaoStats.find(x => x.entry_id === entry.id && x.direction === direction);
+    if (row?.next_review && new Date(row.next_review) <= now) continue;
+    if (row) {
+      const fields = { next_review: now.toISOString(), updated_at: now.toISOString() };
+      const { error } = await state.db.from('pao_stats').update(fields).eq('id', row.id);
+      if (error) throw error;
+      Object.assign(row, fields);
+    } else {
+      const fresh = { entry_id: entry.id, direction, stability: 0, difficulty: 5,
+        last_review: null, next_review: now.toISOString(), review_count: 0, relearning: 0,
+        updated_at: now.toISOString() };
+      const { data, error } = await state.db.from('pao_stats').insert(fresh).select('*');
+      if (error) throw error;
+      allPaoStats.push((data && data[0]) || fresh);
+    }
+    pulled++;
+  }
+  return pulled;
+}
+
+window.paoRecallSubmit = async function() {
+  const s = _paoTrain;
+  if (!s || (s.mode !== 'encode' && s.mode !== 'long') || _paoTrainPending || s.scores?.length) return;
+  _paoTrainPending = true;
+  const btn = document.getElementById('paoRecallSubmit');
+  if (btn) btn.disabled = true;
+  try {
+    const inputs = [...document.querySelectorAll('.pao-recall-input')];
+    const scores = s.scenes.map((scene, i) =>
+      scorePaoScene(scene, inputs.find(el => Number(el.dataset.scene) === i)?.value || ''));
+    s.scores = scores;
+    // Only the long number moves a schedule, and never in read-only.
+    const pulled = s.mode === 'long' && !state.readOnlyMode ? await pullPaoReflexes(scores) : null;
+    showPaoSceneResults(scores, s.encodingMs, pulled);
+  } catch (e) {
+    s.scores = [];
+    if (btn) btn.disabled = false;
+    showToast(t('toast.update_failed') + ': ' + (e?.message || e), 'error');
+  } finally {
+    _paoTrainPending = false;
+  }
+};
+
+function showPaoSceneResults(scores, timeMs, pulled, timeKey = 'pao.encoding_time') {
+  const s = _paoTrain;
+  const exact = scores.filter(x => x.exact).length;
+  const digitsOk = scores.reduce((a, x) => a + x.digitsOk, 0);
+  const totalDigits = scores.length * 6;
+  paoTrainRender(paoTrainMeta(t('flashcards.session_complete')), 100, `
+    <div class="practice-summary pao-train-results">
+      ${practiceSummaryLogo()}
+      <h2>${t('flashcards.session_complete')}</h2>
+      <div class="practice-summary-stats">
+        ${paoStatHtml(`${exact} / ${scores.length}`, t('pao.scenes_exact'))}
+        ${paoStatHtml(`${digitsOk} / ${totalDigits}`, t('pao.digits_right'))}
+        ${paoStatHtml(paoSeconds(timeMs || 0), t(timeKey))}
+      </div>
+      ${pulled === null ? '' : `<p class="pao-train-note">${pulled ? t('pao.pulled_reflexes', pulled) : t('pao.nothing_pulled')}</p>`}
+      <div class="pao-result-list">${scores.map((score, i) => `
+        <div class="pao-result-row ${score.exact ? 'pao-scene-ok' : 'pao-scene-missed'}">
+          <div class="pao-result-head">
+            <span>${lucideIcon(score.exact ? 'check' : 'x', 15)} ${t('pao.scene_label', i + 1)}</span>
+            <strong>${paoGrouped(score.truth)}</strong>
+            ${score.exact ? '' : `<span class="pao-result-typed">${esc(score.typed ? paoGrouped(score.typed) : '—')}</span>`}
+          </div>
+          <div class="pao-train-context">${esc(PAO_ROLES.map(r => s.scenes[i][r][r]).join(' · '))}</div>
+        </div>`).join('')}
+      </div>
+      ${paoSummaryActions(s.mode, s.mode === 'long' ? s.digits : null)}
+    </div>`);
+}
+
+
 // ── New Deck ──
 // Section helpers — mirrors the Lists page's chain/convert logic.
 // nextFlashSortOrder: next sort_order within one parent (0 when empty).
@@ -1621,14 +2630,16 @@ function flashChildRow(parentId, name) {
   return [..._deckMap.values()].find(d => (d.parent_id ?? null) === (parentId ?? null) && (d.name || '').toLowerCase() === name.toLowerCase()) || null;
 }
 
-// Convert a bucket deck into a section: its cards and texts move into a
+// Convert a bucket deck into a section: its cards, texts and PAO entries move into a
 // fresh '*' bucket inside it first (like Lists/TODOs/Habits), then the
 // row flips to kind='section'. The sequence runs through
 // runDeckToSectionMigration (checked writes, flip last, id-precise
 // rollback), so a failed move can never strand items inside a section
-// row, where deck buckets never render them. The '*' bucket keeps the
-// converted deck's explicit type when it has one, so an empty text
-// deck's star bucket still renders as a text deck.
+// row, where deck buckets never render them. The '*' bucket carries
+// the converted deck's type and PAO letter code, so an empty text
+// deck's star bucket still renders as a text deck and a converted
+// grid keeps the letters its cells were chosen under — the code
+// describes the entries, not the section the original row becomes.
 async function convertDeckToSection(row) {
   // Reload first: a failed attempt never reaches the reload at the end
   // of this function, so the map may not know about a leftover '*' bucket
@@ -1642,12 +2653,18 @@ async function convertDeckToSection(row) {
   // moves add the deck's remaining items into the same bucket.
   const existingStar = flashChildRow(row.id, '*');
   let starId = existingStar?.id || null;
-  if (!starId) {
+  const carried = starBucketCarriedFields(row, ['deck_type', 'pao_code']);
+  if (starId) {
+    // A leftover may predate an edit to the deck (or this fix): sync
+    // the carried fields before anything moves, checked, so the
+    // retry cannot land the entries in a bucket with stale letters.
+    const { error } = await state.db.from('flashcard_decks').update(carried).eq('id', starId);
+    if (error) throw error;
+  } else {
     const starRow = {
       name: '*', shortname: null, color: row.color || FLASH_SECTION_DEFAULT_COLOR,
-      sort_order: 0, kind: 'bucket', parent_id: row.id,
+      sort_order: 0, kind: 'bucket', parent_id: row.id, ...carried,
     };
-    if (row.deck_type) starRow.deck_type = row.deck_type;
     const { data, error } = await state.db.from('flashcard_decks').insert(starRow).select();
     if (error) throw error;
     starId = data?.[0]?.id;
@@ -1712,6 +2729,7 @@ window.openAddFlashDeckModal = function(sectionId) {
       <div class="deck-type-selector">
         <button class="deck-type-btn active" id="deckTypeFlashcard" data-action="select-deck-type" data-type="flashcard">${lucideIcon('layers', 14)} ${t('flashcards.type_flashcard')}</button>
         <button class="deck-type-btn" id="deckTypeText" data-action="select-deck-type" data-type="text">${lucideIcon('book-open', 14)} ${t('flashcards.type_text')}</button>
+        <button class="deck-type-btn" id="deckTypePao" data-action="select-deck-type" data-type="pao">${lucideIcon('layout-grid', 14)} ${t('pao.type')}</button>
       </div>
       <input type="hidden" id="newDeckType" value="flashcard">
       <div class="modal-actions">
@@ -1731,6 +2749,7 @@ window.selectDeckType = function(type) {
   document.getElementById('newDeckType').value = type;
   document.getElementById('deckTypeFlashcard').classList.toggle('active', type === 'flashcard');
   document.getElementById('deckTypeText').classList.toggle('active', type === 'text');
+  document.getElementById('deckTypePao').classList.toggle('active', type === 'pao');
 };
 
 window.closeAddFlashDeckModal = function() {
@@ -1747,7 +2766,7 @@ window.saveNewFlashDeck = async function() {
   const startParentId = modal?.dataset.parentId || null;
   const name = segments[segments.length - 1];
 
-  const type = document.getElementById('newDeckType').value === 'text' ? 'text' : 'flashcard';
+  const type = ['text', 'pao'].includes(document.getElementById('newDeckType').value) ? document.getElementById('newDeckType').value : 'flashcard';
   if (state.db.connected) {
     const shortname = document.getElementById('newDeckShortname').value.trim() || null;
     const color = document.getElementById('newDeckColor').value;
@@ -1778,7 +2797,7 @@ window.saveNewFlashDeck = async function() {
 };
 
 function closeAllFlashModals() {
-  ['addFlashcardModal', 'editFlashcardModal', 'addDraftModal', 'addFlashDeckModal', 'addTextModal', 'editTextModal', 'editDeckModal', 'importFlashModal', 'editChunkModal'].forEach(id => {
+  ['addFlashcardModal', 'editFlashcardModal', 'addDraftModal', 'addFlashDeckModal', 'addTextModal', 'editTextModal', 'editDeckModal', 'importFlashModal', 'editChunkModal', 'paoEntryModal', 'paoImportModal', 'paoExportModal'].forEach(id => {
     const m = document.getElementById(id); if (m) m.remove();
   });
   if (window.closeChunkPanel) window.closeChunkPanel();
@@ -1928,7 +2947,7 @@ function showNextCard() {
       ${practiceHeaderLogo()}
       <div class="practice-progress-bar"><div class="practice-progress-fill" style="width:${pct}%;"></div></div>
       <div class="practice-meta"><span class="practice-meta-text">${sessionDone} / ${sessionTotal} · ${esc(getDeckDisplayName(deckIdForCard(card)))}${card.relearning ? ` · ${t('flashcards.relearning')}` : ''}</span></div>
-      <button class="practice-close" data-action="end-practice">✕</button>
+      <button class="practice-close" data-action="end-practice" aria-label="${esc(t('common.close'))}">${lucideIcon('x', 20, 'currentColor')}</button>
     </div>
     <div class="practice-card-area" data-action="toggle-card" tabindex="0" role="button" aria-label="${t('flashcards.toggle_card')}" aria-pressed="false">
       <div class="practice-card" id="practiceCard">
@@ -2058,7 +3077,10 @@ function showAllCaughtUp(kind, anchorEl) {
   const subtitle = kind === 'texts'
     ? t('text_revision.all_caught_up_texts')
     : t('flashcards.all_caught_up_cards');
-  const msg = `${t('flashcards.all_caught_up')} ${subtitle}`;
+  // An empty PAO grid is not caught up, it is not started: its notice
+  // is the hint alone, in the same anchored tooltip.
+  const msg = kind === 'pao-empty' ? t('pao.empty_grid_hint')
+    : `${t('flashcards.all_caught_up')} ${subtitle}`;
 
   // Show as an anchored tooltip near the clicked button
   if (anchorEl) {
@@ -3237,7 +4259,7 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
       ${practiceHeaderLogo()}
       <div class="practice-progress-bar"><div class="practice-progress-fill" style="width:0%;"></div></div>
       <div class="practice-meta"><span class="practice-meta-text">${esc(text.title)}${authorStr}</span>${trFreePractice ? ` <span class="tr-practice-badge">${t('text_revision.free_practice')}</span>` : ''}${trAllChunks ? ` <span class="tr-practice-badge">${trAllChunksFrom > 0 ? t('text_revision.from_chunk', trAllChunksFrom + 1, allChunks.length) : t('text_revision.all_chunks')}</span>` : ''}</div>
-      <button class="practice-close" data-action="end-text-practice">X</button>
+      <button class="practice-close" data-action="end-text-practice" aria-label="${esc(t('common.close'))}">${lucideIcon('x', 20, 'currentColor')}</button>
     </div>
     <div class="tr-practice-area">
       <div class="tr-context-section">
@@ -3904,8 +4926,10 @@ window.openImportModal = async function() {
   // Bucket-only, tree order, path labels — like deckOptionsForEdit.
   // (Import targets a deck, never a section.)
   const importTree = getDeckTree();
+  // PAO decks are not targets: this modal imports cards or texts, and
+  // either would be invisible in a grid. The grid has its own import.
   const deckOptions = flattenTree(importTree.roots)
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId)
+    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId && getDeckType(n.id) !== 'pao')
     .map(n => {
       const label = pathLabelOf(n, importTree.byId) || t('common.category_default');
       return `<option value="${esc(n.id)}">${esc(label)}</option>`;
@@ -4370,7 +5394,7 @@ function getTexts() { return allTexts; }
 function getTextProgress() { return allChunkProgress; }
 function getRevisableTextProgress() { return allTexts.flatMap(tx => revisableChunkProgress(tx)); }
 
-export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, loadFlashcardDecks, getFlashcardDecks, getDeckColor };
+export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, getPaoTrainingDecks, loadFlashcardDecks, getFlashcardDecks, getDeckColor };
 window.renderFlashcards = renderFlashcards;
 window.setFlashcardFilter = setFlashcardFilter;
 window.refreshFlashcards = refreshFlashcards;
@@ -4393,7 +5417,7 @@ function resolveDraftDeckId(proposed) {
 function proposalDeckOptions(current) {
   const tree = getDeckTree();
   const paths = flattenTree(tree.roots)
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId)
+    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId && getDeckType(n.id) !== 'pao')
     .map(n => pathLabelOf(n, tree.byId));
   const values = [...new Set([...paths, current || ''])];
   return values.map(v =>
@@ -4407,7 +5431,8 @@ async function deleteDeck(deckId) {
   const cards = allCards.filter(c => deckIdForCard(c) === deckId);
   const texts = allTexts.filter(tx => deckIdForText(tx) === deckId);
   const drafts = deckRow ? allDrafts.filter(d => resolveDraftDeckId(d.proposed_deck) === deckId) : [];
-  const total = cards.length + texts.length;
+  const paoEntries = paoEntriesOf(deckId);
+  const total = cards.length + texts.length + paoEntries.length;
   const msg = total > 0
     ? `Delete "${deckName}" and its ${total} item(s)? This cannot be undone.`
     : `Delete empty deck "${deckName}"?`;
@@ -4416,6 +5441,11 @@ async function deleteDeck(deckId) {
     // Delete drafts targeting this deck. Proposed values are paths,
     // not just names, so drafts are deleted by id, not by name match.
     for (const d of drafts) await state.db.from('flashcard_notes').delete().eq('id', d.id);
+    // PAO entries go explicitly, before the deck row: the FK cascade is
+    // Local SQLite only, and on Drive orphaned cells would outlive the
+    // grid they belonged to.
+    if (paoEntries.length) await deletePaoStatsFor(paoEntries.map(r => r.id));
+    if (paoEntries.length) await state.db.from('pao_entries').delete().eq('deck_id', deckId);
     // CASCADE on FK — deleting the deck removes all its flashcards + texts
     if (deckRow) {
       await state.db.from('flashcard_decks').delete().eq('id', deckRow.id);
@@ -4436,7 +5466,7 @@ window.deleteDeck = deleteDeck;
 // ── Delete Section ──
 // Mirrors deleteListSection: empty sections delete directly, non-empty
 // ones ask whether to move the children up one level or delete the
-// whole subtree (decks, their cards/texts, and targeting drafts).
+// whole subtree (decks, their cards/texts/PAO entries, and targeting drafts).
 let _pendingFlashSectionDelete = null;
 
 function deleteFlashSection(sectionId) {
@@ -4521,6 +5551,8 @@ window.deleteFlashSectionSubtree = async function() {
     for (const d of allDrafts.filter(x => resolveDraftDeckId(x.proposed_deck) === bid)) {
       await state.db.from('flashcard_notes').delete().eq('id', d.id);
     }
+    await deletePaoStatsFor(paoEntriesOf(bid).map(r => r.id));
+    await state.db.from('pao_entries').delete().eq('deck_id', bid);
   }
   for (const n of subtree.filter(n => n.kind === 'section').reverse()) {
     await state.db.from('flashcard_decks').delete().eq('id', n.id);
@@ -4537,6 +5569,18 @@ function openEditDeckModal(deckId) {
   const deckRow = _deckMap.get(deckId);
   if (!deckRow) return;
   closeAllFlashModals();
+  // A PAO deck's letter code is edited here, one field per digit —
+  // the deck's own settings, not a global one: two grids may run two
+  // codes. Null in storage reads as the default (js/pao-pure.js).
+  const isPao = getDeckType(deckId) === 'pao';
+  const code = paoCodeOrDefault(deckRow.pao_code);
+  const codeHtml = isPao ? `
+      <label>${t('pao.code_label')}</label>
+      <div class="pao-code-fields">
+        ${[...code].map((ch, d) => `<label class="pao-code-field"><span>${d}</span><input type="text" id="paoCodeDigit${d}" value="${esc(ch)}" maxlength="2" autocomplete="off" spellcheck="false" data-action="pao-code-field" data-digit="${d}" aria-label="${esc(t('pao.code_label'))} ${d}"></label>`).join('')}
+      </div>
+      <p class="pao-modal-hint">${t('pao.code_hint')}</p>
+      <p class="pao-code-warning" id="paoCodeWarning" hidden></p>` : '';
   const html = `<div class="modal-overlay" id="editDeckModal" style="display:flex;" data-action="close-edit-deck" data-overlay-close="true">
     <div class="modal">
       <h2>${lucideIcon('pencil', 18, '#f59e0b')} ${t('flashcards.edit_deck')}</h2>
@@ -4553,6 +5597,7 @@ function openEditDeckModal(deckId) {
           <input type="color" id="editDeckColor" value="${esc(deckRow.color || FLASH_DEFAULT_COLOR)}">
         </div>
       </div>
+      ${codeHtml}
       <div class="modal-actions">
         <button class="modal-cancel" data-action="close-edit-deck">${t('common.cancel')}</button>
         <button class="modal-save" data-action="save-edit-deck">${t('common.save')}</button>
@@ -4560,8 +5605,22 @@ function openEditDeckModal(deckId) {
     </div>
   </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  if (isPao) window.paoCodeFieldChanged();
   document.getElementById(deckRow.is_protected ? 'editDeckShortname' : 'editDeckName').focus();
 }
+
+// Live duplicate warning for the letter-code fields: duplicates are
+// said out loud, never blocked — the code is a personal mnemonic.
+window.paoCodeFieldChanged = function(el) {
+  if (el) el.value = el.value.toUpperCase().slice(-1);
+  const warning = document.getElementById('paoCodeWarning');
+  if (!warning) return;
+  const letters = Array.from({ length: 10 }, (_, d) => document.getElementById(`paoCodeDigit${d}`)?.value || '');
+  const code = parsePaoCode(letters.join(''));
+  const dups = code ? paoCodeDuplicates(code) : [];
+  warning.hidden = !dups.length;
+  warning.textContent = dups.length ? t('pao.code_duplicate', dups.join(', ')) : '';
+};
 
 window.openEditDeckModal = openEditDeckModal;
 
@@ -4579,6 +5638,7 @@ async function rollbackDeckRow(deckId, deckRow) {
   const { error } = await state.db.from('flashcard_decks').update({
     name: deckRow.name, shortname: deckRow.shortname, color: deckRow.color,
     parent_id: deckRow.parent_id ?? null, sort_order: deckRow.sort_order,
+    pao_code: deckRow.pao_code ?? null,
   }).eq('id', deckId);
   return error;
 }
@@ -4620,6 +5680,12 @@ window.saveEditDeck = async function() {
   }
 
   const updates = { shortname: shortname || null, color, parent_id: targetParentId };
+  if (getDeckType(deckId) === 'pao' && document.getElementById('paoCodeDigit0')) {
+    const letters = Array.from({ length: 10 }, (_, d) => document.getElementById(`paoCodeDigit${d}`)?.value || '');
+    const code = parsePaoCode(letters.join(''));
+    if (!code) { showToast(t('pao.code_invalid'), 'error'); return; }
+    updates.pao_code = code;
+  }
   if (!deckRow.is_protected) updates.name = targetName;
   if (targetParentId !== (deckRow.parent_id ?? null)) updates.sort_order = nextFlashSortOrder(targetParentId);
   // Checked writes: the rename is one logical operation. A failed deck

@@ -11,7 +11,7 @@ import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCat
 import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml, privacyLabelEyeKey } from './privacy.js';
 import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
-import { getFlashcards, getTexts, getRevisableTextProgress } from './flashcards.js';
+import { getFlashcards, getTexts, getRevisableTextProgress, getPaoTrainingDecks } from './flashcards.js';
 import { sharedBadge } from './sharing-ui.js';
 import { parseLocalDate, isHabitSnoozed, toDateStr, isDateOnly, isDueOverdue, isDueSoon, compareDueDates, addDays } from './calendar-pure.js';
 import { collectRangeEvents, dayCellHTML } from './calendar.js';
@@ -23,6 +23,7 @@ let wHabitCompletionsWeek = 0;
 let wFlashcards = [];
 let wTexts = [];
 let wTextProgress = [];
+let wPaoDecks = [];
 let wBirthdays = [];
 // Weeks from the current week shown in the Welcome calendar strip.
 // Welcome-owned: navigating here never moves the Calendar tab's anchor.
@@ -112,6 +113,7 @@ function syncWelcomeCaches() {
   wFlashcards = getFlashcards();
   wTexts = getTexts();
   wTextProgress = getRevisableTextProgress();
+  wPaoDecks = getPaoTrainingDecks();
   wBirthdays = state.allBirthdays;
 }
 
@@ -740,6 +742,30 @@ function renderWelcome() {
       html += `<div class="welcome-flash-done">${lucideIcon('circle-check', 16, '#22c55e')} ${esc(t('welcome.texts_up_to_date'))}</div>`;
     }
   }
+  // PAO training, in the same bucket and the same shape as texts: a
+  // separator, the reflex counts, one button. Only grids with cells
+  // in them appear — an empty grid is a project, not a review, and
+  // Today never nags about a deck that was only just created. The
+  // counts are the training menu's own (due and new reflexes, summed
+  // over the grids); the button stays even caught up, because scenes
+  // and long numbers train whatever the reflex schedule says. No
+  // practiced-today state: reflexes are one layer of three, and a
+  // long number at breakfast would still read as nothing done.
+  const paoDecks = wPaoDecks.filter(d => d.filled > 0);
+  const paoDue = paoDecks.reduce((a, d) => a + d.due, 0);
+  const paoNew = paoDecks.reduce((a, d) => a + d.fresh, 0);
+  if (paoDecks.length > 0) {
+    html += `<div class="welcome-flash-separator"></div>`;
+    if (paoDue + paoNew > 0) {
+      html += `<div class="welcome-flash-counts">`;
+      if (paoDue > 0) html += `<span class="welcome-flash-due">${esc(t('welcome.pao_reflexes_due', paoDue))}</span>`;
+      if (paoNew > 0) html += `<span class="welcome-flash-new">${esc(t('welcome.pao_new_reflexes', paoNew))}</span>`;
+      html += `</div>`;
+    } else {
+      html += `<div class="welcome-flash-done">${lucideIcon('circle-check', 16, '#22c55e')} ${esc(t('welcome.pao_up_to_date'))}</div>`;
+    }
+    html += `<button class="welcome-flash-btn welcome-flash-btn--${paoDue + paoNew > 0 ? 'primary' : 'secondary'}" data-action="go-to-pao-training">${lucideIcon('layout-grid', 14, 'currentColor')} ${esc(t('welcome.train_pao'))}</button>`;
+  }
   html += `</div>`;
 
   // Upcoming birthdays
@@ -798,8 +824,12 @@ function renderWelcome() {
   for (const s of stats) {
     html += `<div class="welcome-stat-card" style="--stat-color:${s.color}">`;
     if (s.type === 'memory') {
-      const fcDue = dueCards.length + newCards.length;
-      const textDue = textDueChunks.length + textNewChunks.length;
+      // Due means due: new material is not a review that has come
+      // round, and a fresh 100-cell grid read as "600 due / 600"
+      // before this. The new counts keep their own line in Memory
+      // Review above; this card only says what is owed.
+      const fcDue = dueCards.length;
+      const textDue = textDueChunks.length;
       html += `<div class="welcome-stat-memory">`;
       html += `<div class="welcome-stat-memory-row">`;
       html += `<span class="welcome-stat-icon">${lucideIcon('brain', 18, s.color)}</span>`;
@@ -813,6 +843,14 @@ function renderWelcome() {
         html += `<span class="welcome-stat-value">${textDue}</span>`;
         html += `<span class="welcome-stat-sub-label">${esc(t('welcome.due'))}</span>`;
         html += `<span class="welcome-stat-total">/ ${wTextProgress.length}</span>`;
+        html += `</div>`;
+      }
+      if (paoDecks.length > 0) {
+        html += `<div class="welcome-stat-memory-row">`;
+        html += `<span class="welcome-stat-icon">${lucideIcon('layout-grid', 18, s.color)}</span>`;
+        html += `<span class="welcome-stat-value">${paoDue}</span>`;
+        html += `<span class="welcome-stat-sub-label">${esc(t('welcome.due'))}</span>`;
+        html += `<span class="welcome-stat-total">/ ${paoDecks.reduce((a, d) => a + d.total, 0)}</span>`;
         html += `</div>`;
       }
       html += `</div>`;
@@ -858,6 +896,13 @@ function goToRevise() {
   else window.switchView('flashcards');
 }
 window.goToRevise = goToRevise;
+
+function goToPaoTraining() {
+  window['_pendingPaoTrainingStart'] = 1;
+  if (typeof switchView === 'function') switchView('flashcards');
+  else window.switchView('flashcards');
+}
+window.goToPaoTraining = goToPaoTraining;
 
 // ── Header-offset-aware scroll for Welcome nav buttons ──
 function scrollToWelcomeBucket(id) {

@@ -97,10 +97,12 @@ The canonical table list lives in `server/schema.sql` (SQLite base schema).
 | `habit_categories` | Habit category containers | -- |
 | `habit_completions` | Completion log for habits | `habit_id` -> `habits.id` |
 | `flashcards` | SRS flashcards with FSRS scheduling data | `deck_id` -> `flashcard_decks.id` |
-| `flashcard_decks` | Flashcard deck containers | -- |
+| `flashcard_decks` | Deck containers: flashcards, texts, PAO grids (`deck_type`, `pao_code`) | -- |
 | `flashcard_notes` | Draft notes with AI proposal workflow | -- |
 | `texts` | Full texts for memorization (chunked) | -- |
 | `text_line_progress` | Per-chunk SRS progress for texts | `text_id` -> `texts.id` |
+| `pao_entries` | Filled cells of PAO grids, one row per number 0-99 ([Memory](memory.md)) | `deck_id` -> `flashcard_decks.id` |
+| `pao_stats` | PAO reflex state, one row per entry + direction ([Memory](memory.md)) | `entry_id` -> `pao_entries.id` |
 | `birthdays` | Birthday records with optional avatars | -- |
 | `events` | User calendar events: timed instants + entry timezone, or full-day date ranges | -- |
 | `lists` | Checklist containers | -- |
@@ -203,7 +205,8 @@ js/
   habits.js                Habit tracking
   frequency-rule.js        Pure habit scheduling rules (next-due computation)
   pending-next-due.js      Per-habit in-flight next-due publish tracking (pure)
-  flashcards.js            Flashcard SRS + text memorization
+  flashcards.js            Flashcard SRS, text memorization, PAO grids
+  pao-pure.js              PAO letter code, import/export, training planning (pure)
   scene-parse.js           Scene script parsing for text memorization (pure)
   birthdays.js             Birthday data + CRUD modals (no page; surfaces on Calendar)
   events.js                Event data + CRUD modals (no page; lives on Calendar)

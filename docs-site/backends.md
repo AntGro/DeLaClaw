@@ -388,6 +388,8 @@ Tables tracked in `BACKUP_TABLES` (import order):
 | `flashcards` | Flashcard Q/A pairs | `flashcard_decks.id` |
 | `flashcard_notes` | Draft flashcard proposals | — |
 | `text_line_progress` | Reading progress per line | `texts.id` |
+| `pao_entries` | PAO grid cells ([Memory](memory.md)) | `flashcard_decks.id` |
+| `pao_stats` | PAO reflex state, entry + direction ([Memory](memory.md)) | `pao_entries.id` |
 | `birthdays` | Birthday tracker | — |
 | `events` | Calendar events | — |
 | `list_items` | Items within lists | `lists.id` |

@@ -6,6 +6,7 @@ import { lucideIcon } from './icons.js';
 import { llmServiceButtons } from './llm-services.js';
 import { computeNextDue, isStructuredRule, normalizeFrequencyRule } from './habits.js';
 import { addDays, localTimeZone, wallTimeToInstant } from './calendar-pure.js';
+import { parsePaoCode } from './pao-pure.js';
 
 // ── Prompt generators (EN / FR / ES) ──────────────────────────────
 
@@ -20,6 +21,14 @@ function buildPrompt(lang) {
   ],
   "flashcards": [
     { "deck": "Deck Name", "front": "Question", "back": "Answer" }
+  ],
+  "texts": [
+    { "deck": "Poetry", "title": "Text title", "author": "optional", "content": "first line\\nsecond line\\n..." }
+  ],
+  "pao": [
+    { "name": "PAO — numbers", "code": "optional, exactly 10 letters, 0 first, e.g. OABCDESGHN", "entries": [
+      { "number": 49, "person": "Dana Norton", "action": "juggling", "object": "a teapot" }
+    ] }
   ],
   "birthdays": [
     { "name": "Person Name", "birthday": "YYYY-MM-DD", "note": "optional" }
@@ -55,6 +64,10 @@ ${freqRules}
 
 **Flashcards.** Generate smart, educational flashcards tailored to my interests or knowledge areas. Each card: one precise question → one concise factual answer (1–2 sentences). Avoid trivially obvious questions. Vary the decks (e.g. general knowledge, vocabulary, history, science, professional topics). For non-English terms or cultural topics, keep question and answer in the relevant language.
 
+**Texts.** Include 1–2 short texts to memorise (instead of 3–5): a public-domain poem or speech, or an original passage, 8–16 lines, with real line breaks in "content", in its own deck, tailored to my tastes. Plain text only — no markup, no stage directions.
+
+**PAO grid.** Include one PAO (Person-Action-Object) number grid with 8–12 filled cells only (instead of 3–5) — the demo shows the shape; choosing the hundred people is the user's own work, so never fill all 100. Each entry: a unique "number" from 0 to 99, a "person", a vivid "action" and an "object", all distinct across the grid. The letter code gives one letter per digit, 0 first: the default is OABCDESGHN, so 49 asks for the initials DN and 53 for EC, and the person's first- and last-name initials must match their number. Omit "code" to use the default, or give your own code of exactly 10 letters and follow it for every person. Invent the people or pick famous ones I would know — never claim they are my real list. No scores or review dates: the app adds sample training state itself.
+
 Return the JSON in a \`\`\`json fenced code block and nothing else.
 
 ${schema}`,
@@ -73,6 +86,10 @@ ${freqRules}
 **Événements.** Inclus quelques événements du calendrier autour d'aujourd'hui — un mélange d'événements avec heure (date, heures de début/fin, fuseau horaire ; ajoute end_date quand l'un d'eux passe minuit, ex. une soirée 22:00 à 02:00 le lendemain) et d'événements à la journée (dates de début/fin, ex. un week-end). Donne à chacun une courte note.
 
 **Flashcards.** Génère des flashcards éducatives et adaptées à mes centres d'intérêt. Chaque carte : une question précise → une réponse factuelle concise (1–2 phrases). Évite les questions triviales. Varie les decks (culture générale, vocabulaire, histoire, sciences, sujets professionnels). Pour les termes ou sujets culturels français, garde question et réponse en français.
+
+**Textes.** Inclus 1 à 2 textes courts à mémoriser (au lieu de 3 à 5) : un poème ou un discours du domaine public, ou un passage original, de 8 à 16 lignes, avec de vrais retours à la ligne dans "content", dans leur propre deck, selon mes goûts. Texte brut uniquement — pas de balisage, pas de didascalies.
+
+**Grille PAO.** Inclus une grille PAO (Personne-Action-Objet) avec 8 à 12 cellules remplies seulement (au lieu de 3 à 5) — la démo montre la forme ; choisir les cent personnes est le travail de l'utilisateur, ne remplis donc jamais les 100. Chaque entrée : un "number" unique de 0 à 99, une "person", une "action" visuelle et un "object", tous distincts dans la grille. Le code de lettres donne une lettre par chiffre, 0 en premier : le défaut est OABCDESGHN, donc 49 demande les initiales DN et 53 les initiales EC, et les initiales du prénom et du nom de la personne doivent correspondre à son numéro. Omets "code" pour le défaut, ou donne ton propre code d'exactement 10 lettres et suis-le pour chaque personne. Invente les personnes ou choisis des gens célèbres que je connaîtrais — ne prétends jamais que c'est ma vraie liste. Ni scores ni dates de révision : l'application ajoute elle-même un état d'entraînement d'exemple.
 
 Renvoie le JSON dans un bloc de code \`\`\`json, et rien d'autre.
 
@@ -93,6 +110,10 @@ ${freqRules}
 
 **Flashcards.** Genera flashcards educativas adaptadas a mis intereses o áreas de conocimiento. Cada tarjeta: una pregunta precisa → una respuesta factual concisa (1–2 frases). Evita preguntas triviales. Varía los mazos (cultura general, vocabulario, historia, ciencia, temas profesionales). Para términos o temas culturales en español, mantén pregunta y respuesta en español.
 
+**Textos.** Incluye 1–2 textos cortos para memorizar (en lugar de 3–5): un poema o discurso de dominio público, o un pasaje original, de 8–16 líneas, con saltos de línea reales en "content", en su propio mazo, según mis gustos. Solo texto plano — sin marcado, sin acotaciones.
+
+**Cuadrícula PAO.** Incluye una cuadrícula PAO (Persona-Acción-Objeto) con solo 8–12 celdas rellenas (en lugar de 3–5) — la demo muestra la forma; elegir a las cien personas es trabajo del usuario, así que nunca rellenes las 100. Cada entrada: un "number" único de 0 a 99, una "person", una "action" vívida y un "object", todos distintos en la cuadrícula. El código de letras da una letra por dígito, el 0 primero: el predeterminado es OABCDESGHN, así que 49 pide las iniciales DN y 53 las EC, y las iniciales del nombre y el apellido de la persona deben coincidir con su número. Omite "code" para usar el predeterminado, o da tu propio código de exactamente 10 letras y síguelo para cada persona. Inventa a las personas o elige gente famosa que yo conocería — nunca afirmes que es mi lista real. Sin puntuaciones ni fechas de repaso: la app añade ella misma un estado de entrenamiento de ejemplo.
+
 Devuelve el JSON en un bloque de código \`\`\`json, y nada más.
 
 ${schema}`,
@@ -110,7 +131,7 @@ function parseCustomJSON(raw) {
   cleaned = cleaned.trim();
   const data = JSON.parse(cleaned);
   // Validate: must be an object with at least one recognised key
-  const validKeys = ['todos', 'habits', 'flashcards', 'birthdays', 'events', 'lists', 'list_items'];
+  const validKeys = ['todos', 'habits', 'flashcards', 'texts', 'pao', 'birthdays', 'events', 'lists', 'list_items'];
   const found = Object.keys(data).filter(k => validKeys.includes(k));
   if (found.length === 0) throw new Error('No recognised data tables found');
   return data;
@@ -262,6 +283,129 @@ function normalizeCustomData(data) {
       }
       return r;
     });
+  }
+
+  // Texts: plain texts only, as the prompt asks — a scene needs the
+  // block format the app's own import teaches, and a half-formed one
+  // would render as a broken deck, so focus_role never rides in here.
+  // Chunk progress is not synthesized: the Memory load's delta
+  // auto-repair inserts blank rows for the real chunking, exactly as
+  // it does for a text created any other way, so a custom demo text
+  // starts new rather than pretending to a review history.
+  if (data.texts != null && !Array.isArray(data.texts)) data.texts = [];
+  if (Array.isArray(data.texts)) {
+    data.texts = data.texts
+      .filter(r => r && typeof r.content === 'string' && r.content.trim())
+      .map((r, i) => {
+        base(r, 'text', i);
+        if (typeof r.title !== 'string' || !r.title.trim()) {
+          r.title = r.content.trim().split('\n')[0].trim().slice(0, 80);
+        } else r.title = r.title.trim();
+        r.deck = (typeof r.deck === 'string' && r.deck.trim()) ? r.deck.trim() : 'Texts';
+        r.author = (typeof r.author === 'string' && r.author.trim()) ? r.author.trim() : null;
+        const clampInt = (v, lo, hi, fallback) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback;
+        };
+        r.blocks_per_chunk = clampInt(r.blocks_per_chunk, 1, 20, 4);
+        r.context_blocks = clampInt(r.context_blocks, 0, 10, 1);
+        delete r.focus_role;
+        return r;
+      });
+  }
+
+  // PAO grids: the prompt's friendly shape (one grid, its code, its
+  // entries) becomes the real rows — an explicit flashcard_decks row
+  // (main.js keeps explicit demo deck rows when it derives the rest
+  // from item deck strings), one pao_entries row per filled number,
+  // and synthesized pao_stats. Validation is the demo's lenient kind,
+  // like the events above: a bad entry drops out instead of failing
+  // the whole paste, a code that is not ten letters falls back to the
+  // default (null), and a repeated number keeps the last entry, the
+  // PAO import's own rule. Stats are invented here, never asked of
+  // the LLM: the first cells carry the generic demo's mixed language
+  // (mastered, on track, due beside on track, one pulled forward) so
+  // the split dots and the Train pill show something, the rest stay
+  // new. Only filled roles get reflexes.
+  if (data.pao != null) {
+    const grids = Array.isArray(data.pao) ? data.pao : [data.pao];
+    delete data.pao;
+    const dayOff = (n) => new Date(Date.parse(now) + n * 86400000).toISOString();
+    // [stability, last-review offset, next-review offset, latency ms]
+    const MASTERED = [30, -9, 21, 1100], OK = [6, -2, 4, 2400],
+      DUE = [2, -3, -1, 5200], PULLED = [0, null, -1, null];
+    // Per entry index: role -> [forward, reverse] states (absent = new).
+    const statPlan = [
+      { person: [MASTERED, MASTERED], action: [MASTERED, MASTERED], object: [MASTERED, MASTERED] },
+      { person: [OK, OK], action: [DUE, OK] },
+      { person: [MASTERED, OK], action: [OK, OK], object: [DUE, OK] },
+      { person: [OK, OK], object: [MASTERED, MASTERED] },
+      { person: [PULLED, null] },
+      { person: [OK, OK], action: [MASTERED, MASTERED] },
+    ];
+    // A grid name colliding with a card/text deck (or an earlier grid)
+    // would leave two same-named siblings in the nav; keep them apart.
+    const takenNames = new Set([...(data.flashcards || []), ...(data.texts || [])]
+      .map(r => String(r.deck || '').split('>').pop().trim().toLowerCase()).filter(Boolean));
+    let gridIdx = 0;
+    for (const grid of grids) {
+      if (!grid || typeof grid !== 'object') continue;
+      const byNumber = new Map();
+      for (const e of (Array.isArray(grid.entries) ? grid.entries : [])) {
+        if (!e || typeof e !== 'object') continue;
+        const number = (typeof e.number === 'string' && /^\d+$/.test(e.number.trim()))
+          ? Number(e.number.trim()) : e.number;
+        if (!Number.isInteger(number) || number < 0 || number > 99) continue;
+        const person = typeof e.person === 'string' ? e.person.trim() : '';
+        if (!person) continue;
+        byNumber.set(number, {
+          number, person,
+          action: typeof e.action === 'string' ? e.action.trim() : '',
+          object: typeof e.object === 'string' ? e.object.trim() : '',
+        }); // last entry wins
+      }
+      if (!byNumber.size) continue; // an empty grid shows nothing
+      let name = (typeof grid.name === 'string' && grid.name.trim()) ? grid.name.trim() : 'PAO';
+      if (takenNames.has(name.toLowerCase())) {
+        let n = 2;
+        while (takenNames.has(`${name} ${n}`.toLowerCase())) n++;
+        name = `${name} ${n}`;
+      }
+      takenNames.add(name.toLowerCase());
+      const deckId = gid('pao-deck');
+      (data.flashcard_decks ||= []).push({
+        id: deckId, name, shortname: 'PAO',
+        color: /^#[0-9a-fA-F]{6}$/.test(grid.color || '') ? grid.color : '#14b8a6',
+        sort_order: 90 + gridIdx++, is_protected: false, kind: 'bucket', parent_id: null,
+        deck_type: 'pao', pao_code: parsePaoCode(grid.code ?? grid.pao_code),
+        created_at: now, updated_at: now,
+      });
+      const entries = [...byNumber.values()].sort((a, b) => a.number - b.number);
+      entries.forEach((e, i) => {
+        const entryId = gid('pao');
+        (data.pao_entries ||= []).push({
+          id: entryId, deck_id: deckId, ...e, created_at: now, updated_at: now,
+        });
+        for (const [role, states] of Object.entries(statPlan[i] || {})) {
+          if (!e[role]) continue;
+          states.forEach((st, dirIdx) => {
+            if (!st) return;
+            const [stability, lastOff, nextOff, ms] = st;
+            (data.pao_stats ||= []).push({
+              id: gid('pao-stat'), entry_id: entryId,
+              direction: dirIdx === 0 ? `number_${role}` : `${role}_number`,
+              stability, difficulty: 5,
+              last_review: lastOff === null ? null : dayOff(lastOff),
+              next_review: dayOff(nextOff),
+              review_count: lastOff === null ? 0 : 6, relearning: 0,
+              last_latency_ms: ms,
+              recent_latencies: ms ? JSON.stringify([ms + 900, ms + 400, ms]) : null,
+              created_at: now, updated_at: now,
+            });
+          });
+        }
+      });
+    }
   }
 
   return data;

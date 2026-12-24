@@ -81,6 +81,7 @@ const REF_STR = '2026-12-07';
 const CAL = evalModule('js/calendar-pure.js', { Date: FrozenDate });
 const FREQ = evalModule('js/frequency-rule.js', { parseLocalDate: CAL.parseLocalDate, Date: FrozenDate });
 const SCENE = evalModule('js/scene-parse.js', { Date: FrozenDate });
+const PAO = evalModule('js/pao-pure.js', {});
 const DEMO = evalModule('js/demo-data.js', {
   computeNextDue: FREQ.computeNextDue,
   parseSceneContent: SCENE.parseSceneContent,
@@ -191,6 +192,8 @@ const S = {
   revisedToday: n => `Revised today (${n} chunks)`,
   chunksStillDue: n => `${n} chunks still due`,
   textsUpToDate: 'Texts up to date',
+  paoReflexesDue: n => `${n} PAO reflexes due`, paoNewReflexes: n => `${n} new reflexes`,
+  paoUpToDate: 'PAO reflexes up to date', trainPao: 'Train PAO',
   todayBirthday: 'Today!',
   tomorrowBirthday: 'Tomorrow',
   inDays: n => `in ${n} days`,
@@ -302,7 +305,7 @@ function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, base
 function normalizeData(data) {
   if (!data || typeof data !== 'object') fail('input must be a table-set object');
   const out = {};
-  for (const key of ['todos', 'habits', 'habit_completions', 'flashcards', 'birthdays', 'events', 'texts', 'text_line_progress']) {
+  for (const key of ['todos', 'habits', 'habit_completions', 'flashcards', 'birthdays', 'events', 'texts', 'text_line_progress', 'flashcard_decks', 'pao_entries', 'pao_stats']) {
     const rows = data[key];
     if (rows !== undefined && !Array.isArray(rows)) fail(key + ' must be an array');
     out[key] = rows || [];
@@ -433,6 +436,23 @@ function derive(data) {
     textRevisedCount: textReviewedToday.length,
     textTotal: textProgress.length,
     hasTexts: data.texts.length > 0,
+    ...(() => {
+      // PAO grids with cells only (js/welcome.js): reflex counts are
+      // the training menu's own pure counts, summed over the grids.
+      const decks = data.flashcard_decks.filter(d => d.deck_type === 'pao'
+        || data.pao_entries.some(e => e.deck_id === d.id));
+      const filled = decks.map(d => {
+        const entries = data.pao_entries.filter(e => e.deck_id === d.id);
+        const stats = data.pao_stats.filter(r => entries.some(e => e.id === r.entry_id));
+        return { filled: entries.length, ...PAO.paoReflexCounts(PAO.paoReflexItems(entries, stats), REFERENCE_DATE) };
+      }).filter(d => d.filled > 0);
+      return {
+        hasPao: filled.length > 0,
+        paoDue: filled.reduce((a, d) => a + d.due, 0),
+        paoNew: filled.reduce((a, d) => a + d.fresh, 0),
+        paoTotal: filled.reduce((a, d) => a + d.total, 0),
+      };
+    })(),
   };
 
   // 4. Birthdays in the next 7 days.
@@ -1234,14 +1254,14 @@ function flashBlocks(f) {
     out.push(textEl(x + 22, baseline(y, 18.7, 14.4), text, { size: 14.4, weight: 500, fill: GREEN }));
   } });
   const counts = (dueText, newText) => ({ h: 18, mt: 0, mb: 4, paint: (out, x, y) => {
-    out.push(textEl(x, baseline(y, 18, 14.4), dueText, { size: 14.4, weight: 500, fill: YELLOW }));
-    out.push(textEl(x + textWidth(dueText, 14.4, 500) + 10, baseline(y, 18, 14.4), newText, { size: 14.4, fill: T.muted }));
+    if (dueText) out.push(textEl(x, baseline(y, 18, 14.4), dueText, { size: 14.4, weight: 500, fill: YELLOW }));
+    if (newText) out.push(textEl(x + (dueText ? textWidth(dueText, 14.4, 500) + 10 : 0), baseline(y, 18, 14.4), newText, { size: 14.4, fill: T.muted }));
   } });
   const emptyLine = (text) => ({ h: 26.3, mt: 0, mb: 0, paint: (out, x, y, w) => paintEmptyText(out, x, y, w, text) });
-  const btn = (label, primary) => ({ h: G.flashBtnH, mt: 8, mb: 0, paint: (out, x, y, w) => {
+  const btn = (label, primary, icon = 'play') => ({ h: G.flashBtnH, mt: 8, mb: 0, paint: (out, x, y, w) => {
     if (primary) out.push(pathEl(roundRectPath(x, y, w, G.flashBtnH, 8, 8, 8, 8), T.accent));
     else out.push(pathEl(roundRectPath(x, y, w, G.flashBtnH, 8, 8, 8, 8), T.surface, `stroke="${T.border}"`));
-    out.push(iconSvg('play', 14, primary ? '#ffffff' : LC['play'], x + 16, y + (G.flashBtnH - 14) / 2));
+    out.push(iconSvg(icon, 14, primary ? '#ffffff' : LC[icon] || T.text, x + 16, y + (G.flashBtnH - 14) / 2));
     out.push(textEl(x + 36, baseline(y, G.flashBtnH, 13.12), label, { size: 13.12, weight: 600, fill: primary ? '#ffffff' : T.text }));
   } });
   const avg = f.avgR != null ? detail(`${S.avgRetrievability}: ${Math.round(f.avgR * 100)}%`) : null;
@@ -1263,13 +1283,24 @@ function flashBlocks(f) {
     if (f.textPracticedToday) {
       blocks.push(doneLine(S.revisedToday(f.textRevisedCount)));
       if (f.textDue > 0) blocks.push(detail(S.chunksStillDue(f.textDue)));
-      blocks.push(btn(S.continueRevising, false));
+      blocks.push(btn(S.continueRevising, false, 'book-open'));
     } else if (f.textTotalDue > 0) {
       blocks.push(counts(S.chunksDue(f.textDue), S.newChunks(f.textNew)));
-      blocks.push(btn(S.reviseNow, true));
+      blocks.push(btn(S.reviseNow, true, 'book-open'));
     } else {
       blocks.push(emptyLine(S.textsUpToDate));
     }
+  }
+  if (f.hasPao) {
+    blocks.push({ h: 1, mt: 8, mb: 8, paint: (out, x, y, w) => out.push(rect(x, y, w, 1, T.border)) });
+    if (f.paoDue + f.paoNew > 0) {
+      blocks.push(counts(f.paoDue ? S.paoReflexesDue(f.paoDue) : '', f.paoNew ? S.paoNewReflexes(f.paoNew) : ''));
+    } else {
+      blocks.push(doneLine(S.paoUpToDate));
+    }
+    // The button stays caught up (scenes and long numbers train
+    // whatever the schedule says), secondary then, like the app.
+    blocks.push(btn(S.trainPao, f.paoDue + f.paoNew > 0, 'layout-grid'));
   }
   return blocks;
 }
@@ -1356,9 +1387,12 @@ function paintSimpleStat(out, x, y, w, h, card) {
 function paintMemoryStat(out, x, y, w, h, f) {
   const color = tabBand('flashcards');
   paintStatCard(out, x, y, w, h, color, (cx, cy, cw, cardBg) => {
+    // Due means due, all three rows: new material keeps its own
+    // line in Memory Review, never the overview's due count.
     const rows = [
-      { icon: 'brain', value: f.due + f.newCount, total: f.total },
-      { icon: 'book-open', value: f.textDue + f.textNew, total: f.textTotal },
+      { icon: 'brain', value: f.due, total: f.total },
+      ...(f.hasTexts ? [{ icon: 'book-open', value: f.textDue, total: f.textTotal }] : []),
+      ...(f.hasPao ? [{ icon: 'layout-grid', value: f.paoDue, total: f.paoTotal }] : []),
     ];
     rows.forEach((row, ri) => {
       const rowY = cy + 15 + ri * (G.memRowH + G.memRowGap);
@@ -1374,10 +1408,16 @@ function paintMemoryStat(out, x, y, w, h, f) {
       gx += textWidth(S.dueWord, 12.48, 400) + 6;
       out.push(textEl(gx, baseline(rowY + 2.4, 16, 12.48), totalStr, { size: 12.48, fill: T.muted }));
     });
-    const rowsH = 2 * G.memRowH + G.memRowGap;
+    const rowsH = rows.length * G.memRowH + (rows.length - 1) * G.memRowGap;
     out.push(textEl(cx + cw / 2, baseline(cy + 15 + rowsH + 6, 16, 12.48), S.totalFlashcards, { size: 12.48, weight: 500, fill: mixSrgb(T.text, cardBg, 75), anchor: 'middle' }));
   });
 }
+// The Memory overview card is as tall as its rows: cards, plus texts
+// and PAO when they exist.
+const memCardH = (f) => {
+  const n = 1 + (f.hasTexts ? 1 : 0) + (f.hasPao ? 1 : 0);
+  return 15 + (n * G.memRowH + (n - 1) * G.memRowGap) + 6 + 16 + 12 + 1;
+};
 function paintStatsSection(out, x, y, w, ctx) {
   const headerH = G.sectionHeaderH;
   if (PHONE) {
@@ -1385,7 +1425,7 @@ function paintStatsSection(out, x, y, w, ctx) {
     // each row as tall as its tallest card.
     const cardW = (SECTION_CONTENT_W - G.statGap) / 2;
     const simpleH = 15 + 25.6 + 6 + 16 + 12 + 1;
-    const memH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
+    const memH = memCardH(ctx.flash);
     const s = ctx.stats;
     const cards = [
       { h: simpleH, paint: (cx, cy, ch) => paintSimpleStat(out, cx, cy, cardW, ch, { icon: 'list-checks', color: tabBand('todos'), value: s.todosPending, label: S.todosPending }) },
@@ -1409,7 +1449,7 @@ function paintStatsSection(out, x, y, w, ctx) {
   }
   const cardW = (SECTION_CONTENT_W - 2 * G.statGap) / 3;
   const simpleH = 15 + 25.6 + 6 + 16 + 12 + 1;
-  const memH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
+  const memH = memCardH(ctx.flash);
   const row1H = simpleH, row2H = Math.max(memH, simpleH);
   const sectionH = headerH + G.contentMargin + row1H + G.statGap + row2H + G.bottomPad;
   paintSectionFrame(out, x, y, w, sectionH, T.accent, headerH);
@@ -1507,7 +1547,7 @@ function renderTodaySvg(rawData, opts = {}) {
   const stripH = stripSectionHeight(sc);
   const grid2H = Math.max(G.sectionHeaderH + G.contentMargin + blocksHeight(blocks) + G.bottomPad, birthdaysSectionHeight(bdLayouts));
   const simpleStatH = 15 + 25.6 + 6 + 16 + 12 + 1;
-  const memStatH = 15 + (2 * G.memRowH + G.memRowGap) + 6 + 16 + 12 + 1;
+  const memStatH = memCardH(ctx.flash);
   const statsH = G.sectionHeaderH + G.contentMargin + simpleStatH + G.statGap + Math.max(memStatH, simpleStatH) + G.bottomPad;
   const sRows = shortcutRows(ctx).length;
   const shortcutsZoneH = phone ? sRows * G.shortcutsH + (sRows - 1) * 6 : G.shortcutsH;

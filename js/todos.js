@@ -1337,7 +1337,7 @@ async function editTodoInline(id, itemEl, opts = {}) {
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
   clearBtn.className = 'todo-edit-deadline-clear';
-  clearBtn.textContent = '✕';
+  clearBtn.innerHTML = lucideIcon('x', 14, 'currentColor');
   clearBtn.title = t('common.close');
   clearBtn.addEventListener('click', (e) => { e.stopPropagation(); deadlineDateInput.value = ''; deadlineTimeInput.value = ''; });
   // The label sits beside a wrapping fields block, so it stays

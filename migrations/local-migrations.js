@@ -876,4 +876,53 @@ export const LOCAL_MIGRATIONS = {
     ALTER TABLE lists ADD COLUMN privacy TEXT;
     ALTER TABLE list_items ADD COLUMN privacy TEXT;
   `,
+
+  // 2.32.328: PAO decks — a third deck_type ('pao') on flashcard_decks,
+  // its per-deck letter code (nullable: null reads as the default in
+  // js/pao-pure.js, so an untouched deck stores nothing), and the
+  // pao_entries grid table. One row per filled number, UNIQUE per deck;
+  // the CHECK mirrors the parser's 0-99. No stats columns: per-direction
+  // revision state gets its own table when practice lands.
+  '2.32.328': `
+    ALTER TABLE flashcard_decks ADD COLUMN pao_code TEXT;
+    CREATE TABLE IF NOT EXISTS pao_entries (
+      id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+      deck_id TEXT NOT NULL REFERENCES flashcard_decks(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL CHECK (number BETWEEN 0 AND 99),
+      person TEXT NOT NULL,
+      action TEXT,
+      object TEXT,
+      owner_id TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE (deck_id, number)
+    );
+  `,
+
+  // 2.32.329: PAO training — per-direction reflex state gets the table
+  // 2.32.328 promised: one row per entry + direction (six directions,
+  // js/pao-pure.js), the shared FSRS fields, and recall latency (last
+  // plus a last-twenty JSON list). FK cascade with the entry on Local;
+  // the app also deletes stats explicitly, cross-backend. Scenes and
+  // long numbers store no rows of their own: a missed long-number cell
+  // only pulls its reflex rows due.
+  '2.32.329': `
+    CREATE TABLE IF NOT EXISTS pao_stats (
+      id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+      entry_id TEXT NOT NULL REFERENCES pao_entries(id) ON DELETE CASCADE,
+      direction TEXT NOT NULL,
+      stability REAL NOT NULL DEFAULT 0,
+      difficulty REAL NOT NULL DEFAULT 5,
+      last_review TEXT,
+      next_review TEXT,
+      review_count INTEGER NOT NULL DEFAULT 0,
+      relearning INTEGER NOT NULL DEFAULT 0,
+      last_latency_ms INTEGER,
+      recent_latencies TEXT,
+      owner_id TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      UNIQUE (entry_id, direction)
+    );
+  `,
 };

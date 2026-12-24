@@ -29,7 +29,7 @@ const SHARED_CSS = [
 // Known tables (16 core + sharing + visits)
 const KNOWN_TABLES = [
   'projects','tasks','todos','habits','habit_completions','flashcards',
-  'flashcard_notes','texts','text_line_progress','birthdays',
+  'flashcard_notes','texts','text_line_progress','pao_entries','pao_stats','birthdays',
   'lists','list_items','settings','prompts','nvidia_usage',
   'groups','daily_visits'
 ];

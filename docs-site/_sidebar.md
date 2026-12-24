@@ -7,6 +7,7 @@
   - [Architecture](architecture.md)
   - [Sharing](sharing.md)
   - [Lists](lists.md)
+  - [Memory — PAO Grids](memory.md)
   - [Privacy Masking](privacy-masking.md)
   - [Backends](backends.md)
   - [Sync Architecture](sync-architecture.md)

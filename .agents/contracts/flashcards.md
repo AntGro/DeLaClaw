@@ -1,7 +1,7 @@
 # Memory (Flashcards & Texts) — Feature Contract
 
 ## Purpose
-The Memory page: spaced-repetition flashcards, text revision, draft proposal workflow, AI-assisted import, and deck management.
+The Memory page: spaced-repetition flashcards, text revision, PAO number grids, draft proposal workflow, AI-assisted import, and deck management.
 
 User jobs:
 - create draft note (topic/question) → system proposes Q/A via background worker
@@ -9,15 +9,16 @@ User jobs:
 - text revision with per-line progress tracking
 - import flashcards/texts via AI-assisted JSON conversion
 - manage decks: create, rename, reorder, delete
+- build a PAO (Person-Action-Object) 00-99 grid under a per-deck letter code, importing or exporting it as plain text, and train it: per-direction reflexes, scenes, long numbers
 - practice via Welcome
 
 ## Entry & Ownership
 - **Entry:** `js/flashcards.js`
 - **State:** see `CODEMAP.json:features[flashcards]` for current loc, esc_count, i18n_count, state, guards
-- **Tables:** `flashcards`, `flashcard_notes`, `flashcard_decks`, `texts`, `text_line_progress`
+- **Tables:** `flashcards`, `flashcard_notes`, `flashcard_decks`, `texts`, `text_line_progress`, `pao_entries`, `pao_stats`
 
 ## Dependencies
-- **Depends on:** `i18n`, `icons`, `item-utils`, `logo`, `state`, `utils`
+- **Depends on:** `i18n`, `icons`, `item-utils`, `logo`, `pao-pure`, `scene-parse`, `sections-pure`, `state`, `utils`
 - **Dependents:** `main.js`, `welcome.js` → Welcome shows due reviews + text reading progress
 
 ## UI / UX
@@ -75,6 +76,20 @@ User jobs:
 - **Renames are checked writes (2.32.39, all pages):** the deck/category update error is checked before any local mutation, calendar resync, modal close or success toast; a failed deck rename whose item name-cache update then fails rolls the deck row back to its pre-edit values (`rollbackDeckRow`) — the rename is one logical operation. A section-chain failure reports a cycle as a validation error and any other failure as an update failure, never as a name error.
 - **Special decks stay top-level:** the protected default and `__shared__` rows are never moved into a section and never converted. Drafts is not a deck row: its chip is draggable among the top-level nav roots (position in settings `flash_draft_nav_index`, the grid follows the same position), and it can never enter a section — cross-drop refuses it because it is not a tree node. The shared chip stays non-draggable.
 
+### PAO grids and training (2.32.328 grid, 2.32.329 training)
+- **A third deck type, not a new nav:** `flashcard_decks.deck_type='pao'`, chosen in the new-deck modal. The grid starts empty and is never pre-filled — choosing the people is the user's work, and no personal list ever enters the public repo (demo cells are invented). `pao_entries` holds one row per filled number (0-99, UNIQUE per deck, FK CASCADE); empty cells have no row. **No stats columns on entries**: per-direction state is `pao_stats`, keyed entry+direction.
+- **Letter code is per deck:** `flashcard_decks.pao_code`, ten letters 0-first, null = the default in `js/pao-pure.js` (`OABCDESGHN`; 5=E by default, V is a user edit, never hardcoded as the only code). Every cell shows its number and the initials the code asks for (49 -> DN). Edited in the deck edit modal, one field per digit; duplicates are warned live, never blocked; anything but ten letters refuses the save. A deck that never touches its code stores nothing.
+- **Layout:** the card spans its whole row (`grid-column:1/-1`, no height cap) so ten columns stay readable; five columns when the *card* is narrow (`@container` on the bucket, not the viewport — phone and one-column section alike), so cells stay tappable. Colours derive from `--cat-color` + theme vars; filled = tinted with a solid left edge, empty = dashed and muted.
+- **Cells are positions:** no item drag source, and `flashcardDragAllowed` refuses cards/texts dropped on a grid (the list keeps `data-deck-id` so the refusal toasts). A person is required to fill a cell, action/object may be empty; clearing is a confirmed delete, never a blank save. Due/New/Mastered hide PAO (item filters; scheduling is per reflex, reached from the Train pill); search keeps the whole grid and outlines matching cells.
+- **Flashcard/text exclusion, PAO entry points (2.32.330):** card and text pools are type-filtered, so no such session serves a grid, and PAO counts never move their numbers. `paoTrainingDecks(scope)` is the one summary (filled cells + the menu's own pure reflex counts) behind every entry: the grid's Train pill, the Memory toolbar PAO button (static markup hidden, shown only when a grid exists anywhere; no count, like Flashcards/Texts), a section pill per scope (due+new, even at zero), and Welcome. `openPaoTrainingEntry` keeps training per deck — one filled grid opens directly, several pick by name in the practice overlay, all-empty gets the anchored notice (`pao.empty_grid_hint`), never a merged session across letter codes.
+- **Reflexes:** six directions per entry (`number_person` … `object_number`, `js/pao-pure.js`), filled fields only; a reverse direction whose field text is duplicated in the deck sits out (one answer or no question), forward never does. Self-graded through the shared `fsrsUpdate`; latency (prompt→reveal) is shown, stored (`last_latency_ms` + last-20 JSON, the `recent_scores` shape) and only outlines a suggested grade (<2s Easy, <5s Good, else Hard; Again never suggested, any button overrides). Queue mirrors flashcards: failed/short first, overdue stalest first, **no new while anything is due in the deck**; a pulled never-reviewed row (`next_review` set, no `last_review`) is due, not new. 20 per session, lapse waits its step (no in-session return), read-only records nothing, rating writes are pending-guarded and checked (a failed write keeps the card).
+- **Three split dots per cell (2.32.331 dots, 2.32.332 halves, his choice):** person/action/object, 14px (12px only where a cell cannot carry three 14px dots: a very narrow five-column card, and the ten-column card just above its 680px switch; legend swatches follow, the modal keeps 14px), left half forward (number → role), right half reverse (role → number), 1px seam, each half its own state — no weakest-wins aggregation (`paoGridStates` in `js/pao-pure.js` returns `{forward, reverse}` per filled role, built on `paoReflexItems`; empty field = null/hollow dot, a sitting-out reverse = `'off'`/hollow half in a muted outline, never a state a stale stats row could colour; forward never sits out). States are the chunk bar's own (new/due/ok/mastered, mastered = stability ≥21 and not due; due tested first so a pulled row is due, and a reviewed row with no `next_review` is never dot-due the queue would not serve). Colours are the `--fc-*` vars solid, never a new palette. Muted legend above the grid names dots, halves and colours, filled decks only; tooltip spells out the six directions; cell modal lists them (state, last latency, next review, or why untrainable). Legend wording avoids `→` (not in DM Sans, so the SVG replica's embedded subset cannot carry it). Demo stats are invented and mixed, halves included.
+- **Scenes and long numbers:** roles draw from filled, deck-unique fields; a scene avoids repeating a number while pools allow; a missing role disables the mode in the menu, one complete cell still trains. Encoding = five 6-digit scenes, mental, recall at end of set; decoding = scene words → typed digits, objective, pair-at-its-position scoring. Long = 12/30/60 chunked six, live-timed encoding, full recall, per-scene + digit scoring. **Only a long number moves a schedule:** each missed pair pulls both directions of that role due now (already-due untouched, future FSRS state intact, never-reviewed row created), deduplicated; scenes store nothing. **Digit fields (2.32.336):** decode and the shared encode/long recall are the only typed PAO fields — a long number is a field per scene, never one 12/30/60 field — and each holds six digits and nothing else (`paoCapDigits` in `js/pao-pure.js`, on the input event through delegation, read-only included; no `maxlength`, which would truncate a paste by characters before separators could be stripped). Excess trims at the insertion point, so a full field is unchanged wherever the caret is and a paste never pushes out existing digits. Reaching six by inserting at the end advances to the next recall scene (editing a full field, deleting or mid-field inserts never steal focus); Backspace at a scene's start steps back, eating nothing.
+- **Stats lifecycle:** `pao_stats` FKs the entry (conversion carries it free); entry clear, deck delete and section subtree delete remove stats explicitly first; rewording a role (cell save or import overwrite) resets only that role's two reflexes, the chunk-edit rule. Card targets exclude PAO: AI import deck options, proposal pickers, and `acceptProposal` (a card resolving to a grid falls back to the default deck). The pre-existing proposal-to-text-deck hole was left alone.
+- **Personalised demo:** the demo-chooser prompt (EN/FR/ES) asks for 8-12 PAO cells (never the hundred) and 1-2 plain texts; `normalizeCustomData` builds the explicit deck row, entries and synthesized mixed stats (never LLM scores), leniently dropping bad entries, falling back to the default code when the code is not ten letters, last duplicate wins. Text chunk progress is left to auto-repair; scene `focus_role` never rides in from the demo prompt.
+- **Import/export:** pure `js/pao-pure.js` (`parsePaoImport`/`planPaoImport`/`formatPaoExport`). One line per number, `49 | Person | Action | Object`, tab/semicolon too, blank and `#` lines skipped, optional `# code: XXXXXXXXXX` header, person required, last duplicate wins. Paste or file -> preview (valid/new/overwritten-by-name/unchanged, duplicates, per-line errors, code checkbox when it differs) -> confirm; editing the text drops the preview, unchanged cells are not rewritten, the first failed checked write stops and drops the preview, the code applies last and only if ticked. Export is the same format, so it round-trips.
+- **Deletes and conversion:** deck delete and section subtree delete remove `pao_entries` explicitly (FK cascade is Local only); `runDeckToSectionMigration` moves PAO entries with cards/texts into the `*` bucket, FK-only patch (no deck-name cache column exists). The `*` bucket carries the fields that describe the items, not the container (`starBucketCarriedFields` in `sections-pure.js`): deck type and `pao_code` for decks, icon for lists — a converted grid keeps the letters its cells were chosen under, and a reused leftover star is synced (checked) before anything moves. Privacy stays on the section, which the star inherits from; shortname belongs to the section's name.
+
 ### Drafts
 - `flashcard_notes.proposed_deck` stays TEXT (not FK) — stores deck paths as proposals (`Geography > World Capitals`, plain names for legacy/top-level), intentional design decision
 - Draft proposal: raw `content` → background worker researches → `proposed_front/back/deck` + `proposal_status=ready`; Accept/Feedback/Reject in UI
@@ -116,7 +131,7 @@ User jobs:
 - User pastes source material → AI prompt templates structure it → JSON imported into target deck
 
 ## Adapter & Backend
-- Via `db.from('flashcards')`, `db.from('flashcard_notes')`, `db.from('flashcard_decks')`, `db.from('texts')`, `db.from('text_line_progress')`
+- Via `db.from('flashcards')`, `db.from('flashcard_notes')`, `db.from('flashcard_decks')`, `db.from('texts')`, `db.from('text_line_progress')`, `db.from('pao_entries')`, `db.from('pao_stats')`
 - Offline-cache wraps
 
 ## Sharing
@@ -131,7 +146,7 @@ User jobs:
 - `pre-line` must be preserved for flashcard text — avoid trimming whitespace
 - Draft proposal feedback parsing splits on `===FEEDBACK===` — must strip marker before reusing `content`
 - Status colors must use CSS vars, not hardcoded hex
-- Deck delete cascades to all cards + texts in that deck — destructive, confirm first
+- Deck delete cascades to all cards + texts in that deck (PAO entries are deleted explicitly first, cross-backend) — destructive, confirm first
 
 ## Test Hooks
 - `bun tests/tests.js`: esc usage, pendingSet existence, CODEMAP freshness

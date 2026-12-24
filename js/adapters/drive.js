@@ -48,7 +48,7 @@ const MAX_RETRIES = 2;
 // Tables that map to individual Drive files
 const DRIVE_TABLES = [
   'projects', 'tasks', 'todos', 'habits', 'habit_completions',
-  'flashcards', 'flashcard_notes', 'texts', 'text_line_progress',
+  'flashcards', 'flashcard_notes', 'texts', 'text_line_progress', 'pao_entries', 'pao_stats',
   'birthdays', 'events', 'lists', 'list_items',
   'settings', 'prompts', 'daily_visits',
   'todo_categories', 'habit_categories', 'flashcard_decks',

@@ -703,6 +703,84 @@ Entonces empecemos.
       created_at: d(-15), updated_at: d(-2),
     });
   });
+  // A PAO grid, mostly empty on purpose: the feature is the user's own
+  // list, so the demo only shows the shape — a few invented people
+  // whose initials follow the default letter code, the rest of the
+  // hundred cells waiting. The deck row is explicit (a grid has no
+  // item deck strings to derive it from); main.js keeps explicit demo
+  // deck rows when it builds the rest.
+  const paoSamples = {
+    en: { name: 'PAO — numbers', cells: [
+      [0, 'Olga Ozone', 'balancing', 'a soap bubble'],
+      [12, 'Ada Balloon', 'inflating', 'a garden hose'],
+      [27, 'Barnaby Gloves', 'polishing', 'a lighthouse'],
+      [49, 'Dana Norton', 'juggling', 'a teapot'],
+      [53, 'Elsie Cactus', 'watering', 'a piano'],
+      [66, 'Sacha Socks', 'knitting', 'a parachute'],
+      [81, 'Hugo Anchor', 'hoisting', 'a birthday cake'],
+      [99, 'Nina Noodle', 'twirling', 'a street lamp'],
+    ] },
+    fr: { name: 'PAO — nombres', cells: [
+      [0, 'Olga Ozone', 'en équilibre sur', 'une bulle de savon'],
+      [12, 'Ada Ballon', 'gonflant', 'un tuyau d\'arrosage'],
+      [27, 'Barnabé Gants', 'astiquant', 'un phare'],
+      [49, 'Dana Norton', 'jonglant avec', 'une théière'],
+      [53, 'Elsie Cactus', 'arrosant', 'un piano'],
+      [66, 'Sacha Socquettes', 'tricotant', 'un parachute'],
+      [81, 'Hugo Ancre', 'hissant', 'un gâteau d\'anniversaire'],
+      [99, 'Nina Nouille', 'faisant tournoyer', 'un réverbère'],
+    ] },
+    es: { name: 'PAO — números', cells: [
+      [0, 'Olga Ozono', 'en equilibrio sobre', 'una pompa de jabón'],
+      [12, 'Ada Globo', 'inflando', 'una manguera'],
+      [27, 'Bernabé Guantes', 'puliendo', 'un faro'],
+      [49, 'Dana Norton', 'haciendo malabares con', 'una tetera'],
+      [53, 'Elsie Cactus', 'regando', 'un piano'],
+      [66, 'Sacha Calcetines', 'tejiendo', 'un paracaídas'],
+      [81, 'Hugo Ancla', 'izando', 'una tarta de cumpleaños'],
+      [99, 'Nina Fideo', 'haciendo girar', 'una farola'],
+    ] },
+  };
+  const paoSample = paoSamples[lang] || paoSamples.en;
+  data.flashcard_decks = [{
+    id: 'demo-pao-deck', name: paoSample.name, shortname: 'PAO', color: '#14b8a6',
+    sort_order: 90, is_protected: false, kind: 'bucket', parent_id: null,
+    deck_type: 'pao', pao_code: null, created_at: d(-6), updated_at: d(-2),
+  }];
+  data.pao_entries = paoSample.cells.map(([number, person, action, object]) => ({
+    id: `demo-pao-${number}`, deck_id: 'demo-pao-deck', number, person, action, object,
+    created_at: d(-6), updated_at: d(-2),
+  }));
+  // Invented reflex state, mixed on purpose so the grid's three dots
+  // (person, action, object) show their whole language, halves
+  // included: 00 mastered both ways, a due forward beside an on-track
+  // reverse here, a pulled-forward person there, and cells still
+  // new. Scenes and long numbers work whatever the schedule says.
+  const paoStat = (number, direction, stability, lastOff, nextOff, ms) => ({
+    id: `demo-pao-stat-${number}-${direction}`, entry_id: `demo-pao-${number}`, direction,
+    stability, difficulty: 5, last_review: lastOff === null ? null : d(lastOff),
+    next_review: d(nextOff), review_count: lastOff === null ? 0 : 6, relearning: 0,
+    last_latency_ms: ms, recent_latencies: ms ? JSON.stringify([ms + 900, ms + 400, ms]) : null,
+    created_at: d(-6), updated_at: d(-1),
+  });
+  const paoBoth = (number, role, ...rest) => [
+    paoStat(number, `number_${role}`, ...rest), paoStat(number, `${role}_number`, ...rest)];
+  data.pao_stats = [
+    ...['person', 'action', 'object'].flatMap(r => paoBoth(0, r, 30, -9, 21, 1100)),
+    ...paoBoth(12, 'person', 6, -2, 4, 2400),
+    paoStat(12, 'number_action', 3, -4, -1, 4200),
+    paoStat(12, 'action_number', 6, -2, 4, 2600),
+    paoStat(49, 'number_person', 30, -9, 21, 1300),
+    paoStat(49, 'person_number', 6, -2, 4, 2100),
+    ...paoBoth(49, 'action', 8, -3, 5, 1900),
+    paoStat(49, 'number_object', 2, -3, -1, 5400),
+    paoStat(49, 'object_number', 6, -2, 4, 2800),
+    ...paoBoth(53, 'person', 7, -2, 5, 2200),
+    ...paoBoth(53, 'object', 26, -8, 18, 1500),
+    paoStat(66, 'number_person', 0, null, -1, null),
+    ...paoBoth(81, 'person', 5, -1, 4, 3100),
+    ...paoBoth(81, 'action', 24, -7, 17, 1600),
+  ];
   data.prompts = [];
 
   return data;
@@ -714,7 +792,7 @@ export function getEmptyData() {
     todos: [], habits: [], habit_completions: [],
     flashcards: [], flashcard_notes: [], birthdays: [], events: [],
     lists: [], list_items: [],
-    settings: [], prompts: [], texts: [], text_line_progress: [], daily_visits: [],
+    settings: [], prompts: [], texts: [], text_line_progress: [], pao_entries: [], pao_stats: [], daily_visits: [],
     todo_categories: [], habit_categories: [], flashcard_decks: [],
   };
 }

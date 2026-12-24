@@ -1865,20 +1865,25 @@ window.savePaoEntry = async function() {
   const object = document.getElementById('paoEntryObject').value.trim();
   if (!person) { showToast(t('pao.person_required'), 'error'); return; }
   const row = paoEntriesOf(deckId).find(r => Number(r.number) === n) || null;
+  let statsError = null;
   if (state.db.connected) {
     const { error } = row
       ? await state.db.from('pao_entries').update({ person, action, object, updated_at: new Date().toISOString() }).eq('id', row.id)
       : await state.db.from('pao_entries').insert({ deck_id: deckId, number: n, person, action, object });
     if (error) { showToast(t('toast.update_failed') + ': ' + error.message, 'error'); return; }
     if (row) {
-      // Reworded roles lose the reflexes the old wording carried.
+      // Reworded roles lose the reflexes the old wording carried. The
+      // wording is already written and is not rolled back when a stats
+      // delete fails — the toast says the reset was partial instead,
+      // and the refresh below shows the reflexes that stayed.
       const changed = PAO_ROLES.filter(r => String(row[r] ?? '').trim() !== ({ person, action, object })[r]);
-      if (changed.length) await deletePaoStatsFor([row.id], changed);
+      if (changed.length) statsError = (await deletePaoStatsFor([row.id], changed)).error;
     }
   }
   window.closePaoEntryModal();
   await refreshFlashcards();
-  showToast(t('pao.entry_saved'), 'success');
+  if (statsError) showToast(t('pao.stats_reset_failed', statsError.message || statsError), 'error');
+  else showToast(t('pao.entry_saved'), 'success');
 };
 
 window.clearPaoEntry = function() {
@@ -1887,7 +1892,14 @@ window.clearPaoEntry = function() {
   const row = paoEntriesOf(deckId).find(r => Number(r.number) === n) || null;
   if (!row) return;
   showConfirmAction(t('pao.clear_entry'), t('pao.clear_confirm', paoNumberLabel(n), row.person), async () => {
-    await deletePaoStatsFor([row.id]);
+    // A failed stats delete stops the clear: removing the entry anyway
+    // would orphan the stats that stayed (the FK cascade is Local only).
+    const { error: statsError } = await deletePaoStatsFor([row.id]);
+    if (statsError) {
+      await refreshFlashcards();
+      showToast(t('pao.stats_delete_failed', statsError.message || statsError), 'error');
+      return;
+    }
     const { error } = await state.db.from('pao_entries').delete().eq('id', row.id);
     if (error) { showToast(t('toast.update_failed') + ': ' + error.message, 'error'); return; }
     window.closePaoEntryModal();
@@ -2009,14 +2021,14 @@ window.applyPaoImport = async function() {
   if (!_paoImport) return;
   const { deckId, parsed, plan } = _paoImport;
   const useCode = document.getElementById('paoImportUseCode')?.checked;
-  const fail = async (error) => {
+  const fail = async (error, message = null) => {
     _paoImport = null;
     const preview = document.getElementById('paoImportPreview');
     if (preview) preview.innerHTML = '';
     const apply = document.getElementById('paoImportApply');
     if (apply) apply.disabled = true;
     await refreshFlashcards();
-    showToast(t('toast.update_failed') + ': ' + (error?.message || error), 'error');
+    showToast(message || t('toast.update_failed') + ': ' + (error?.message || error), 'error');
   };
   if (plan.creates.length) {
     const { error } = await state.db.from('pao_entries').insert(plan.creates.map(e => ({
@@ -2030,7 +2042,14 @@ window.applyPaoImport = async function() {
       .eq('id', row.id);
     if (error) { await fail(error); return; }
     const changed = PAO_ROLES.filter(r => String(row[r] ?? '').trim() !== String(entry[r] ?? '').trim());
-    if (changed.length) await deletePaoStatsFor([row.id], changed);
+    if (changed.length) {
+      // Same rule as every other write here: the first failure stops
+      // the import and drops the preview. The wording already applied
+      // stays — it is not rolled back — so the toast says the stats
+      // reset is what failed.
+      const { error: statsError } = await deletePaoStatsFor([row.id], changed);
+      if (statsError) { await fail(statsError, t('pao.import_stats_failed', statsError.message || statsError)); return; }
+    }
   }
   if (useCode && parsed.code) {
     const { error } = await state.db.from('flashcard_decks').update({ pao_code: parsed.code }).eq('id', deckId);
@@ -2121,15 +2140,25 @@ function paoStatsOf(deckId) {
 // Stats go explicitly wherever entries do (the FK cascade is Local
 // only). Changed wording resets the reflexes that wording carried —
 // the chunk-edit rule: what was memorised is no longer what the cell
-// says — and only those.
+// says — and only those. Every delete is checked and every target is
+// attempted: a row whose delete failed stays in allPaoStats, so the
+// grid never shows a reflex as reset or gone while storage still
+// holds it, and the caller gets the first error with the counts so it
+// can say the removal was partial. (Drive writes are in-memory behind
+// a debounced flush, so a synchronous error there is mostly read-only
+// mode; Local REST reports the request's own failure.)
 async function deletePaoStatsFor(entryIds, roles = null) {
   const directions = roles ? roles.flatMap(r => [`number_${r}`, `${r}_number`]) : null;
+  const deletedIds = new Set();
+  let error = null, failed = 0;
   for (const row of allPaoStats.filter(s => entryIds.includes(s.entry_id)
       && (!directions || directions.includes(s.direction)))) {
-    await state.db.from('pao_stats').delete().eq('id', row.id);
+    const { error: rowError } = await state.db.from('pao_stats').delete().eq('id', row.id);
+    if (rowError) { error = error || rowError; failed++; continue; }
+    deletedIds.add(row.id);
   }
-  allPaoStats = allPaoStats.filter(s => !(entryIds.includes(s.entry_id)
-    && (!directions || directions.includes(s.direction))));
+  if (deletedIds.size) allPaoStats = allPaoStats.filter(s => !deletedIds.has(s.id));
+  return { error, failed, deleted: deletedIds.size };
 }
 
 const paoSeconds = (ms) => t('pao.latency',
@@ -5438,13 +5467,22 @@ async function deleteDeck(deckId) {
     : `Delete empty deck "${deckName}"?`;
 
   showConfirmAction(t('common.delete'), msg, async () => {
+    // PAO stats go first, checked: if a delete fails the whole removal
+    // stops with the deck still there, rather than orphaning the stats
+    // that stayed. Entries then go explicitly, before the deck row:
+    // the FK cascade is Local SQLite only, and on Drive orphaned cells
+    // would outlive the grid they belonged to.
+    if (paoEntries.length) {
+      const { error: statsError } = await deletePaoStatsFor(paoEntries.map(r => r.id));
+      if (statsError) {
+        await refreshFlashcards();
+        showToast(t('pao.stats_delete_failed', statsError.message || statsError), 'error');
+        return;
+      }
+    }
     // Delete drafts targeting this deck. Proposed values are paths,
     // not just names, so drafts are deleted by id, not by name match.
     for (const d of drafts) await state.db.from('flashcard_notes').delete().eq('id', d.id);
-    // PAO entries go explicitly, before the deck row: the FK cascade is
-    // Local SQLite only, and on Drive orphaned cells would outlive the
-    // grid they belonged to.
-    if (paoEntries.length) await deletePaoStatsFor(paoEntries.map(r => r.id));
     if (paoEntries.length) await state.db.from('pao_entries').delete().eq('deck_id', deckId);
     // CASCADE on FK — deleting the deck removes all its flashcards + texts
     if (deckRow) {
@@ -5539,6 +5577,18 @@ window.deleteFlashSectionSubtree = async function() {
   if (!node) return;
   const subtree = [node, ...descendantsOf(node)];
   const bucketIds = subtree.filter(n => n.kind === 'bucket').map(n => n.id);
+  // PAO stats for the whole subtree go first, checked: a failed delete
+  // stops the removal before anything else is touched, rather than
+  // half-deleting the subtree around the stats that stayed.
+  const paoEntryIds = bucketIds.flatMap(bid => paoEntriesOf(bid).map(r => r.id));
+  if (paoEntryIds.length) {
+    const { error: statsError } = await deletePaoStatsFor(paoEntryIds);
+    if (statsError) {
+      await refreshFlashcards();
+      showToast(t('pao.stats_delete_failed', statsError.message || statsError), 'error');
+      return;
+    }
+  }
   // Explicit item deletes: deck-row deletion cascades on Local SQLite
   // only, so subtree removal deletes items itself to stay correct on
   // every backend.
@@ -5551,7 +5601,6 @@ window.deleteFlashSectionSubtree = async function() {
     for (const d of allDrafts.filter(x => resolveDraftDeckId(x.proposed_deck) === bid)) {
       await state.db.from('flashcard_notes').delete().eq('id', d.id);
     }
-    await deletePaoStatsFor(paoEntriesOf(bid).map(r => r.id));
     await state.db.from('pao_entries').delete().eq('deck_id', bid);
   }
   for (const n of subtree.filter(n => n.kind === 'section').reverse()) {

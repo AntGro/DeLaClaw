@@ -78,8 +78,40 @@ export function paoNumberLabel(number) {
 // built people-first), so '49 | Person' is a valid line. When a number
 // appears twice, the last line wins and the duplicate is reported so
 // the preview can say so before anything is applied.
+//
+// A field may itself carry a pipe, a tab or a backslash. The export
+// escapes exactly those three — \| for a pipe, \t for a tab,
+// \\ for a backslash — and the import reads them back, so an
+// export round-trips whatever a cell says. Semicolons and quotes need
+// no escape: the export separates with pipes, so both ride through
+// plain. Those three are the only escape sequences; a backslash
+// before anything else is a literal backslash, so a hand-written or
+// pre-escaping file imports as it always did — except a literal
+// \|, \t or \\ in one, which now reads as the character it
+// escapes (a literal \| used to split the field there instead).
 
 const PAO_CODE_HEADER = /^#\s*code\s*:\s*(.+)$/i;
+
+const escapePaoField = (value) => String(value ?? '').trim()
+  .replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\t/g, '\\t');
+const unescapePaoField = (value) => value.replace(/\\([\\|t])/g, (_, c) => (c === 't' ? '\t' : c));
+
+// Split on one separator, stepping over the three escape sequences so
+// an escaped pipe stays in its field. Separator choice runs through
+// this too, so only an unescaped tab, pipe or semicolon can separate.
+function splitPaoLine(raw, sep) {
+  const fields = [];
+  let current = '';
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\' && /[\\|t]/.test(raw[i + 1] || '')) {
+      current += raw.slice(i, i + 2); i++; continue;
+    }
+    if (raw[i] === sep) { fields.push(current); current = ''; continue; }
+    current += raw[i];
+  }
+  fields.push(current);
+  return fields;
+}
 
 export function parsePaoImport(text) {
   const byNumber = new Map();
@@ -99,9 +131,9 @@ export function parsePaoImport(text) {
       code = parsed; codeLine = line;
       return;
     }
-    const sep = raw.includes('\t') ? '\t' : raw.includes('|') ? '|' : raw.includes(';') ? ';' : null;
+    const sep = ['\t', '|', ';'].find(c => splitPaoLine(raw, c).length > 1) ?? null;
     if (!sep) { errors.push({ line, kind: 'missing-fields', raw: trimmed }); return; }
-    const fields = raw.split(sep).map(f => f.trim());
+    const fields = splitPaoLine(raw, sep).map(f => unescapePaoField(f).trim());
     if (fields.length > 4) { errors.push({ line, kind: 'too-many-fields', raw: trimmed }); return; }
     if (!/^\d+$/.test(fields[0]) || Number(fields[0]) > 99) {
       errors.push({ line, kind: 'bad-number', raw: trimmed });
@@ -154,7 +186,7 @@ export function formatPaoExport(entries, code) {
       && String(r.person ?? '').trim())
     .sort((a, b) => Number(a.number) - Number(b.number));
   for (const r of rows) {
-    lines.push(`${paoNumberLabel(r.number)} | ${String(r.person).trim()} | ${String(r.action ?? '').trim()} | ${String(r.object ?? '').trim()}`);
+    lines.push(`${paoNumberLabel(r.number)} | ${escapePaoField(r.person)} | ${escapePaoField(r.action)} | ${escapePaoField(r.object)}`);
   }
   return lines.join('\n') + '\n';
 }

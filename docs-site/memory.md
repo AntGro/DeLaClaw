@@ -37,7 +37,7 @@ The grid's header imports and exports plain text, one line per number:
 - The optional `# code:` header carries the letter code.
 - Nothing is applied on paste. **Preview** shows how many entries are valid, which cells are new, which filled cells would be overwritten (by name), repeated numbers (the last line wins), every line that cannot be imported with its line number and reason, and a checkbox for the file's letter code when it differs from the deck's. Editing the text drops the preview, so what you confirm is always what was shown.
 - Confirming writes the new and changed cells only; unchanged cells are not rewritten. If a write fails, the import stops, says so, and drops the preview so a fresh one can recount.
-- Export is the same format — code first, filled cells in number order, empty cells absent — to copy or download. An export re-imports to exactly the same grid and code, which is also how a list built elsewhere gets in, and how yours gets out.
+- Export is the same format — code first, filled cells in number order, empty cells absent — to copy or download. An export re-imports to exactly the same grid and code, which is also how a list built elsewhere gets in, and how yours gets out. A cell that itself contains a pipe, a tab or a backslash is escaped on the way out (`\|`, `\t`, `\\`) and read back as written, so nothing a cell says can break its line; semicolons and quotes need no escape.
 
 ## Training
 

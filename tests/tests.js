@@ -16315,6 +16315,124 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'an export re-imports to exactly the same grid and code');
   });
 
+  test('pao-pure: export escaping round-trips pipes, tabs, backslashes and all', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const rows = [
+      { number: 1, person: 'A|B', action: 'x;y;z', object: '"quoted" and \'single\'' },
+      { number: 2, person: 'T\tT', action: 'C:\\path\\to', object: 'trailing backslash \\' },
+      // Combinations: a backslash before a pipe, before a t, before a
+      // backslash, and every special at once — the cases a naive
+      // replace chain gets wrong.
+      { number: 3, person: 'a\\|b', action: 'literal \\t, not a tab', object: '\\\\ double' },
+      { number: 4, person: '|;\"\\\t all of it', action: '', object: '||\t\t\\\\' },
+      { number: 5, person: 'Plain Person', action: 'juggling', object: 'a teapot' },
+    ];
+    const text = m.formatPaoExport(rows, 'OABCDVSGHN');
+    assert(!text.includes('\t'), 'an exported tab is escaped, never a raw separator');
+    assert(text.includes('A\\|B') && text.includes('T\\tT') && text.includes('C:\\\\path'),
+      'the export escapes exactly the pipe, the tab and the backslash');
+    assert(text.includes('x;y;z') && text.includes('"quoted"'),
+      'semicolons and quotes ride through plain — the export separates with pipes');
+    assert(text.includes('05 | Plain Person | juggling | a teapot'),
+      'a plain cell exports exactly as it did before escaping');
+    const back = m.parsePaoImport(text);
+    assert(back.errors.length === 0 && back.code === 'OABCDVSGHN' && back.entries.length === rows.length,
+      'an escaped export re-imports with no error lines');
+    for (const row of rows) {
+      const got = back.entries.find(e => e.number === row.number);
+      assert(got && got.person === row.person && got.action === row.action && got.object === row.object,
+        `cell ${row.number} must round-trip byte for byte (got ${JSON.stringify(got)})`);
+    }
+    // Files written before escaping, or by hand, keep their meaning.
+    const plain = m.parsePaoImport([
+      '# code: OABCDESGHN',
+      '49 | Dana Norton | juggling | a teapot; a spoon',
+      '7\tGus Gardener\tpruning\tC:\\garden',
+      '12; Ada Balloon; inflating; a "hose"',
+      '53 | Elsie \\ Cactus | back\\slash before a space | \\q is not an escape',
+    ].join('\n'));
+    assert(plain.errors.length === 0 && plain.entries.length === 4,
+      'plain pipe, tab and semicolon files import as they always did');
+    assert(plain.entries.find(e => e.number === 49).object === 'a teapot; a spoon'
+      && plain.entries.find(e => e.number === 7).object === 'C:\\garden'
+      && plain.entries.find(e => e.number === 12).object === 'a "hose"',
+      'a semicolon in a pipe line, a path in a tab line and quotes all survive');
+    const literal = plain.entries.find(e => e.number === 53);
+    assert(literal.person === 'Elsie \\ Cactus' && literal.action === 'back\\slash before a space'
+      && literal.object === '\\q is not an escape',
+      'only \\|, \\t and \\\\ are escapes — any other backslash is literal');
+    // The one documented change: a literal \| in an old file now reads
+    // as the pipe it escapes, where it used to split the field there.
+    const old = m.parsePaoImport('49 | Dana \\| Norton | juggling | a teapot');
+    assert(old.errors.length === 0 && old.entries[0].person === 'Dana | Norton',
+      'an old literal \\| reads as a pipe in the field, not a separator');
+    assert(m.parsePaoImport('49 | Dana | juggling | a teapot | extra').errors[0].kind === 'too-many-fields',
+      'an unescaped extra pipe is still too many fields');
+    assert(m.parsePaoImport('49\\tDana').errors[0].kind === 'missing-fields',
+      'an escaped tab alone separates nothing');
+  });
+
+  test('pao: a failed stats delete stays in memory and reaches the caller', async () => {
+    const flash = jsFiles['flashcards.js'];
+    const start = flash.indexOf('async function deletePaoStatsFor');
+    const src = flash.slice(start, flash.indexOf('\n}\n', start) + 3);
+    const calls = [];
+    const failing = new Set(['s2', 's4']);
+    const state = { db: { from: (table) => ({ delete: () => ({ eq: (col, id) => {
+      calls.push(`${table}:${col}:${id}`);
+      return failing.has(id) ? { data: null, error: { message: `refused ${id}` } } : { data: null, error: null };
+    } }) }) } };
+    const initial = [
+      { id: 's1', entry_id: 'a', direction: 'number_person' },
+      { id: 's2', entry_id: 'a', direction: 'person_number' },
+      { id: 's3', entry_id: 'a', direction: 'number_action' },
+      { id: 's4', entry_id: 'b', direction: 'number_person' },
+      { id: 's5', entry_id: 'c', direction: 'number_person' },
+    ];
+    const make = () => new Function('state', 'initial',
+      `let allPaoStats = initial; ${src}; return { deletePaoStatsFor, stats: () => allPaoStats };`)(state, [...initial]);
+    // A reworded person: both its reflexes are attempted, the refused
+    // one stays, the other role and the other entries are untouched.
+    const one = make();
+    const r1 = await one.deletePaoStatsFor(['a'], ['person']);
+    assert(r1.error && r1.error.message === 'refused s2' && r1.failed === 1 && r1.deleted === 1,
+      'the caller gets the first error with the counts, never a silent success');
+    assert(one.stats().map(s => s.id).join(',') === 's2,s3,s4,s5',
+      'a row whose delete failed stays in allPaoStats; the deleted one goes');
+    assert(calls.join(',') === 'pao_stats:id:s1,pao_stats:id:s2',
+      'only the reworded role\'s two reflexes are targeted');
+    // A deck or subtree removal: every target is attempted even after
+    // a failure, so the counts are the whole truth.
+    calls.length = 0;
+    const all = make();
+    const r2 = await all.deletePaoStatsFor(['a', 'b']);
+    assert(r2.failed === 2 && r2.deleted === 2 && r2.error.message === 'refused s2',
+      'every target is attempted and checked, the first error reported');
+    assert(all.stats().map(s => s.id).join(',') === 's2,s4,s5',
+      'failed rows stay, deleted rows go, untargeted rows are untouched');
+    calls.length = 0;
+    const none = make();
+    const r3 = await none.deletePaoStatsFor([]);
+    assert(r3.error === null && r3.failed === 0 && calls.length === 0 && none.stats().length === 5,
+      'nothing targeted is a clean no-op');
+    // Every caller acts on the error: a rewording toasts the partial
+    // reset, an import stops like any failed write, and a removal
+    // stops before anything else is deleted.
+    assert(flash.includes("t('pao.stats_reset_failed'") && flash.includes("t('pao.import_stats_failed'"),
+      'the cell save and the import say the stats reset failed');
+    assert((flash.match(/t\('pao\.stats_delete_failed'/g) || []).length === 3,
+      'clear, deck delete and section subtree delete all stop on a failed stats delete');
+    assert(!/^\s*(if \(.*\) )?await deletePaoStatsFor.*;\s*$/m.test(flash),
+      'no caller may discard the result again');
+    const subtree = flash.slice(flash.indexOf('window.deleteFlashSectionSubtree'));
+    assert(subtree.indexOf('deletePaoStatsFor(paoEntryIds)') < subtree.indexOf("from('flashcards').delete()"),
+      'the subtree\'s stats go first, so a failure deletes nothing else');
+    for (const key of ['stats_reset_failed', 'import_stats_failed', 'stats_delete_failed']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length === 3,
+        `pao.${key} must exist in EN/FR/ES`);
+    }
+  });
+
   test('pao: table and code wired through schema, migrations, adapters, backup and demo', async () => {
     const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
     const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
@@ -16596,7 +16714,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(flash.includes('if (row?.next_review && new Date(row.next_review) <= now) continue;'),
       'pulling a reflex due must never postpone one already due');
     assert(flash.includes('await deletePaoStatsFor(paoEntries.map(r => r.id))')
-      && flash.includes('await deletePaoStatsFor(paoEntriesOf(bid).map(r => r.id))')
+      && flash.includes('await deletePaoStatsFor(paoEntryIds)')
       && flash.includes('await deletePaoStatsFor([row.id]);'),
       'deck, subtree and cell deletes remove stats explicitly, cross-backend');
     assert((flash.match(/deletePaoStatsFor\(\[row\.id\], changed\)/g) || []).length === 2,

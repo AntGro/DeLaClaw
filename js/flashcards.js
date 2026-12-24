@@ -5425,15 +5425,29 @@ window.openImportModal = async function() {
   });
 };
 
+// Every number outside this module reads the root practice scope, the
+// pickers' own test: the item's resolved deck is a bucket that exists
+// and carries its type. Deck deletes before v2.32.340 orphaned cards
+// and texts on Drive and Demo (no cascade there); those rows stay in
+// storage and backups, deleted by nothing, but no count, average or
+// footer includes an item Memory cannot show or serve. Legitimate
+// default-deck items are not orphans: deckIdForCard/Text resolves a
+// missing deck_id by legacy name and then to the protected default
+// row, so only a deck_id naming a deck that is gone (or a section, or
+// a wrong-type deck) falls out. Drafts are unscoped on purpose: a
+// draft lives in the Drafts bucket whatever deck it proposed.
 function getFlashcardCounts() {
-  return { cards: allCards.length, drafts: allDrafts.length, texts: allTexts.length };
+  return { cards: getFlashcards().length, drafts: allDrafts.length, texts: getTexts().length };
 }
 
-/** Return in-memory arrays (no DB fetch). */
-function getFlashcards() { return allCards; }
-function getTexts() { return allTexts; }
-function getTextProgress() { return allChunkProgress; }
-function getRevisableTextProgress() { return allTexts.flatMap(tx => revisableChunkProgress(tx)); }
+/** Return in-memory arrays (no DB fetch), root practice scope only. */
+function getFlashcards() { return cardsInPracticeScope('__all'); }
+function getTexts() { return textsInPracticeScope('__all'); }
+function getTextProgress() {
+  const ids = new Set(getTexts().map(tx => tx.id));
+  return allChunkProgress.filter(ch => ids.has(ch.text_id));
+}
+function getRevisableTextProgress() { return getTexts().flatMap(tx => revisableChunkProgress(tx)); }
 
 export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, getPaoTrainingDecks, loadFlashcardDecks, getFlashcardDecks, getDeckColor, retrievability };
 window.renderFlashcards = renderFlashcards;

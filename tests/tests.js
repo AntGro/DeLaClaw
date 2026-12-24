@@ -17199,6 +17199,83 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the signup overlay, Lists name sort and .bucket-card are gone, not just uncalled');
   });
 
+  test('Memory counts: deck-less orphans count nowhere, default and legacy items still count', async () => {
+    const flash = jsFiles['flashcards.js'];
+    const sect = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+    // The app's own helpers, sliced verbatim: deck resolution, type
+    // inference, the practice scopes, revisable progress, the getters.
+    const slice = (from, to) => {
+      const a = flash.indexOf(from), b = flash.indexOf(to, a);
+      assert(a !== -1 && b > a, `could not slice ${from}`);
+      return flash.slice(a, b);
+    };
+    const src = [
+      slice('function deckIdForCard', '\n// Backward-compat'),
+      slice('function getDeckType', '\nfunction deckTypeIcon'),
+      slice('function practiceDeckIds', '\nfunction isNewOrDue'),
+      slice('function revisableChunkProgress', '\nfunction textPracticePool'),
+      slice('function getFlashcardCounts', '\nexport {'),
+    ].join('\n');
+    const decks = [
+      { id: 'def', name: '', kind: 'bucket', parent_id: null, sort_order: 0, is_protected: 1 },
+      { id: 's', name: 'Geo', kind: 'section', parent_id: null, sort_order: 1 },
+      { id: 'd1', name: 'Capitals', kind: 'bucket', parent_id: 's', sort_order: 0, deck_type: 'flashcard' },
+      { id: 'd2', name: 'Poems', kind: 'bucket', parent_id: null, sort_order: 2, deck_type: 'text' },
+      { id: 'd3', name: 'Grid', kind: 'bucket', parent_id: null, sort_order: 3, deck_type: 'pao' },
+    ];
+    const tree = sect.buildSectionTree(decks.map(r => ({ ...r })));
+    const cards = [
+      { id: 'normal', deck_id: 'd1', deck: 'Capitals' },
+      { id: 'default', deck_id: 'def', deck: '' },
+      { id: 'legacyName', deck_id: null, deck: 'Capitals' },
+      { id: 'legacyNoRow', deck_id: null, deck: 'Vanished' }, // no deck row: the default fallback
+      { id: 'orphan', deck_id: 'gone', deck: 'Vanished' },
+      { id: 'inSection', deck_id: 's', deck: 'Geo' },
+      { id: 'wrongType', deck_id: 'd2', deck: 'Poems' },
+      { id: 'inGrid', deck_id: 'd3', deck: 'Grid' },
+    ];
+    const texts = [
+      { id: 'tNormal', deck_id: 'd2', deck: 'Poems' },
+      { id: 'tOrphan', deck_id: 'gone', deck: 'Vanished' },
+      { id: 'tWrongType', deck_id: 'd1', deck: 'Capitals' },
+    ];
+    const progress = [
+      { id: 'p1', text_id: 'tNormal', chunk_index: 0 },
+      { id: 'pOrphan', text_id: 'tOrphan', chunk_index: 0 },
+      { id: 'pTextGone', text_id: 'no-such-text', chunk_index: 0 },
+    ];
+    const g = new Function('_deckMap', '_deckByName', '_defaultDeckId', 'allCards', 'allTexts',
+      'allDrafts', 'allPaoEntries', 'allChunkProgress', 'bucketIdsInScope', 'getDeckTree',
+      'getTextChunks', 'chunkHasRoleLines',
+      `${src}; return { getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, getFlashcardCounts };`)(
+      new Map(decks.map(r => [r.id, r])),
+      new Map(decks.map(r => [r.name, r])),
+      'def', cards, texts, [{ id: 'n1' }, { id: 'n2' }],
+      [{ id: 'eOrphan', deck_id: 'gone' }], progress,
+      sect.bucketIdsInScope, () => tree, () => [], () => true);
+    assert(g.getFlashcards().map(c => c.id).join() === 'normal,default,legacyName,legacyNoRow',
+      'Welcome cards are the root practice scope: orphan, section, wrong-type and grid cards out, default and legacy in, got '
+      + g.getFlashcards().map(c => c.id).join());
+    assert(g.getTexts().map(t => t.id).join() === 'tNormal',
+      'orphan and wrong-type texts count nowhere');
+    assert(g.getRevisableTextProgress().map(p => p.id).join() === 'p1'
+      && g.getTextProgress().map(p => p.id).join() === 'p1',
+      'progress of an orphan text, or of no text, is out of every count');
+    const c = g.getFlashcardCounts();
+    assert(c.cards === 4 && c.texts === 1 && c.drafts === 2,
+      'the footer counts the same scope, drafts unscoped (the Drafts bucket shows them all)');
+    assert(cards.length === 8 && texts.length === 3 && progress.length === 3,
+      'filtering deletes nothing: the rows stay in the working set, storage and backups');
+    // PAO was already scoped: training decks come from the tree, so an
+    // entry whose grid is gone has no deck to be counted under.
+    assert(flash.includes("practiceDeckIds(scope, 'pao').map"),
+      'PAO counts stay tree-scoped');
+    // No unscoped read reaches a surface again.
+    assert(!flash.includes('allCards.length') && !flash.includes('allTexts.length')
+      && !flash.includes('allTexts.flatMap'),
+      'no raw card or text array length/flatMap survives in flashcards.js');
+  });
+
   // ===================================================================
   // SUMMARY
   // ===================================================================

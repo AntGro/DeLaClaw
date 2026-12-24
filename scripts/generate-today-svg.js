@@ -418,7 +418,11 @@ function derive(data) {
     return startOfDayMs(nd.getFullYear(), nd.getMonth(), nd.getDate()) <= TODAY_START_MS;
   }).length;
 
-  // 3. Flashcards + texts.
+  // 3. Flashcards + texts. The app counts the root practice scope
+  // only (a card or text whose deck is gone counts nowhere); this
+  // seed shape cannot carry such an orphan — demo boot derives every
+  // deck from the item strings and remaps deck_id by name
+  // (setDemoCategoriesFromData) — so the arrays here are that scope.
   const fcDayStartMs = TODAY_START_MS + 6 * 3600000; // 06:00
   const dueCards = data.flashcards.filter(c => c.last_review && (!c.next_review || new Date(c.next_review) <= REFERENCE_DATE));
   const newCards = data.flashcards.filter(c => !c.last_review);

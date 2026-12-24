@@ -756,8 +756,12 @@ Entonces empecemos.
   // included: 00 mastered both ways, a due forward beside an on-track
   // reverse here, a pulled-forward person there, and cells still
   // new. Scenes and long numbers work whatever the schedule says.
+  // Stamped with the cell's own wording, like a real write: editing a
+  // demo cell must reset its reflexes the way the app's do, not read
+  // as a legacy row that matches anything.
   const paoStat = (number, direction, stability, lastOff, nextOff, ms) => ({
     id: `demo-pao-stat-${number}-${direction}`, entry_id: `demo-pao-${number}`, direction,
+    wording: data.pao_entries.find(e => e.number === number)?.[direction.replace('number_', '').replace('_number', '')] ?? null,
     stability, difficulty: 5, last_review: lastOff === null ? null : d(lastOff),
     next_review: d(nextOff), review_count: lastOff === null ? 0 : 6, relearning: 0,
     last_latency_ms: ms, recent_latencies: ms ? JSON.stringify([ms + 900, ms + 400, ms]) : null,

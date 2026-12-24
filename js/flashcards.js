@@ -5,7 +5,7 @@ import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fe
 import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
-import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
+import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
 // ===================================================================
@@ -1865,25 +1865,19 @@ window.savePaoEntry = async function() {
   const object = document.getElementById('paoEntryObject').value.trim();
   if (!person) { showToast(t('pao.person_required'), 'error'); return; }
   const row = paoEntriesOf(deckId).find(r => Number(r.number) === n) || null;
-  let statsError = null;
   if (state.db.connected) {
+    // The wording alone is written: a reworded role's stats row stops
+    // matching its fingerprint (js/pao-pure.js) and reads as never
+    // trained, with no delete to refuse and nothing to retry — and
+    // rewording back before retraining revives it as it was.
     const { error } = row
       ? await state.db.from('pao_entries').update({ person, action, object, updated_at: new Date().toISOString() }).eq('id', row.id)
       : await state.db.from('pao_entries').insert({ deck_id: deckId, number: n, person, action, object });
     if (error) { showToast(t('toast.update_failed') + ': ' + error.message, 'error'); return; }
-    if (row) {
-      // Reworded roles lose the reflexes the old wording carried. The
-      // wording is already written and is not rolled back when a stats
-      // delete fails — the toast says the reset was partial instead,
-      // and the refresh below shows the reflexes that stayed.
-      const changed = PAO_ROLES.filter(r => String(row[r] ?? '').trim() !== ({ person, action, object })[r]);
-      if (changed.length) statsError = (await deletePaoStatsFor([row.id], changed)).error;
-    }
   }
   window.closePaoEntryModal();
   await refreshFlashcards();
-  if (statsError) showToast(t('pao.stats_reset_failed', statsError.message || statsError), 'error');
-  else showToast(t('pao.entry_saved'), 'success');
+  showToast(t('pao.entry_saved'), 'success');
 };
 
 window.clearPaoEntry = function() {
@@ -2041,15 +2035,10 @@ window.applyPaoImport = async function() {
       .update({ person: entry.person, action: entry.action, object: entry.object, updated_at: new Date().toISOString() })
       .eq('id', row.id);
     if (error) { await fail(error); return; }
-    const changed = PAO_ROLES.filter(r => String(row[r] ?? '').trim() !== String(entry[r] ?? '').trim());
-    if (changed.length) {
-      // Same rule as every other write here: the first failure stops
-      // the import and drops the preview. The wording already applied
-      // stays — it is not rolled back — so the toast says the stats
-      // reset is what failed.
-      const { error: statsError } = await deletePaoStatsFor([row.id], changed);
-      if (statsError) { await fail(statsError, t('pao.import_stats_failed', statsError.message || statsError)); return; }
-    }
+    // No stats write follows an overwrite: a reworded role's row stops
+    // matching its wording fingerprint and is ignored everywhere
+    // (js/pao-pure.js), an unchanged role keeps its reflexes, and
+    // re-importing the old wording before retraining revives them.
   }
   if (useCode && parsed.code) {
     const { error } = await state.db.from('flashcard_decks').update({ pao_code: parsed.code }).eq('id', deckId);
@@ -2137,22 +2126,21 @@ function paoStatsOf(deckId) {
   return allPaoStats.filter(s => ids.has(s.entry_id));
 }
 
-// Stats go explicitly wherever entries do (the FK cascade is Local
-// only). Changed wording resets the reflexes that wording carried —
-// the chunk-edit rule: what was memorised is no longer what the cell
-// says — and only those. Every delete is checked and every target is
+// Stats go explicitly wherever entries actually go — a cleared cell,
+// a deleted deck or subtree; the FK cascade is Local only. A rewording
+// deletes nothing: the wording fingerprint (js/pao-pure.js) makes the
+// old row stop matching, so there is no reset a refused delete could
+// leave half done. Every delete here is checked and every target is
 // attempted: a row whose delete failed stays in allPaoStats, so the
-// grid never shows a reflex as reset or gone while storage still
-// holds it, and the caller gets the first error with the counts so it
-// can say the removal was partial. (Drive writes are in-memory behind
+// grid never shows a reflex as gone while storage still holds it, and
+// the caller gets the first error with the counts so it can stop
+// before anything else is removed. (Drive writes are in-memory behind
 // a debounced flush, so a synchronous error there is mostly read-only
 // mode; Local REST reports the request's own failure.)
-async function deletePaoStatsFor(entryIds, roles = null) {
-  const directions = roles ? roles.flatMap(r => [`number_${r}`, `${r}_number`]) : null;
+async function deletePaoStatsFor(entryIds) {
   const deletedIds = new Set();
   let error = null, failed = 0;
-  for (const row of allPaoStats.filter(s => entryIds.includes(s.entry_id)
-      && (!directions || directions.includes(s.direction)))) {
+  for (const row of allPaoStats.filter(s => entryIds.includes(s.entry_id))) {
     const { error: rowError } = await state.db.from('pao_stats').delete().eq('id', row.id);
     if (rowError) { error = error || rowError; failed++; continue; }
     deletedIds.add(row.id);
@@ -2330,17 +2318,25 @@ window.paoReflexReveal = function() {
 
 async function persistPaoReflex(item, rating, latency) {
   const now = new Date();
+  // The schedule starts from the matching stats alone — a reworded
+  // role is new material, its latency history included — but the
+  // write lands on the stored row when one exists, stale or not:
+  // entry+direction allows exactly one, and every field below is
+  // written, so the old wording's state is overwritten whole and the
+  // fingerprint restamped (a legacy null row is stamped here too).
   const base = item.stats || { stability: 0, difficulty: 5, review_count: 0, relearning: 0, last_review: null };
   const fields = {
     ...fsrsUpdate(base, rating, now),
+    wording: paoRoleWording(item.entry, item.role),
     last_latency_ms: Math.round(latency),
     recent_latencies: JSON.stringify(paoAppendLatency(item.stats?.recent_latencies, latency)),
     updated_at: now.toISOString(),
   };
-  if (item.stats?.id) {
-    const { error } = await state.db.from('pao_stats').update(fields).eq('id', item.stats.id);
+  if (item.statsRow?.id) {
+    const { error } = await state.db.from('pao_stats').update(fields).eq('id', item.statsRow.id);
     if (error) throw error;
-    Object.assign(item.stats, fields);
+    Object.assign(item.statsRow, fields);
+    item.stats = item.statsRow;
   } else {
     const { data, error } = await state.db.from('pao_stats')
       .insert({ entry_id: item.entry.id, direction: item.direction, ...fields }).select('*');
@@ -2568,24 +2564,39 @@ function showPaoRecall() {
 // as it is (pulling must never postpone), a future one moves to now
 // with its FSRS state intact, and a never-reviewed one gets a row
 // whose next_review alone says it failed before it was ever scheduled.
+// The fingerprint decides which of those a stored row is: a row the
+// cell was reworded away from is never-reviewed material however due
+// or mastered the old wording was, so it is overwritten fresh —
+// latency cleared, wording restamped — never revived by a pull and
+// never skipped as already due. A matching row is stamped too, which
+// is where a legacy null row gains its wording without a review.
 async function pullPaoReflexes(scores) {
   const now = new Date();
   let pulled = 0;
-  for (const { entry, direction } of paoPulledReflexes(scores)) {
+  for (const { entry, direction, role } of paoPulledReflexes(scores)) {
     const row = allPaoStats.find(x => x.entry_id === entry.id && x.direction === direction);
-    if (row?.next_review && new Date(row.next_review) <= now) continue;
-    if (row) {
-      const fields = { next_review: now.toISOString(), updated_at: now.toISOString() };
+    const current = paoStatsMatchWording(row, entry, role) ? row : null;
+    if (current?.next_review && new Date(current.next_review) <= now) continue;
+    const wording = paoRoleWording(entry, role);
+    if (current) {
+      const fields = { next_review: now.toISOString(), wording, updated_at: now.toISOString() };
       const { error } = await state.db.from('pao_stats').update(fields).eq('id', row.id);
       if (error) throw error;
       Object.assign(row, fields);
     } else {
-      const fresh = { entry_id: entry.id, direction, stability: 0, difficulty: 5,
+      const fresh = { stability: 0, difficulty: 5, wording,
         last_review: null, next_review: now.toISOString(), review_count: 0, relearning: 0,
-        updated_at: now.toISOString() };
-      const { data, error } = await state.db.from('pao_stats').insert(fresh).select('*');
-      if (error) throw error;
-      allPaoStats.push((data && data[0]) || fresh);
+        last_latency_ms: null, recent_latencies: null, updated_at: now.toISOString() };
+      if (row) {
+        const { error } = await state.db.from('pao_stats').update(fresh).eq('id', row.id);
+        if (error) throw error;
+        Object.assign(row, fresh);
+      } else {
+        const insert = { entry_id: entry.id, direction, ...fresh };
+        const { data, error } = await state.db.from('pao_stats').insert(insert).select('*');
+        if (error) throw error;
+        allPaoStats.push((data && data[0]) || insert);
+      }
     }
     pulled++;
   }

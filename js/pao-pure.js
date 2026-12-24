@@ -216,6 +216,33 @@ export const paoDirectionIsForward = (direction) => String(direction).startsWith
 const paoField = (row, role) => String(row?.[role] ?? '').trim();
 const paoFieldKey = (value) => value.trim().toLowerCase();
 
+// ── The wording fingerprint ──
+// A stats row says which wording it was trained on (pao_stats.wording,
+// the role's trimmed text at the write), and a row whose wording no
+// longer matches the cell is simply not the cell's stats any more:
+// every read goes through paoReflexItems below, so the queue, the
+// counts, the dots and the modal cannot disagree, and no edit ever
+// has to delete anything — a refused delete can no longer leave stale
+// reflexes behind with no retry, which is what the delete-on-edit
+// reset could do. Rewording a role back before retraining it revives
+// its stats exactly, because nothing was removed; retraining (or a
+// long number pulling it due) overwrites the one row entry+direction
+// allows and restamps it, and only then is the old wording's state
+// gone. Null or missing wording is a row written before the column
+// existed: it matches whatever the cell says and is stamped on its
+// next write, so a legacy grid keeps its schedule — at the price that
+// a rewording before that first new write cannot be told apart. ''
+// is not legacy: it fingerprints an empty field and matches nothing a
+// filled role says, though no write can produce it (only filled roles
+// train). Comparison is trimmed on both sides, so a whitespace-only
+// difference — which a save trims away anyway — is not a rewording.
+export const paoRoleWording = (entry, role) => paoField(entry, role);
+export function paoStatsMatchWording(stats, entry, role) {
+  if (!stats) return false;
+  if (stats.wording === null || stats.wording === undefined) return true;
+  return String(stats.wording).trim() === paoField(entry, role);
+}
+
 /** Entries whose `role` field is filled and unique in the deck. */
 export function paoUniqueRoleEntries(entries, role) {
   const filled = (entries || []).filter(r => paoField(r, role));
@@ -226,10 +253,16 @@ export function paoUniqueRoleEntries(entries, role) {
 
 /**
  * Every trainable reflex of a deck, joined to its stats row when one
- * exists: [{ entry, direction, role, forward, stats }]. Stats are
- * keyed entry + direction (pao_stats); a reflex never reviewed, or
- * pulled forward before its first review, may have no row or a row
- * with no last_review.
+ * exists: [{ entry, direction, role, forward, stats, statsRow }].
+ * Stats are keyed entry + direction (pao_stats); a reflex never
+ * reviewed, or pulled forward before its first review, may have no
+ * row or a row with no last_review. This join is the one place the
+ * wording fingerprint is read: `stats` is the row only when its
+ * wording still matches the cell (null = legacy, matches), so a
+ * reworded role reads as never trained on every surface built here.
+ * `statsRow` is the stored row whatever it says — the write target
+ * alone, so retraining overwrites the one row the unique key allows
+ * instead of inserting beside it; no surface may read state from it.
  */
 export function paoReflexItems(entries, stats) {
   const byKey = new Map((stats || []).map(s => [`${s.entry_id}|${s.direction}`, s]));
@@ -241,8 +274,9 @@ export function paoReflexItems(entries, stats) {
       const directions = [`number_${role}`];
       if (unique[role].has(entry.id)) directions.push(`${role}_number`);
       for (const direction of directions) {
+        const statsRow = byKey.get(`${entry.id}|${direction}`) || null;
         items.push({ entry, direction, role, forward: paoDirectionIsForward(direction),
-          stats: byKey.get(`${entry.id}|${direction}`) || null });
+          stats: paoStatsMatchWording(statsRow, entry, role) ? statsRow : null, statsRow });
       }
     }
   }

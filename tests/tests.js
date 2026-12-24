@@ -4964,8 +4964,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(ctx.habitGroups.map(g => g.items[0].name).join(',') === 'Meditate,Weekly meal prep,Journal,Morning run (5 km),Read 30 minutes,Practice guitar',
       'the six due habits in live order');
     assert(ctx.habitsDueNavCount === 6, 'the nav count matches the live page');
-    // Flashcards: 3 due + 3 new, avg retrievability 84%; one chunk due.
-    assert(ctx.flash.due === 3 && ctx.flash.newCount === 3 && Math.round(ctx.flash.avgR * 100) === 84,
+    // Flashcards: 3 due + 3 new, avg retrievability 86% (the FSRS power curve; the old Welcome exponential read 84); one chunk due.
+    assert(ctx.flash.due === 3 && ctx.flash.newCount === 3 && Math.round(ctx.flash.avgR * 100) === 86,
       'flashcard counts and retrievability match the live page');
     assert(ctx.flash.textDue === 1 && ctx.flash.textNew === 2 && ctx.flash.textTotal === 7, 'text chunk counts match the live page');
     // Stats. habitCompletionsWeek is 21 at the frozen noon: four
@@ -16423,7 +16423,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(!/^\s*(if \(.*\) )?await deletePaoStatsFor.*;\s*$/m.test(flash),
       'no caller may discard the result again');
     const subtree = flash.slice(flash.indexOf('window.deleteFlashSectionSubtree'));
-    assert(subtree.indexOf('deletePaoStatsFor(paoEntryIds)') < subtree.indexOf("from('flashcards').delete()"),
+    assert(subtree.indexOf('deletePaoStatsFor(paoEntryIds)') < subtree.indexOf('deleteDeckContents(bid)'),
       'the subtree\'s stats go first, so a failure deletes nothing else');
     for (const key of ['stats_delete_failed']) {
       assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length === 3,
@@ -16488,8 +16488,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       && flash.includes("const ids = new Set(practiceDeckIds(scope, 'text'));"),
       'card and text pools are type-filtered, so no such session ever serves a PAO deck');
     assert(flash.includes("await state.db.from('pao_entries').delete().eq('deck_id', deckId)")
-      && flash.includes("await state.db.from('pao_entries').delete().eq('deck_id', bid)"),
-      'deck delete and section subtree delete remove entries explicitly, cross-backend');
+      && (flash.match(/await deleteDeckContents\(/g) || []).length === 2,
+      'deck delete and section subtree delete remove contents explicitly through one helper, cross-backend');
     assert(flash.includes("getDeckType(n.id) !== 'pao'"),
       'card import and proposal pickers never target a grid');
     assert(flash.includes('esc(row.person)') && flash.includes('esc(e.raw)')
@@ -17140,6 +17140,63 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'sessions run and record nothing, with the menu saying so — never a refused write mid-session');
     assert(read('js/adapters/drive.js').includes("'pao_entries', 'pao_stats'"),
       'the Drive snapshot behind a cold offline boot carries the grid and its stats');
+  });
+
+  test('audit bugs: deck delete leaves no children, one retrievability, sync types, guards, dead code', async () => {
+    const flash = jsFiles['flashcards.js'];
+    // deleteDeckContents against a non-cascade in-memory store (Drive/Demo
+    // shape): deleting a deck row removes nothing by itself there.
+    const start = flash.indexOf('async function deleteDeckContents');
+    const src = flash.slice(start, flash.indexOf('\n}\n', start) + 3);
+    const store = {
+      flashcards: [{ id: 'c1', deck_id: 'd1' }, { id: 'c2', deck_id: 'd1' }, { id: 'c3', deck_id: 'd2' }],
+      texts: [{ id: 't1', deck_id: 'd1' }, { id: 't2', deck_id: 'd2' }],
+      text_line_progress: [{ id: 'p1', text_id: 't1' }, { id: 'p2', text_id: 't2' }],
+      flashcard_notes: [{ id: 'n1', proposed_deck: 'Deck One' }, { id: 'n2', proposed_deck: 'Other' }],
+      pao_entries: [{ id: 'e1', deck_id: 'd1' }, { id: 'e2', deck_id: 'd2' }],
+    };
+    const state = { db: { from: (table) => ({ delete: () => ({ eq: (col, v) => {
+      store[table] = store[table].filter(r => r[col] !== v);
+      return { data: null, error: null };
+    } }) }) } };
+    const fn = new Function('state', 'allCards', 'allTexts', 'allDrafts', 'deckIdForCard', 'deckIdForText', 'resolveDraftDeckId',
+      `${src}; return deleteDeckContents;`)(
+      state, store.flashcards, store.texts, store.flashcard_notes,
+      c => c.deck_id, t => t.deck_id, name => name === 'Deck One' ? 'd1' : 'd2');
+    await fn('d1');
+    assert(store.flashcards.map(r => r.id).join() === 'c3' && store.texts.map(r => r.id).join() === 't2'
+      && store.text_line_progress.map(r => r.id).join() === 'p2'
+      && store.flashcard_notes.map(r => r.id).join() === 'n2'
+      && store.pao_entries.map(r => r.id).join() === 'e2',
+      'a plain deck delete removes cards, texts, progress, drafts and PAO entries with no cascade, siblings untouched');
+    assert((flash.match(/await deleteDeckContents\(/g) || []).length === 2,
+      'deck delete and section subtree delete share the one contents delete');
+    assert(!flash.includes('CASCADE on FK — deleting the deck'),
+      'no path relies on the Local-only cascade again');
+    // One retrievability: Welcome imports flashcards' power curve.
+    const welcome = jsFiles['welcome.js'];
+    assert(welcome.includes('retrievability }') && !welcome.includes('Math.pow(0.9, elapsed'),
+      'Welcome averages the canonical power curve, no local exponential');
+    const rStart = flash.indexOf('const DECAY');
+    const rSrc = flash.slice(rStart, flash.indexOf('// Interval', rStart));
+    const { retrievability } = new Function(`${rSrc}; return { retrievability };`)();
+    const now = '2026-12-24T12:00:00Z';
+    assert(Math.abs(retrievability(10, '2026-12-14T12:00:00Z', now) - 0.9) < 1e-9,
+      'R(S,S) is 0.9 by construction');
+    assert(retrievability(10, '2026-11-24T12:00:00Z', now) > 0.75,
+      'the power curve decays slower than the old exponential past one stability');
+    // Calendar sync: the type map is derived, event included both ways.
+    const sync = jsFiles['calendar-sync.js'];
+    assert(sync.includes('const TYPE_TO_TABLE = Object.fromEntries')
+      && (sync.match(/TYPE_TO_TABLE\[itemType\]/g) || []).length === 3
+      && !sync.includes("{ habit: 'habits', todo: 'todos', birthday: 'birthdays' }"),
+      'pushType and deleteTypeEvents read the derived map, event included');
+    // Guards and dead code.
+    assert(/guardedNames = \[[\s\S]*?'saveNewFlashDeck'/.test(jsFiles['main.js']),
+      'the new-deck save is double-submit guarded like its siblings');
+    const all = Object.values(jsFiles).join('\n');
+    assert(!all.includes('showSignupOverlay') && !all.includes('listsSortBy') && !all.includes('.bucket-card'),
+      'the signup overlay, Lists name sort and .bucket-card are gone, not just uncalled');
   });
 
   // ===================================================================

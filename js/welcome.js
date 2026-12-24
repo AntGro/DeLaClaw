@@ -11,7 +11,7 @@ import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCat
 import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml, privacyLabelEyeKey } from './privacy.js';
 import { attachmentsHtml } from './attachments.js';
 import { compareOrderKeys } from './sections-pure.js';
-import { getFlashcards, getTexts, getRevisableTextProgress, getPaoTrainingDecks } from './flashcards.js';
+import { getFlashcards, getTexts, getRevisableTextProgress, getPaoTrainingDecks, retrievability } from './flashcards.js';
 import { sharedBadge } from './sharing-ui.js';
 import { parseLocalDate, isHabitSnoozed, toDateStr, isDateOnly, isDueOverdue, isDueSoon, compareDueDates, addDays } from './calendar-pure.js';
 import { collectRangeEvents, dayCellHTML } from './calendar.js';
@@ -42,12 +42,6 @@ function flashcardDayStart(d) {
 }
 
 const FLASHCARD_PRACTICE_THRESHOLD = 10;
-
-function retrievability(S, lastReview, nowStr) {
-  if (!S || !lastReview) return 0;
-  const elapsed = (new Date(nowStr) - new Date(lastReview)) / 86400000;
-  return Math.pow(0.9, elapsed / S);
-}
 
 function getGreeting() {
   const h = new Date().getHours();

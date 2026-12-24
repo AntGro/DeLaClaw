@@ -452,30 +452,20 @@ function initGate() {
     autoConnect(saved.url, saved.key, saved.mode);
     return;
   }
-  // Check if returning from signup overlay with a pre-selected backend
-  const signupMode = localStorage.getItem('claw_signup_mode');
-  localStorage.removeItem('claw_signup_mode');
   // Set login hash (user is on the login page) — preserve #setup if present,
   // and preserve a deep-link hash (#type/id): it must survive the gate so
   // handleStartupDeepLink can still navigate to the linked item after
   // login/demo entry (a cold-pasted link otherwise dies here).
-  if (window.location.hash !== '#setup' && !signupMode && !parseDeepLink(window.location.hash)) {
+  if (window.location.hash !== '#setup' && !parseDeepLink(window.location.hash)) {
     history.replaceState(null, '', '#login');
     showHero();
   }
-  switchBackendMode(signupMode || 'googledrive');
+  switchBackendMode('googledrive');
   // First visit: show welcome panel instead of login form
-  // Skip welcome and go straight to login form if coming from signup
   const gateWelcome = document.getElementById('gateWelcome');
-  if (signupMode) {
-    gateWelcome.style.display = 'none';
-    document.getElementById('loginForm').style.display = 'flex';
-    document.getElementById('gateGuideLink').style.display = 'none';
-  } else {
-    gateWelcome.style.display = 'block';
-    document.getElementById('loginForm').style.display = 'none';
-    document.getElementById('gateGuideLink').style.display = 'none';
-  }
+  gateWelcome.style.display = 'block';
+  document.getElementById('loginForm').style.display = 'none';
+  document.getElementById('gateGuideLink').style.display = 'none';
   // "Try the demo" button
   document.getElementById('gateWelcomeDemo').addEventListener('click', () => {
     switchBackendMode('demo');
@@ -744,7 +734,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'saveNewEvent', 'saveEditEvent',
     'saveNewDraft', 'saveEditedProposal', 'saveNewFlashcard', 'saveEditFlashcard',
     'saveNewText', 'saveEditText', 'saveEditChunk', 'submitFeedback', 'submitTextReview',
-    'saveEditDeck', 'savePaoEntry', 'applyPaoImport',
+    'saveNewFlashDeck', 'saveEditDeck', 'savePaoEntry', 'applyPaoImport',
     'saveNewHabit', 'saveEditHabit', 'saveHabitCompletion', 'addHabitFromInput',
     'saveNewHabitCategory', 'saveEditHabitCategory',
     'promoteHabit',
@@ -1615,7 +1605,7 @@ function initDemoBanner() {
     refreshWelcome();
   });
 
-  // Start my own space — opens login overlay on top of demo
+  // Start my own space — leave demo for the setup guide
   const startOwnBtn = document.createElement('button');
   startOwnBtn.className = 'demo-banner-start';
   startOwnBtn.textContent = t('demo.start_own');
@@ -2001,12 +1991,6 @@ function updateStaticLabels() {
     habitSort.options[0].text = t('habits.sort_due');
     habitSort.options[1].text = t('habits.sort_name');
     habitSort.options[2].text = t('habits.sort_last_done');
-  }
-  // Lists sort
-  const listsSort = document.getElementById('listsSortBy');
-  if (listsSort) {
-    listsSort.options[0].text = t('lists.sort_manual');
-    listsSort.options[1].text = t('lists.sort_name');
   }
   // Setup Guide
   const guideEl = document.getElementById('gateGuideLink');
@@ -2704,186 +2688,6 @@ function showCompareModal() {
 function closeCompareModal() {
   document.getElementById('compareModal')?.remove();
 }
-
-/** Login overlay shown from demo "Start my own" button */
-function showSignupOverlay() {
-  document.getElementById('signupOverlay')?.remove();
-  const overlay = document.createElement('div');
-  overlay.id = 'signupOverlay';
-  overlay.className = 'signup-overlay';
-  overlay.addEventListener('click', e => { if (e.target === overlay) closeSignupOverlay(); });
-
-  const box = document.createElement('div');
-  box.className = 'gate-box';
-
-  const title = document.createElement('h1');
-  title.textContent = 'DeLaClaw';
-
-  const hint = document.createElement('p');
-  hint.className = 'gate-storage-hint';
-  hint.textContent = t('login.storage_hint');
-
-  const compareLink = document.createElement('a');
-  compareLink.className = 'backend-compare-link';
-  compareLink.href = '#';;
-  compareLink.textContent = t('compare.link');
-  compareLink.addEventListener('click', showCompareModal);
-
-  // Build a clean form (not a clone) with only what's needed
-  const form = document.createElement('form');
-  form.id = 'signupForm';
-  form.style.display = 'flex';
-  form.style.flexDirection = 'column';
-  form.style.alignItems = 'center';
-  form.style.width = '100%';
-
-  // Backend picker
-  const picker = document.createElement('div');
-  picker.className = 'backend-picker';
-  const modes = [
-    { mode: 'googledrive', label: t('login.mode_drive'), title: 'Google Drive' },
-    { mode: 'local', label: t('login.mode_local'), title: 'Local' },
-  ];
-  let activeMode = 'googledrive';
-  const fieldsDiv = document.createElement('div');
-  fieldsDiv.className = 'gate-fields';
-  fieldsDiv.style.display = 'none';
-  fieldsDiv.style.alignSelf = 'stretch';
-
-  const hintP = document.createElement('p');
-  hintP.className = 'hint';
-
-  const urlLabel = document.createElement('label');
-  urlLabel.className = 'gate-label';
-  const urlLabelLink = document.createElement('a');
-  urlLabelLink.target = '_blank';
-  urlLabelLink.rel = 'noopener';
-  urlLabelLink.textContent = t('login.url_label');
-  urlLabelLink.dataset.tooltip = t('toast.url_tooltip');
-  urlLabel.appendChild(urlLabelLink);
-  const urlInput = document.createElement('input');
-  urlInput.type = 'text';
-  urlInput.placeholder = 'http://localhost:3737';
-
-  const keyDiv = document.createElement('div');
-  const keyLabel = document.createElement('label');
-  keyLabel.className = 'gate-label';
-  const keyLabelLink = document.createElement('a');
-  keyLabelLink.target = '_blank';
-  keyLabelLink.rel = 'noopener';
-  keyLabelLink.textContent = t('login.key_label');
-  keyLabel.appendChild(keyLabelLink);
-  const keyInput = document.createElement('input');
-  keyInput.type = 'password';
-  keyInput.placeholder = 'eyJhbG...';
-  keyDiv.appendChild(keyLabel);
-  keyDiv.appendChild(keyInput);
-
-  fieldsDiv.appendChild(hintP);
-  fieldsDiv.appendChild(urlLabel);
-  fieldsDiv.appendChild(urlInput);
-  fieldsDiv.appendChild(keyDiv);
-
-  const submitBtn = document.createElement('button');
-  submitBtn.type = 'submit';
-  submitBtn.className = 'btn-primary';
-  submitBtn.style.alignSelf = 'stretch';
-  submitBtn.textContent = t('login.btn_googledrive');
-
-  function updateSignupFields() {
-    if (activeMode === 'googledrive') {
-      fieldsDiv.style.display = 'none';
-      submitBtn.textContent = t('login.btn_googledrive');
-    } else {
-      fieldsDiv.style.display = '';
-      hintP.textContent = t('login.hint_local');
-      keyDiv.style.display = 'none';
-      submitBtn.textContent = t('login.connect');
-      // Match the gate's label behaviour for local mode
-      urlLabelLink.textContent = t('login.url_label_local');
-      urlLabelLink.removeAttribute('href');
-      urlInput.placeholder = 'http://localhost:3737';
-    }
-  }
-
-  modes.forEach(m => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'backend-option' + (m.mode === 'googledrive' ? ' active' : '');
-    btn.dataset.mode = m.mode;
-    btn.title = m.title;
-    // Icon from the real picker
-    const realBtn = document.querySelector(`.backend-option[data-mode="${m.mode}"]`);
-    const iconEl = realBtn?.querySelector('svg, img, .backend-icon-img');
-    if (iconEl) btn.appendChild(iconEl.cloneNode(true));
-    const labelSpan = document.createElement('span');
-    labelSpan.className = 'backend-option-label';
-    labelSpan.textContent = m.label;
-    btn.appendChild(labelSpan);
-    btn.addEventListener('click', () => {
-      picker.querySelectorAll('.backend-option').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      activeMode = m.mode;
-      updateSignupFields();
-    });
-    picker.appendChild(btn);
-  });
-
-  form.appendChild(picker);
-  form.appendChild(fieldsDiv);
-  form.appendChild(submitBtn);
-
-  // Handle form submit — exit demo and reload to the gate with the chosen backend
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    clearStayConnectedCreds();
-    // For Local, pre-fill creds so the gate auto-connects on reload
-    if (activeMode === 'local') {
-      const url = urlInput.value.trim();
-      const key = keyInput.value.trim();
-      if (url) saveStayConnectedCreds(url, key, activeMode);
-    }
-    // Store chosen mode so the gate can pre-select it
-    localStorage.setItem('claw_signup_mode', activeMode);
-    closeSignupOverlay();
-    location.hash = '#login';
-    location.reload();
-  });
-
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'compare-close-btn';
-  cancelBtn.style.marginTop = '8px';
-  cancelBtn.textContent = t('schema.close');
-  cancelBtn.addEventListener('click', closeSignupOverlay);
-
-  const guideLink = document.createElement('a');
-  guideLink.className = 'gate-guide-link';
-  guideLink.href = '#';
-  guideLink.style.display = 'none';
-  guideLink.textContent = t('setup.guide_link');
-  guideLink.addEventListener('click', (e) => {
-    e.preventDefault();
-    closeSignupOverlay();
-    clearStayConnectedCreds();
-    location.hash = '#setup';
-    location.reload();
-  });
-
-  box.appendChild(title);
-  box.appendChild(hint);
-  box.appendChild(compareLink);
-  box.appendChild(form);
-  box.appendChild(cancelBtn);
-  box.appendChild(guideLink);
-  overlay.appendChild(box);
-  document.body.appendChild(overlay);
-}
-
-function closeSignupOverlay() {
-  document.getElementById('signupOverlay')?.remove();
-}
-
 
 function dismissSchemaBanner() {
   const banner = document.getElementById('schema-banner');

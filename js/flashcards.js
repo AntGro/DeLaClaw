@@ -34,7 +34,8 @@ const FACTOR = Math.pow(0.9, 1 / -DECAY) - 1; // ≈ 0.2346 — power forgetting
 function clamp(x, lo, hi) { return Math.max(lo, Math.min(x, hi)); }
 function daysBetween(d1, d2) { return (new Date(d2) - new Date(d1)) / 86400000; }
 
-// Power forgetting curve (FSRS v5 style): R(S,S)=0.9 by construction
+// Power forgetting curve (FSRS v5 style): R(S,S)=0.9 by construction.
+// The one retrievability: Welcome's average reads this too.
 function retrievability(S, lastReview, now) {
   if (!lastReview || !S) return 0;
   const t = daysBetween(lastReview, now);
@@ -5434,7 +5435,7 @@ function getTexts() { return allTexts; }
 function getTextProgress() { return allChunkProgress; }
 function getRevisableTextProgress() { return allTexts.flatMap(tx => revisableChunkProgress(tx)); }
 
-export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, getPaoTrainingDecks, loadFlashcardDecks, getFlashcardDecks, getDeckColor };
+export { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts, getFlashcards, getTexts, getTextProgress, getRevisableTextProgress, getPaoTrainingDecks, loadFlashcardDecks, getFlashcardDecks, getDeckColor, retrievability };
 window.renderFlashcards = renderFlashcards;
 window.setFlashcardFilter = setFlashcardFilter;
 window.refreshFlashcards = refreshFlashcards;
@@ -5465,12 +5466,29 @@ function proposalDeckOptions(current) {
   ).join('');
 }
 
+// Delete one bucket's contents explicitly: cards, texts with their
+// progress, drafts targeting it, PAO entries. The FK cascade is Local
+// SQLite only — Drive and Demo emulate none, so relying on the deck-row
+// delete orphaned cards and texts pointing at a deck that no longer
+// existed. PAO stats are the caller's checked first step (a failed stats
+// delete must stop the removal before anything else is touched).
+async function deleteDeckContents(deckId) {
+  for (const c of allCards.filter(x => deckIdForCard(x) === deckId)) await state.db.from('flashcards').delete().eq('id', c.id);
+  for (const tx of allTexts.filter(x => deckIdForText(x) === deckId)) {
+    await state.db.from('text_line_progress').delete().eq('text_id', tx.id);
+    await state.db.from('texts').delete().eq('id', tx.id);
+  }
+  for (const d of allDrafts.filter(x => resolveDraftDeckId(x.proposed_deck) === deckId)) {
+    await state.db.from('flashcard_notes').delete().eq('id', d.id);
+  }
+  await state.db.from('pao_entries').delete().eq('deck_id', deckId);
+}
+
 async function deleteDeck(deckId) {
   const deckRow = _deckMap.get(deckId);
   const deckName = deckRow ? (deckRow.name || t('common.category_default')) : deckId;
   const cards = allCards.filter(c => deckIdForCard(c) === deckId);
   const texts = allTexts.filter(tx => deckIdForText(tx) === deckId);
-  const drafts = deckRow ? allDrafts.filter(d => resolveDraftDeckId(d.proposed_deck) === deckId) : [];
   const paoEntries = paoEntriesOf(deckId);
   const total = cards.length + texts.length + paoEntries.length;
   const msg = total > 0
@@ -5491,21 +5509,10 @@ async function deleteDeck(deckId) {
         return;
       }
     }
-    // Delete drafts targeting this deck. Proposed values are paths,
-    // not just names, so drafts are deleted by id, not by name match.
-    for (const d of drafts) await state.db.from('flashcard_notes').delete().eq('id', d.id);
-    if (paoEntries.length) await state.db.from('pao_entries').delete().eq('deck_id', deckId);
-    // CASCADE on FK — deleting the deck removes all its flashcards + texts
-    if (deckRow) {
-      await state.db.from('flashcard_decks').delete().eq('id', deckRow.id);
-    } else {
-      // Fallback for items without a deck row (backward compat)
-      for (const c of cards) await state.db.from('flashcards').delete().eq('id', c.id);
-      for (const tx of texts) {
-        await state.db.from('text_line_progress').delete().eq('text_id', tx.id);
-        await state.db.from('texts').delete().eq('id', tx.id);
-      }
-    }
+    // Contents explicitly, on every backend (see deleteDeckContents);
+    // then the deck row itself, when there is one.
+    await deleteDeckContents(deckId);
+    if (deckRow) await state.db.from('flashcard_decks').delete().eq('id', deckRow.id);
     showToast(t('toast.deleted'), 'info');
     await refreshFlashcards();
   });
@@ -5600,20 +5607,7 @@ window.deleteFlashSectionSubtree = async function() {
       return;
     }
   }
-  // Explicit item deletes: deck-row deletion cascades on Local SQLite
-  // only, so subtree removal deletes items itself to stay correct on
-  // every backend.
-  for (const bid of bucketIds) {
-    for (const c of allCards.filter(x => deckIdForCard(x) === bid)) await state.db.from('flashcards').delete().eq('id', c.id);
-    for (const tx of allTexts.filter(x => deckIdForText(x) === bid)) {
-      await state.db.from('text_line_progress').delete().eq('text_id', tx.id);
-      await state.db.from('texts').delete().eq('id', tx.id);
-    }
-    for (const d of allDrafts.filter(x => resolveDraftDeckId(x.proposed_deck) === bid)) {
-      await state.db.from('flashcard_notes').delete().eq('id', d.id);
-    }
-    await state.db.from('pao_entries').delete().eq('deck_id', bid);
-  }
+  for (const bid of bucketIds) await deleteDeckContents(bid);
   for (const n of subtree.filter(n => n.kind === 'section').reverse()) {
     await state.db.from('flashcard_decks').delete().eq('id', n.id);
   }

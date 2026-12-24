@@ -718,7 +718,7 @@ export function initItemDragDrop(container, {
         // if it's within the parent card's bounds — use that card's list container
         if (activeContainer === dragState.activeContainer) {
           for (const c of allContainers) {
-            const card = c.closest('.project-card, .list-bucket, .bucket-card');
+            const card = c.closest('.project-card, .list-bucket');
             if (card) {
               const r = card.getBoundingClientRect();
               if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {

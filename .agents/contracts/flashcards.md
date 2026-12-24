@@ -31,7 +31,7 @@ User jobs:
 
 ## Interaction Guards
 - **Pending state:** `_pendingProposal` (per draft id), `_ratingInProgress` (one card rating at a time, session-wide), `trSubmitting` (chunk submit), PAO rating guards in the PAO section. No generic card pending set
-- **Modal saves:** `guard()` via main.js's guarded-names list (drafts, cards, texts, chunk edit, feedback, deck edit, PAO entry/import, quick add). **Known gap:** `saveNewFlashDeck` is not on that list and guards nothing itself, so a double-click can insert twice before the sibling-name check sees the first row
+- **Modal saves:** `guard()` via main.js's guarded-names list (drafts, cards, texts, chunk edit, feedback, deck create and edit, PAO entry/import, quick add)
 - **Quick add:** `quickAddDraft` guarded
 
 ## Security
@@ -59,7 +59,7 @@ User jobs:
 ### Decks
 - No decks are seeded: a fresh account has the protected default (`name=''`, displayed localized) and `__shared__` rows only. Named decks in demo data are demo content, never a starter set
 - **Practice scopes:** root (`__all`), section and deck are one scope language (`bucketIdsInScope`): the toolbar covers every bucket of the requested type, a section its nested subtree, a deck itself. A section shows a flashcard and/or text pill whenever that deck type exists below it, even at zero or with empty decks; zero opens the caught-up notice. Search and page filters never narrow a session, Continue stays in scope, and no-new-material applies inside the chosen scope. Drafts never enter; default/shared buckets do. Scene chunks with none of the focus role's lines stay on the chunk bar but out of revision counts, filters, Continue and Welcome; on the bar they are green hatched (`.tr-seg-no-role`, the mastered green in stripes), never new/due, with no score fill and no vote in the item's majority border — fine as they are, but not learned. Bar and pickers share `chunkHasRoleLines`. Every progress number counts revisable chunks only — the `M/T chunks` label included, both sides, so a legacy row on a role-less chunk never counts as mastered and the label can reach full; a scene with no revisable chunk says so instead of 0/0. Chunk positions ("Chunk K of N") stay positions in the whole text. A role-less chunk's stats view is the no-role-lines note alone: no status, ring or schedule rows, whatever a legacy progress row holds.
-- **Deck FK**: `flashcards.deck_id` and `texts.deck_id` FK → `flashcard_decks(id)`, CASCADE on Local only. Section subtree delete removes cards, texts, progress, drafts and PAO explicitly per bucket. **Known gap:** plain `deleteDeck` removes PAO stats/entries and targeting drafts explicitly, then relies on the FK cascade for cards and texts — on Drive/Demo, which emulate no cascade, those rows survive pointing at a deck that no longer exists
+- **Deck FK**: `flashcards.deck_id` and `texts.deck_id` FK → `flashcard_decks(id)`, CASCADE on Local only. No delete relies on it: `deleteDeckContents` removes cards, texts with progress, targeting drafts and PAO entries explicitly, and plain `deleteDeck` and section subtree delete are its two callers (PAO stats first, checked, in both). Orphans left by deck deletes before v2.32.340 are not auto-cleaned: invisible in Memory (pickers are deck-scoped) but still in Welcome's unscoped card counts and backups until a decision is taken
 - **Grouping is by FK, not name**: all grouping, filtering, nav, practice pools, and counts use the resolved `deck_id` (`deckIdForCard()` / `deckIdForText()` helpers); the `deck` string is a display/backward-compatibility cache only and never decides grouping. Use `??` (not `||`) when deriving the name from a deck row, since the protected default row has `name=''`
 - Protected default row (`name=''`, `is_protected=1`) cannot be deleted
 - Deck nav order persisted via `sort_order`, reorderable by long-press drag
@@ -135,7 +135,7 @@ User jobs:
 - `pre-line` must be preserved for flashcard text — avoid trimming whitespace
 - Draft proposal feedback parsing splits on `===FEEDBACK===` — must strip marker before reusing `content`
 - Status colors must use CSS vars, not hardcoded hex
-- Deck delete is destructive and confirmed; see the FK gap above before trusting it cross-backend
+- Deck delete is destructive and confirmed, contents explicit on every backend (see Deck FK)
 
 ## Test Hooks
 - `bun tests/tests.js`: esc usage, pendingSet existence, CODEMAP freshness

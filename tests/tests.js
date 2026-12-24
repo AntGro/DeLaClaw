@@ -16391,19 +16391,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     ];
     const make = () => new Function('state', 'initial',
       `let allPaoStats = initial; ${src}; return { deletePaoStatsFor, stats: () => allPaoStats };`)(state, [...initial]);
-    // A reworded person: both its reflexes are attempted, the refused
-    // one stays, the other role and the other entries are untouched.
-    const one = make();
-    const r1 = await one.deletePaoStatsFor(['a'], ['person']);
-    assert(r1.error && r1.error.message === 'refused s2' && r1.failed === 1 && r1.deleted === 1,
-      'the caller gets the first error with the counts, never a silent success');
-    assert(one.stats().map(s => s.id).join(',') === 's2,s3,s4,s5',
-      'a row whose delete failed stays in allPaoStats; the deleted one goes');
-    assert(calls.join(',') === 'pao_stats:id:s1,pao_stats:id:s2',
-      'only the reworded role\'s two reflexes are targeted');
     // A deck or subtree removal: every target is attempted even after
-    // a failure, so the counts are the whole truth.
-    calls.length = 0;
+    // a failure, so the counts are the whole truth. (A rewording is
+    // not a caller any more — the wording fingerprint ignores the old
+    // row, tested below.)
+    assert(src.includes('async function deletePaoStatsFor(entryIds) {'),
+      'no roles parameter is left for a rewording to reset through');
     const all = make();
     const r2 = await all.deletePaoStatsFor(['a', 'b']);
     assert(r2.failed === 2 && r2.deleted === 2 && r2.error.message === 'refused s2',
@@ -16415,11 +16408,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const r3 = await none.deletePaoStatsFor([]);
     assert(r3.error === null && r3.failed === 0 && calls.length === 0 && none.stats().length === 5,
       'nothing targeted is a clean no-op');
-    // Every caller acts on the error: a rewording toasts the partial
-    // reset, an import stops like any failed write, and a removal
-    // stops before anything else is deleted.
-    assert(flash.includes("t('pao.stats_reset_failed'") && flash.includes("t('pao.import_stats_failed'"),
-      'the cell save and the import say the stats reset failed');
+    // Every caller acts on the error, and the only callers left are
+    // the three real removals: a cell save and an import overwrite
+    // write the wording alone, so there is no reset to fail and the
+    // two toasts that reported one are gone from every language.
+    assert((flash.match(/await deletePaoStatsFor\(/g) || []).length === 3,
+      'clear, deck delete and section subtree delete are the only stats deletes');
+    assert(!flash.includes('stats_reset_failed') && !flash.includes('import_stats_failed')
+      && !jsFiles['i18n.js'].includes('stats_reset_failed')
+      && !jsFiles['i18n.js'].includes('import_stats_failed'),
+      'the dead partial-reset strings leave the code and EN/FR/ES together');
     assert((flash.match(/t\('pao\.stats_delete_failed'/g) || []).length === 3,
       'clear, deck delete and section subtree delete all stop on a failed stats delete');
     assert(!/^\s*(if \(.*\) )?await deletePaoStatsFor.*;\s*$/m.test(flash),
@@ -16427,7 +16425,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const subtree = flash.slice(flash.indexOf('window.deleteFlashSectionSubtree'));
     assert(subtree.indexOf('deletePaoStatsFor(paoEntryIds)') < subtree.indexOf("from('flashcards').delete()"),
       'the subtree\'s stats go first, so a failure deletes nothing else');
-    for (const key of ['stats_reset_failed', 'import_stats_failed', 'stats_delete_failed']) {
+    for (const key of ['stats_delete_failed']) {
       assert((jsFiles['i18n.js'].match(new RegExp(`^      ${key}:`, 'gm')) || []).length === 3,
         `pao.${key} must exist in EN/FR/ES`);
     }
@@ -16711,14 +16709,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(flash.includes('if (!state.readOnlyMode) await persistPaoReflex')
       && flash.includes("s.mode === 'long' && !state.readOnlyMode ? await pullPaoReflexes(scores) : null"),
       'read-only sessions record nothing, and only a long number moves a schedule');
-    assert(flash.includes('if (row?.next_review && new Date(row.next_review) <= now) continue;'),
-      'pulling a reflex due must never postpone one already due');
+    assert(flash.includes('if (current?.next_review && new Date(current.next_review) <= now) continue;'),
+      'pulling must never postpone a matching reflex already due — and never skip a stale one as due');
     assert(flash.includes('await deletePaoStatsFor(paoEntries.map(r => r.id))')
       && flash.includes('await deletePaoStatsFor(paoEntryIds)')
       && flash.includes('await deletePaoStatsFor([row.id]);'),
       'deck, subtree and cell deletes remove stats explicitly, cross-backend');
-    assert((flash.match(/deletePaoStatsFor\(\[row\.id\], changed\)/g) || []).length === 2,
-      'rewording by cell save or import overwrite resets only the changed roles');
+    assert(!flash.includes('deletePaoStatsFor([row.id], changed)'),
+      'rewording by cell save or import overwrite deletes nothing — the fingerprint reads it');
     assert(flash.includes('esc(item.entry[item.role])') && flash.includes('esc(scene[role][role])')
       && flash.includes('esc(PAO_ROLES.map(r => s.scenes[i][r][r]).join'),
       'people, actions and objects are escaped wherever training renders them');
@@ -16931,6 +16929,218 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     }
   });
 
+
+  test('pao wording fingerprint: a rewording is ignored everywhere, renaming back revives', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const now = new Date('2026-12-24T12:00:00Z');
+    const cell = { id: 'a', number: 49, person: 'Dana Norton', action: 'juggling', object: 'a teapot' };
+    const other = { id: 'b', number: 12, person: 'Ada Balloon', action: 'inflating', object: 'a hose' };
+    const stats = [
+      // Mastered person, stamped; due action, stamped; legacy object.
+      { id: 's1', entry_id: 'a', direction: 'number_person', wording: 'Dana Norton', stability: 30, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z', review_count: 6 },
+      { id: 's2', entry_id: 'a', direction: 'number_action', wording: 'juggling', stability: 2, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-22T12:00:00Z', review_count: 3 },
+      { id: 's3', entry_id: 'a', direction: 'number_object', wording: null, stability: 6, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z', review_count: 4 },
+    ];
+    const itemOf = (entries, direction) => m.paoReflexItems(entries, stats)
+      .find(i => i.entry.id === 'a' && i.direction === direction);
+    assert(itemOf([cell, other], 'number_person').stats.id === 's1'
+      && itemOf([cell, other], 'number_object').stats.id === 's3',
+      'a matching stamp and a legacy null row are both the cell\'s stats');
+    assert(m.paoStatsMatchWording({ }, cell, 'person')
+      && m.paoStatsMatchWording({ wording: '  Dana Norton  ' }, cell, 'person')
+      && !m.paoStatsMatchWording({ wording: '' }, cell, 'person')
+      && !m.paoStatsMatchWording(null, cell, 'person'),
+      'missing is legacy, whitespace is not a rewording, \'\' fingerprints an empty field and matches nothing filled');
+    // The person is reworded (a cell save, or an import overwrite —
+    // both write this row and nothing else). One join, so the queue,
+    // the counts, the dots and the modal detail cannot disagree.
+    const reworded = { ...cell, person: 'Dario Neri' };
+    const items = m.paoReflexItems([reworded, other], stats);
+    const person = items.find(i => i.entry.id === 'a' && i.direction === 'number_person');
+    assert(person.stats === null && person.statsRow.id === 's1',
+      'the stale row is no surface\'s stats, but stays the one write target');
+    assert(itemOf([reworded, other], 'number_action').stats.id === 's2'
+      && itemOf([reworded, other], 'number_object').stats.id === 's3',
+      'the roles that were not reworded keep their reflexes, legacy included');
+    const counts = m.paoReflexCounts(items, now);
+    const dots = m.paoGridStates([reworded, other], stats, now).get('a');
+    assert(counts.due === 1 && dots.person.forward === 'new' && dots.action.forward === 'due'
+      && dots.object.forward === 'ok',
+      'counts and dot halves read the same join: new person, due action, on-track legacy object');
+    const queue = m.planPaoReflexQueue(items, now, 20, () => 0.5);
+    assert(queue.length === 1 && queue[0].direction === 'number_action',
+      'the queue serves the due action alone — the reworded person is new material held back while anything is due, never the mastered row');
+    // Nothing was deleted, so the old wording back — before any
+    // retraining — is the old schedule back, whole.
+    const revived = itemOf([cell, other], 'number_person');
+    assert(revived.stats.id === 's1' && revived.stats.stability === 30 && revived.stats.review_count === 6,
+      'renaming back before retraining revives the stats exactly');
+    // An import overwrite plans the same row write the save makes.
+    const parsed = m.parsePaoImport('49 | Dario Neri | juggling | a teapot\n');
+    const plan = m.planPaoImport(parsed.entries, [cell, other]);
+    assert(plan.overwrites.length === 1 && plan.overwrites[0].row.id === 'a',
+      'the import sees one overwrite of the filled cell');
+    const applied = [{ ...cell, ...plan.overwrites[0].entry, id: 'a' }, other];
+    assert(itemOf(applied, 'number_person').stats === null
+      && itemOf(applied, 'number_action').stats.id === 's2',
+      'an import overwrite\'s stale person is ignored, its unchanged action kept — no stats write involved');
+    // Every stats surface in the app is built on this join.
+    const flash = jsFiles['flashcards.js'];
+    for (const surface of ['paoReflexCounts(paoReflexItems(entries, paoStatsOf(id)), now)',
+      'paoGridStates(entries, paoStatsOf(deckId), new Date())',
+      'paoReflexItems(paoEntriesOf(deckId), paoStatsOf(deckId))',
+      'planPaoReflexQueue(paoReflexItems(entries, paoStatsOf(deckId))']) {
+      assert(flash.includes(surface), `counts/dots/modal/queue go through the one join: ${surface.slice(0, 40)}`);
+    }
+    const persist = flash.slice(flash.indexOf('async function persistPaoReflex'), flash.indexOf('window.paoReflexRate'));
+    assert((flash.match(/statsRow/g) || []).length === (persist.match(/statsRow/g) || []).length,
+      'statsRow appears in the rating write alone — no surface reads state from it');
+  });
+
+  test('pao wording fingerprint: every stats write stamps, retraining and pulls overwrite stale rows', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'pao-pure.js')).href);
+    const flash = jsFiles['flashcards.js'];
+    const slice = (from, to) => flash.slice(flash.indexOf(from), flash.indexOf(to, flash.indexOf(from)));
+    const src = slice('async function persistPaoReflex', 'window.paoReflexRate')
+      + slice('async function pullPaoReflexes', 'window.paoRecallSubmit');
+    const calls = [];
+    const state = { db: { from: (table) => ({
+      update: (fields) => ({ eq: (col, id) => { calls.push({ op: 'update', table, fields, col, id }); return { error: null }; } }),
+      insert: (row) => ({ select: () => { calls.push({ op: 'insert', table, row }); return { data: [{ id: 'minted-' + calls.length, ...row }], error: null }; } }),
+    }) } };
+    const bases = [];
+    const fsrsUpdate = (base, rating, now) => { bases.push({ ...base }); return {
+      stability: 3, difficulty: 5, relearning: 0, last_review: now.toISOString(),
+      next_review: new Date(now.getTime() + 3 * 86400000).toISOString(),
+      review_count: (base.review_count || 0) + 1 }; };
+    const make = (initial) => new Function('state', 'fsrsUpdate', 'paoAppendLatency',
+      'paoPulledReflexes', 'paoRoleWording', 'paoStatsMatchWording', 'initial',
+      `let allPaoStats = initial; ${src}; return { persistPaoReflex, pullPaoReflexes, stats: () => allPaoStats };`)(
+      state, fsrsUpdate, m.paoAppendLatency, m.paoPulledReflexes, m.paoRoleWording, m.paoStatsMatchWording, initial);
+    const entry = { id: 'a', number: 49, person: 'Dario Neri', action: 'juggling', object: 'a teapot' };
+    const stale = { id: 's1', entry_id: 'a', direction: 'number_person', wording: 'Dana Norton',
+      stability: 30, difficulty: 4, last_review: '2026-12-14T12:00:00Z', next_review: '2027-01-13T12:00:00Z',
+      review_count: 6, relearning: 0, last_latency_ms: 1100, recent_latencies: '[1100,1200]' };
+    // Retraining the new wording: the same row, a fresh base, a fresh
+    // latency history, the new stamp — the unique key never sees a
+    // second row and the old schedule is gone only now.
+    const w = make([{ ...stale }]);
+    const item = m.paoReflexItems([entry], w.stats()).find(i => i.direction === 'number_person');
+    await w.persistPaoReflex(item, 3, 2400);
+    assert(calls.length === 1 && calls[0].op === 'update' && calls[0].id === 's1'
+      && calls[0].fields.wording === 'Dario Neri' && calls[0].fields.review_count === 1
+      && calls[0].fields.recent_latencies === '[2400]',
+      'retraining overwrites the stale row whole and restamps it, latency history included');
+    assert(bases[0].stability === 0 && !bases[0].last_review,
+      'the FSRS base is new material, never the old wording\'s stability');
+    assert(w.stats().length === 1 && w.stats()[0].wording === 'Dario Neri',
+      'memory holds the one restamped row');
+    // A legacy row keeps its schedule and gains its stamp on review; a
+    // reflex with no row inserts stamped.
+    calls.length = 0; bases.length = 0;
+    const legacy = { id: 's3', entry_id: 'a', direction: 'number_object', wording: null, stability: 6,
+      difficulty: 5, last_review: '2026-12-20T12:00:00Z', next_review: '2026-12-27T12:00:00Z',
+      review_count: 4, relearning: 0, recent_latencies: '[2000]' };
+    const w2 = make([{ ...legacy }]);
+    const items2 = m.paoReflexItems([entry], w2.stats());
+    await w2.persistPaoReflex(items2.find(i => i.direction === 'number_object'), 3, 1500);
+    await w2.persistPaoReflex(items2.find(i => i.direction === 'number_action'), 4, 900);
+    assert(bases[0].stability === 6 && calls[0].fields.wording === 'a teapot'
+      && calls[0].fields.review_count === 5 && calls[0].fields.recent_latencies === '[2000,1500]',
+      'a legacy row reviews from its own state and is stamped on that write');
+    assert(calls[1].op === 'insert' && calls[1].row.wording === 'juggling' && calls[1].row.direction === 'number_action',
+      'a first review inserts stamped');
+    // Pulls. A missed pair pulls both directions; the stale forward
+    // was mastered and the stale reverse long due — neither may be
+    // revived or skipped: both come back fresh and due now.
+    calls.length = 0;
+    const past = new Date(Date.now() - 86400000).toISOString();
+    const future = new Date(Date.now() + 30 * 86400000).toISOString();
+    const missed = (role) => [{ missed: [{ role, entry }] }];
+    const w3 = make([{ ...stale, next_review: future },
+      { id: 's2', entry_id: 'a', direction: 'person_number', wording: 'Dana Norton', stability: 30,
+        last_review: past, next_review: past, review_count: 6, last_latency_ms: 1100, recent_latencies: '[1100]' }]);
+    const pulled = await w3.pullPaoReflexes(missed('person'));
+    assert(pulled === 2 && calls.every(c => c.op === 'update')
+      && calls.every(c => c.fields.wording === 'Dario Neri' && c.fields.stability === 0
+        && c.fields.last_review === null && c.fields.review_count === 0
+        && c.fields.last_latency_ms === null && c.fields.recent_latencies === null
+        && new Date(c.fields.next_review) <= new Date()),
+      'a pull overwrites stale rows fresh and due — never revived mastered, never skipped as already due');
+    // A matching future row moves to now with its state intact (a
+    // legacy one gaining its stamp); a matching due row is untouched;
+    // no row at all inserts stamped.
+    calls.length = 0;
+    const w4 = make([
+      { id: 's4', entry_id: 'a', direction: 'number_action', wording: null, stability: 8, difficulty: 5,
+        last_review: past, next_review: future, review_count: 5, relearning: 0, last_latency_ms: 1800 },
+      { id: 's5', entry_id: 'a', direction: 'action_number', wording: 'juggling', stability: 8,
+        last_review: past, next_review: past, review_count: 5 },
+    ]);
+    const pulled4 = await w4.pullPaoReflexes(missed('action'));
+    assert(pulled4 === 1 && calls.length === 1 && calls[0].id === 's4'
+      && calls[0].fields.wording === 'juggling' && !('stability' in calls[0].fields)
+      && new Date(calls[0].fields.next_review) <= new Date(),
+      'a legacy future row is pulled due and stamped, FSRS intact; the matching due row is not postponed or rewritten');
+    calls.length = 0;
+    const w5 = make([]);
+    assert(await w5.pullPaoReflexes(missed('object')) === 2
+      && calls.every(c => c.op === 'insert' && c.row.wording === 'a teapot' && c.row.last_review === null),
+      'a pulled never-reviewed reflex inserts stamped, both directions');
+    // The two write paths above are the only ones there are.
+    assert((flash.match(/from\('pao_stats'\)\s*\n?\s*\.(?:update|insert)|from\('pao_stats'\)\.(?:update|insert)/g) || []).length === 5
+      && (flash.match(/wording/g) || []).length >= 5,
+      'reflex rating and the long-number pull are every pao_stats write, and each stamps');
+  });
+
+  test('pao wording fingerprint: column on every backend, demo stamped, offline unchanged', async () => {
+    const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8');
+    assert(/CREATE TABLE IF NOT EXISTS pao_stats \([\s\S]*?\n  wording TEXT,/.test(read('server/schema.sql')),
+      'the Local schema carries the nullable fingerprint');
+    const local = read('migrations/local-migrations.js');
+    assert(local.includes("'2.32.338':") && local.includes('ALTER TABLE pao_stats ADD COLUMN wording TEXT;')
+      && !/2\.32\.338[\s\S]*?UPDATE pao_stats/.test(local),
+      'Local migrates at 2.32.338 with no backfill — null is the legacy reading');
+    const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+    const store = { pao_stats: [
+      { id: 'a', wording: 'Dana' }, { id: 'b' }, { id: 'c', wording: null }, { id: 'd', wording: 49 }] };
+    await DRIVE_MIGRATIONS['2.32.338'](store);
+    assert(store.pao_stats[0].wording === 'Dana' && !('wording' in store.pao_stats[1])
+      && store.pao_stats[2].wording === null && store.pao_stats[3].wording === null,
+      'Drive leaves stamps and legacy rows exactly as they are, scrubbing only what cannot be meant');
+    await DRIVE_MIGRATIONS['2.32.338']({}); // a sparse store is skipped, not thrown on
+    assert(read('js/demo-data.js').includes('wording: data.pao_entries.find')
+      && read('js/demo-chooser.js').includes('wording: e[role]'),
+      'invented demo stats are stamped like real writes, so editing a demo cell resets it');
+    // Backup, restore, the offline cache and the Local server all move
+    // whole rows, so the column rides without a list to update.
+    assert(read('js/main.js').includes("'pao_entries', 'pao_stats'")
+      && read('js/adapters/offline-cache.js').includes("new Set(['prompts'])")
+      && read('server/server.js').includes('Object.keys(row)'),
+      'no column whitelist anywhere would drop wording on the way through');
+    // Offline / read-only is the texts behaviour, already: every
+    // training action is allowlisted, the digit fields work before
+    // the read-only input gate, and the two write paths are skipped
+    // rather than attempted — the menu says nothing is recorded.
+    const delegation = jsFiles['delegation.js'];
+    const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
+    for (const action of ['open-pao-training', 'open-pao-training-entry', 'go-to-pao-training',
+      'pao-train-mode', 'pao-train-menu', 'pao-reflex-reveal', 'pao-reflex-rate', 'pao-encode-done',
+      'pao-decode-check', 'pao-decode-next', 'pao-long-done', 'pao-recall-submit',
+      'pao-decode-input', 'pao-recall-input']) {
+      assert(allowed.includes(`'${action}': 1`), `read-only training must allow ${action}`);
+    }
+    assert(delegation.indexOf("action === 'pao-decode-input' || action === 'pao-recall-input'")
+      < delegation.indexOf('if (isReadOnly()) return; // non-filter inputs'),
+      'the digit cap runs before the read-only input gate, so recall fields type offline');
+    const flash = jsFiles['flashcards.js'];
+    assert(flash.includes('if (!state.readOnlyMode) await persistPaoReflex')
+      && flash.includes("s.mode === 'long' && !state.readOnlyMode ? await pullPaoReflexes(scores) : null")
+      && flash.includes("t('pao.read_only_note')"),
+      'sessions run and record nothing, with the menu saying so — never a refused write mid-session');
+    assert(read('js/adapters/drive.js').includes("'pao_entries', 'pao_stats'"),
+      'the Drive snapshot behind a cold offline boot carries the grid and its stats');
+  });
 
   // ===================================================================
   // SUMMARY

@@ -925,4 +925,17 @@ export const LOCAL_MIGRATIONS = {
       UNIQUE (entry_id, direction)
     );
   `,
+
+  // 2.32.338: the PAO wording fingerprint — pao_stats says which role
+  // text it was trained on, and a row whose wording no longer matches
+  // the cell is ignored on every read (js/pao-pure.js), so a rewording
+  // deletes nothing and a refused delete can no longer strand stale
+  // reflexes. Nullable with no backfill on purpose: NULL is a row
+  // written before the column, which matches whatever the cell says
+  // and is stamped on its next write — backfilling today's wording
+  // would claim the same thing less honestly, and a grid reworded
+  // since its last review would keep stats either way.
+  '2.32.338': `
+    ALTER TABLE pao_stats ADD COLUMN wording TEXT;
+  `,
 };

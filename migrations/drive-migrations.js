@@ -794,4 +794,20 @@ export const DRIVE_MIGRATIONS = {
     // exactly as it is.
     if (!Array.isArray(store.pao_stats)) store.pao_stats = [];
   },
+
+  '2.32.338': async (store) => {
+    // 2.32.338: the PAO wording fingerprint — pao_stats gains `wording`,
+    // the role text a row was trained on; a row that no longer matches
+    // its cell is ignored on every read (js/pao-pure.js), so a rewording
+    // deletes nothing. Drive rows need no column added and there is no
+    // backfill: missing or null is a row written before the column,
+    // which matches and is stamped on its next write. This only scrubs
+    // a value the app cannot mean (anything present that is neither a
+    // string nor null becomes null, the legacy reading), and a sparse
+    // store is skipped rather than thrown on.
+    for (const row of (Array.isArray(store.pao_stats) ? store.pao_stats : [])) {
+      if (!row || !('wording' in row)) continue;
+      if (typeof row.wording !== 'string' && row.wording !== null) row.wording = null;
+    }
+  },
 };

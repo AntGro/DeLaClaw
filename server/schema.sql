@@ -213,10 +213,15 @@ CREATE TABLE IF NOT EXISTS pao_entries (
 -- A row with next_review set and no last_review was pulled forward by a
 -- missed long number before its first review. Keyed by entry, so a deck
 -- conversion that moves entries carries their stats untouched.
+-- wording fingerprints the role text the row was trained on: a row whose
+-- wording no longer matches the cell is ignored on every read, so a
+-- rewording needs no delete (NULL = written before the column, matches
+-- and is stamped on its next write; js/pao-pure.js owns the rule).
 CREATE TABLE IF NOT EXISTS pao_stats (
   id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
   entry_id TEXT NOT NULL REFERENCES pao_entries(id) ON DELETE CASCADE,
   direction TEXT NOT NULL,
+  wording TEXT,
   stability REAL NOT NULL DEFAULT 0,
   difficulty REAL NOT NULL DEFAULT 5,
   last_review TEXT,

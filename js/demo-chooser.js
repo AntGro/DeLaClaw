@@ -394,6 +394,7 @@ function normalizeCustomData(data) {
             (data.pao_stats ||= []).push({
               id: gid('pao-stat'), entry_id: entryId,
               direction: dirIdx === 0 ? `number_${role}` : `${role}_number`,
+              wording: e[role], // stamped like a real write, never legacy
               stability, difficulty: 5,
               last_review: lastOff === null ? null : dayOff(lastOff),
               next_review: dayOff(nextOff),

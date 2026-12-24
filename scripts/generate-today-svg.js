@@ -91,6 +91,21 @@ const DEMO = evalModule('js/demo-data.js', {
   Date: FrozenDate,
 });
 
+// flashcards.js's retrievability (FSRS power curve), sliced verbatim
+// as generate-memory-svg does, Math.pow rewritten to exact forms so
+// node and bun render identically. Welcome reads the same function.
+const RETR = (() => {
+  const src = fs.readFileSync(path.join(REPO, 'js', 'flashcards.js'), 'utf-8');
+  const start = src.indexOf('const DECAY');
+  const end = src.indexOf('// Interval ≈ stability');
+  if (start < 0 || end < 0) throw new Error('generate-today-svg: retrievability block not found in js/flashcards.js');
+  const b = src.slice(start, end)
+    .replace('Math.pow(0.9, 1 / -DECAY) - 1', '1 / (0.9 * 0.9) - 1')
+    .replace('Math.pow(t / S * FACTOR + 1, -DECAY)', '1 / Math.sqrt(t / S * FACTOR + 1)');
+  if (b.includes('Math.pow')) throw new Error('generate-today-svg: retrievability block changed');
+  return new Function(`${b}\nreturn { retrievability };`)();
+})();
+
 function fail(msg) { throw new Error('generate-today-svg: ' + msg); }
 
 // The demo dataset, exactly as the app seeds it (EN).
@@ -412,7 +427,7 @@ function derive(data) {
   const reviewedCards = data.flashcards.filter(c => c.last_review && c.stability);
   let avgR = 0;
   if (reviewedCards.length) {
-    avgR = reviewedCards.reduce((acc, c) => acc + Math.pow(0.9, ((REFERENCE_DATE - new Date(c.last_review)) / 86400000) / c.stability), 0) / reviewedCards.length;
+    avgR = reviewedCards.reduce((acc, c) => acc + RETR.retrievability(c.stability, c.last_review, REFERENCE_DATE.toISOString()), 0) / reviewedCards.length;
   }
   // Welcome counts only chunks a picker can serve: scene chunks
   // with none of the focus role's lines stay out.

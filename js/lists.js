@@ -10,7 +10,7 @@ import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttac
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy } from './privacy.js';
 
 // ===================================================================
-// LISTS — GENERIC USER-CREATED LISTS (bucket-card layout)
+// LISTS — GENERIC USER-CREATED LISTS (bucket layout)
 // ===================================================================
 
 // ── Pure list-item helpers ──
@@ -303,17 +303,7 @@ function renderLists() {
     return;
   }
 
-  // Apply sort
-  const sortBy = document.getElementById('listsSortBy')?.value || 'manual';
-  const sortedLists = [...lists];
-  if (sortBy === 'name') {
-    // A masked list sorts by the placeholder, not by its name —
-    // alphabetical position would otherwise leak where the name sits.
-    const sortKey = (l) => isMasked(listNodePrivacyChain(l.id)) ? PRIVACY_MASK : (l.name || '');
-    sortedLists.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  } else {
-    sortedLists.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-  }
+  const sortedLists = [...lists].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
 
   // Group items by list
   const grouped = {};
@@ -338,8 +328,7 @@ function renderLists() {
   }
 
   // Tree of buckets + sections (the Shared list is a synthetic root
-  // bucket, always first, never inside a section). Name sort flattens
-  // to the legacy single-level rendering.
+  // bucket, always first, never inside a section).
   const sharedList = lists.find(l => l.name === SHARED_LIST_NAME) || null;
   const sharedVisible = !!sharedList && (grouped[sharedList.id] || []).length > 0;
   const rootNodes = _listTree.roots.filter(n => !sharedList || n.id !== sharedList.id);
@@ -349,24 +338,8 @@ function renderLists() {
   initListNavBtnReorder();
 
   let html = '';
-  if (sortBy === 'name') {
-    const flat = lists.filter(l => l.name !== SHARED_LIST_NAME || sharedVisible);
-    if (listSearchQuery) {
-      const q = listSearchQuery.toLowerCase();
-      html = flat.filter(l => isSectionRow(l)
-        ? listNodeNameMatches(_listTree.byId.get(l.id) || { id: l.id, row: l }, q)
-        : (grouped[l.id] || []).length > 0 || listNodeNameMatches(_listTree.byId.get(l.id) || { id: l.id, row: l }, q))
-        .map((l, idx) => isSectionRow(l) ? '' : renderListCard(l, grouped[l.id] || [], idx)).join('');
-    } else {
-      html = flat.filter(l => !isSectionRow(l)).map((l, idx) => renderListCard(l, grouped[l.id] || [], idx)).join('');
-    }
-    if (sharedVisible) {
-      html = renderListCard(sharedList, grouped[sharedList.id] || [], 0) + html;
-    }
-  } else {
-    if (sharedVisible) html += renderListCard(sharedList, grouped[sharedList.id] || [], 0);
-    html += renderListLevel(rootNodes, grouped, false);
-  }
+  if (sharedVisible) html += renderListCard(sharedList, grouped[sharedList.id] || [], 0);
+  html += renderListLevel(rootNodes, grouped, false);
 
   // Empty state — nothing rendered (e.g. only an empty Shared list)
   if (!html) {
@@ -481,8 +454,7 @@ function renderListCard(list, items, idx) {
   const listMasked = isMasked(listNodePrivacyChain(list.id));
   // A chosen icon can say as much as a name, so a masked list wears
   // the generic one; its colour and place still identify it to its
-  // owner. The flat name-sorted view renders through this same card,
-  // so it needs no masking of its own.
+  // owner.
   const listIcon = isSharedList ? 'users' : (listMasked ? 'list' : (list.icon || 'list'));
 
   let itemsHtml = '';

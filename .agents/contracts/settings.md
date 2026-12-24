@@ -47,7 +47,7 @@ Cross-cutting app configuration — tabs, theme, language, calendar sync, usage 
 - Shortnames live directly on category/deck/list table rows as a `shortname` column (not in settings table)
 
 ### Backend Picker
-- The login gate offers Drive and Demo. **Local is hidden, not removed:** its gate button is `display:none` in index.html, while the REST adapter, server and schema stay maintained plumbing (migrations and suite cover them; no Local-specific feature work). The uncalled `showSignupOverlay` in main.js still builds a Drive/Local picker — dead code, not a surface; do not treat it as exposing Local, and do not wire it up without a decision
+- The login gate offers Drive and Demo. **Local is hidden, not removed:** its gate button is `display:none` in index.html, while the REST adapter, server and schema stay maintained plumbing (migrations and suite cover them; no Local-specific feature work).
 - `STAY_CONNECTED_KEY` persists **no credentials**: `{url, key: '', mode}` only (`saveStayConnectedCreds` discards the key argument). Tokens and keys are memory-only and cleared on disconnect
 
 ### Backend-Scoped localStorage

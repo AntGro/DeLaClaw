@@ -139,7 +139,7 @@ Each type (habits, TODOs, birthdays, events) has an independent toggle in settin
 
 - **Disabling a type**: deletes all existing calendar events for that type (entry-based) and removes their `gcal_sync` entries. Failed deletes keep their entries and requeue the IDs so a later run retries. Future mutations of that type do not trigger calendar work. Cross-device.
 - **Re-enabling a type**: runs a full push of all items of that type.
-- **Known gap (verified in code, not a design rule):** the type→table maps in `pushType` and `deleteTypeEvents` list only habit/todo/birthday. Toggling events off still deletes their mirrored events and clears successful ledger entries (the delete is item-type driven), but failed deletes are not requeued; toggling events back on pushes nothing immediately — events return at the next startup ledger reconciliation or on their next mutation. Fixing the maps closes it; do not contract around it.
+- **One type map:** `TYPE_TO_TABLE` is derived from `TABLE_TO_TYPE`, so a type can never exist in one direction only; `pushType` and `deleteTypeEvents` read it, events included (hand-written copies once omitted `event`: toggle-on pushed nothing, failed toggle-off deletes were never requeued).
 
 ## Resynchronize
 

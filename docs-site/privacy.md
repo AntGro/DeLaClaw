@@ -6,8 +6,8 @@ DeLaClaw is designed so that your data stays yours. This document explains what 
 
 DeLaClaw does not operate a central server. Depending on which backend mode you choose:
 
-- **Google Drive**: your data is stored as JSON files in a `DeLaClaw/` folder (`DeLaClawDev/` on dev and preview builds) in your own Google Drive. Authentication uses Google Identity Services directly in the browser. No data passes through any DeLaClaw server.
-- **Local (Bun + SQLite)**: your data is stored in a SQLite file on your machine.
+- **Google Drive**: your data is stored as JSON files in a `DeLaClaw/` folder (`DeLaClawDev/` on dev and preview builds) in your own Google Drive — one file per table, covering TODOs, habits, lists, calendar events, birthdays, flashcards and texts, PAO grids and their training statistics, settings, and the pointers to any sharing groups you belong to. Attachments are files in the same folder. Authentication uses Google Identity Services directly in the browser. No data passes through any DeLaClaw server.
+- **Local (Bun + SQLite)**: a self-hosted backend kept in the code but **not offered on the hosted app's login screen**, so it is not currently a choosable mode there. If you run it yourself, know what it is: the Bun server has **no authentication at all and binds every network interface** (Bun's default), so anyone who can reach its port on your network can read and write the whole database. Run it only on a network you trust, or behind your own access control.
 - **Demo**: data exists only in browser memory and is lost when you close or refresh the page.
 
 ## Google scopes
@@ -21,25 +21,44 @@ You can revoke any of these scopes at any time from your Google Account permissi
 
 ## Sharing and user-to-user data exchange
 
-DeLaClaw offers an optional sharing feature that lets you exchange TODOs, habits, lists, and events with other users via shared Google Drive folders. When you use sharing:
+DeLaClaw has an optional sharing feature that lets you exchange TODOs, habits, list items, and events with other people via shared Google Drive folders. It is in **gated early access**: the Group tab shows a coming-soon placeholder unless you enter the early-access phrase on that device or already belong to a group. It is not generally available, and the limits below are the real ones, not a finished product's promises. When you use sharing:
 
-- You explicitly choose which items to share and with whom by creating sharing groups and inviting members by email.
-- Shared data (group metadata, shared TODOs, habits, lists, and events) is stored in shared Google Drive folders that all group members can access.
-- Files attached to a shared item are the exception: they stay in the uploader's own Google Drive, and the app grants each group member reader access to those specific files only — they are never copied into the group folder. Unsharing the item revokes that access.
-- Access is controlled by Google Drive's own folder permissions: the creator shares the group folder with its members, and joining a group requires an invite code issued by the creator.
+- You explicitly choose which items to share and with whom, item by item (a bulk action can share a bucket's current items, but the bucket itself is never shared and later items are not shared automatically), by creating sharing groups and inviting members by email.
+- Shared data (group metadata and the shared items) is stored in a shared Google Drive folder in the group creator's Drive. The invite grants **writer access to the whole group folder**, not read access to selected items: every member can read, change and delete every shared item in the group, whoever added it, and can reach the folder's files directly in Google Drive.
+- **Members can see each other's email addresses.** The app stores only hashed member IDs and chosen pseudos in the group file, but Drive's own permission list for the folder names every member's Google account email, and any member can read it (the app itself reads it at runtime to grant attachment access). Pseudos, who marked an item done or completed a habit, and the timestamps of those actions, invites and joins are shared with the whole group. Snoozing a shared TODO or habit is group-wide: everyone sees it snoozed.
+- Joining requires two things: Drive access to the folder and a pending invite for your account. The invite code itself only names the backend and the folder — it carries no group ID, no expiry and no secret, so treat it as a pointer, not a credential; the Drive permission and the pending invite are the gates.
+- Leaving is not instant revocation. Only the folder's owner can revoke a Drive permission, so a leaver keeps folder access until the creator's app next polls and revokes it — possibly indefinitely if the creator never opens the app again. The member list can therefore understate who still has Drive access.
+- Files attached to a shared item stay in the uploader's own Google Drive, and the app grants each group member reader access to those specific files only — they are never copied into the group folder. **Those grants are per file and only their owner can revoke them.** Unsharing an item revokes the group's access to the unsharer's own files on it, and nobody else's. Leaving a group, being removed from one, and deleting the group revoke none of them: a former member keeps reader access to every attachment they were granted, and their own files stay shared with the group, until each file's owner revokes the grant in Google Drive.
+- The Group tab's index lists everything a group holds. It is read-only and honours your own on-screen masking, but it shows every member the same shared content.
+- Backups and exports contain your personal tables, including group pointers (folder and file IDs) and shared-item pointer rows, but not the shared items' content, which lives in the group folders. A backup file is plain JSON: whoever holds it can read everything in it, masked or not.
 
 Sharing is entirely opt-in. If you do not enable sharing, no data is exchanged with other users.
 
+## On-screen privacy masking
+
+[Privacy masking](privacy-masking.md) hides chosen content on your screen behind dots until you reveal it. It is a screen-share and shoulder-surfing feature, and nothing more:
+
+- The data is unchanged and unencrypted in your Drive. There is no password on the reveal eye; anyone holding your unlocked device can tap it.
+- **Google Calendar sync ignores masking.** A hidden event, TODO, habit or birthday still syncs to the DeLaClaw calendar under its real title. If that calendar is visible to other people, masking in DeLaClaw protects nothing on it.
+- **Exports and backups carry real names and real text**, masked or not.
+- **Memory is not covered**: decks, flashcards, texts and PAO grids have no privacy setting.
+- For a shared item the flag is yours alone — it masks your screens only; other members keep seeing the item, and the group file never changes.
+- Structure still shows: counts, dates, colours and the shape of your sections remain visible.
+
+## Deleting your data
+
+Settings offers account deletion for the Drive backend. It deletes the groups you created (for all their members), leaves the groups you joined, deletes the synced DeLaClaw calendar, then permanently deletes your personal DeLaClaw folder and its files, and revokes the OAuth token. Any step failing aborts the flow so you can retry. What it cannot do: revoke attachment grants other people own (files they shared with you stay shared by them), remove copies other members kept, or erase backups you downloaded or pushed to a backups folder — delete those yourself. Browser storage (below) is cleared through your browser's site-data controls. You can also revoke DeLaClaw's Google scopes at any time from your Google Account permissions page; that stops future access but deletes nothing.
+
 ## What DeLaClaw does not do
 
-- **No telemetry.** The app sends no data to any DeLaClaw-operated service.
+- **No DeLaClaw telemetry.** The app sends no data to any DeLaClaw-operated service — there isn't one. The app does load Cloudflare Web Analytics (below), and opening an install video loads YouTube; both are listed under External requests rather than waved away.
 - **No cookies.** DeLaClaw does not set any cookies.
 - **No third-party tracking.** No Google Analytics, no Meta Pixel, no advertising scripts.
 - **No user accounts on our side.** There is no DeLaClaw account system. Authentication is handled entirely by your chosen backend (Google OAuth, or none for local/demo).
 
 ## Analytics
 
-The hosted version at `delaclaw.com` includes **Cloudflare Web Analytics**, a privacy-focused analytics service that collects aggregate page-view metrics (no cookies, no client-side state, no personal data, no cross-site tracking). See [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
+The app includes **Cloudflare Web Analytics** — the tag is in `index.html` unconditionally, so a self-served copy loads it too unless the tag is removed. It is a privacy-focused analytics service that collects aggregate page-view metrics (no cookies, no client-side state, no personal data, no cross-site tracking). See [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
 
 DeLaClaw also keeps a `daily_visits` record in your own database — a single row counting the days you opened the app, your current day streak, your longest streak, and the dates of your first and most recent visit — to power the usage statistics shown in Settings. This data stays entirely in your chosen backend — it is never sent to any external service.
 
@@ -47,11 +66,12 @@ DeLaClaw also keeps a `daily_visits` record in your own database — a single ro
 
 DeLaClaw uses browser-standard storage mechanisms for local preferences:
 
-- **localStorage**: theme preference, language, active tab, stay-connected backend choice (URL and mode only — no credentials are stored), sharing preferences, and tab visibility/order settings.
-- **IndexedDB**: offline cache of your database tables, scoped by backend mode and account. It serves read-only data when the network is unavailable and lets the app start while offline; it is refreshed on every successful sync and otherwise stays in your browser until you clear your browser's site data.
+- **localStorage**: theme preference, language, active tab, stay-connected backend choice (URL and mode), sharing preferences, tab visibility/order settings, and — for the Drive backend — **the Google account email you signed in with** (`claw_drive_email`), kept so re-authentication can skip the account chooser.
+- **sessionStorage**: for the Drive backend, **your Google OAuth access token**, with its expiry and granted scopes, so a page refresh within the token's roughly one-hour life does not re-prompt you. It is a real credential: anyone with access to that browser tab's storage while it is valid could use it within the scopes you granted. It is not a password and no password is ever stored, but "no credentials are stored" would be false, so this policy does not say it.
+- **IndexedDB**: an offline snapshot of your database tables, scoped by backend mode and account — and, when sharing is in use, **a mirror of your shared groups too: the group metadata, the shared items' content, and the current member IDs**, so shared items render read-only offline. It serves read-only data when the network or sign-in is unavailable; it is refreshed on successful syncs and otherwise stays in your browser, unencrypted, until you clear your browser's site data.
 - **Service Worker cache**: static app assets (HTML, CSS, JS, icons) for offline loading. Versioned and replaced on each update.
 
-None of this data leaves your browser.
+DeLaClaw sends none of this anywhere; it is readable by anyone with access to your unlocked browser profile.
 
 ## External requests
 
@@ -62,12 +82,17 @@ When using DeLaClaw, your browser makes requests to:
 - **Google Calendar API** (`www.googleapis.com/calendar/`) (if Calendar sync is enabled): creating and updating events in the dedicated DeLaClaw calendar. Subject to [Google's privacy policy](https://policies.google.com/privacy).
 - **Google APIs** (`apis.google.com`) (if using Google Drive mode): the Google API client library, loaded to power the Google Picker used when joining a sharing group. Subject to [Google's privacy policy](https://policies.google.com/privacy).
 - **Google OAuth** (`oauth2.googleapis.com`) (if using Google Drive mode): revoking the access token when you disconnect. Subject to [Google's privacy policy](https://policies.google.com/privacy).
-- **Google Static** (`www.gstatic.com`): Google Identity Services scripts used during Google Drive authentication, and the DM Sans font files. Subject to [Google's privacy policy](https://policies.google.com/privacy).
-- **Google Fonts** (`fonts.googleapis.com`): to load the DM Sans typeface. Subject to [Google's privacy policy](https://policies.google.com/privacy).
-- **Cloudflare Web Analytics** (`static.cloudflareinsights.com`): aggregate page-view metrics on the hosted version (no cookies, no personal data). Subject to [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
+- **Google Static** (`www.gstatic.com`): Google Identity Services scripts used during Google Drive authentication. Subject to [Google's privacy policy](https://policies.google.com/privacy).
+- **Google Fonts** (`fonts.googleapis.com` for the stylesheet, `fonts.gstatic.com` for the font files themselves): to load the DM Sans typeface. Subject to [Google's privacy policy](https://policies.google.com/privacy).
+- **Google Picker frames** (`docs.google.com`, `content.google.com`, and `content.googleapis.com`) (if you join a sharing group through the file picker): the picker dialog Google renders for selecting the group folder's files. Subject to [Google's privacy policy](https://policies.google.com/privacy).
+- **YouTube** (`www.youtube.com`): the install-help modal embeds a YouTube video and plays it with autoplay when you open it, and the documentation's setup page embeds the same videos. Loading an embed tells YouTube your IP address and browser details and is subject to [Google's privacy policy](https://policies.google.com/privacy); YouTube may set its own cookies in that frame. Nothing loads from YouTube until you open the modal or that docs page.
+- **Cloudflare Web Analytics** (`static.cloudflareinsights.com`): aggregate page-view metrics (no cookies, no personal data). Subject to [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
 - **Cloudflare Pages** (`delaclaw.com`, `dev.delaclaw.pages.dev`): serves the static app files for the hosted version and the development preview. Subject to [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
 
-No other external requests are made.
+The app itself makes no other external requests. Two flows hand you over to someone else on purpose, and only when you ask:
+
+- **AI import prompts.** Some import flows build a prompt for you to copy and offer links to ChatGPT, Claude, Mistral and Muse. DeLaClaw sends them nothing — the prompt reaches a service only if you paste it there, under that service's own policy, and it can contain whatever data the prompt includes (for example the material you are importing or, in some flows, existing names so the result can match them). Read the prompt before pasting it.
+- **Links you open** — attachment links to Google Drive, URLs stored on your own items — go wherever they point.
 
 ## Data sharing with third parties
 

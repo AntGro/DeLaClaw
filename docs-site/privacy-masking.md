@@ -24,7 +24,7 @@ Masking is real absence, not a blur. The renderers decide before they build any 
 
 Content goes; structure stays. A masked item keeps its checkbox, its dates and its place in the order, and you can still tick it, drag it and open its actions. Counts don't change. The line between the two is drawn where a leak would be: notes and attachment names mask with the item they belong to, a masked shared item keeps its shared badge but loses the group name, a masked birthday loses the photo and the turning age along with the name, and a habit's free-text frequency ("after therapy") masks because it's your own words, while a structured one stays because it's only a schedule. A masked list even wears the generic icon, since a chosen one — a gift box, say — can give away as much as a name; its colour and its place still identify it to you. A masked bucket or section masks its name everywhere that name would appear — the header, the navigation chips, and category pickers, where each segment of a path is judged on its own. A visible bucket inside a hidden section reads `•••••••• > Bucket` in a picker, so the picker stays usable without naming what you hid. Confirm dialogs follow the same rule, asking about "a hidden item" rather than naming it.
 
-Calendar chips carry no eye of their own: a masked chip keeps its colour and its schedule — the start or end time that belongs to that day, plus the arrows that say a multi-day event runs on — and the eye waits in the day panel where there's room for it. Navigation chips are the same: the bucket or section header below them carries the eye. Everywhere an eye does appear it sits in the same place — inline beside the dots, inside the row or header, always visible — on the tabs, Today, the calendar day panel, the Group index and the extension alike.
+Calendar chips carry no eye of their own: a masked chip keeps its colour and its schedule — the start or end time that belongs to that day, plus the arrows that say a multi-day event runs on — and the eye waits in the day panel where there's room for it. Navigation chips are the same: the bucket or section header below them carries the eye. Everywhere an eye does appear it sits in the same place — inline beside the dots, inside the row or header, always visible — on the tabs, Today, the calendar day panel, and the Group index alike.
 
 ## Revealing, for now
 
@@ -44,16 +44,12 @@ For a shared item, the setting lives on your personal [pointer row](sharing.md),
 
 Buckets and sections were never shared in the first place, so hiding one is a purely local decision about your own filing.
 
-## Chrome extension
-
-The extension popup is a screen too, so it masks the same way. A due habit you've hidden — directly, or through its bucket or a section above it — shows the placeholder with its own eye, and closing the popup is what re-hides it. Hidden category names mask in the TODO picker as well; the category keeps its place and stays selectable, because quick-add doesn't need you to read the name to file something under it.
-
 ## Honest limits
 
 Masking is **on-screen only**. It's for screen shares, open-plan offices and shoulders, not for keeping data from anyone who has access to it:
 
 - **Your data is untouched.** Hidden content sits in your Drive (or your local database) in the same form as everything else. There's no encryption and no password on the eye — anyone holding your unlocked device can tap it.
-- **Agents, exports and backups see everything.** Delegated agent access, data exports and backup files all carry real names and real text, masked or not.
+- **Exports and backups see everything.** Data exports and backup files carry real names and real text, masked or not. Delegated agent access is a coming-soon placeholder — no agent connection exists today, so there is no agent to see anything; if that ships, masking will not be a boundary for it unless it is built as one.
 - **Google Calendar sync is untouched.** A hidden event still syncs under its real title, and so do synced TODOs, habits and birthdays. If the synced calendar is visible to other people, masking in DeLaClaw won't protect what's on it.
 - **Memory isn't covered yet.** Decks, cards, texts and PAO grids have no privacy setting in this pass.
 - **Structure still shows.** Counts, dates, colours and the shape of your sections remain visible. Masking hides what things say, not that they exist.

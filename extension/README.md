@@ -37,8 +37,8 @@ does not derive its registered extension ID.
 2. Load unpacked → `extension/dist/prod` (and `dist/dev` for the Dev
    variant). The two install side by side.
 3. Click the toolbar icon → Sign in with Google
-   (`antoine.grosnit70@gmail.com`), confirm the account shown, then
-   quick-add and mark habits done.
+   with the account that holds your DeLaClaw data, confirm the account
+   shown, then quick-add and mark habits done.
 4. Verify the shortcut registered: `chrome://extensions/shortcuts`
    (Ctrl+Shift+Y Prod / Ctrl+Shift+U Dev; Command+Shift on Mac).
 

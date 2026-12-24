@@ -41,3 +41,7 @@ Trust model: storage adapter is trusted to verify hash + enforce owner isolation
 - Short-lived signed JWTs with custom signer — rejected: key management + central infrastructure required
 - Plaintext API keys — rejected: DB leak exposes tokens
 - Service role bypass for agents — rejected: breaks owner isolation, violates BYOB trust model
+
+## Amendment (2026-12-24)
+
+The status line above is accurate and, if anything, generous: with the coming-soon gate on, the Settings > Agents pane renders the placeholder instead of the management UI, so issuing, listing and revoking are not reachable either. The `agent_grants` table, the hashing and the pane's code exist; no token can be created in the current UI, and nothing would validate one if it could. In particular the Local REST server performs no token validation at all — it has no authentication — so no agent should ever be pointed at it on the strength of this ADR.

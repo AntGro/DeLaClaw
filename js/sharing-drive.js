@@ -23,22 +23,14 @@ import { SHARING_FILE_KEYS, SHARING_ITEM_TYPES } from './sharing-interface.js';
 //
 // See sharing-interface.js for the abstract contract this implements.
 //
-// HYBRID MODEL: two ways to join a shared group
-//
-//   1. LINK JOIN (drive.file scope — default, no scary permissions)
+// JOINING: link join only (drive.file scope). No auto-discovery, no
+// trusted-contacts allowlist, and the full drive scope is never
+// requested.
 //      A creates group → A invites B by email (shares folder) →
 //      A sends B invite code → B pastes code →
 //      Google Picker opens → B selects the shared files →
 //      Picker grants drive.file access → B saves the file IDs in the
 //      groups table → done.
-//
-//   2. AUTO-DISCOVERY (full drive scope — opt-in via Settings)
-//      A creates group → A invites B → B has A in trusted contacts →
-//      B's app auto-discovers via sharedWithMe query → loads group.
-//
-// Both paths produce the same GroupEntry. A single group can have
-// members using either path. Invite codes always work regardless of
-// scope.
 //
 // Scenarios (A=Alice, B=Bob, C=Carol, D=Dave):
 //

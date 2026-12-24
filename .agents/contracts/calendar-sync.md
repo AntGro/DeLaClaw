@@ -2,7 +2,7 @@
 
 ## Overview
 
-Calendar sync creates and maintains a dedicated **DeLaClaw** calendar in the user's Google Calendar, populated with all-day events derived from habits, TODOs, and birthdays. The calendar is a **pure projection of the in-memory database** — it only changes when the DB changes, and is never read back to verify state.
+Calendar sync creates and maintains a dedicated **DeLaClaw** calendar in the user's Google Calendar, populated from habits, TODOs, birthdays and user events (all-day except timed user events). The calendar is a **pure projection of the in-memory database** — it only changes when the DB changes, and is never read back to verify state.
 
 ## Availability
 
@@ -10,7 +10,6 @@ Calendar sync creates and maintains a dedicated **DeLaClaw** calendar in the use
 - **Demo backend**: tables and settings exist, but no real Calendar API calls are made.
 - **Local SQLite**: not wired.
 
-Migration `1.809` (`gcal_sync` table) is frozen.
 
 ## Token
 
@@ -23,7 +22,7 @@ Only possible when calendar sync is not already enabled. On enable:
 1. Obtain the shared Google token from the Drive adapter.
 2. Find or create the dedicated **DeLaClaw** calendar (name derived from the hostname: `DeLaClaw` on production, `DeLaClawDev` elsewhere).
 3. Store `gcal_sync_enabled=true` and the calendar ID in the `settings` key-value table.
-4. Run a full push of all enabled item types (habits, TODOs, birthdays).
+4. Run a full push of all enabled item types (habits, TODOs, birthdays, events).
 
 ## Opt-out
 
@@ -32,17 +31,17 @@ Only possible when calendar sync is not already enabled. On enable:
 
 ## Event format
 
-Events appear in the user's calendar with prefixed names that include the item type and category shortname (language-aware at creation time):
+Events appear with hardcoded English type prefixes (not i18n, not language-aware):
 
-- **TODO**: `[TODO][<category shortname>] <todo name>`
-- **Habit**: `[Habit][<category shortname>] <habit name>`
+- **TODO / Habit**: `[TODO][<category shortname>] <name>` / `[Habit][<category shortname>] <name>`; a shared item appends `[<group name>]`, and its category segment is the member's own local category — a received pointer with no real local category (null or `__shared__`) gets no category segment, never the creator's
 - **Birthday**: `[Birthday] <name>`
+- **Event**: `[Event] <title>`, `[Event][<group name>] <title>` when shared; note → description
 
-If no category shortname exists, the category name is used. Birthdays have no categories.
+If no category shortname exists, the category name is used; no category, no segment. Birthdays and events have no categories.
 
-All events are **all-day events** (date only, no specific time). Birthdays are **yearly recurring** (`RRULE:FREQ=YEARLY`).
+Habits, TODOs and birthdays are **all-day** (one day; TODOs even when the deadline carries a time). Birthdays are **yearly recurring** (`RRULE:FREQ=YEARLY`, Feb 29 anchored to the next leap year). User events keep their shape: full-day → `date` range with the stored inclusive end converted to Google's exclusive end (+1 day) at the boundary; timed → `dateTime` instants plus the event's own `timeZone` when set, never flattened to a day. Attachments never enter the mirror (no links in the description; an attachment-only shared change does not move the calendar fingerprint).
 
-**Timezone rule:** timed deadlines are stored as UTC ISO strings, but the calendar is a day-level projection in the device's **local** timezone. Event dates are derived via `localDateStr()` — slicing the UTC string directly would put post-midnight local deadlines (e.g. 00:30 BST) on the previous day, and the same UTC round-trip once made `nextDay()` return the start date instead of the day after during BST. Date-only values (habits' `next_due`, birthdays, date-only TODO `due_date`) pass through unchanged.
+**Timezone rule (day-level types):** timed TODO deadlines are stored as UTC ISO strings, but the calendar is a day-level projection in the device's **local** timezone. Event dates are derived via `localDateStr()` — slicing the UTC string directly would put post-midnight local deadlines (e.g. 00:30 BST) on the previous day, and the same UTC round-trip once made `nextDay()` return the start date instead of the day after during BST. Date-only values (habits' `next_due`, birthdays, date-only TODO `due_date`) pass through unchanged.
 
 Each event carries `extendedProperties.private` with `delaclaw_type` and `delaclaw_id` for identification.
 
@@ -102,8 +101,8 @@ Category tables (`habit_categories`, `todo_categories`) are separate from item t
 
 | Action | Calendar effect |
 |--------|----------------|
-| Created with `due_date` or `snoozed_until` | Create event |
-| `due_date` or `snoozed_until` updated | Update event date (`due_date` takes priority) |
+| Created with `due_date` or `snooze_until` | Create event |
+| `due_date` or `snooze_until` updated | Update event date (`due_date` takes priority) |
 | Renamed | Update event summary |
 | Marked done | Delete event |
 | Un-completed (done → not done) with a date | Re-create event |
@@ -112,7 +111,7 @@ Category tables (`habit_categories`, `todo_categories`) are separate from item t
 | Deleted | Delete event |
 | Category shortname changed | Update all events in that category |
 
-**Date priority**: when a TODO has both `due_date` and `snoozed_until`, `due_date` prevails for the calendar event date.
+**Date priority**: when a TODO has both `due_date` and `snooze_until` (the TODO column; `snoozed_until` is the habit column), `due_date` prevails — a snoozed TODO's mirrored event stays on its due date, matching the calendar chip. Only a TODO with no due date mirrors at its snooze date. An actively snoozed habit, by contrast, produces no event at all (`habitToEvent` returns null; it returns on the wake date at the stored `next_due`). Done TODOs, drafts/finished/free-text habits (null `next_due`) and undated items are ineligible by construction.
 
 ### Birthdays
 
@@ -123,12 +122,24 @@ Category tables (`habit_categories`, `todo_categories`) are separate from item t
 | Renamed | Update event summary |
 | Deleted | Delete event |
 
+### Events
+
+| Action | Calendar effect |
+|--------|----------------|
+| Created (timed or full-day) | Create event in its own shape |
+| Retimed / reshaped / renamed / note edited | Update event |
+| Attachment-only change | No calendar work |
+| Deleted | Delete event |
+
+Shared TODOs/habits/events resolve through `resolveSharedRow` before any of this: a pointer whose sharing data is not loaded yet is **deferred** (skipped, its event never orphan-deleted); a pointer whose remote item is gone is ineligible, so its event is deleted. Remote edits reach the mirror via the per-type calendar fingerprints in todos.js / habits.js / events.js (`shared*CalFingerprint`), which diff only the fields the mirror reads and dirty the pointer.
+
 ## Type toggles
 
-Each type (habits, TODOs, birthdays) has an independent toggle in settings (`gcal_sync_habits`, `gcal_sync_todos`, `gcal_sync_birthdays`). Defaults: all `true`.
+Each type (habits, TODOs, birthdays, events) has an independent toggle in settings (`gcal_sync_habits`, `gcal_sync_todos`, `gcal_sync_birthdays`, `gcal_sync_events`). Defaults: all `true` (absent key reads on).
 
 - **Disabling a type**: deletes all existing calendar events for that type (entry-based) and removes their `gcal_sync` entries. Failed deletes keep their entries and requeue the IDs so a later run retries. Future mutations of that type do not trigger calendar work. Cross-device.
 - **Re-enabling a type**: runs a full push of all items of that type.
+- **Known gap (verified in code, not a design rule):** the type→table maps in `pushType` and `deleteTypeEvents` list only habit/todo/birthday. Toggling events off still deletes their mirrored events and clears successful ledger entries (the delete is item-type driven), but failed deletes are not requeued; toggling events back on pushes nothing immediately — events return at the next startup ledger reconciliation or on their next mutation. Fixing the maps closes it; do not contract around it.
 
 ## Resynchronize
 
@@ -136,7 +147,7 @@ The Resynchronize button (settings, shown while sync is active) is strictly equi
 
 ## Startup ledger reconciliation
 
-Once at startup — after the tables load, before the sharing poll starts — `reconcileLedger()` diffs every syncable item (dated TODOs, habits, birthdays) against its `gcal_sync` entries. Items with no entry (event created but the entry write/upload was lost, or the sync never ran for them) are marked dirty and synced: the normal targeted path creates the event, or 409-adopts it when the event already exists. Purely local unless something is actually missing. Entries without items (the reverse direction) are left to Resynchronize, which deletes their orphaned events. An out-of-band event deletion in Google Calendar keeps its ledger entry, so it is never resurrected by this check.
+Once at startup — after the tables load, before the sharing poll starts — `reconcileLedger()` diffs every syncable item (dated TODOs, habits, birthdays, events) against its `gcal_sync` entries. Items with no entry (event created but the entry write/upload was lost, or the sync never ran for them) are marked dirty and synced: the normal targeted path creates the event, or 409-adopts it when the event already exists. Purely local unless something is actually missing. Entries without items (the reverse direction) are left to Resynchronize, which deletes their orphaned events. An out-of-band event deletion in Google Calendar keeps its ledger entry, so it is never resurrected by this check.
 
 ## Batch API
 
@@ -159,9 +170,10 @@ All calendar settings live in the shared `settings` key-value table (persisted t
 - `gcal_sync_habits` — type toggle
 - `gcal_sync_todos` — type toggle
 - `gcal_sync_birthdays` — type toggle
+- `gcal_sync_events` — type toggle
 - `gcal_scope_missing` — transient marker set by the migration gate when the calendar scope is missing (consumed at startup with a toast, then deleted)
 - `gcal_event_id_migration` — `done` once the deterministic-ID migration completed
 
 ## Privacy masking (v2.32.305)
 
-- Sync doesn't read the `privacy` flag at all. Masking is on-screen only, so hidden events, TODOs, habits and birthdays mirror under their real titles, and fingerprints don't include the flag, so toggling it changes nothing about what the mirror holds. If that ever changes, it's a product decision with its own migration of already-synced titles, not a renderer tweak.
+- Sync doesn't read the `privacy` flag at all. Masking is on-screen only, so hidden events, TODOs, habits and birthdays mirror under their real titles, and the shared-item calendar fingerprints don't include the flag, so toggling it changes nothing about what the mirror holds. If that ever changes, it's a product decision with its own migration of already-synced titles, not a renderer tweak.

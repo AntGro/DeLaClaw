@@ -167,7 +167,7 @@ function catNode(index, item) {
 const LC = loadLucideColors();
 const EVENT_COLOR = oklchToHex(0.62, 0.13, 195); // --event-color
 const PINK = '#ec4899'; // --pink
-const GREEN = '#22c55e'; // --green (filter disc)
+const GREEN = '#10b981'; // --green (filter disc, habit dots; #22c55e is the TODOs tab colour, not --green)
 const RED = '#ef4444';
 
 // ── Markdown (port of renderMd's visible structure) ────────────────

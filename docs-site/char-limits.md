@@ -37,6 +37,8 @@ The TODO quick-add shows a live character counter (warning past
 | Agent name | 80 |
 | Habit custom frequency-rule free text | 300 |
 | List item note (inline edit) | 1000000 |
+| PAO letter code, per digit | one letter (the field accepts 2 characters so a replacement can be typed over the old one; only the last letter is kept) |
+| PAO training, typed digits | 6 digits per field — one scene. Not a `maxlength`: the field is cleaned on input, so separators are stripped first and a seventh digit simply does not land |
 
 The sharing group name limit is enforced at the backend boundary as well as
 in the input field, so it holds even if the input cap is bypassed.
@@ -44,11 +46,18 @@ in the input field, so it holds even if the input cap is bypassed.
 ## No limit
 
 Flashcard questions and answers (add, edit, inline edit), flashcard draft
-content, deck names, and all text-revision fields (title, author, content)
-have no maximum length.
+content, deck names, all text-revision fields (title, author, content), and
+PAO cell fields (person, action, object — in the cell modal and in an
+import alike) have no maximum length. A PAO cell still needs a person to
+exist, and its number is 0–99 by construction; those are shape rules, not
+length limits.
 
 ## Display truncation (not input limits)
 
 List item notes (500, with show-more), flashcard fronts in
-list views (90), draft content in list views (120), calendar day chips (3).
+list views (90), draft content in list views (120). Calendar chips are not
+a fixed count: a month cell shows as many as fit its measured height and
+puts the rest behind a `+N` counter, a week cell shows every chip and
+scrolls, and only Today's Coming Up strip keeps a fixed 3 plus a counter
+(phones and the year view show dots instead). See [Calendar](calendar.md).
 These only affect how much is shown, not how much can be entered.

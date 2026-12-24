@@ -1,9 +1,8 @@
 # Contract — Calendar & Events
 
-Invariants the calendar surfaces must keep. (The Calendar page has no
-CODEMAP feature entry; it aggregates todos, habits, birthdays and
-events — see the per-type contracts for those, plus calendar-sync.md
-for the Google Calendar mirror.)
+Invariants the calendar surfaces must keep. Dependencies and tables:
+`.agents/CODEMAP.json` (calendar / events features). See the per-type
+contracts, plus calendar-sync.md for the Google Calendar mirror.
 
 ## User events (v2.31.0)
 
@@ -150,6 +149,29 @@ for the Google Calendar mirror.)
   Snoozed filter; only the calendar stops chasing. The calendar and
   Today replica generators call the same pure helper.
 
+## Views and preferences
+
+- Day / Week / Month / Year; Month is the default only on first use.
+  Granularity and the type filters persist per device in localStorage
+  (`CALENDAR_PREFS_KEY`, like theme and current tab) — never a synced
+  setting, so devices don't fight; the search query by contrast is
+  session-only. A restored view is validated against the known four,
+  a missing filter key reads on, and the toolbar is re-synced from
+  state on paint (static HTML defaults are not truth).
+- Filters cover every collected type (TODOs, habits, birthdays,
+  events — `CAL_FILTER_TYPES`, the disc/menu/filter one list); all
+  four may be off at once. The add menu offers Birthday and Event,
+  from the toolbar and from an open day (that day prefilled).
+- Navigation steps by the current granularity; the toolbar label's
+  day/month/year segments open jump pickers, anchor day kept when
+  valid in the target month, clamped otherwise. Year is mini-months
+  with dots (month name → that month, day → day panel); week shows
+  chips at every width (scrolling cells, no dots, no +N); dots are
+  phones' month grid and the year view only.
+- Day view and day panel are the same `dayGroupsHTML`: Events,
+  Habits, TODOs, Birthdays sections, per-category subsections for
+  habits and TODOs.
+
 ## Calendar search (v2.32.42)
 
 - The toggle is the shared `.search-wrapper` (same UX as the other
@@ -159,9 +181,9 @@ for the Google Calendar mirror.)
   via the `searchMap` in main.js.
 - Matching is title/name plus attachment names, case-insensitive
   substring on the collected `title` and on each collected
-  attachment's `name` (`(ev.attachments || []).some(...)`, v2.32.199 —
-  only events carry attachments in the collected objects; notes are
-  never matched).
+  attachment's `name` (`(ev.attachments || []).some(...)`; TODOs,
+  habits and events all carry attachments in the collected objects,
+  masked rows none).
   Notes are never matched — they are not collected — and neither are
   category names.
 - The query is session-only (`calSearch` module var, never persisted):
@@ -218,16 +240,35 @@ for the Google Calendar mirror.)
   selector (a grey strip on hover). Events and birthdays are divs
   that still edit on row click — delegation takes the closest
   `data-action`, so the eye and the cluster's buttons win. The masked eye sits inline beside the dots in the
-  title, always visible, as on the tabs — the Group index row made
-  the same move in the same commit, so `.privacy-row-line` is gone
-  entirely and Welcome's rows, whose eye sat inside the card but
-  stranded at its right end, put it in the text too. Touch: TODO/habit rows are recognised by
-  `data-cal-type`, Done + Edit primary at 40px, the privacy setting
-  and copy link behind the kebab; one-action rows need no kebab.
-  Chips carry no buttons (the cell opens the panel). The panel
-  offers no action it didn't before: TODO/habit snooze, share,
-  history, delete and priority stay on the tabs, event/birthday
-  privacy, share and delete in their modal.
+  title, always visible, as on the tabs. Touch: every day row is
+  recognised by `data-cal-type` (`TOUCH_PRIMARY_ACTIONS` in
+  item-utils.js) — Done + Edit primary for TODOs/habits, Edit for
+  events/birthdays, everything else behind the kebab; a row with at
+  most two buttons needs no kebab. Chips carry no buttons (the cell
+  opens the panel).
+- **Full action parity (supersedes the tabs-only rule).** A TODO or
+  habit day row renders the tab's own cluster builder on the real row
+  (`todoActionsHtml` / `habitActionsHtml`, state deciding the set in
+  one place: snooze/unsnooze, share/unshare/copy, attach, copy link,
+  privacy setting, edit, delete, habit history), so set, order and
+  handlers cannot drift from the tabs. The calendar supplies only its
+  own Done and Edit buttons: Edit anchors the tabs' inline editor on
+  the day row; habit Done is enabled only on the next-due occurrence
+  (or its overdue mirror on today), disabled on a future occurrence,
+  absent for automatic/snoozed habits — the rest of the cluster is
+  habit-level even on a future occurrence. The TODO priority flag
+  sits beside the text, always visible, as on the tab. Events and
+  birthdays have no tab, so their clusters surface their modal's own
+  operations in the tabs' order, each the modal's own handler with its
+  confirmations and guards: event share/unshare/copy, paperclip
+  (Drive only), privacy, edit, delete (no copy link — no deep link);
+  birthday privacy, edit, delete (no sharing, attachments or copy
+  link; the avatar stays in the modal). A new action on a tab row
+  therefore reaches the panel by construction for TODOs/habits; an
+  event/birthday modal operation must be added to `calEventActions` /
+  `calBirthdayActions` explicitly. The cluster reads the real row for
+  state only — builders interpolate ids, state and counts, never a
+  title, so a masked row's cluster leaks nothing.
 - **Panel freshness**: an open day panel re-renders after add/edit/
   delete — and after a day row's own snooze, share, priority or
   attachment. `refreshCalendarSurfaces()` is the one path: the grid
@@ -287,14 +328,16 @@ for the Google Calendar mirror.)
 
 ## Explicitly out of scope (deferred by the user, Oct 24, 2026)
 
-- Recurrence, reminders, Welcome-page surfacing, demo sample events.
+- User-event recurrence and reminders. (Welcome surfacing and demo
+  sample events, deferred at the same time, have since shipped: the
+  Coming Up strip and overview count, and demo-data events.)
 
 ## Privacy masking (v2.32.305)
 
 - `collectRangeEvents` empties a masked row's title at collection and carries only `masked`, the privacy key and the explicit setting, so no paint site — grid, strip, day panel, search — can leak what it never received. TODOs and habits ask their owning tab's chain; events and birthdays have no bucket, so their chain is their own row and inherit reads as visible.
 - Masked content never reaches the DOM: titles, attachment chips, a birthday's avatar, initial and turning age, tooltips and labels. Chips keep their type colour and a timed event's start time, but carry no eye — the whole cell opens the day panel, and the eye lives there. Day-panel rows keep their eye, and category labels arrive segment-masked with an eye when the category is masked.
 - Calendar search can't match what collection already emptied, so a hidden title surfaces nothing. Dots on phones and in the year view were never content and stay.
-- Events keep their privacy control in the edit modal's action row, and opening that modal reveals the event for the session. A shared event's flag sits on the pointer and follows it through share, unshare and keep-copies; the payload never carries it.
+- Events carry their privacy control in the edit modal's action row and on the day row's cluster (birthdays likewise); opening the modal reveals the event for the session. A shared event's flag sits on the pointer and follows it through share, unshare and keep-copies; the payload never carries it.
 - Google Calendar sync is untouched on purpose: a hidden event still mirrors under its real title. Masking is an on-screen feature, and sync must not silently become a second, half-hidden copy.
 
 ## Event modal: share at creation, end date, and the end following the start

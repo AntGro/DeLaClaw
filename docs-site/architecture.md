@@ -19,12 +19,15 @@ flowchart TD
     db --> demo["adapters/demo.js<br/>(in-memory)"]
     db --> drive["adapters/drive.js<br/>(in-memory + Drive)"]
 
-    drive --> calsync["js/calendar-sync.js<br/>(optional Google Calendar)"]
+    main -.-> direct["Direct Google API paths<br/>sharing-drive, calendar-sync,<br/>attachments, Drive backup"]
+    direct -.-> drive
 ```
 
 ## Adapter pattern
 
-The app never talks to a backend directly. All database access goes through `db.js`, which delegates to the active adapter.
+Table access never talks to a backend directly: every read and write of a table goes through `db.js`, which delegates to the active adapter, and views carry no backend conditionals for it.
+
+That is not the whole network picture, and the distinction matters. Four Drive-only mechanisms are not table access and do call Google directly, with the Drive adapter's token: sharing (`sharing-drive.js` reads and writes group folders, files and permissions through the Drive API), Google Calendar sync (`calendar-sync.js`, the Calendar API), attachments (`attachments.js` over the Drive adapter's upload and folder operations), and the Drive backup in `main.js` (its own Drive file search, create and upload). They sit behind their own interfaces or gates — sharing behind `sharing-interface.js`, the rest Drive-only and hidden or inert elsewhere — but they are not routed through `db.js`, and a new backend would have to answer for each of them separately.
 
 ### db.js
 
@@ -70,8 +73,10 @@ const state = {
   allLists: [],              // list objects
   allListItems: [],          // list item objects
   currentView: 'welcome',    // active tab
-  offlineMode: false,         // true when serving cached data
+  allEvents: [],             // calendar event objects
+  offlineMode: false,         // legacy flag, no longer the read-only signal
   pausedMode: false,          // true when sync is paused
+  readOnlyMode: false,        // Drive auth lost: cached data viewable, mutations blocked
   dbSchemaVersion: '0.000',   // from settings table
   sharing: null,              // sharing adapter instance
   authUser: null,             // authenticated user object
@@ -81,13 +86,13 @@ const state = {
 };
 ```
 
-On login, all data is fetched sequentially (`refreshAll`, `refreshTodos`, `refreshHabits`, etc.) and stored in these arrays. Each module reads from and writes to the arrays, then calls its `render*()` function to update the DOM.
+On login, all data is fetched sequentially — sharing first, then `refreshTodos`, `refreshHabits`, `refreshBirthdays`, `refreshEvents`, `refreshFlashcards` and `refreshLists` — and stored in these arrays. Nothing is loaded per view: every tab's data is in memory before the first real render. Each module reads from and writes to the arrays, then calls its `render*()` function to update the DOM.
 
 There is no virtual DOM, no reactivity system, and no framework state management. Each module owns its render function and re-renders its view in full when data changes.
 
 ## Database schema
 
-The canonical table list lives in `server/schema.sql` (SQLite base schema).
+The canonical table list lives in `server/schema.sql` (SQLite base schema), with one exception named in the table below: `groups` exists only as a Drive file. CODEMAP (`.agents/CODEMAP.json`) indexes which modules use which table; this table is the shape, not the usage.
 
 | Table | Purpose | Key relationships |
 |---|---|---|
@@ -108,25 +113,27 @@ The canonical table list lives in `server/schema.sql` (SQLite base schema).
 | `lists` | Checklist containers | -- |
 | `list_items` | Items within lists | `list_id` -> `lists.id` |
 | `settings` | Key-value store (schema version, preferences) | -- |
-| `daily_visits` | Visit statistics (active days, streaks) | -- |
-| `groups` | Groups the user has joined (encrypted tokens) + name records for groups they created | -- |
+| `daily_visits` | Visit statistics (active days, streaks), one aggregate row | -- |
+| `gcal_sync` | Google Calendar sync ledger: the bare set of live (`item_type`, `item_id`) pairs, the Google event id being derived from the item id. Drive-only in practice — the SQLite copy stays empty | -- |
+| `agent_grants` | Delegated-agent tokens, hashed at rest (`token_hash` unique, scope, expiry, revocation). The Agents pane is behind a coming-soon gate and no connection method validates a token yet — see [ADR 0004](adrs/0004-delegated-agent-access-hashed-tokens.md) | -- |
+| `groups` | **Not in `server/schema.sql`** — the Drive adapter's file-backed table, with no Local equivalent. One row per group the user created (id, kind, name) or joined (plus the folder and file ids, their own member id and the join time), in plain fields. Nothing in it is encrypted, and no token is stored: the invite code that carries a folder id between people is a base64url envelope (`sharing-envelope.js`), explicitly obfuscation rather than encryption, with Drive folder permissions doing the access control | -- |
 
 Removed in v2.32.190: `projects`, `tasks` and `prompts` no longer hold data — the migration moved their contents into Lists and emptied them. They stay in `server/schema.sql` and `DRIVE_TABLES` only so the migration can flush them, and are dropped once every account has migrated.
 
 ### Category integrity
 
-Each category/deck table has one protected default row (`name=''`, `is_protected=1`). A `protect_category_row()` trigger prevents DELETE/UPDATE on protected rows. Item foreign keys (`category_id` / `deck_id`) use **CASCADE** on delete — deleting a user-created category deletes all its items. App-level sharing cleanup runs before CASCADE to propagate shared-item deletion to group members.
+Each category/deck table has one protected default row (`name=''`, `is_protected=1`). Per-table triggers prevent DELETE and UPDATE on protected rows in Local SQLite: `trg_protect_todo_categories`, `trg_protect_habit_categories` and `trg_protect_flashcard_decks`, each with an `_upd` variant. There is no single `protect_category_row()` function — SQLite has no such shared trigger body — and the other backends have no trigger at all, so the app's own guards are what hold the invariant there. Item foreign keys (`category_id` / `deck_id`) use **CASCADE** on delete — deleting a user-created category deletes all its items. App-level sharing cleanup runs before CASCADE to propagate shared-item deletion to group members.
 
 ### Nested sections
 
-On the TODOs, Habits and Lists pages, category rows form a tree. Each row in `todo_categories`, `habit_categories` and `lists` carries:
+On the TODOs, Habits, Memory and Lists pages, category rows form a tree. Each row in `todo_categories`, `habit_categories`, `flashcard_decks` and `lists` carries:
 
 - `kind` — `'bucket'` (holds items) or `'section'` (holds buckets and sub-sections, never items directly)
 - `parent_id` — the containing section's id, or null at the top level. It is a plain column, deliberately **not** a foreign key, so backup restore never needs topological ordering.
 
 Users write nesting as a path in the category name (`Reading > Fiction`); the full path is derived from the parent chain, and each row stores only its own name segment. Names are unique per parent across both kinds, and `sort_order` is per sibling group. Converting a bucket into a section moves its items into a new `*` bucket inside it. Deleting a non-empty section offers two choices: move its children up one level, or delete the whole subtree.
 
-Sections are purely local: they are never shared to a group (sharing stays per bucket), and renaming or moving a section never affects Google Calendar sync, whose event titles use bucket names only. All tree, path and layout logic lives in `js/sections-pure.js`; every level is laid out as its own even grid of strictly rectangular blocks, with a section's width chosen bottom-up as the smallest that gives its minimal internal row count.
+Sections are purely local: they are never shared to a group. Neither are buckets — sharing is per item, and a bulk share is a batch of item shares, so a bucket or list is never itself a shared object and each member files a shared item under their own containers. Renaming or moving a section never affects Google Calendar sync, whose event titles use bucket names only. All tree, path and layout logic lives in `js/sections-pure.js`; every level is laid out as its own even grid of strictly rectangular blocks, with a section's width chosen bottom-up as the smallest that gives its minimal internal row count.
 
 ### CHECK constraints
 
@@ -134,8 +141,9 @@ CHECK constraints are enforced at the database level:
 - `tasks.status`: `draft`, `todo`, `in-progress`, `review`, `approved`, `revision`, `idea`, `idea-shipped`, `idea-plan-requested`
 - `todos.priority`: `urgent`, `high`, `medium`, `low`, `normal`
 - `flashcard_notes.proposal_status`: `pending`, `ready`, `accepted`, `rejected`
+- `pao_entries.number`: 0 to 99
 
-The demo adapter mirrors these constraints in JavaScript.
+The demo adapter's in-memory engine — which Drive also runs on — mirrors the first three in JavaScript (`CHECK_CONSTRAINTS` in `adapters/demo.js`), so those hold on every backend. `pao_entries.number` is SQLite only; elsewhere the 0–99 range holds by construction, since the grid has no other cells.
 
 ## Service worker
 
@@ -154,7 +162,7 @@ On install, the SW calls `skipWaiting()`. On activate, it purges old caches and 
 The `VERSION` file at the repo root is the single source of truth:
 
 ```
-latest=2.32.89
+latest=X.Y.Z
 ```
 
 The pre-commit hook (`.githooks/pre-commit`):
@@ -199,7 +207,7 @@ js/
   sharing-ui.js            Sharing UI: Group tab, share popovers, completion modal
   groups.js                Sharing-group management tab (behind the coming-soon gate)
   agents-ui.js             Settings > Agents pane
-  delegation.js            Cross-module action delegation for shared items
+  delegation.js            All click/change/input/keydown handling: 4 document-level listeners routing data-action (classic script, no imports)
   welcome.js               Today dashboard
   todos.js                 TODO management
   habits.js                Habit tracking
@@ -210,13 +218,15 @@ js/
   scene-parse.js           Scene script parsing for text memorization (pure)
   birthdays.js             Birthday data + CRUD modals (no page; surfaces on Calendar)
   events.js                Event data + CRUD modals (no page; lives on Calendar)
-  calendar.js              Calendar page (todos, habits, birthdays, events month grid)
+  calendar.js              Calendar page: day/week/month/year, day panel, chips and filters (see calendar.md)
   calendar-pure.js         Pure calendar date/expansion logic
   lists.js                 Checklists
-  sections-pure.js         Nested-section tree logic for TODOs, Habits and Lists (pure)
+  sections-pure.js         Nested-section tree logic for TODOs, Habits, Memory and Lists (pure)
+  attachments.js           Attachment records, chips and upload queues (Drive transport in adapters/drive.js)
+  llm-services.js          External LLM chats the import flows link to, and their shared button markup
   privacy-pure.js          On-screen privacy masking: inheritance and session reveals (pure)
   privacy.js               Privacy masking UI: placeholder, eye, three-state popover
-  daily-visits.js          Daily-visit aggregate tracking (pure)
+  daily-visits.js          Daily-visit single-row aggregate (pure)
   drive-folders.js         Environment-aware Drive folder names
   import-pure.js           Batch-import parsing helpers (pure)
   todo-import.js           TODO validation for batch import
@@ -227,7 +237,7 @@ js/
   utils.js                 Shared utilities (escaping, toasts, markdown)
   item-utils.js            Drag-and-drop, inline editing, hover actions
   backend-logos.js         Backend picker logo SVGs
-  hero.js                  Landing page animations
+  hero.js                  Landing page scroll-driven storm animation
   logo.js                  Logo animation engine (hero storm SVG + gate logo)
   demo-chooser.js          Demo dataset selector UI
   demo-data.js             Sample data for demo mode
@@ -244,7 +254,7 @@ tests/
 icons/
   brand/                   Self-hosted brand SVGs (thesvg.org + dashboard-icons)
 .agents/
-  CODEMAP.json             Auto-generated dependency index (see AGENTS.md §1.4)
+  CODEMAP.json             Auto-generated dependency index (see AGENTS.md §1.5)
   CODEMAP.md               Human-readable matrix summary
   contracts/               Feature contracts (business invariants per feature)
 .githooks/
@@ -264,6 +274,6 @@ Language is stored in `localStorage` and can be changed in Settings. The `t()` f
 - **Activation**: long-press on touch/pointer (`LONG_PRESS_MS = 150`), not native HTML drag events
 - **Native context menu**: suppressed only while that item is dragging, so a browser long-press menu cannot interrupt the drag and an ordinary right-click remains available
 - **Visual**: the real item follows the cursor/finger; a placeholder gap shows the drop position; siblings slide with FLIP animation. No visible drag handles — shadow-only to indicate float
-- **Cross-container**: TODOs, Habits, and Lists support dragging items between categories/lists — drop updates the FK and re-numbers `sort_order` in both source and target containers
-- **Persistence**: `sort_order` updates are batched into a single DB write
+- **Cross-container**: TODOs, Habits, and Lists support dragging items between categories/lists — drop updates the FK and re-numbers `sort_order` in both source and target containers. Memory cards and texts can be dropped into another deck of the same type, but have no `sort_order` of their own, so a within-deck drag snaps back; PAO cells are positions and never drag
+- **Persistence**: one `bulkSortOrder(table, updates)` call per reorder, whose cost is the adapter's business — Demo mutates the in-memory store, Drive does the same and schedules one debounced save of that table, and Local REST issues one PATCH per moved row in parallel. It is a single call, not a single database write on every backend
 - **Auto-scroll**: scrollable containers auto-scroll when dragging near edges

@@ -481,6 +481,11 @@ function buildModel(input) {
     data, deckById, treeById, defaultDeckId, sharedDeckId,
     cardsOf, textsOf, paoOf, deckType, itemCount, sectionCount, displayName,
     cardStatus, sortKey, deckCounts, chunkStates, sectionPractice, nodes, drafts,
+    // Footer Cards (flashcards.js getFlashcardCounts): the root
+    // practice scope only — a card whose deck is gone counts nowhere.
+    cardCount: SECT.bucketIdsInScope(tree, '__all')
+      .filter(id => deckType(id) === 'flashcard')
+      .reduce((s, id) => s + cardsOf(id).length, 0),
     hasPao: deckRows.some(r => r.kind !== 'section' && deckType(r.id) === 'pao'),
     proposalPaths: SECT.flattenTree(tree.roots)
       .filter(n => n.kind === 'bucket' && n.id !== sharedDeckId && deckType(n.id) !== 'pao')
@@ -1398,7 +1403,7 @@ function renderMemorySvg(input, opts = {}) {
   const footerOpts = {
     mode, width, year: 2026,
     stats: [
-      { icon: 'book-open', text: `Cards: ${input.flashcards.length}` },
+      { icon: 'book-open', text: `Cards: ${model.cardCount}` },
       { icon: 'file-text', text: `Drafts: ${model.drafts.length}` },
     ],
   };

@@ -224,9 +224,9 @@ window.welcomeSnooze = welcomeSnooze;
 // Double-clicking a masked row to edit it is an explicit ask to see
 // the text. No re-render — that would destroy the row the inline
 // editor is about to anchor on.
-function revealRowForEdit(item) {
+async function revealRowForEdit(item) {
   const key = item?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
-  if (key) revealPrivacy(key, { rerender: false });
+  return !key || revealPrivacy(key, { rerender: false });
 }
 
 // ── Render a focus TODO item (same structure as todos.js) ──
@@ -310,8 +310,8 @@ function initWelcomeFocusHover() {
     rowSelector: '.todo-row',
     textSelector: '.todo-text',
     editingSelector: '.task-edit-input, .todo-edit-wrapper',
-    onDblClick: (item) => {
-      revealRowForEdit(item);
+    onDblClick: async (item) => {
+      if (!await revealRowForEdit(item)) return;
       const id = item.dataset.todoId;
       if (id && typeof window.editTodoInline === 'function') {
         window.editTodoInline(id, item);
@@ -404,8 +404,8 @@ function initWelcomeFocusHabitHover() {
     actionsSelector: '.habit-actions',
     rowSelector: '.habit-row',
     textSelector: '.habit-name',
-    onDblClick: (item) => {
-      revealRowForEdit(item);
+    onDblClick: async (item) => {
+      if (!await revealRowForEdit(item)) return;
       const id = item.dataset.habitId;
       if (id && typeof window.editHabitInline === 'function') {
         window.editHabitInline(id, item);

@@ -3,7 +3,7 @@ import state from './state.js';
 import { esc, showToast, showConfirmAction, fetchAll } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { toDateStr, parseLocalDate, nextBirthdayOccurrence } from './calendar-pure.js';
-import { privacyActionBtn, privacyChainForItem, isChainHidden, privacyKey, revealPrivacy } from './privacy.js';
+import { privacyActionBtn, privacyChainForItem, isChainHidden, isMasked, privacyKey, revealPrivacy } from './privacy.js';
 
 // ===================================================================
 // BIRTHDAYS — DATA & CRUD (no page: birthdays surface on the Calendar page)
@@ -302,13 +302,13 @@ async function saveNewBirthday() {
   await refreshBirthdays();
 }
 
-function openEditBirthdayModal(id) {
+async function openEditBirthdayModal(id) {
   const b = state.allBirthdays.find(x => x.id === id);
   if (!b) return;
   // Editing reveals for the session (the avatar preview hangs off
   // this modal too); no re-render, so the calendar behind stays
   // masked until something else repaints it.
-  revealPrivacy(privacyKey('birthdays', b.id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('birthdays', b.id), { rerender: false, masked: isMasked(privacyChainForItem({ table: 'birthdays', row: b })) })) return;
   const modal = document.getElementById('editBirthdayModal');
   modal.innerHTML = editBirthdayModalHTML();
   modal.style.setProperty('--cat-color', 'var(--pink)');

@@ -194,8 +194,8 @@ export function filterDueHabits(habits, completions, todayStr) {
 // explicit 'visible' still wins over a hidden ancestor.
 //
 // The worker does this work because only the worker sees the category
-// rows. Its privacy-pure instance never holds a reveal — reveals live
-// in the popup's own copy and die with its document.
+// rows. Its privacy-pure instance never holds a reveal, and neither
+// does the popup: there is no reveal here at all (see below).
 
 // Fixed width on purpose, matching PRIVACY_MASK in js/privacy.js (that
 // module is the DOM half, so it can't be copied here): the placeholder
@@ -222,25 +222,25 @@ export function popupCategoryOptions(categories) {
 // drops shared_id), so there's no pointer-versus-payload question
 // here: the row in hand is the row that carries the flag.
 //
-// Unlike a category option, a masked habit's name does travel to the
-// popup, in memory and nowhere else. That's what lets the eye reveal
-// it on the spot instead of going back to Drive, and it's the same
-// bargain the app makes — masking keeps hidden text out of the DOM,
-// not out of the data the user already loaded.
+// A masked habit's name never leaves the worker. The app may put a
+// biometric gate in front of reveals, and the extension can neither
+// read the app's per-device gate state nor run its WebAuthn check
+// (a different origin, a popup that dies on blur) — so an eye here
+// would be a side door around a gate the user turned on. Masked
+// stays masked in the popup, gate or no gate; revealing happens in
+// the app.
 export function popupDueHabits(habits, completions, todayStr, habitCategories) {
   const { byId } = buildSectionTree(habitCategories || []);
-  return filterDueHabits(habits, completions, todayStr).map((h) => ({
-    id: h.id,
-    name: h.name || '',
-    next_due: h.next_due,
-    masked: isMasked(privacyChainForItem({
+  return filterDueHabits(habits, completions, todayStr).map((h) => {
+    const masked = isMasked(privacyChainForItem({
       table: 'habits',
       row: h,
       bucketTable: 'habit_categories',
       bucketId: h.category_id,
       byId,
-    })),
-  }));
+    }));
+    return { id: h.id, name: masked ? PRIVACY_MASK : (h.name || ''), next_due: h.next_due, masked };
+  });
 }
 
 // --- Schema-version guard --------------------------------------------

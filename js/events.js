@@ -4,7 +4,7 @@ import { esc, showToast, showConfirmAction, fetchAll } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { wallTimeToInstant, instantToDateStr, instantToTimeStr, localTimeZone, toDateStr, parseLocalDate, gmtOffsetLabel, timedEventEndAfterStartTimeChange, timedEventEndDateAfterStartDateChange, allDayEventEndAfterStartChange } from './calendar-pure.js';
 import { openSharePopover, renderShareGroupSelectRow } from './sharing-ui.js';
-import { privacyActionBtn, privacyChainForItem, isChainHidden, privacyKey, revealPrivacy } from './privacy.js';
+import { privacyActionBtn, privacyChainForItem, isChainHidden, isMasked, privacyKey, revealPrivacy } from './privacy.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 
@@ -470,14 +470,14 @@ function closeAddEventModal() {
   if (window.setCalendarDayBehind) window.setCalendarDayBehind(false);
 }
 
-function openEditEventModal(id) {
+async function openEditEventModal(id) {
   const ev = (state.allEvents || []).find(x => x.id === id);
   if (!ev) return;
   // Editing is an explicit ask to see the event, so it reveals for
   // the session. No re-render: the surfaces behind the modal stay
   // masked until something else repaints them, which is the safer
   // of the two readings.
-  revealPrivacy(privacyKey('events', ev.id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('events', ev.id), { rerender: false, masked: isMasked(privacyChainForItem({ table: 'events', row: ev })) })) return;
   const modal = document.getElementById('editEventModal');
   modal.innerHTML = editEventModalHTML();
   modal.style.setProperty('--cat-color', 'var(--event-color)');
@@ -675,7 +675,7 @@ const eventAttachments = createAttachmentQueue({
 function eventAttachmentPending(id) { return eventAttachments.pendingFor(id); }
 // Attaching is explicit intent, like the TODO paperclip: a masked
 // event reveals for the session, or its pending chips could not show.
-window.attachToEvent = (id, el) => { revealPrivacy(privacyKey('events', id), { rerender: false }); return eventAttachments.attach(id, el); };
+window.attachToEvent = async (id, el) => { const ev = (state.allEvents || []).find(x => x.id === id); if (!await revealPrivacy(privacyKey('events', id), { rerender: false, masked: ev ? isMasked(privacyChainForItem({ table: 'events', row: ev })) : true })) return; return eventAttachments.attach(id, el); };
 window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el);
 window.cancelEventAttachment = (id, fileId, el) => eventAttachments.cancel(id, fileId, el);
 window.retryEventAttachment = (id, fileId, el) => eventAttachments.retry(id, fileId, el);

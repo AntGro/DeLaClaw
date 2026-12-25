@@ -28,6 +28,7 @@ import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardC
 import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
 import { renderGroups, rerenderSharedIndex, refreshSharedIndex } from './groups.js';
 import { setPrivacyHooks, clearReveals, hasPrivacyReveals } from './privacy.js';
+import { renderPrivacyGateSettings } from './privacy-gate.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
 import { isHabitSnoozed } from './calendar-pure.js';
 import './sharing-ui.js'; // side effects: window.* sharing actions
@@ -2084,6 +2085,7 @@ function updateStaticLabels() {
   const settingsPaneStatsTitle = document.getElementById('settingsPaneStatsTitle');
   if (settingsPaneStatsTitle) settingsPaneStatsTitle.textContent = t('menu.settings_stats');
   applyAgentsI18n();
+  renderPrivacyGateSettings();
   // Account pane i18n
   const settingsNavAccountLabel = document.getElementById('settingsNavAccountLabel');
   if (settingsNavAccountLabel) settingsNavAccountLabel.textContent = t('account.nav');
@@ -2408,6 +2410,7 @@ function openSettings(pane) {
   updateMenuThemeItem();
   // Init calendar sync toggles
   updateCalSyncUI().catch(() => {});
+  renderPrivacyGateSettings();
   // Calendar sync click handlers: all handled via delegation.js
   // (data-action="toggle-cal-sync" → window.toggleCalSync,
   //  data-action="toggle-cal-sync-*" → explicit cases calling toggleCalSyncSub)

@@ -11298,6 +11298,74 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       } finally { p.clearPrivacyReveals(); }
     });
 
+    test('privacy-gate-pure: off, open window, and verify — pinned at the boundary', async () => {
+      const g = await import(pathToFileURL(path.join(JS_DIR, 'privacy-gate-pure.js')).href);
+      const rec = { enabled: true, credentialId: 'AbC-_123', createdAt: 1 };
+      const now = 1000000;
+      assert(g.GATE_WINDOW_MS === 5 * 60 * 1000, 'the unlock window is five minutes');
+      assert(g.gateDecision(null, 0, now) === 'off', 'no record: reveals work as before the gate');
+      assert(g.gateDecision({ ...rec, enabled: false }, 0, now) === 'off', 'disabled: off');
+      assert(g.gateDecision({ enabled: true }, 0, now) === 'off',
+        'enabled without a credential is off — a gate nobody can pass locks the user out');
+      assert(g.gateDecision(rec, now + 1, now) === 'open', 'inside the window: no prompt');
+      assert(g.gateDecision(rec, now, now) === 'verify', 'at the deadline the window is closed');
+      assert(g.gateDecision(rec, now - 1, now) === 'verify', 'past it: prompt again');
+      assert(g.gateDecision(rec, 0, now) === 'verify', 'never unlocked this session: prompt');
+      // The stored record: only flag, id and enrolment time survive.
+      assert(g.parseGateRecord(null) === null && g.parseGateRecord('') === null
+        && g.parseGateRecord('not json') === null && g.parseGateRecord('{"enabled":true}') === null
+        && g.parseGateRecord('{"credentialId":"has spaces!"}') === null,
+        'garbage in the slot reads as no gate, never a broken one');
+      const parsed = g.parseGateRecord(JSON.stringify({ ...rec, secret: 'x' }));
+      assert(parsed.credentialId === 'AbC-_123' && parsed.enabled === true && !('secret' in parsed),
+        'the record carries the credential id and nothing extra');
+      assert(g.parseGateRecord('{"credentialId":"abc","enabled":"yes"}').enabled === false,
+        'only a real true turns the gate on');
+      // base64url round-trip, including bytes that produce + and /.
+      const bytes = new Uint8Array([0, 251, 255, 190, 1, 2, 3]);
+      const enc = g.bytesToBase64url(bytes);
+      assert(!/[+/=]/.test(enc), 'credential ids store as base64url, got ' + enc);
+      assert([...g.base64urlToBytes(enc)].join(',') === [...bytes].join(','), 'and round-trip exactly');
+      // authenticatorData: 32 bytes rpIdHash, then flags; UV is 0x04.
+      const ad = (flags) => { const b = new Uint8Array(37); b[32] = flags; return b; };
+      assert(g.authenticatorUserVerified(ad(0x05)), 'UP+UV: verified');
+      assert(g.authenticatorUserVerified(ad(0x04)), 'UV alone: verified');
+      assert(!g.authenticatorUserVerified(ad(0x01)), 'presence without verification is not enough');
+      assert(!g.authenticatorUserVerified(new Uint8Array(32)), 'truncated data is not verified');
+      assert(!g.authenticatorUserVerified(null) && !g.authenticatorUserVerified(undefined),
+        'missing data is not verified');
+      assert(g.authenticatorUserVerified(ad(0x05).buffer), 'an ArrayBuffer works too');
+    });
+
+    test('privacy gate: every reveal path goes through the awaited chokepoint', async () => {
+      // Structural, and labelled so: the flow itself (enrol, prompt,
+      // window, refusal) is exercised in a browser with a virtual
+      // authenticator, which this suite cannot run. What it can pin is
+      // that no caller reveals without awaiting the gate's answer.
+      const views = ['todos.js', 'habits.js', 'lists.js', 'events.js', 'birthdays.js', 'calendar.js', 'welcome.js'];
+      for (const f of views) {
+        const src = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
+        for (const line of src.split('\n')) {
+          if (!line.includes('revealPrivacy(') || line.includes('import')) continue;
+          assert(line.includes('await revealPrivacy(') || line.includes('return !key || revealPrivacy('),
+            `${f} must await the gate before showing content: ${line.trim()}`);
+        }
+        assert(!src.includes('revealPrivacyKey'), `${f} must not reach past the chokepoint into the reveal set`);
+      }
+      const privacy = fs.readFileSync(path.join(JS_DIR, 'privacy.js'), 'utf8');
+      assert(privacy.includes('if (masked && !await ensurePrivacyUnlocked()) return false'),
+        'the chokepoint asks the gate and a refusal reveals nothing');
+      assert(privacy.includes("value === 'visible' || (value === 'inherit' && current === 'hidden')"),
+        'unmasking by setting is gated like a reveal');
+      const gate = fs.readFileSync(path.join(JS_DIR, 'privacy-gate.js'), 'utf8');
+      assert(gate.includes("userVerification: 'required'") && gate.includes("authenticatorAttachment: 'platform'"),
+        'platform authenticator, user verification required, on enrol and reveal');
+      assert(gate.includes('if (_pendingVerify) return _pendingVerify'),
+        'concurrent reveals share one prompt — a double-tap never stacks OS prompts');
+      assert(!gate.includes('state.db') && !gate.includes('SCOPED'),
+        'the gate is device-local: nothing synced, nothing per-backend');
+    });
+
     test('privacy: migration 2.32.305 adds the column on both backends', async () => {
       const tables = ['todo_categories', 'habit_categories', 'todos', 'habits',
         'birthdays', 'events', 'lists', 'list_items'];
@@ -14590,7 +14658,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'shared items must read attachments from the sharing payload');
       assert(attSrc.includes("shareFileWithGroup(item.shared_group_id, record.drive_file_id, 'reader')"),
         'an attachment on a shared item must be shared with the group before the payload update');
-      assert(listsSrc.includes("window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the item for the session first');
+      assert(listsSrc.includes("window.attachToListItem = async (id, el) => {") && listsSrc.includes("await revealPrivacy(privacyKey('list_items', id)"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the item through the gate first');
       assert(listsSrc.includes('window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el)'), 'the remove flow must be window-exposed for delegation');
       const delSrc = jsFiles['delegation.js'];
       assert(delSrc.includes("case 'attach-to-list-item':"), 'delegation must route the attach action');
@@ -14702,7 +14770,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'shared TODOs must read attachments from the sharing payload');
       assert(todosSrc.includes('sharedTodoPayload(todo, { attachments: payload })'),
         'shared TODO attachment writes must go through the live payload');
-      assert(todosSrc.includes("window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the TODO for the session first');
+      assert(todosSrc.includes("window.attachToTodo = async (id, el) => {") && todosSrc.includes("await revealPrivacy(privacyKey('todos', id)"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the TODO through the gate first');
       assert(todosSrc.includes('window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(todosSrc.includes('shareAttachmentsWithGroup(groupId, todoAttachmentsShare)'), 'sharing a TODO must grant its files first');
       assert(todosSrc.includes('attachments: serializeAttachments(todo.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -14813,7 +14881,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'shared habits must read attachments top-level, not from a payload');
       assert(habitsSrc.includes('await state.sharing.updateSharedHabit(habit.shared_group_id, habit.shared_id, { attachments: payload })'),
         'shared habit attachment writes must publish the array top-level');
-      assert(habitsSrc.includes("window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the habit for the session first');
+      assert(habitsSrc.includes("window.attachToHabit = async (id, el) => {") && habitsSrc.includes("await revealPrivacy(privacyKey('habits', id)"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the habit through the gate first');
       assert(habitsSrc.includes('window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(habitsSrc.includes('shareAttachmentsWithGroup(groupId, habitAttachmentsShare)'), 'sharing a habit must grant its files first');
       assert(habitsSrc.includes('attachments: serializeAttachments(habit.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -14843,7 +14911,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'eventPayload must carry the records so share, unshare and copy carry them');
       assert(eventsSrc.includes('payload: sharedEventPayload(ev, { ...fields, all_day: !!fields.all_day })'),
         'saving an edit on a shared event must merge onto the live payload, never a from-scratch one');
-      assert(eventsSrc.includes("window.attachToEvent = (id, el) => { revealPrivacy(privacyKey('events', id), { rerender: false }); return eventAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, revealing a masked event first (the day-row paperclip)');
+      assert(eventsSrc.includes("window.attachToEvent = async (id, el) => {") && eventsSrc.includes("await revealPrivacy(privacyKey('events', id)"), 'the attach flow must be window-exposed for delegation, revealing a masked event through the gate first (the day-row paperclip)');
       assert(eventsSrc.includes('window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(eventsSrc.includes('shareAttachmentsWithGroup(groupId, evAttachmentsShare)'), 'sharing an event must grant its files first');
       assert(eventsSrc.includes('attachments: serializeAttachments(fields.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -15782,9 +15850,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'open habits show, and so do habits in a visible bucket under a hidden section');
     assert(byId.h6.masked, 'a garbage privacy value inherits rather than unhiding the habit');
     assert(!byId.h7.masked, 'a habit with no category has nothing to inherit from');
-    // The name does travel, deliberately: the eye reveals from memory
-    // instead of going back to Drive. Nothing else about the row does.
-    assert(byId.h1.name === 'Take the pill', 'the masked name reaches the popup in memory, for the eye');
+    // The name never travels: the app may gate reveals behind
+    // biometrics, and an eye in the popup would walk around it.
+    assert(byId.h1.name === data.PRIVACY_MASK, 'the masked name never leaves the worker');
     assert(Object.keys(byId.h1).sort().join(',') === 'id,masked,name,next_due',
       'and the rest of the row stays in the worker');
     assert(data.popupDueHabits(habits, [], today, []).find((h) => h.id === 'h1').masked === false,
@@ -15809,19 +15877,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     }
     const popup = fs.readFileSync(path.join(EXT_PROD, 'popup.js'), 'utf8');
-    assert(!popup.includes('innerHTML'), 'the eye is built node by node; the popup still sets no markup');
+    assert(!popup.includes('innerHTML'), 'the popup still sets no markup');
     assert(popup.includes('name.textContent = PRIVACY_MASK'),
       'a masked habit puts the placeholder in the DOM and nothing else');
-    assert(popup.includes("revealPrivacyKey(privacyKey('habits', habit.id))"),
-      'the eye reveals through privacy-pure\'s session set, which dies with the popup document');
+    assert(!popup.includes('revealPrivacyKey') && !popup.includes('privacy-eye-btn'),
+      'no eye and no reveal in the popup: it can neither see nor run the app\'s biometric gate');
     assert(!popup.includes('chrome.storage') && !worker.includes('revealPrivacyKey'),
       'no reveal is stored anywhere, and the worker never holds one');
-    assert(popup.includes("t('reveal')") && popup.includes("t('hiddenContent')"),
-      'the eye and the mask must carry translated labels');
+    assert(popup.includes("t('hiddenContent')"), 'the mask must carry a translated label');
     const i18n = await import(pathToFileURL(path.join(EXT_PROD, 'i18n.js')).href);
     for (const lang of ['en', 'fr', 'es']) {
-      assert(i18n.STRINGS[lang].reveal && i18n.STRINGS[lang].hiddenContent,
-        `${lang} needs both privacy strings`);
+      assert(i18n.STRINGS[lang].hiddenContent && !i18n.STRINGS[lang].reveal,
+        `${lang} needs the mask string and no reveal string`);
     }
     // Writes don't disturb the flag: a quick-added TODO carries no
     // privacy key, so one filed into a hidden category is hidden in
@@ -15833,8 +15900,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(worker.includes('{ ...h, next_due, is_finished, updated_at: nowIso }'),
       'Done must spread the habit row, or it would drop privacy along with everything else it doesn\'t know about');
     const css = fs.readFileSync(path.join(EXT_PROD, 'popup.css'), 'utf8');
-    assert(css.includes('.privacy-mask') && css.includes('.privacy-eye-btn'),
-      'popup.css must style the mask and the eye');
+    assert(css.includes('.privacy-mask') && !css.includes('.privacy-eye-btn'),
+      'popup.css styles the mask and carries no eye');
   });
 
   test('extension i18n: every popup string exists in EN, FR and ES', async () => {

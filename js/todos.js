@@ -208,13 +208,13 @@ async function setCategoryColor(nameOrId, color) {
   cat.color = color;
 }
 
-function openEditCategoryModal(catId) {
+async function openEditCategoryModal(catId) {
   const cat = _todoCatMap.get(catId);
   if (!cat) return;
   // Editing is explicit intent: the modal shows the real name, and the
   // reveal keeps the card behind it honest for the rest of the session
   // window. No re-render — the modal is about to cover the view.
-  revealPrivacy(privacyKey('todo_categories', catId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('todo_categories', catId), { rerender: false, masked: isMasked(todoNodePrivacyChain(catId)) })) return;
   const modal = document.getElementById('editCategoryModal');
   modal.innerHTML = editCategoryModalHTML();
   document.getElementById('editCategoryOldName').value = catId; // store ID, not name
@@ -1296,7 +1296,7 @@ async function editTodoInline(id, itemEl, opts = {}) {
   // Editing — pencil or double-click, same path — is explicit intent,
   // so the TODO reveals first. No re-render: the editor is about to
   // replace this row's text in place, and a repaint would detach it.
-  revealPrivacy(privacyKey('todos', id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('todos', id), { rerender: false, masked: isMasked(todoPrivacyChain(todo)) })) return;
   if (!itemEl) itemEl = document.querySelector(`.todo-item[data-todo-id="${id}"]`);
   if (!itemEl) return;
   const textEl = opts.textEl || itemEl.querySelector('.todo-text');
@@ -2376,7 +2376,7 @@ const todoAttachments = createAttachmentQueue({
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
 function todoAttachmentPending(id) { return todoAttachments.pendingFor(id); }
-window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };
+window.attachToTodo = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!await revealPrivacy(privacyKey('todos', id), { rerender: false, masked: todo ? isMasked(todoPrivacyChain(todo)) : true })) return; return todoAttachments.attach(id, el); };
 window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
 window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
 window.retryTodoAttachment = (id, fileId, el) => todoAttachments.retry(id, fileId, el);

@@ -12,7 +12,7 @@ Cross-cutting app configuration — tabs, theme, language, calendar sync, usage 
 ## UI / UX
 - **Reused components:** `.settings-nav-btn` with `data-pane`, `.settings-data-btn`, `.setting-group`, `.setting-hint`, `.usage-stats-container`, `.page-empty-state`
 - **Panes** (index.html nav, no sharing pane): general, calendar, data, stats, agents, account
-  - **general** — tab visibility/order, language picker (EN/FR/ES), theme toggle
+  - **general** — tab visibility/order, language picker (EN/FR/ES), theme toggle, the biometric reveal gate (`js/privacy-gate.js` renders its own group; privacy.md owns the semantics)
   - **calendar** — Google Calendar sync (hidden until Drive makes it applicable); see calendar-sync.md
   - **data** — backup export/import
   - **stats** — DB age, active days, streak via `daily_visits`

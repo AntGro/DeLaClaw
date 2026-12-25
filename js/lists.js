@@ -752,13 +752,13 @@ function editListItemInline(id) {
   return editListItemInlineFull(id);
 }
 
-function editListItemInlineFull(id) {
+async function editListItemInlineFull(id) {
   const item = (state.allListItems || []).find(x => x.id === id);
   if (!item) return;
   // Editing — pencil or double-click, same path — is explicit
   // intent, so the item reveals first. No re-render: the editor is
   // about to replace this row's text in place.
-  revealPrivacy(privacyKey('list_items', id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('list_items', id), { rerender: false, masked: isMasked(listItemPrivacyChain(item)) })) return;
   const el = document.querySelector(`.list-item[data-item-id="${id}"] .list-item-text`);
   if (!el) return;
 
@@ -1247,13 +1247,13 @@ function populateListParentSelect(currentRow) {
   sel.value = currentRow?.parent_id || '';
 }
 
-function openEditListModal(listId) {
+async function openEditListModal(listId) {
   const list = (state.allLists || []).find(l => l.id === listId);
   if (!list) return;
   // Editing is explicit intent: the modal shows the real name, and
   // the reveal keeps the card behind it honest. No re-render — the
   // modal is about to cover the view.
-  revealPrivacy(privacyKey('lists', listId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('lists', listId), { rerender: false, masked: isMasked(listNodePrivacyChain(listId)) })) return;
   const modal = document.getElementById('editListModal');
   modal.innerHTML = editListModalHTML();
   document.getElementById('editListId').value = listId;
@@ -2104,7 +2104,7 @@ window.editListItemInlineFull = editListItemInlineFull;
 window.deleteListItem = deleteListItem;
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
-window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };
+window.attachToListItem = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!await revealPrivacy(privacyKey('list_items', id), { rerender: false, masked: item ? isMasked(listItemPrivacyChain(item)) : true })) return; return listItemAttachments.attach(id, el); };
 window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el);
 window.cancelListItemAttachment = (id, pid, el) => listItemAttachments.cancel(id, pid, el);
 window.retryListItemAttachment = (id, pid, el) => listItemAttachments.retry(id, pid, el);

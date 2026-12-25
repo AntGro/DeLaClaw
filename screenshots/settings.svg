@@ -69,5 +69,14 @@
 <text x="493" y="644.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15.04" font-weight="550" fill="#18181b" text-anchor="start">Toggle theme</text>
 <path d="M 981 629.7 H 997 A 10 10 0 0 1 1007 639.7 V 639.7 A 10 10 0 0 1 997 649.7 H 981 A 10 10 0 0 1 971 639.7 V 639.7 A 10 10 0 0 1 981 629.7 Z" fill="#dcdcde" />
 <circle cx="981" cy="639.7" r="8" fill="#ffffff"/>
+<text x="451" y="693.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="650" fill="#71717a" text-anchor="start" letter-spacing="0.7">BIOMETRIC GATE FOR HIDDEN ITEMS</text>
+<text x="451" y="720.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="400" fill="#71717a" text-anchor="start">Ask this device to verify you (Face ID, Touch ID, fingerprint, or the device PIN) before</text>
+<text x="451" y="740.7" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="400" fill="#71717a" text-anchor="start">revealing anything hidden. One verification opens reveals for 5 minutes. This device</text>
+<text x="451" y="761.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="400" fill="#71717a" text-anchor="start">only, and a gate, not encryption: it keeps casual hands out of your hidden items, but</text>
+<text x="451" y="781.5" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="400" fill="#71717a" text-anchor="start">your data is not encrypted and anyone determined, with your unlocked device, can</text>
+<text x="451" y="801.9" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.08" font-weight="400" fill="#71717a" text-anchor="start">get past it.</text>
+<path d="M 460 817.9 H 659.9 A 9 9 0 0 1 668.9 826.9 V 850.9 A 9 9 0 0 1 659.9 859.9 H 460 A 9 9 0 0 1 451 850.9 V 826.9 A 9 9 0 0 1 460 817.9 Z" fill="#f1f2f5" stroke="#dcdcde"/>
+<svg x="469" y="830.9" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+<text x="493" y="843.3" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14.72" font-weight="550" fill="#18181b" text-anchor="start">Turn on for this device</text>
 </g>
 </svg>

@@ -39,7 +39,7 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 
 - **Google Drive storage**: data saved as per-table JSON files in a `DeLaClaw/` folder in your Drive
 - **Google Calendar sync**: optionally mirror habits, TODOs, birthdays, and events to a dedicated Google Calendar
-- **Privacy masking**: hide an item, bucket or section on screen — a fixed placeholder replaces the content outright, checkboxes and dates keep working. An eye reveals an item, or a bucket/section with its whole subtree; reveals accumulate within the session, are never persisted, and re-hide after 60 seconds without a new reveal or on tab switch. Memory is not covered. Shared items hide per member, so your choice never reaches the group ([docs](docs-site/privacy-masking.md))
+- **Privacy masking**: hide an item, bucket or section on screen — a fixed placeholder replaces the content outright, checkboxes and dates keep working. An eye reveals an item, or a bucket/section with its whole subtree; reveals accumulate within the session, are never persisted, and re-hide after 60 seconds without a new reveal or on tab switch. Memory is not covered. Shared items hide per member, so your choice never reaches the group. An optional per-device biometric gate (Face ID / Touch ID / fingerprint via WebAuthn, five-minute unlock window) can guard reveals — a gate against casual hands, not encryption ([docs](docs-site/privacy-masking.md))
 - **Nested sections**: TODOs, Habits, Lists and Memory decks organize buckets under nested sections
 - **Offline fallback**: when Drive is unreachable, the app boots read-only from an IndexedDB snapshot of the last synced data
 - **Backup and restore**: export your data (the personal tables, plus the joined-group list's metadata; shared item payloads stay in the group folders) as one JSON file, and restore from a file or pasted text
@@ -127,6 +127,8 @@ js/
   sections-pure.js      Nested-section tree logic for TODOs, Habits and Lists (pure)
   privacy-pure.js       On-screen privacy masking: inheritance and session reveals (pure)
   privacy.js            Privacy masking UI: placeholder, eye, three-state popover
+  privacy-gate.js       Optional per-device biometric gate in front of reveals (WebAuthn)
+  privacy-gate-pure.js  The gate's pure decisions: window, record, UV flag (pure)
   groups.js             Sharing-group management tab
   sharing.js            Sharing factory (selects the adapter by backend)
   sharing-ui.js         Sharing and group UI

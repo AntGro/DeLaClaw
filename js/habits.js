@@ -195,13 +195,13 @@ function getHabitCategoryColor(nameOrId) {
   if (byName) return byName.color || GENERAL_CATEGORY_COLOR;
   return GENERAL_CATEGORY_COLOR;
 }
-function openEditHabitCategoryModal(catId) {
+async function openEditHabitCategoryModal(catId) {
   const cat = _habitCatMap.get(catId);
   if (!cat) return;
   // Editing is explicit intent: the modal shows the real name, and
   // the reveal keeps the card behind it honest. No re-render — the
   // modal is about to cover the view.
-  revealPrivacy(privacyKey('habit_categories', catId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('habit_categories', catId), { rerender: false, masked: isMasked(habitNodePrivacyChain(catId)) })) return;
   const modal = document.getElementById('editHabitCategoryModal');
   modal.innerHTML = editHabitCategoryModalHTML();
   document.getElementById('editHabitCatOldName').value = catId; // store ID, not name
@@ -1863,13 +1863,13 @@ async function saveNewHabit() {
   await refreshHabits();
 }
 
-function editHabitInline(habitId, itemEl, opts = {}) {
+async function editHabitInline(habitId, itemEl, opts = {}) {
   const habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
   // Editing — double-click here, the modal below — is explicit
   // intent, so the habit reveals first. No re-render: the editor is
   // about to replace this row's name in place.
-  revealPrivacy(privacyKey('habits', habitId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('habits', habitId), { rerender: false, masked: isMasked(habitPrivacyChain(habit)) })) return;
   const nameEl = opts.nameEl || (itemEl
     ? itemEl.querySelector('.habit-name')
     : document.querySelector(`.habit-item[data-habit-id="${habitId}"] .habit-name`));
@@ -2057,10 +2057,10 @@ function editHabitInline(habitId, itemEl, opts = {}) {
   });
 }
 
-function openEditHabitModal(habitId) {
+async function openEditHabitModal(habitId) {
   const habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
-  revealPrivacy(privacyKey('habits', habitId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('habits', habitId), { rerender: false, masked: isMasked(habitPrivacyChain(habit)) })) return;
   const modal = document.getElementById('editHabitModal');
   modal.innerHTML = editHabitModalHTML();
 
@@ -2608,7 +2608,7 @@ async function editHabitCompletion(compId) {
   // pretending to be hidden the moment one of them is on screen.
   const habit = state.allHabits.find(h => h.id === comp.habit_id);
   if (habit && isMasked(habitPrivacyChain(habit))) {
-    revealPrivacy(privacyKey('habits', habit.id), { rerender: false });
+    if (!await revealPrivacy(privacyKey('habits', habit.id), { rerender: false })) return;
     renderHabitHistoryList(habit.id, habit);
   }
   const d = new Date(comp.completed_at);
@@ -2970,7 +2970,7 @@ const habitAttachments = createAttachmentQueue({
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
 function habitAttachmentPending(id) { return habitAttachments.pendingFor(id); }
-window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };
+window.attachToHabit = async (id, el) => { const habit = state.allHabits.find(h => h.id === id); if (!await revealPrivacy(privacyKey('habits', id), { rerender: false, masked: habit ? isMasked(habitPrivacyChain(habit)) : true })) return; return habitAttachments.attach(id, el); };
 window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el);
 window.cancelHabitAttachment = (id, fileId, el) => habitAttachments.cancel(id, fileId, el);
 window.retryHabitAttachment = (id, fileId, el) => habitAttachments.retry(id, fileId, el);

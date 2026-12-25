@@ -461,6 +461,9 @@
       case 'toggle-cal-sync-birthdays': callWindow('toggleCalSyncSub', ['birthdays']); break;
       case 'toggle-cal-sync-events': callWindow('toggleCalSyncSub', ['events']); break;
       case 'resync-cal-sync': callWindow('resyncCalSync', []); break;
+      case 'privacy-gate-enable': callWindow('privacyGateEnable', [el]); break;
+      case 'privacy-gate-disable': callWindow('privacyGateDisable', [el]); break;
+      case 'privacy-gate-remove': callWindow('privacyGateRemove', [el]); break;
       default: {
         var camel = action.replace(/-([a-z])/g, function(_,c){ return c.toUpperCase(); });
         if (window[camel] && typeof window[camel] === 'function') {

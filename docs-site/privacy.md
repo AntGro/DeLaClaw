@@ -38,7 +38,7 @@ Sharing is entirely opt-in. If you do not enable sharing, no data is exchanged w
 
 [Privacy masking](privacy-masking.md) hides chosen content on your screen behind dots until you reveal it. It is a screen-share and shoulder-surfing feature, and nothing more:
 
-- The data is unchanged and unencrypted in your Drive. There is no password on the reveal eye; anyone holding your unlocked device can tap it.
+- The data is unchanged and unencrypted in your Drive. By default there is no password on the reveal eye; anyone holding your unlocked device can tap it. An optional per-device biometric gate (Settings, General) can ask the device to verify you — Face ID, Touch ID, fingerprint, or the device PIN — before revealing, for five minutes at a time. It is a gate, not encryption: it stops casual hands, not a determined person with your unlocked device, and it changes nothing at rest. Enrolment stores only a passkey credential id in this browser's localStorage; it never leaves the device, and no biometric data is ever accessible to the app — the platform does the check and reports only success or failure.
 - **Google Calendar sync ignores masking.** A hidden event, TODO, habit or birthday still syncs to the DeLaClaw calendar under its real title. If that calendar is visible to other people, masking in DeLaClaw protects nothing on it.
 - **Exports and backups carry real names and real text**, masked or not.
 - **Memory is not covered**: decks, flashcards, texts and PAO grids have no privacy setting.
@@ -66,7 +66,7 @@ DeLaClaw also keeps a `daily_visits` record in your own database — a single ro
 
 DeLaClaw uses browser-standard storage mechanisms for local preferences:
 
-- **localStorage**: theme preference, language, active tab, stay-connected backend choice (URL and mode), sharing preferences, tab visibility/order settings, and — for the Drive backend — **the Google account email you signed in with** (`claw_drive_email`), kept so re-authentication can skip the account chooser.
+- **localStorage**: theme preference, language, active tab, stay-connected backend choice (URL and mode), sharing preferences, tab visibility/order settings, the optional biometric gate's passkey credential id (device-local, never sent anywhere), and — for the Drive backend — **the Google account email you signed in with** (`claw_drive_email`), kept so re-authentication can skip the account chooser.
 - **sessionStorage**: for the Drive backend, **your Google OAuth access token**, with its expiry and granted scopes, so a page refresh within the token's roughly one-hour life does not re-prompt you. It is a real credential: anyone with access to that browser tab's storage while it is valid could use it within the scopes you granted. It is not a password and no password is ever stored, but "no credentials are stored" would be false, so this policy does not say it.
 - **IndexedDB**: an offline snapshot of your database tables, scoped by backend mode and account — and, when sharing is in use, **a mirror of your shared groups too: the group metadata, the shared items' content, and the current member IDs**, so shared items render read-only offline. It serves read-only data when the network or sign-in is unavailable; it is refreshed on successful syncs and otherwise stays in your browser, unencrypted, until you clear your browser's site data.
 - **Service Worker cache**: static app assets (HTML, CSS, JS, icons) for offline loading. Versioned and replaced on each update.

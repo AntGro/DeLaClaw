@@ -34,6 +34,16 @@ Editing counts as intent, so opening an edit modal reveals that one thing — th
 
 A reveal is for this session only, and a short one. It re-hides when you switch tabs, when the page reloads, and after a minute without another reveal — at which point the view re-renders, so the revealed text doesn't linger in the page behind your back. Nothing about a reveal is saved or synced, and there's deliberately no reveal-all: one button that unmasked everything would undo the point of hiding things separately.
 
+## The biometric gate, if you want one
+
+By default the eye asks nothing: masking is for shoulders and screen shares, and anyone holding your unlocked phone can tap it. If you'd rather they couldn't, Settings → General has a **biometric gate for hidden items**, off until you turn it on.
+
+Turning it on enrols a passkey with the device itself — Face ID on an iPhone, Touch ID on a Mac, a fingerprint on Android, with the device PIN as the platform's own fallback. There is no DeLaClaw password and no server: the app stores only the credential's id in that browser, and your biometrics never leave the device's secure hardware. From then on, revealing anything hidden on that device — an eye, an edit modal, a double-click, attaching a file, even switching a setting back to Visible — asks the device to verify you first. One verification opens reveals for **five minutes**; after that the gate re-locks and anything still revealed re-hides. The reveals themselves keep their own shorter life (a minute without another reveal, or a tab switch), so the window only decides whether you're asked again.
+
+It is per device and per site: your phone and your laptop each enrol their own, a device you never enrolled reveals as before, and the setting never syncs. Turning the gate off or removing the credential asks for verification too. Where a browser has no platform authenticator, Settings says so plainly instead of offering a button that can't work.
+
+Be clear about what this is. It is a gate, not encryption: your data at rest is exactly what it was, exports still see everything, and a determined person with your unlocked device and developer tools can walk around it. It exists for the ordinary case — someone borrowing your phone — and for that case it is enough.
+
 ## Search
 
 Search asks the same question the renderers ask, so a hidden term matches nothing. Typing a masked item's text, its note, an attachment's name, or a hidden bucket's name into a search box doesn't surface it — otherwise the search box would be an oracle anyone could probe. Two things still work the way you'd expect: searching a *visible* bucket's name brings its masked items along as placeholders, and a visible item inside a hidden bucket stays findable by its own text. An item you've revealed for the session searches normally, since you've already chosen to have it on screen. Sorting by name treats a masked item as the placeholder, too — its alphabetical position would otherwise hint at where the real name sits.
@@ -48,7 +58,7 @@ Buckets and sections were never shared in the first place, so hiding one is a pu
 
 Masking is **on-screen only**. It's for screen shares, open-plan offices and shoulders, not for keeping data from anyone who has access to it:
 
-- **Your data is untouched.** Hidden content sits in your Drive (or your local database) in the same form as everything else. There's no encryption and no password on the eye — anyone holding your unlocked device can tap it.
+- **Your data is untouched.** Hidden content sits in your Drive (or your local database) in the same form as everything else. There's no encryption; the optional biometric gate guards the eye on one device, but anyone determined, with your unlocked device, can get past a gate that was built for casual hands.
 - **Exports and backups see everything.** Data exports and backup files carry real names and real text, masked or not. Delegated agent access is a coming-soon placeholder — no agent connection exists today, so there is no agent to see anything; if that ships, masking will not be a boundary for it unless it is built as one.
 - **Google Calendar sync is untouched.** A hidden event still syncs under its real title, and so do synced TODOs, habits and birthdays. If the synced calendar is visible to other people, masking in DeLaClaw won't protect what's on it.
 - **Memory isn't covered yet.** Decks, cards, texts and PAO grids have no privacy setting in this pass.
@@ -60,7 +70,9 @@ Masking is **on-screen only**. It's for screen shares, open-plan offices and sho
 |---|---|
 | `privacy` column | Nullable text on `todos`, `habits`, `list_items`, `events`, `birthdays`, `todo_categories`, `habit_categories` and `lists`. `NULL` means inherit; the only explicit values are `'hidden'` and `'visible'`, and anything else reads as inherit |
 | `js/privacy-pure.js` | The inheritance logic and the session reveal set, DOM-free so tests and the extension use the app's own rules rather than a copy |
-| `js/privacy.js` | The shared UI half: placeholder, eye button, the three-state popover, and the reveal lifecycle |
+| `js/privacy.js` | The shared UI half: placeholder, eye button, the three-state popover, and the reveal lifecycle — `revealPrivacy()` is the one chokepoint every reveal path awaits |
+| `js/privacy-gate.js` | The optional per-device biometric gate: WebAuthn enrolment and verification, the five-minute window, the Settings section |
+| `js/privacy-gate-pure.js` | The gate's pure decisions — window arithmetic, the stored record, the userVerified flag — DOM-free so the suite can pin them |
 
 ## Related
 

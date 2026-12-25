@@ -1025,12 +1025,12 @@ function editCalendarHabitInline(row, id) {
   editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
-function editCalendarRowInline(row, type, id) {
+async function editCalendarRowInline(row, type, id) {
   // Editing is an explicit ask to see the text, so a masked row
   // reveals first — without a re-render, which would destroy the
   // row the inline editor is about to anchor on.
   const key = row?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
-  if (key) revealPrivacy(key, { rerender: false });
+  if (key && !await revealPrivacy(key, { rerender: false })) return;
   if (type === 'todo') editCalendarTodoInline(row, id);
   else if (type === 'habit') editCalendarHabitInline(row, id);
 }

@@ -89,6 +89,58 @@ stay in the feature contracts; this file is the mechanism they share.
   Navigating to an item, opening history or clicking through the Group
   index does not reveal it.
 
+## The biometric gate (optional, per device)
+
+- Off by default. `js/privacy-gate.js` + `js/privacy-gate-pure.js`;
+  the record is one global localStorage key (`cc-privacy-gate`:
+  enabled flag, credential id, enrolment time), never scoped per
+  backend, never synced, never in a backup. Demo shares the device
+  gate and can enrol — a demo that revealed freely on a gated device
+  would be a side door. Unenrolled device = reveals exactly as before.
+- **One chokepoint**: `revealPrivacy(key, {rerender, masked})` is
+  async and every reveal path awaits it — eyes (tabs, Welcome,
+  calendar day panel, Group index, bucket/section headers and path
+  labels), inline edits, edit modals, habit-completion note edit,
+  attach flows. A refusal resolves false and the caller must not show
+  content. Edit paths pass their chain's `isMasked` verdict, so
+  editing something visible never prompts; an eye defaults masked.
+  Unmasking by setting is gated in `setPrivacy` (`visible`, or
+  `inherit` from an explicit `hidden`); hiding never prompts. A new
+  surface that shows masked content must go through the chokepoint —
+  the suite pins that no view calls it unawaited or touches
+  `revealPrivacyKey`.
+- **What the check proves, exactly**: there is no server, so no
+  attestation verification, no signature check against a stored
+  public key, no server-issued challenge. A reveal runs
+  `navigator.credentials.get` with `userVerification:'required'`
+  against the enrolled credential id and accepts only that credential
+  back with the UV flag (0x04) set in authenticatorData. Enrolment is
+  platform-only, `attestation:'none'`, resident key preferred, and
+  holds `getAuthenticatorData()` to the UV check where the browser
+  exposes it. This stops casual hands on an unlocked device; it is
+  not a boundary against developer tools, storage edits, or reading
+  the data where it rests. Never describe it as more.
+- One success opens a **five-minute window** (`GATE_WINDOW_MS`,
+  in memory only); concurrent callers share the pending prompt.
+  The window governs asking, not reveal lifetime — the idle minute
+  and tab switch are unchanged — but re-locking clears reveals and
+  repaints, so a reveal made at 4:59 does not outlive the gate.
+  Disabling or removing the credential verifies again even inside
+  the window; re-enabling proves the credential still answers.
+  Removing deletes the local record only; the passkey stays in the
+  platform store until the user deletes it there.
+- Enrolment is **per origin**: `rp.id` defaults to the host, so
+  `delaclaw.com` and `dev.delaclaw.pages.dev` enrol separately, and
+  an installed PWA is its own context again on some platforms.
+  Clearing site data removes the gate — the locked-out path, stated
+  here and in docs, deliberately not a UI hint for borrowers.
+- **The extension never reveals.** It cannot read the app's
+  device-local gate state or run WebAuthn for the app's origin from a
+  popup, so its eye was removed outright: the worker strips masked
+  names to dots and revealing happens in the app, gate or no gate.
+- `window.__dlcPrivacyGate` is lock-only test surface (state +
+  expire the window); nothing exposed can open the gate.
+
 ## What masking does not touch
 
 - Google Calendar sync reads no flag: hidden TODOs, habits, events and
@@ -97,7 +149,10 @@ stay in the feature contracts; this file is the mechanism they share.
   decision with a migration of already-synced titles, not a renderer
   tweak.
 - Storage, backup, export, sharing payloads, attachment grants and
-  counts are untouched. A masked item still counts, still syncs, still
+  counts are untouched — exports are not gated either (his earlier
+  decision stands; the gate guards screens, not files the user asks
+  for). Google Calendar sync and delegated agents (coming-soon, no
+  connection exists) likewise: the gate is not a boundary for them. A masked item still counts, still syncs, still
   nags on schedule — only its words are absent.
 - Identity changes carry `normalizePrivacy(row.privacy)` onto the new
   personal row: share, bulk share, unshare, keep-copies, copy to

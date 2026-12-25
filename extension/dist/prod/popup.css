@@ -36,6 +36,14 @@
   /* One card cap for every capped, internally scrolling card: bucket
      cards, Welcome sections, calendar week days. */
   --card-max-height: min(100vh, max(750px, 50vh));
+  /* Space a view must leave above its own top padding for the app
+     header. Zero while the header is sticky (it takes flow space);
+     the phone block below fixes the header and sets this to its
+     height, and every view's top padding reads it — a view with
+     padding of its own adds the variable instead of restating a
+     shorthand, which is how the Group tab once lost the clearance
+     to a later same-specificity rule and slid under the navigator. */
+  --fixed-header-clearance: 0px;
 }
 [data-theme="light"] {
   color-scheme: light;

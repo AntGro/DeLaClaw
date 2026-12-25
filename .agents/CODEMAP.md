@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 57 modules (v2.32.343). Total LOC 46441. Do not hand-edit.
+> Generated from 57 modules (v2.32.344). Total LOC 46447. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -18,7 +18,7 @@
 | calendar | 1263 | - | allBirthdays,allEvents,allHabits,currentView,driveAdapter,sharing | attachments,calendar-pure,events,habits,i18n,icons,item-utils,privacy,sections-pure,sharing-ui,state,todos,utils | main.js,welcome.js | page-empty-state,modal,btn | - | 31 | 25 |
 | events | 986 | events | allEvents,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,calendar-pure,i18n,icons,privacy,shared-pointers,sharing-ui,state,utils | calendar.js,main.js,sharing-ui.js | modal,btn,toast | pendingSet | 13 | 39 |
 | flashcards | 5793 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,readOnlyMode,reverse | demo-chooser,i18n,icons,item-utils,llm-services,logo,pao-pure,scene-parse,sections-pure,state,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | pendingSet | 203 | 257 |
-| groups | 819 | - | currentView,db,sharing,sharingInitFailed | calendar-pure,i18n,icons,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | main.js | page-empty-state,page-search,btn | - | 14 | 24 |
+| groups | 825 | - | currentView,db,sharing,sharingInitFailed | calendar-pure,i18n,icons,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | main.js | page-empty-state,page-search,btn | - | 14 | 24 |
 | habits | 3929 | habit_categories,habit_completions,habits | _historyHabitId,allHabitCompletions,allHabits,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,batch-import,calendar-pure,frequency-rule,habit-import,i18n,icons,item-utils,pending-next-due,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | calendar-sync.js,calendar.js,demo-chooser.js,main.js,sharing-ui.js,welcome.js | page-empty-state,modal,btn,project-card,category-nav-btn,toast | pendingSet | 61 | 139 |
 | lists | 2112 | list_items,lists | allListItems,allLists,currentView,db,driveAdapter,sharing | attachments,i18n,icons,item-utils,privacy,sections-pure,shared-pointers,sharing-ui,state,utils | main.js,sharing-ui.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | pendingSet | 43 | 54 |
 | privacy | 265 | - | db | i18n,icons,privacy-gate,privacy-pure,state,utils | birthdays.js,calendar.js,events.js,groups.js,habits.js,lists.js,main.js,todos.js,welcome.js | modal,btn,toast | pendingSet | 12 | 12 |

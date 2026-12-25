@@ -36,6 +36,14 @@
   /* One card cap for every capped, internally scrolling card: bucket
      cards, Welcome sections, calendar week days. */
   --card-max-height: min(100vh, max(750px, 50vh));
+  /* Space a view must leave above its own top padding for the app
+     header. Zero while the header is sticky (it takes flow space);
+     the phone block below fixes the header and sets this to its
+     height, and every view's top padding reads it — a view with
+     padding of its own adds the variable instead of restating a
+     shorthand, which is how the Group tab once lost the clearance
+     to a later same-specificity rule and slid under the navigator. */
+  --fixed-header-clearance: 0px;
 }
 /* Light theme overrides */
 [data-theme="light"] {
@@ -990,9 +998,14 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .gate-box .logo{}
   .gate-box h1{font-size:1.05rem;}
 
-  /* Header — fixed on mobile for reliable anchoring */
+  /* Header — fixed on mobile for reliable anchoring. It measures
+     43px tall, so the clearance is 44px; banners offset #app and
+     the header together, so the clearance never includes them.
+     Views with no top padding of their own take it bare; the Group
+     view adds it to its own rhythm in its rules further down. */
+  :root{--fixed-header-clearance:44px;}
   .app-header{padding:4px 6px;gap:4px;position:fixed;top:0;left:0;right:0;}
-  #welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView,#groupsView{padding-top:44px;}
+  #welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView{padding-top:var(--fixed-header-clearance);}
   .app-header h1{font-size:1.05rem;gap:5px;}
   .app-header h1::after{height:18px;}
   .app-title-text{display:none;}
@@ -2458,7 +2471,7 @@ a.sharing-drive-link{text-decoration:none;}
    padding, sidebar to pane, management card to index, card to card
    in both axes, and the cards' inner padding. It was 0 / 16 / 16 /
    14 / 12, which read as drift rather than a grid. */
-#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}
+#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:calc(var(--fixed-header-clearance) + 14px) 14px 14px;}
 .groups-unlock{margin-top:18px;display:flex;flex-direction:column;align-items:center;gap:8px;}
 .groups-unlock label{font-size:.85rem;color:var(--muted);}
 .groups-unlock-input{text-align:center;}
@@ -2540,7 +2553,7 @@ a.sharing-drive-link{text-decoration:none;}
   /* One column (the grid's own doing), rows a little taller than
      desktop so touch targets stay honest. Page padding follows the
      other tabs' phone sides; the 14px rhythm inside is unchanged. */
-  #groupsView{padding:6px 4px 14px;}
+  #groupsView{padding:calc(var(--fixed-header-clearance) + 6px) 4px 14px;}
   .groups-shared-row{min-height:40px;gap:8px;padding:7px 8px 7px 6px;}
   .groups-shared-status{font-size:.72rem;padding:2px 7px;}
   .groups-shared-go{display:none;}

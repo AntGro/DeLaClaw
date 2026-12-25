@@ -38,7 +38,7 @@ A reveal is for this session only, and a short one. It re-hides when you switch 
 
 By default the eye asks nothing: masking is for shoulders and screen shares, and anyone holding your unlocked phone can tap it. If you'd rather they couldn't, Settings → General has a **biometric gate for hidden items**, off until you turn it on.
 
-Turning it on enrols a passkey with the device itself — Face ID on an iPhone, Touch ID on a Mac, a fingerprint on Android, with the device PIN as the platform's own fallback. There is no DeLaClaw password and no server: the app stores only the credential's id in that browser, and your biometrics never leave the device's secure hardware. From then on, revealing anything hidden on that device — an eye, an edit modal, a double-click, attaching a file, even switching a setting back to Visible — asks the device to verify you first. One verification opens reveals for **five minutes**; after that the gate re-locks and anything still revealed re-hides. The reveals themselves keep their own shorter life (a minute without another reveal, or a tab switch), so the window only decides whether you're asked again.
+Turning it on enrols a passkey with the device itself — Face ID on an iPhone, Touch ID on a Mac, a fingerprint on Android, with the device PIN as the platform's own fallback. There is no DeLaClaw password and no server: the app stores only the credential's id in that browser, and your biometrics never leave the device's secure hardware. From then on, revealing anything hidden on that device — an eye, an edit modal, a double-click, attaching a file, even switching a setting back to Visible — asks the device to verify you first. One verification opens reveals for **ten minutes**; after that the gate re-locks and anything still revealed re-hides. The reveals themselves keep their own shorter life (a minute without another reveal, or a tab switch), so the window only decides whether you're asked again.
 
 It is per device and per site: your phone and your laptop each enrol their own, a device you never enrolled reveals as before, and the setting never syncs. Turning the gate off or removing the credential asks for verification too. Where a browser has no platform authenticator, Settings says so plainly instead of offering a button that can't work.
 
@@ -71,7 +71,7 @@ Masking is **on-screen only**. It's for screen shares, open-plan offices and sho
 | `privacy` column | Nullable text on `todos`, `habits`, `list_items`, `events`, `birthdays`, `todo_categories`, `habit_categories` and `lists`. `NULL` means inherit; the only explicit values are `'hidden'` and `'visible'`, and anything else reads as inherit |
 | `js/privacy-pure.js` | The inheritance logic and the session reveal set, DOM-free so tests and the extension use the app's own rules rather than a copy |
 | `js/privacy.js` | The shared UI half: placeholder, eye button, the three-state popover, and the reveal lifecycle — `revealPrivacy()` is the one chokepoint every reveal path awaits |
-| `js/privacy-gate.js` | The optional per-device biometric gate: WebAuthn enrolment and verification, the five-minute window, the Settings section |
+| `js/privacy-gate.js` | The optional per-device biometric gate: WebAuthn enrolment and verification, the ten-minute window, the Settings section |
 | `js/privacy-gate-pure.js` | The gate's pure decisions — window arithmetic, the stored record, the userVerified flag — DOM-free so the suite can pin them |
 
 ## Related

@@ -7,8 +7,8 @@
 // WebAuthn, localStorage, timers and the Settings UI.
 // ===================================================================
 
-/** One successful verification opens reveals for five minutes. */
-export const GATE_WINDOW_MS = 5 * 60 * 1000;
+/** One successful verification opens reveals for ten minutes. */
+export const GATE_WINDOW_MS = 10 * 60 * 1000;
 
 /** The unlock window is open strictly until its deadline. */
 export function gateWindowOpen(unlockedUntil, now) {
@@ -18,7 +18,7 @@ export function gateWindowOpen(unlockedUntil, now) {
 /**
  * What a reveal must do: 'off' (no gate on this device — reveals work
  * exactly as they did before the gate existed), 'open' (inside the
- * five-minute window), or 'verify' (prompt first). A record without a
+ * ten-minute window), or 'verify' (prompt first). A record without a
  * credential id is off whatever its flag says: a gate nobody can pass
  * would lock the user out of their own hidden items.
  */

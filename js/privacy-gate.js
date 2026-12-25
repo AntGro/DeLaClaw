@@ -5,7 +5,7 @@
 // on, the platform authenticator (Face ID, Touch ID, a fingerprint,
 // or the device PIN the platform itself offers instead) must verify
 // them before anything masked is revealed; one success opens a
-// five-minute window, then the gate re-locks and any reveal still on
+// ten-minute window, then the gate re-locks and any reveal still on
 // screen is cleared with a repaint.
 //
 // This is a gate, not encryption, and it says so in Settings. There
@@ -80,7 +80,7 @@ function openWindow() {
   _unlockedUntil = Date.now() + GATE_WINDOW_MS;
   clearTimeout(_lockTimer);
   // Re-locking clears reveals too: the reveal idle minute is shorter
-  // than the window, but a reveal made at 4:59 would otherwise sit
+  // than the window, but a reveal made at 9:59 would otherwise sit
   // on screen past the moment the gate closed.
   _lockTimer = setTimeout(lockGate, GATE_WINDOW_MS);
 }
@@ -114,7 +114,7 @@ function verifyWithPlatform(record) {
 
 /**
  * The chokepoint every reveal asks. True at once when no gate is on
- * this device or the five-minute window is open; otherwise one
+ * this device or the ten-minute window is open; otherwise one
  * platform prompt, and only a success opens the window.
  */
 export async function ensurePrivacyUnlocked() {

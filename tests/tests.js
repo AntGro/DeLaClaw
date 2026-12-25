@@ -524,6 +524,39 @@ test('style.css pins .welcome-container to full width (no flex shrink-wrap)', ()
   assert(rule[1].includes('width:100%'), '.welcome-container must keep width:100%');
 });
 
+// The phone header is fixed, so every view owes it clearance above
+// its own top padding. The Group tab hid under the navigator on a
+// phone (Dec 2026) because its later #groupsView padding shorthand
+// beat the shared clearance rule at equal specificity. The clearance
+// is one variable now, and structurally no view-ID rule may declare
+// padding without reading it — a new shorthand cannot silently drop
+// it again. Structural only: the suite has no layout engine, the px
+// were measured in Chromium (header 43px, clearance 44px).
+test('style.css every view top padding carries the fixed-header clearance', () => {
+  assert(styleCss.includes('--fixed-header-clearance: 0px;'),
+    'clearance is zero while the header is sticky');
+  assert(styleCss.includes(':root{--fixed-header-clearance:44px;}'),
+    'the phone block that fixes the header sets the clearance');
+  assert(styleCss.includes('#welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView{padding-top:var(--fixed-header-clearance);}'),
+    'views with no top padding of their own take the clearance bare');
+  const viewIds = ['welcomeView', 'todosView', 'habitsView', 'calendarView', 'flashcardsView', 'listsView', 'groupsView'];
+  let paddingRules = 0;
+  for (const [, selector, body] of styleCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = selector.trim();
+    // The view element itself, not a descendant (#calendarView > ...).
+    if (!viewIds.some(id => new RegExp(`#${id}(?=\\s*[,]|$)`).test(sel))) continue;
+    if (!/(^|;)padding(-top)?:/.test(body)) continue;
+    paddingRules++;
+    assert(body.includes('var(--fixed-header-clearance)'),
+      `${sel.slice(0, 60)} declares padding without the fixed-header clearance: ${body.trim().slice(0, 80)}`);
+  }
+  assert(paddingRules >= 3, `expected the shared rule and both Group rules, saw ${paddingRules}`);
+  // The slider detail starts at its top instead of inheriting a long
+  // list's scroll (measured: 463px carried over before the reset).
+  assert(jsFiles['groups.js'].includes("window.matchMedia('(max-width: 900px)').matches) window.scrollTo(0, 0)"),
+    'selecting a group in the slider scrolls to the top');
+});
+
 // The confirm modal's message is plain text (textContent), so the
 // overflow-wrap:anywhere on links inside it never applies to a long
 // unbroken filename — Remove "att.d_…"? ran past the modal edge
@@ -13459,7 +13492,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(groups.includes('ALL_TABS.find(tab => tab.key === key)') && groups.includes('onColorFor(meta.color)'), 'index bands take tab colour and derived text from ALL_TABS');
       assert(!/SHARED_INDEX[\s\S]{0,300}#[0-9a-f]{6}/.test(groups), 'no second copy of the tab colours in groups.js');
       assert(styleCss.includes('.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]'), 'index cards share Welcome tinted body');
-      for (const rule of ['#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}',
+      for (const rule of ['#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:calc(var(--fixed-header-clearance) + 14px) 14px 14px;}',
         '.groups-layout{flex:1;display:flex;gap:14px;', '.groups-shared-index{margin-top:14px;display:grid;gap:14px;'])
         assert(styleCss.includes(rule), `14px rhythm: ${rule.slice(0, 32)}`);
       assert(groups.includes(".eq('shared_id', sharedId).eq('shared_group_id', groupId)"), 'click-through resolves the pointer in the DB');

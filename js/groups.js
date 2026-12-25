@@ -690,6 +690,12 @@ export function selectGroup(groupId) {
       el.setAttribute('aria-current', on ? 'true' : 'false');
     });
     layout.classList.toggle('groups-detail-active', !!mySelection);
+    // In the slider the detail replaces the list, so it starts at
+    // its top: carrying a long list's scroll over would land deep
+    // inside the group with the back button far above. Wide screens
+    // keep both panes, and their scroll, untouched; back needs no
+    // reset, since its button is only reachable from the top.
+    if (mySelection && window.matchMedia('(max-width: 900px)').matches) window.scrollTo(0, 0);
   }).catch(e => { console.error('selectGroup:', e); renderGroups(); });
 }
 

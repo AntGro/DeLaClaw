@@ -11302,7 +11302,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const g = await import(pathToFileURL(path.join(JS_DIR, 'privacy-gate-pure.js')).href);
       const rec = { enabled: true, credentialId: 'AbC-_123', createdAt: 1 };
       const now = 1000000;
-      assert(g.GATE_WINDOW_MS === 5 * 60 * 1000, 'the unlock window is five minutes');
+      assert(g.GATE_WINDOW_MS === 10 * 60 * 1000, 'the unlock window is ten minutes');
       assert(g.gateDecision(null, 0, now) === 'off', 'no record: reveals work as before the gate');
       assert(g.gateDecision({ ...rec, enabled: false }, 0, now) === 'off', 'disabled: off');
       assert(g.gateDecision({ enabled: true }, 0, now) === 'off',

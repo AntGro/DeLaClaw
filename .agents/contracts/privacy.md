@@ -120,11 +120,11 @@ stay in the feature contracts; this file is the mechanism they share.
   exposes it. This stops casual hands on an unlocked device; it is
   not a boundary against developer tools, storage edits, or reading
   the data where it rests. Never describe it as more.
-- One success opens a **five-minute window** (`GATE_WINDOW_MS`,
+- One success opens a **ten-minute window** (`GATE_WINDOW_MS`,
   in memory only); concurrent callers share the pending prompt.
   The window governs asking, not reveal lifetime — the idle minute
   and tab switch are unchanged — but re-locking clears reveals and
-  repaints, so a reveal made at 4:59 does not outlive the gate.
+  repaints, so a reveal made at 9:59 does not outlive the gate.
   Disabling or removing the credential verifies again even inside
   the window; re-enabling proves the credential still answers.
   Removing deletes the local record only; the passkey stays in the

@@ -16349,8 +16349,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'a stamped rule still catches the bucket\'s pre-stamp items by name');
     assert(ask([rule({ bucket_id: null })]) === 'r1', 'and a name rule catches stamped items');
     assert(ask([rule(), catchAll], item(), 'a') === null, 'own items are never routed');
-    assert(ask([rule()], item({ origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, created_by: 'b' }), 'b') === null,
-      'created_by reassigned to me on removal does not make it routable');
+    assert(ask([rule()], item({ origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, created_by: 'b' }), 'b') === 'r1',
+      'created_by reassigned to me on removal does not make it mine: the stamp still routes it');
     assert(ask([rule({ group_id: 'g2' })]) === null && ask([rule({ type: 'habit' })]) === null
       && ask([rule({ member_id: 'c' })]) === null, 'group, type and member all scope a rule');
     assert(!m.validRoutingTarget(null) && !m.validRoutingTarget({ kind: 'section', name: 'S' })
@@ -16358,6 +16358,76 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'missing, section and Shared targets are broken; General is a real target');
     assert(m.parseRoutingRules('junk').length === 0 && m.parseRoutingRules(JSON.stringify([rule(), { id: 'x' }])).length === 1,
       'a corrupt blob reads as no rules, a junk rule drops alone');
+  });
+
+  test("shared routing: a former member's stamped items still route, pre-stamp cannot be recovered", async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'shared-routing.js')).href);
+    const p = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    // 'a' shared, then left or was removed: removal rewrote created_by
+    // to the creator 'b', and a load maps a leaver the same way. The
+    // stamp is the only field still naming 'a'.
+    const stamped = (over = {}) => ({ id: 's', item_type: 'todo', group_id: 'g1', created_by: 'b',
+      origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, ...over });
+    const specific = { id: 'r1', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo', target_id: 'coo' };
+    const catchAll = { id: 'rc', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: null, bucket_name: null, catch_all: true, target_id: 'rest' };
+    const creatorRule = { ...specific, id: 'rb', member_id: 'b' };
+    const ask = (rules, it, myMemberId, type = 'todo') =>
+      m.matchRoutingRule(rules, { groupId: 'g1', type, item: it, myMemberId })?.id || null;
+
+    assert(!m.isOwnSharedItem(stamped(), 'b') && m.sharedItemOrigin(stamped()).member_id === 'a',
+      "the creator does not own a former member's stamped item, whatever created_by says");
+    assert(ask([specific, catchAll], stamped(), 'b') === 'r1',
+      'a removed member\'s stamped item takes its specific rule for the creator');
+    assert(ask([specific, catchAll], stamped({ origin: { member_id: 'a', bucket_id: 'else', bucket_name: 'Else' } }), 'b') === 'rc',
+      'and the former member\'s catch-all takes their other buckets');
+    assert(ask([creatorRule, specific], stamped(), 'c') === 'r1',
+      'for another member it is still the former member\'s item, never the creator\'s');
+    // What the pane counts and the apply sweep governs is this matcher
+    // over the group's items: both former-member items, not my own.
+    const group = [stamped(), stamped({ id: 's2' }),
+      stamped({ id: 'mine', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } })];
+    assert(group.filter(it => ask([specific], it, 'b') === 'r1').length === 2,
+      'counts and sweep see the former member\'s items and skip the creator\'s own');
+    for (const [type, over] of [
+      ['habit', { item_type: 'habit', creator_category: 'Boo' }],
+      ['list_item', { item_type: 'list_item', payload: { list_name: 'Boo' } }],
+    ]) {
+      assert(ask([{ ...specific, type }], stamped(over), 'b', type) === 'r1',
+        `a former member's stamped ${type} routes for the creator too`);
+    }
+
+    // Pre-stamp, the rewrite overwrote the only sharer field there was.
+    const preStamp = { id: 'old', item_type: 'todo', group_id: 'g1', created_by: 'b', payload: { category: 'Boo' } };
+    assert(m.isOwnSharedItem(preStamp, 'b') && ask([specific, catchAll, creatorRule], preStamp, 'b') === null,
+      'a pre-stamp former-member item reads as the creator\'s own and cannot be recovered');
+    assert(ask([specific, creatorRule], preStamp, 'c') === 'rb',
+      'for another member that same item follows the rewrite to the creator');
+    assert(m.sharedItemOrigin({ item_type: 'habit', created_by: 'b', origin: { bucket_id: 'boo', bucket_name: 'Boo' } }).member_id === 'b',
+      'a stamp whose member half never landed falls back to created_by');
+
+    // The other direction: mine stays mine.
+    const mineRewritten = stamped({ created_by: 'c', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } });
+    assert(m.isOwnSharedItem(mineRewritten, 'b')
+      && ask([{ ...specific, member_id: 'b' }, { ...specific, id: 'rc2', member_id: 'c' }], mineRewritten, 'b') === null,
+      'an item I originated never routes, even with created_by rewritten away');
+
+    // Grace reads the same resolver, so the stamp reopens no race:
+    // my fresh share waits for my pointer, a former member's arrival
+    // has no pointer of mine in flight and lands at once, and an
+    // unstamped event reads created_by exactly as before.
+    const now = Date.parse('2026-12-14T00:00:00.000Z');
+    const fresh = { shared_at: '2026-12-13T23:59:30.000Z' };
+    assert(p.ownShareGraceDelay({ ...mineRewritten, ...fresh }, 'b', now) === 30000,
+      'my stamped share keeps its grace even if created_by says otherwise');
+    assert(p.ownShareGraceDelay({ ...stamped(), ...fresh }, 'b', now) === 0,
+      'a former member\'s item handed to the creator gets no own-share grace');
+    assert(p.ownShareGraceDelay({ id: 'e', item_type: 'event', created_by: 'b', ...fresh }, 'b', now) === 30000,
+      'events stamp nothing, so their grace still reads created_by');
+    const deferred = await p.deferredOwnShareKeys(
+      [{ ...stamped(), ...fresh }, { ...mineRewritten, id: 's3', ...fresh }],
+      { getCurrentMemberId: async () => 'b' }, 'test-former', null, now);
+    assert(deferred.size === 1 && deferred.has(p.sharedPointerKey('g1', 's3')),
+      'a sync defers only my own fresh share, never the former member\'s arrival');
   });
 
   test('shared routing: resolver lands routed, Shared otherwise, cursors advance', async () => {
@@ -16395,6 +16465,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(resolver.targetFor(items[4]) === null, 'no rule, no routing');
     assert(resolver.targetFor(item('boo', { created_by: 'b', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } })) === null,
       'my own item never routes, even from a ruled bucket id');
+    const former = resolver.targetFor(item('boo', { created_by: 'b' }));
+    assert(former.row.id === 'coo' && former.sort_order === 10,
+      'a former member\'s stamped arrival lands in the ruled bucket for the creator, cursor and all');
     const quiet = await m.createRoutingResolver({ db, sharing, type: 'habit', items });
     assert(quiet === null, 'no rules for the type, no table reads and no resolver');
   });
@@ -16425,6 +16498,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'picking a target is a mutation and stays out of the read-only allowlist');
     const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
     assert(sw.includes("'js/shared-routing.js'"), 'sw.js PRECACHE_URLS must list shared-routing.js');
+    // One identity resolver: the pane, the matcher and the grace period
+    // all ask shared-routing, and no routing surface reads created_by
+    // for itself. Unshare-vs-copy in the tabs is the deliberate exception.
+    assert(groups.includes('isOwnSharedItem(') && groups.includes('sharedItemOrigin(')
+      && !groups.includes('created_by'), 'the Routing pane groups by the stamp resolver alone');
+    assert(jsFiles['shared-pointers.js'].includes("import { isOwnSharedItem } from './shared-routing.js'")
+      && !jsFiles['shared-pointers.js'].includes('item.created_by'),
+      'the grace period shares routing\'s identity, never a second reading');
   });
 
   // ===================================================================

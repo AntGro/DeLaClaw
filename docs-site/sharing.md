@@ -41,7 +41,7 @@ You can also choose a group while creating a calendar event. When sharing is rea
 
 **Local pointer** — when a shared item is displayed on a member's device, a minimal row exists in their local database (e.g. a `todos` row with `shared_id` + `shared_group_id` but empty `text`). The real content comes from the creator's item files at sync time.
 
-**Shared category (`__shared__`)** — items received from others always land in a protected `__shared__` category/list on the receiver's side. Items you share yourself stay in their current category.
+**Shared category (`__shared__`)** — items received from others land in a protected `__shared__` category/list on the receiver's side, unless a [routing rule](#routing-where-arrivals-land) sends them to one of the receiver's own buckets. Items you share yourself stay in their current category.
 
 **Nested sections** — TODO, Habit and List categories can be organised into nested sections, but sections themselves are never shared, and neither are buckets: sharing is per item. A bulk action can share a bucket's current items in one go, but the bucket does not become shared, items added later are not shared automatically, and each member files received items in their own tree. The section structure stays local to each member.
 
@@ -103,11 +103,16 @@ _Folder names shown for production (`delaclaw.com`); dev and preview builds use 
 Shared items do **not** force the same buckets on every member. Each member's personal database holds a **pointer row** per shared item (`shared_id` + `shared_group_id`, with empty `text`/`name`); the live content is overlaid from the group's item files at render time.
 
 - Items **you** share stay in your current category with a shared badge.
-- Items **received** from others always land in the protected `__shared__` category — and like any other row, the pointer can then be moved into one of your own categories.
+- Items **received** from others land in the protected `__shared__` category, or in the bucket a routing rule names — and like any other row, the pointer can then be moved wherever you like.
 - Ordering (`sort_order`) is per-member and never synced.
 - [Privacy masking](privacy-masking.md) rides on the pointer the same way: the `privacy` flag is a personal-row column, so hiding a shared item masks it on your own devices only. The group file never changes, other members can't tell the flag exists, and the Group tab index reads your pointer before it paints a row.
 - A group item and its personal pointer travel in different files, so another tab or device can see one before the other. New group items carry `shared_at`: for one minute, a client that created the item but has not seen its pointer yet waits and retries instead of planting a second pointer in `__shared__`. Repair is the convergence rule behind the grace period — at startup, after sharing changes, and after personal-table polls, duplicate pointers for one group + `shared_id` collapse to one, preferring a personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted; the group item is untouched.
 - When a shared item disappears remotely, the next sync deletes the local pointer; when a whole group becomes unreachable (member removed, or the group deleted), the pointers are purged and a toast says access was lost — no dialog, no unlink choice.
+
+### Routing: where arrivals land
+
+Sharing stamps an immutable origin on the item — who shared it and the bucket it lived in at that moment, frozen: later moves and renames on the sharer's side change nothing, and a hidden bucket's name travels like any other. In a group's **Routing** subview you can say where each member's items land, by the bucket they were shared from ("Romain's *Courses* TODOs go to my *Shopping*"), with an "anything else" catch-all per member and type. A rule only chooses the arrival bucket, at the bottom of it; the item is an ordinary pointer afterwards and nothing re-routes it. Setting a rule offers to move what is still in Shared, and optionally everything already placed elsewhere too — hand-placed and finished included, since where you put something by hand is recorded nowhere. Rules are personal (one settings entry, synced with your own data, never in the group), your own items never route, and a rule whose bucket is deleted or turned into a section simply lands items in Shared until you pick another. Items shared before the origin stamp fall back to the bucket name sharing always wrote, so old items route too — with the caveat that a very old TODO may carry an editor's bucket, which is why applying a rule shows counts first.
+
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'primaryColor': '#ffffff', 'primaryBorderColor': '#cbd5e1', 'primaryTextColor': '#0f172a', 'lineColor': '#334155'}}}%%
@@ -328,7 +333,7 @@ sequenceDiagram
     end
     end
     SF-->>OA: changed → re-download + merge
-    OA->>OD: syncShared*: repair duplicate pointers first<br/>new shared_id → create pointer in __shared__
+    OA->>OD: syncShared*: repair duplicate pointers first<br/>new shared_id → create pointer (routing rule, else __shared__)
     OA->>OA: refresh → item appears with shared badge
     Note over MA,MD: Another tab or device of the creator may see<br/>the group item before the personal pointer. Within<br/>one minute of shared_at it waits and retries instead<br/>of planting __shared__. Later repair still collapses<br/>any duplicate pointers to one personal row.
     Note over OA: dated item → calendar event<br/>titled [TODO][category][group]
@@ -771,7 +776,7 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 8. **Account deletion** — superseded 2026-09-29: the wipe now runs in gated order — created groups deleted (for all members), joined groups left, synced calendar deleted, personal Drive folder permanently deleted; any step failing aborts the flow and the connection stays intact. (Was: joined groups left alone, created groups left in place, calendar deleted, personal folder trashed.)
 9. **Externally deleted accounts** — no detection; ghost rows linger until the creator removes them.
 10. **Placeholder exhaustion** — decided as `extra_N.json` raised from 10 to 12; the code never followed: `EXTRA_COUNT` is 10, so a group folder holds `extra_1..10.json`. Behaviour at exhaustion deferred.
-11. **Received-item placement** — always `__shared__`.
+11. **Received-item placement** — `__shared__`, unless the receiver's routing rules name a bucket of their own.
 12. **Access loss** — a joined group whose folder becomes unreachable (member removed, or the group deleted) is purged: pointers deleted outright, no dialog; a toast says access was lost.
 13. **No removal notice file** — removal is detected as definite access loss on the next poll (404, or 403 with a known access-loss reason). Throttled or unknown-reason 403s never purge.
 14. **Group deletion** — permissions revoked and the folder trashed immediately; no deletion marker, no grace period; members purge on access loss.

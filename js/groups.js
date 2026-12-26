@@ -1,12 +1,13 @@
 import { lucideIcon } from './icons.js';
 import state, { COMING_SOON, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, ALL_TABS } from './state.js';
-import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, applySectionGrid, onColorFor } from './utils.js';
+import { esc, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, applySectionGrid, onColorFor } from './utils.js';
 import { t, getLang } from './i18n.js';
 import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isHabitSnoozed, todoDueState, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
-import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
-import { buildSectionTree, orderKeyOf } from './sections-pure.js';
+import { sharingGroupCardHtml, visibleMembers, memberLabel, avatarDot } from './sharing-ui.js';
+import { buildSectionTree, orderKeyOf, compareOrderKeys } from './sections-pure.js';
 import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, privacyLabelEyeKey, PRIVACY_MASK } from './privacy.js';
 import { resolveSharedPointers } from './shared-pointers.js';
+import { ROUTING_TYPES, sharedItemOrigin, isOwnSharedItem, matchRoutingRule, ruleMatchesOrigin, validRoutingTarget, loadRoutingRules, saveRoutingRules, sortCursors } from './shared-routing.js';
 
 // ── Pure groups helpers ──
 const GROUPS_ALPHA_PHRASE = 'alpha group';
@@ -293,10 +294,10 @@ function _shortDay(dateStr) {
 // which is the one failure this feature can't have; with no copy at
 // all, the pane says it's loading rather than guessing.
 const INDEX_POINTER_TABLES = {
-  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at', bucketTable: 'todo_categories', bucketFk: 'category_id' },
-  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at', bucketTable: 'habit_categories', bucketFk: 'category_id' },
+  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at,sort_order', bucketTable: 'todo_categories', bucketFk: 'category_id' },
+  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at,sort_order', bucketTable: 'habit_categories', bucketFk: 'category_id' },
   event: { table: 'events', columns: 'id,shared_id,shared_group_id,privacy,updated_at' },
-  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy,updated_at', bucketTable: 'lists', bucketFk: 'list_id' },
+  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy,updated_at,sort_order', bucketTable: 'lists', bucketFk: 'list_id' },
 };
 let _indexPrivacy = null; // { pointers: Map<type, Map<groupId:sharedId, row>>, trees: Map<table, byId> }
 let _indexPrivacyLoad = null; // in-flight load, so overlapping renders share one
@@ -338,7 +339,10 @@ async function loadIndexPrivacy() {
         }
         pointers.set(type, byShared);
       });
-      _indexPrivacy = { pointers, trees };
+      // Raw rows ride along for the Routing pane's sort cursors:
+      // a routed item joins the bottom of a bucket that holds
+      // personal items too, not just pointers.
+      _indexPrivacy = { pointers, trees, rows: new Map(specs.map(([type], i) => [type, pointerRows[i] || []])) };
     } catch (e) {
       // Keep the last good copy: stale flags mask almost everything
       // the fresh ones would, and that's far better than none.
@@ -644,16 +648,356 @@ export async function groupsOpenSharedItem(groupId, itemType, sharedId, el) {
   }
 }
 
+// ── Routing ──
+// Where items other members share land here. The pane lists the
+// origins actually received — B never sees A's tree, only the buckets
+// items arrived from — grouped by member, then type, each origin with
+// the bucket of mine it goes to. The sharer is named here, unlike the
+// index: a rule is about a person, so hiding who would make the pane
+// unusable; the index invariant is untouched. A hidden origin bucket
+// reads by its real name, by decision — sharing an item from it shares
+// the name with the group. My own hidden target stays dots with its
+// eye, exactly as everywhere else.
+//
+// Item-level polls never repaint this pane (refreshSharedIndex touches
+// only the index and the counts), so a select being used keeps its DOM;
+// the counts catch up on the next visit or rule change.
+
+let _groupSubview = 'items'; // 'items' | 'routing' | 'members'
+let _routing = null;         // { groupId, rules, myId }
+const _routingPending = new Set();
+
+async function loadRouting(group) {
+  const [rules, myId] = await Promise.all([
+    loadRoutingRules(state.db),
+    state.sharing.getCurrentMemberId(group.id).catch(() => null),
+  ]);
+  _routing = { groupId: group.id, rules, myId };
+  return _routing;
+}
+
+/** One received item's placement here: its pointer and the bucket row
+ *  it sits in, resolved exactly as the index resolves it. */
+function routingPlacement(group, type, item) {
+  const pointer = _indexPrivacy?.pointers.get(type)?.get(`${group.id}:${item.id}`) || null;
+  const bucketId = pointer ? indexRowLocal(group, { type, item }).bucket?.id : null;
+  const table = ROUTING_TYPES[type].bucketTable;
+  const row = bucketId ? _indexPrivacy.trees.get(table)?.get(bucketId)?.row : null;
+  return { pointer, bucket: row || null, inShared: !!pointer && (!row || row.name === SHARED_CATEGORY) };
+}
+
+/**
+ * The pane's model: member → type → origins received, each with its
+ * items and its rule, plus the type's catch-all. Pre-stamp items join
+ * the stamped origin of the same name when exactly one carries it, so
+ * a bucket does not appear twice for having a history. A rule whose
+ * origin has no items left (or whose member left) still appears —
+ * rules are never silently dropped. Items with no bucket recorded at
+ * all have no origin to name; only the catch-all can take them.
+ */
+function routingModel(group) {
+  const { rules, myId } = _routing;
+  const members = new Map();
+  const slot = (memberId, type) => {
+    if (!members.has(memberId)) members.set(memberId, new Map());
+    const byType = members.get(memberId);
+    if (!byType.has(type)) byType.set(type, { origins: new Map(), items: [] });
+    return byType.get(type);
+  };
+  for (const item of state.sharing.getItems(group.id)) {
+    const type = item.item_type;
+    if (!ROUTING_TYPES[type] || isOwnSharedItem(item, myId)) continue;
+    const origin = sharedItemOrigin(item);
+    if (!origin.member_id) continue;
+    const s = slot(origin.member_id, type);
+    s.items.push(item);
+    if (!origin.bucket_id && typeof origin.bucket_name !== 'string') continue;
+    const key = origin.bucket_id ? `id:${origin.bucket_id}` : `name:${origin.bucket_name}`;
+    if (!s.origins.has(key)) s.origins.set(key, { origin, items: [] });
+    s.origins.get(key).items.push(item);
+  }
+  const groupRules = rules.filter(r => r.group_id === group.id);
+  for (const [memberId, byType] of members) {
+    for (const [type, s] of byType) {
+      for (const [key, entry] of [...s.origins]) {
+        if (entry.origin.bucket_id) continue;
+        const stamped = [...s.origins.values()]
+          .filter(e => e.origin.bucket_id && e.origin.bucket_name === entry.origin.bucket_name);
+        if (stamped.length === 1) {
+          stamped[0].items.push(...entry.items);
+          s.origins.delete(key);
+        }
+      }
+    }
+  }
+  for (const rule of groupRules) {
+    if (rule.member_id === myId) continue;
+    const s = slot(rule.member_id, rule.type);
+    if (!rule.catch_all && ![...s.origins.values()].some(e => ruleMatchesOrigin(rule, e.origin))) {
+      s.origins.set(`rule:${rule.id}`, {
+        origin: { member_id: rule.member_id, bucket_id: rule.bucket_id || null, bucket_name: rule.bucket_name ?? null },
+        items: [],
+      });
+    }
+  }
+  for (const [memberId, byType] of members) {
+    for (const [type, s] of byType) {
+      const mine = groupRules.filter(r => r.member_id === memberId && r.type === type);
+      s.catchAll = mine.find(r => r.catch_all) || null;
+      for (const entry of s.origins.values()) {
+        entry.rule = mine.find(r => !r.catch_all && ruleMatchesOrigin(r, entry.origin)) || null;
+      }
+      s.origins = [...s.origins.values()].sort((a, b) =>
+        String(a.origin.bucket_name ?? '').localeCompare(String(b.origin.bucket_name ?? '')));
+    }
+  }
+  return members;
+}
+
+/** My buckets for one type, tree order, paths segment-masked. */
+function routingBucketOptions(type) {
+  const table = ROUTING_TYPES[type].bucketTable;
+  const byId = _indexPrivacy?.trees.get(table);
+  if (!byId) return [];
+  const labelFor = n => bucketDisplayName(n.row, { emptyIsGeneral: table !== 'lists' });
+  return [...byId.values()]
+    .filter(n => n.kind === 'bucket' && n.row.name !== SHARED_CATEGORY)
+    .sort((a, b) => compareOrderKeys(orderKeyOf(a, byId), orderKeyOf(b, byId)))
+    .map(n => ({ id: n.id, row: n.row, label: privacyPathLabel(table, n, byId, labelFor) }));
+}
+
+function routingTargetHtml(type, rule, attrs) {
+  const options = routingBucketOptions(type);
+  const table = ROUTING_TYPES[type].bucketTable;
+  const byId = _indexPrivacy?.trees.get(table);
+  const targetRow = rule ? byId?.get(rule.target_id)?.row : null;
+  const broken = !!rule && !validRoutingTarget(targetRow);
+  // A hidden target says so beside the picker, dots and eye: items
+  // routed there mask on arrival, and that must never read as items
+  // vanishing. The option itself stays dots, as in every picker.
+  let hiddenNote = '';
+  if (rule && !broken) {
+    const node = byId.get(rule.target_id);
+    const chain = privacyChainForNode(table, node.id, byId);
+    if (isMasked(chain)) {
+      const labelFor = n => bucketDisplayName(n.row, { emptyIsGeneral: table !== 'lists' });
+      hiddenNote = `<span class="groups-routing-hidden">${esc(t('groups.routing_hidden_target'))} ${bucketLabelHtml(node.row.color || GENERAL_CATEGORY_COLOR, privacyPathLabel(table, node, byId, labelFor), privacyLabelEyeKey(chain))}</span>`;
+    }
+  }
+  return `<span class="groups-routing-target">
+      <select class="groups-routing-select" data-action="groups-routing-target" ${attrs} aria-label="${esc(t('groups.routing_goes_to'))}">
+        <option value=""${rule && !broken ? '' : ' selected'}>${esc(t('sharing.shared'))}</option>
+        ${broken ? `<option value="${esc(rule.target_id)}" selected disabled>${esc(t('groups.routing_missing_bucket'))}</option>` : ''}
+        ${options.map(o => `<option value="${esc(o.id)}"${rule && !broken && rule.target_id === o.id ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}
+      </select>
+      ${broken ? `<span class="groups-routing-broken">${lucideIcon('alert-triangle', 13, 'currentColor')} ${esc(t('groups.routing_broken'))}</span>` : ''}
+      ${hiddenNote}
+    </span>`;
+}
+
+function routingCountHtml(group, type, items) {
+  const inShared = items.filter(item => routingPlacement(group, type, item).inShared).length;
+  if (!items.length) return '';
+  return `<span class="groups-routing-count">${esc(inShared
+    ? t('groups.routing_in_shared', inShared, items.length)
+    : items.length === 1 ? t('groups.routing_item_one') : t('groups.routing_items', items.length))}</span>`;
+}
+
+function routingHtml(group) {
+  if (!_indexPrivacy || _routing?.groupId !== group.id) return `<p class="setting-hint">${t('common.loading')}</p>`;
+  const members = routingModel(group);
+  if (!members.size) {
+    return `<div class="groups-shared-empty">
+        ${lucideIcon('git-branch', 22, 'var(--muted)')}
+        <p>${t('groups.routing_empty')}</p>
+      </div>`;
+  }
+  const roster = new Map((group.members || []).map(m => [m.member_id, m]));
+  const typeOrder = ['todo', 'habit', 'list_item'];
+  const cards = [...members.entries()].map(([memberId, byType]) => {
+    const member = roster.get(memberId);
+    const name = member ? memberLabel(member) : t('groups.routing_former_member');
+    const sections = typeOrder.filter(type => byType.has(type)).map(type => {
+      const s = byType.get(type);
+      const meta = SHARED_INDEX_SECTIONS[type];
+      const rows = s.origins.map(entry => {
+        const originName = entry.origin.bucket_name === ''
+          ? t('common.category_default')
+          : (entry.origin.bucket_name ?? t('groups.routing_unnamed_bucket'));
+        const attrs = `data-group-id="${esc(group.id)}" data-member-id="${esc(memberId)}" data-item-type="${type}" data-bucket-id="${esc(entry.origin.bucket_id || '')}" data-bucket-name="${esc(entry.origin.bucket_name ?? '')}" data-has-bucket-name="${typeof entry.origin.bucket_name === 'string' ? '1' : ''}"`;
+        return `<div class="groups-routing-row">
+            <span class="groups-routing-origin">${lucideIcon('folder', 14, 'currentColor')} <span class="groups-routing-origin-name">${esc(originName)}</span> ${routingCountHtml(group, type, entry.items)}</span>
+            ${lucideIcon('arrow-right', 14, 'var(--muted)')}
+            ${routingTargetHtml(type, entry.rule, attrs)}
+          </div>`;
+      }).join('');
+      // The catch-all takes what no origin rule does — other buckets,
+      // and old items with no bucket recorded.
+      const rest = s.items.filter(item => !s.origins.some(e => e.rule && e.items.includes(item)));
+      const catchAttrs = `data-group-id="${esc(group.id)}" data-member-id="${esc(memberId)}" data-item-type="${type}" data-catch-all="1"`;
+      return `<div class="groups-routing-type">
+          <h6 class="groups-routing-type-name">${lucideIcon(meta.icon, 14, 'currentColor')} ${t(meta.labelKey)}</h6>
+          ${rows}
+          <div class="groups-routing-row groups-routing-catchall">
+            <span class="groups-routing-origin">${lucideIcon('layers', 14, 'currentColor')} <span class="groups-routing-origin-name">${esc(t('groups.routing_anything_else'))}</span> ${routingCountHtml(group, type, rest)}</span>
+            ${lucideIcon('arrow-right', 14, 'var(--muted)')}
+            ${routingTargetHtml(type, s.catchAll, catchAttrs)}
+          </div>
+        </div>`;
+    }).join('');
+    return `<section class="groups-routing-card">
+        <h5 class="groups-routing-member">${member ? avatarDot(member, 22) : lucideIcon('users', 16, 'currentColor')} <span>${esc(name)}</span></h5>
+        ${sections}
+      </section>`;
+  }).join('');
+  return `<p class="setting-hint groups-routing-hint">${t('groups.routing_hint')}</p>${cards}`;
+}
+
+function paintRouting(group) {
+  const pane = document.querySelector('#groupsView .groups-routing');
+  if (pane && pane.dataset.groupId === group.id) pane.innerHTML = routingHtml(group);
+}
+
+/**
+ * A target picked. Shared removes the rule and moves nothing. A real
+ * bucket asks before moving what is already here — the counts are the
+ * point, since a pre-stamp TODO may carry an editor's bucket — with
+ * the dispatched sweep as an explicit extra: where an item was put by
+ * hand is recorded nowhere, so that sweep takes hand-placed and
+ * settled items too, and says so. Nothing to move, no modal.
+ */
+export async function groupsRoutingTarget(el) {
+  const groupId = el?.dataset.groupId;
+  const group = state.sharing?.getAllGroups().find(g => g.id === groupId);
+  if (!group || _routing?.groupId !== groupId) return;
+  const { memberId, itemType: type } = el.dataset;
+  const catchAll = el.dataset.catchAll === '1';
+  const key = `${groupId}:${memberId}:${type}:${catchAll ? '*' : el.dataset.bucketId || el.dataset.bucketName}`;
+  if (_routingPending.has(key)) return;
+  const sameRule = r => r.group_id === groupId && r.member_id === memberId && r.type === type
+    && (catchAll ? r.catch_all : !r.catch_all && ruleMatchesOrigin(r, {
+      bucket_id: el.dataset.bucketId || null,
+      bucket_name: el.dataset.hasBucketName ? el.dataset.bucketName : null,
+    }));
+  const others = _routing.rules.filter(r => !sameRule(r));
+  const existing = _routing.rules.find(sameRule);
+
+  const commit = async (rule, moves) => {
+    if (_routingPending.has(key)) return;
+    _routingPending.add(key);
+    el.disabled = true;
+    try {
+      const rules = rule ? [...others, rule] : others;
+      await saveRoutingRules(state.db, rules);
+      _routing.rules = rules;
+      if (moves?.length) {
+        const spec = ROUTING_TYPES[type];
+        const cursors = sortCursors(_indexPrivacy?.rows.get(type) || [], spec.fk);
+        const target = _indexPrivacy.trees.get(spec.bucketTable).get(rule.target_id).row;
+        let failed = 0;
+        for (const { pointer } of moves) {
+          const patch = { [spec.fk]: target.id, sort_order: cursors.next(target.id) };
+          if (spec.nameField) patch[spec.nameField] = target.name ?? '';
+          const { error } = await state.db.from(spec.pointerTable).update(patch).eq('id', pointer.id);
+          if (error) { failed++; console.warn('routing move:', error); }
+        }
+        if (failed) showToast(t('groups.routing_move_failed', failed), 'error');
+        await loadIndexPrivacy();
+      }
+    } catch (e) {
+      console.warn('groupsRoutingTarget:', e);
+      showToast(t('groups.routing_save_failed'), 'error');
+      await loadRouting(group).catch(() => {});
+    } finally {
+      _routingPending.delete(key);
+      paintRouting(group);
+    }
+  };
+
+  if (!el.value) {
+    if (existing) await commit(null, []);
+    return;
+  }
+  const rule = {
+    id: existing?.id || crypto.randomUUID(),
+    group_id: groupId, type, member_id: memberId,
+    bucket_id: catchAll ? null : (el.dataset.bucketId || null),
+    bucket_name: catchAll || !el.dataset.hasBucketName ? null : el.dataset.bucketName,
+    ...(catchAll ? { catch_all: true } : {}),
+    target_id: el.value,
+  };
+  // What the rule governs, judged by the matcher itself against the
+  // rules that will stand beside it — a catch-all never claims an
+  // item a specific origin already takes.
+  const governed = state.sharing.getItems(groupId)
+    .filter(item => item.item_type === type
+      && matchRoutingRule([...others, rule], { groupId, type, item, myMemberId: _routing.myId })?.id === rule.id)
+    .map(item => ({ item, ...routingPlacement(group, type, item) }))
+    .filter(p => p.pointer && p.bucket?.id !== rule.target_id);
+  const inShared = governed.filter(p => p.inShared);
+  const dispatched = governed.filter(p => !p.inShared);
+  if (!inShared.length && !dispatched.length) { await commit(rule, []); return; }
+  const targetLabel = routingBucketOptions(type).find(o => o.id === rule.target_id)?.label || '';
+  showConfirmAction(
+    t('groups.routing_apply_title'),
+    inShared.length
+      ? (inShared.length === 1 ? t('groups.routing_apply_shared_one', targetLabel) : t('groups.routing_apply_shared', inShared.length, targetLabel))
+      : t('groups.routing_apply_future', targetLabel),
+    async (sweep) => { await commit(rule, sweep ? governed : inShared); },
+    null,
+    {
+      variant: 'neutral',
+      btnText: t('groups.routing_apply_btn'),
+      iconSvg: lucideIcon('git-branch', 28),
+      btnIconSvg: lucideIcon('check', 15, 'currentColor'),
+      ...(dispatched.length ? {
+        toggleLabel: dispatched.length === 1 ? t('groups.routing_apply_dispatched_one') : t('groups.routing_apply_dispatched', dispatched.length),
+        toggleChecked: false,
+      } : {}),
+      onCancel: () => paintRouting(group),
+    },
+  );
+}
+
+/** Switch the detail subview. View state only, so read-only may. */
+export function groupsSubview(subview) {
+  if (!['items', 'routing', 'members'].includes(subview) || subview === _groupSubview) return;
+  _groupSubview = subview;
+  if (selectedGroupId) selectGroup(selectedGroupId);
+  else renderGroups();
+}
+
+function groupSubviewHtml() {
+  const tabs = [
+    ['items', 'list', 'groups.subview_items'],
+    ['routing', 'git-branch', 'groups.subview_routing'],
+    ['members', 'users', 'groups.subview_members'],
+  ];
+  return `<div class="page-filters groups-subviews" role="tablist">${tabs.map(([key, icon, label]) =>
+    `<button type="button" class="filter-btn${_groupSubview === key ? ' active' : ''}" role="tab" aria-selected="${_groupSubview === key}" data-action="groups-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
+}
+
 /** Detail pane HTML for the selected group (or the empty state). */
 async function detailPaneHtml(selected) {
   const groups = state.sharing.getAllGroups();
   // This was already async for the management card, so the pointer
   // load rides along and the index never paints before its flags.
   if (selected) await loadIndexPrivacy();
+  if (selected && _groupSubview === 'routing') await loadRouting(selected);
+  // Slim header, then one subview: what the group holds, where its
+  // arrivals land, or who is in it. The management card used to sit
+  // above the index whether or not anyone came to manage anything.
+  const subview = !selected ? ''
+    : _groupSubview === 'routing'
+      ? `<div class="groups-routing" data-group-id="${esc(selected.id)}">${routingHtml(selected)}</div>`
+      : _groupSubview === 'members'
+        ? await sharingGroupCardHtml(selected, { part: 'members' })
+        : `<div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`;
   return selected
     ? `<button class="btn groups-back-btn" data-action="groups-back">${lucideIcon('chevron-left', 16)} ${t('groups.back_to_groups')}</button>
-       ${await sharingGroupCardHtml(selected)}
-       <div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`
+       ${await sharingGroupCardHtml(selected, { part: 'header' })}
+       ${groupSubviewHtml()}
+       ${subview}`
     : `<div class="page-empty-state">
         <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
         <h3>${t('sharing.groups')}</h3>
@@ -821,4 +1165,6 @@ window.groupsAddChoice = groupsAddChoice;
 window.groupsAlphaPhrase = groupsAlphaPhrase;
 window.renderGroups = renderGroups;
 window.groupsOpenSharedItem = groupsOpenSharedItem;
+window.groupsSubview = groupsSubview;
+window.groupsRoutingTarget = groupsRoutingTarget;
 export { rerenderSharedIndex, refreshSharedIndex };

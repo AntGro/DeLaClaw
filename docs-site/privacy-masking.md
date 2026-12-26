@@ -52,7 +52,7 @@ Search asks the same question the renderers ask, so a hidden term matches nothin
 
 For a shared item, the setting lives on your personal [pointer row](sharing.md), exactly like which bucket you filed it in and where it sits in the order. The group file never changes, and other members can't tell the flag exists — hiding a shared TODO hides it on your screens only, while everyone else keeps seeing it as usual. Each member makes their own choice, and yours syncs across your own devices with the rest of your personal data. The Group tab's shared-item index honours the same pointer, so an item you hid in its own tab doesn't read out in the index either.
 
-Buckets and sections were never shared in the first place, so hiding one is a purely local decision about your own filing.
+Buckets and sections are never shared as structures, so hiding one is a purely local decision about your own filing — with one plain exception: sharing an item stamps the name of the bucket it was shared from, hidden or not, so other members can route arrivals by it. The name travels; the bucket, its other items and its hidden setting do not.
 
 ## Honest limits
 

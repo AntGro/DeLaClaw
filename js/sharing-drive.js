@@ -1904,7 +1904,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
     // ─── Items ───
 
-    async addItem(groupId, { id: presetId, item_type, payload, assignees = [], onStaged } = {}) {
+    async addItem(groupId, { id: presetId, item_type, payload, assignees = [], origin, onStaged } = {}) {
       const e = _groups.get(groupId);
       if (!e) throw new Error(`Group ${groupId} not loaded`);
 
@@ -1919,6 +1919,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         done_by: [],
         done_at: null,
         created_by: member_id,
+        // Immutable routing origin (js/shared-routing.js): top-level,
+        // never in the payload edits replace wholesale, and the member
+        // half stamped here — the adapter is the one place that knows
+        // it authoritatively. Events carry no bucket and pass none.
+        ...(origin ? { origin: { member_id, bucket_id: origin.bucket_id || null, bucket_name: typeof origin.bucket_name === 'string' ? origin.bucket_name : '' } } : {}),
         created_at: new Date().toISOString(),
         shared_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -2044,6 +2049,13 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       if (!e) throw new Error(`Group ${groupId} not loaded`);
       // The habit may be old; shared_at is when it entered the group.
       habitData.shared_at = new Date().toISOString();
+      // Complete the routing origin the share site started, with the
+      // member id only the adapter can state — a habit whose actor
+      // never resolved (created_by '') still routes by its stamp.
+      if (habitData.origin && !habitData.origin.member_id) {
+        const member_id = await currentMemberId(groupId).catch(() => null);
+        if (member_id) habitData.origin = { ...habitData.origin, member_id };
+      }
       if (!e.typeData.habits) e.typeData.habits = [];
       e.typeData.habits.push(habitData);
       const intents = intentStateFor(e, 'habits');

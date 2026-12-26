@@ -90,7 +90,11 @@ export function avatarDot(member, size = 24) {
  * Used by the Group tab — the data-action handlers are identical everywhere
  * the card appears.
  */
-export async function sharingGroupCardHtml(group) {
+// `part` splits the card for the Group tab's subviews: 'header' is the
+// slim name/stats/actions band that stays above every subview, 'members'
+// the roster, invite row and delete button behind Members & settings.
+// The whole card remains the default, one renderer either way.
+export async function sharingGroupCardHtml(group, { part } = {}) {
   let currentMember = null;
   try { currentMember = await state.sharing.getCurrentMember(group.id); } catch { currentMember = null; }
   const isCreator = !!currentMember && currentMember.member_id === group.created_by;
@@ -109,8 +113,7 @@ export async function sharingGroupCardHtml(group) {
     ? `<span class="sharing-group-disconnected-stamp">${lucideIcon('wifi-off', 14, 'currentColor')} ${t('sharing.group_disconnected')}</span>`
     : '';
 
-  let html = `<div class="sharing-group-card${disconnectedClass}">
-    <div class="sharing-group-header">
+  const headerHtml = `<div class="sharing-group-header">
       <div class="sharing-group-info">
         <h4>${esc(group.name)}${disconnectedStamp}</h4>
         <span class="sharing-group-stats">${memberStr} \u00b7 ${itemStr}</span>
@@ -121,7 +124,9 @@ export async function sharingGroupCardHtml(group) {
         ${isCreator ? `<button class="sharing-action-btn sharing-action-btn-compact sharing-rename-btn" data-action="sharing-rename-group" data-group-id="${esc(group.id)}" title="${t('sharing.rename_group')}" aria-label="${t('sharing.rename_group')}"${isDisconnected ? ' disabled' : ''}>${lucideIcon('pencil', 14)}</button>` : ''}
         ${!isCreator ? `<button class="sharing-action-btn sharing-action-btn-compact sharing-leave-btn" data-action="sharing-unjoin-group" data-group-id="${esc(group.id)}" title="${t('sharing.leave')}" aria-label="${t('sharing.leave')}"${isDisconnected ? ' disabled' : ''}>${lucideIcon('log-out', 14)}</button>` : ''}
       </div>
-    </div>
+    </div>`;
+  if (part === 'header') return `<div class="sharing-group-card sharing-group-card-header${disconnectedClass}">${headerHtml}</div>`;
+  let html = `<div class="sharing-group-card${disconnectedClass}">${part === 'members' ? '' : headerHtml}
     <div class="sharing-members">`;
 
   for (const member of visibleMembers(group)) {

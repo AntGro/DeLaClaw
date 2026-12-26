@@ -7,6 +7,7 @@ import { t, getLang } from './i18n.js';
 import { pendingSharedNextDue as _pendingSharedNextDue } from './pending-next-due.js';
 import { sharedBadge, openSharePopover, renderShareGroupSelectRow } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
+import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
 
@@ -1783,6 +1784,7 @@ async function saveNewHabit() {
       name,
       frequency_rule: freq,
       creator_category: catName,
+      origin: originStamp(catRow?.id || catId, catName),
       created_by: actor,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -3068,6 +3070,10 @@ async function _doSyncSharedHabits() {
     sharedHabits.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'habits',
     async () => { if (await syncSharedHabits()) await refreshHabits(); });
 
+  const routing = sharedHabits.some(sh => !localBySharedId.has(sh.id))
+    ? await createRoutingResolver({ db: state.db, sharing: state.sharing, type: 'habit', items: sharedHabits })
+    : null;
+
   // Create or repair pointers for shared habits
   for (const sh of sharedHabits) {
     const currentPointer = localBySharedId.get(sh.id);
@@ -3102,8 +3108,13 @@ async function _doSyncSharedHabits() {
     // Double-check DB to avoid races with local pointer creation.
     const { data: existing } = await state.db.from('habits').select('id').eq('shared_id', sh.id).limit(1);
     if (existing?.length) continue;
+    // A rule writes category and category_id together, as TODOs do.
+    const routed = routing?.targetFor(sh);
     const { error } = await state.db.from('habits').insert({
-      name: '', frequency_rule: '', category: SHARED_CATEGORY, category_id: _sharedHabitCatId, is_draft: 0,
+      name: '', frequency_rule: '', is_draft: 0,
+      ...(routed
+        ? { category: routed.row.name ?? '', category_id: routed.row.id, sort_order: routed.sort_order }
+        : { category: SHARED_CATEGORY, category_id: _sharedHabitCatId }),
       shared_id: sh.id, shared_group_id: sh.group_id,
     });
     if (error) { console.warn('syncSharedHabits: failed to create pointer', sh.id, error); continue; }
@@ -3191,7 +3202,7 @@ async function shareExistingHabit(id, el) {
     try {
       const sharedId = crypto.randomUUID();
       const actor = await getSharedHabitCompletionActor(groupId);
-      const catRow = _habitCatMap.get(habit.category_id || _defaultHabitCatId);
+      const catRow = _habitCatMap.get(catIdForHabit(habit));
       // Build completions list from local records
       const localCompletions = (state.allHabitCompletions || [])
         .filter(c => c.habit_id === habit.id)
@@ -3219,6 +3230,7 @@ async function shareExistingHabit(id, el) {
         name: habit.name,
         frequency_rule: habit.frequency_rule,
         creator_category: catRow?.name ?? habit.category ?? '',
+        origin: originStamp(catRow?.id, catRow?.name ?? habit.category ?? ''),
         created_by: actor,
         created_at: habit.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -3281,7 +3293,7 @@ async function shareExistingHabit(id, el) {
       // 3. Stage locally: pointer in, personal habit + completions out.
       const { data: pointer, error: ptrErr } = await state.db.from('habits').insert({
         name: '', frequency_rule: '', category: catRow?.name ?? habit.category ?? '',
-        category_id: habit.category_id || _defaultHabitCatId, is_draft: 0,
+        category_id: catRow?.id || catIdForHabit(habit), is_draft: 0,
         shared_id: sharedId, shared_group_id: groupId, next_due: nextDue,
         end_date: habit.end_date || null, is_finished: sharedFinished ? 1 : 0,
         snoozed_until: habit.snoozed_until || null,
@@ -3338,7 +3350,7 @@ async function bulkShareHabitCategory(catId, el) {
           const staged = [];
           for (const habit of items) {
             const sharedId = crypto.randomUUID();
-            const catRow = _habitCatMap.get(habit.category_id || _defaultHabitCatId);
+            const catRow = _habitCatMap.get(catIdForHabit(habit));
             const localCompletions = (state.allHabitCompletions || [])
               .filter(c => c.habit_id === habit.id)
               .map(c => ({ id: crypto.randomUUID(), completed_at: c.completed_at, completed_by: actor }));
@@ -3355,6 +3367,7 @@ async function bulkShareHabitCategory(catId, el) {
               id: sharedId, item_type: 'habit',
               name: habit.name, frequency_rule: habit.frequency_rule,
               creator_category: catRow?.name ?? habit.category ?? '',
+              origin: originStamp(catRow?.id, catRow?.name ?? habit.category ?? ''),
               created_by: actor,
               created_at: habit.created_at || new Date().toISOString(),
               updated_at: new Date().toISOString(),
@@ -3389,7 +3402,7 @@ async function bulkShareHabitCategory(catId, el) {
             }
             const { data: pointer, error: ptrErr } = await state.db.from('habits').insert({
               name: '', frequency_rule: '', category: catRow?.name ?? habit.category ?? '',
-              category_id: habit.category_id || _defaultHabitCatId, is_draft: 0,
+              category_id: catRow?.id || catIdForHabit(habit), is_draft: 0,
               created_at: habit.created_at || new Date().toISOString(),
               shared_id: sharedId, shared_group_id: groupId, next_due: nextDue,
               end_date: habit.end_date || null, is_finished: sharedFinished ? 1 : 0,
@@ -3465,7 +3478,7 @@ async function unshareHabit(id, el) {
       const btn = el instanceof HTMLElement ? el : document.querySelector(`[data-action="unshare-habit"][data-id="${CSS.escape(id)}"]`);
       if (btn) { btn.disabled = true; btn.classList.add('is-pending'); }
       try {
-        const catRow = _habitCatMap.get(habit.category_id || _defaultHabitCatId);
+        const catRow = _habitCatMap.get(catIdForHabit(habit));
         // Snapshots for rollback: pointer row + its completions.
         const pointerRow = { ...habit };
         const pointerCompletions = (state.allHabitCompletions || [])
@@ -3475,7 +3488,7 @@ async function unshareHabit(id, el) {
           name: habit.name || '',
           frequency_rule: habit.frequency_rule || '',
           category: catRow?.name ?? habit.category ?? '',
-          category_id: habit.category_id || _defaultHabitCatId,
+          category_id: catRow?.id || catIdForHabit(habit),
           is_draft: 0,
           next_due: habit.next_due || null,
           end_date: habit.end_date || null,
@@ -3896,7 +3909,7 @@ window.openHabitImportModal = async function() {
         const now = new Date().toISOString();
         const sharedItem = {
           id: sharedId, item_type: 'habit', name: it.name,
-          frequency_rule: it.frequency_rule, creator_category: it.catName,
+          frequency_rule: it.frequency_rule, creator_category: it.catName, origin: originStamp(it.catId, it.catName),
           created_by: actor, created_at: now, updated_at: now,
           completions: [],
         };

@@ -204,8 +204,9 @@ js/
   sharing-file-reconcile.js  Sharing file reconciliation engine
   sharing-mutation-queue.js  Queued sharing mutations
   shared-pointers.js       Shared-pointer grace period and duplicate repair
-  sharing-ui.js            Sharing UI: Group tab, share popovers, completion modal
-  groups.js                Sharing-group management tab (behind the coming-soon gate)
+  shared-routing.js        Shared-item routing: origin stamp, personal rules, landing resolver
+  sharing-ui.js            Share popovers, badges, join flow, completion modal
+  groups.js                Group tab: Items / Routing / Members & settings (behind the coming-soon gate)
   agents-ui.js             Settings > Agents pane
   delegation.js            All click/change/input/keydown handling: 4 document-level listeners routing data-action (classic script, no imports)
   welcome.js               Today dashboard

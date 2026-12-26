@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 58 modules (v2.33.1). Total LOC 47116. Do not hand-edit.
+> Generated from 58 modules (v2.33.2). Total LOC 47137. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -52,13 +52,13 @@
 | logo | 257 | - |  | flashcards.js,hero.js,main.js | - |
 | frequency-rule | 248 | - | calendar-pure | habit-import.js,habits.js | - |
 | icons | 218 | - |  | agents-ui.js,attachments.js,batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,flashcards.js,groups.js,habits.js,item-utils.js,lists.js,main.js,privacy-gate.js,privacy.js,sharing-ui.js,todos.js,utils.js,welcome.js | - |
+| shared-routing | 218 | settings |  | groups.js,habits.js,lists.js,shared-pointers.js,todos.js | - |
 | sharing-file-reconcile | 217 | - |  | drive.js,sharing-drive.js | - |
 | agents-ui | 207 | agent_grants | db,i18n,icons,state,utils | main.js | esc:31,window:5 |
-| shared-routing | 205 | settings |  | groups.js,habits.js,lists.js,todos.js | - |
 | sharing-interface | 200 | - |  | main.js,sharing-drive.js,sharing-ui.js,sharing.js | - |
 | sharing | 191 | - | offline-cache,sharing-drive,sharing-envelope,sharing-interface | main.js | - |
+| shared-pointers | 169 | - | privacy-pure,shared-routing | events.js,groups.js,habits.js,lists.js,todos.js | - |
 | rest | 162 | - |  | main.js | - |
-| shared-pointers | 161 | - | privacy-pure | events.js,groups.js,habits.js,lists.js,todos.js | - |
 | habit-import | 143 | - | frequency-rule,import-pure | habits.js | - |
 | privacy-pure | 142 | - |  | privacy.js,shared-pointers.js,sharing-ui.js | - |
 | import-pure | 135 | - |  | batch-import.js,habit-import.js,todo-import.js | - |

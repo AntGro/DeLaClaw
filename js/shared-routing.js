@@ -36,11 +36,19 @@ export const ROUTING_TYPES = {
  * name sharing always wrote (`creator_category` / `payload.category`
  * / `payload.list_name`) and `created_by`. `bucket_name` stays null
  * when no stamp exists at all — '' is a real bucket (the sharer's
- * General), absence is not. The fallback's limits are honest ones:
+ * General), absence is not. This is the one identity resolver for
+ * routing and the pointer grace period: a stamped `member_id` is who
+ * shared the item, whatever `created_by` says now. That field is
+ * management ownership, not history — removal rewrites it to the
+ * group creator, and a load maps a creator no longer on the roster
+ * (a leaver, say) to the creator too, so reading it beside the stamp
+ * made a former member's items the creator's own and hid them from
+ * the creator's Routing pane. The fallback's limits are honest ones:
  * a TODO shared before late November 2026 may carry an editor's
- * bucket, and `created_by` follows member removal; the stamp fixes
- * future items only, which is why applying a rule shows counts and
- * asks first instead of sweeping silently.
+ * bucket, and a pre-stamp item's sharer was overwritten by that same
+ * rewrite and cannot be recovered; the stamp fixes future items
+ * only, which is why applying a rule shows counts and asks first
+ * instead of sweeping silently.
  */
 export function sharedItemOrigin(item) {
   if (!item) return { member_id: null, bucket_id: null, bucket_name: null };
@@ -68,13 +76,18 @@ export function originStamp(bucketId, bucketName) {
   return { bucket_id: bucketId || null, bucket_name: typeof bucketName === 'string' ? bucketName : '' };
 }
 
-/** Whether this item is mine. Own items are never routed: the share
- *  flow plants my pointer where I put the item, and the sync's grace
+/** Whether this item is mine, by the resolver above alone — never by
+ *  `created_by` beside it. An item I originated stays mine even if
+ *  that field was rewritten away, and a former member's item handed
+ *  to me as creator is still theirs to route. (Unshare-vs-copy reads
+ *  `created_by` on purpose: the creator must keep managing items
+ *  whose sharer is gone.) Own items are never routed: the share flow
+ *  plants my pointer where I put the item, and the sync's grace
  *  period + duplicate repair own the recovery path — a rule landing
  *  on top of either would fight both. */
 export function isOwnSharedItem(item, myMemberId) {
   if (!item || !myMemberId) return false;
-  return sharedItemOrigin(item).member_id === myMemberId || item.created_by === myMemberId;
+  return sharedItemOrigin(item).member_id === myMemberId;
 }
 
 export function ruleMatchesOrigin(rule, origin) {

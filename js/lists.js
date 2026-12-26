@@ -6,6 +6,7 @@ import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initIte
 import { t } from './i18n.js';
 import { sharedBadge, assigneeDots, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
+import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy } from './privacy.js';
 
@@ -1596,7 +1597,11 @@ async function _doSyncSharedListItems() {
     if (prevSeen !== undefined && prevSeen !== sh.updated_at) needsRefresh = true;
   }
 
-  // Create pointers for new shared items — always land in the "Shared" list
+  const routing = sharedItems.some(sh => !existingSharedIds.has(sh.id))
+    ? await createRoutingResolver({ db: state.db, sharing: state.sharing, type: 'list_item', items: sharedItems })
+    : null;
+
+  // Create pointers for new shared items — a landing rule's list, or Shared
   for (const sh of sharedItems) {
     if (existingSharedIds.has(sh.id)) continue;
 
@@ -1606,10 +1611,9 @@ async function _doSyncSharedListItems() {
     if (state.sharing.hasPendingCreate(sh.group_id, sh.id)) continue;
     if (deferred.has(sharedPointerKey(sh.group_id, sh.id))) continue;
 
-    let targetList = await getOrCreateSharedList(localLists);
-    if (!targetList) continue;
-
-    // DB check to prevent race duplicates
+    // DB check to prevent race duplicates, before a rule spends a
+    // sort slot or the Shared list is created for an item that
+    // turns out to be planted already.
     try {
       const existing = await fetchAll(() => state.db
         .from('list_items')
@@ -1618,16 +1622,25 @@ async function _doSyncSharedListItems() {
       if (existing && existing.length > 0) continue;
     } catch { /* proceed */ }
 
-    const items = localItemsForOrder.filter(i => i.list_id === targetList.id);
-    const maxOrder = items.reduce((m, i) => Math.max(m, i.sort_order || 0), 0);
+    // The rule first: when every arrival routes, no empty Shared
+    // list is created just to be looked at.
+    const routed = routing?.targetFor(sh);
+    const targetList = routed?.row || await getOrCreateSharedList(localLists);
+    if (!targetList) continue;
+    const sortOrder = routed ? routed.sort_order
+      : localItemsForOrder.filter(i => i.list_id === targetList.id)
+          .reduce((m, i) => Math.max(m, i.sort_order || 0), 0) + 1;
 
     await state.db.from('list_items').insert({
       list_id: targetList.id,
       text: '',
-      sort_order: maxOrder + 1,
+      sort_order: sortOrder,
       shared_id: sh.id,
       shared_group_id: sh.group_id,
     });
+    // Keep the snapshot honest, or a bulk arrival all lands on one
+    // sort_order and orders by whatever the fetch happened to return.
+    localItemsForOrder.push({ list_id: targetList.id, sort_order: sortOrder });
     needsRefresh = true;
   }
 
@@ -1708,6 +1721,7 @@ async function shareListItemFromAdd(btn, listId) {
         id: presetId,
         item_type: 'list_item',
         payload: { text, list_name: listObj?.name || '' },
+        origin: originStamp(listObj?.id || actualListId, listObj?.name || ''),
         onStaged,
       });
       upload.then(
@@ -1791,6 +1805,7 @@ async function shareExistingListItem(id, el) {
         id: sharedId,
         item_type: 'list_item',
         payload,
+        origin: originStamp(listObj?.id || item.list_id, listObj?.name || ''),
         onStaged,
       });
       upload.then(
@@ -1891,6 +1906,7 @@ async function bulkShareList(listId, el) {
               id: sharedId,
               item_type: 'list_item',
               payload,
+              origin: originStamp(listObj?.id || listId, listObj?.name || ''),
               onStaged,
             });
             await Promise.race([stagedP, upload.then(() => {}, () => {})]);

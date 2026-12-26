@@ -9760,7 +9760,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // the pointer must carry the source category id, not __shared__.
       const cases = [
         [todosSrc, 'bulkShareTodoCategory', 'category_id: catId'],
-        [habitsSrc, 'bulkShareHabitCategory', 'category_id: habit.category_id || _defaultHabitCatId'],
+        [habitsSrc, 'bulkShareHabitCategory', 'category_id: catRow?.id || catIdForHabit(habit)'],
         [listsSrc, 'bulkShareList', 'list_id: listId'],
       ];
       for (const [src, name, marker] of cases) {
@@ -13523,8 +13523,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // day panel paint.
       assert(groups.includes("'id,parent_id,kind,sort_order,privacy,name,color'"), 'the index load carries bucket names and colours');
       assert(groups.includes('bucketLabelHtml(bucket.color'), 'the index paints the shared bucket label');
-      assert(!groups.includes('row.origin'), 'the sharer origin bucket never renders');
-      assert(!groups.includes('avatarDot') && !groups.includes('memberLabel'), 'the index does not show the sharer');
+      assert(!groups.includes('row.origin'), 'the sharer origin bucket never renders in the index');
+      // Routing names the sharer on purpose (a rule is about a person);
+      // the index slice, up to that pane, still must not.
+      const indexSlice = groups.slice(groups.indexOf('// ── Shared-items index'), groups.indexOf('// ── Routing'));
+      assert(indexSlice.length > 1000 && !indexSlice.includes('avatarDot') && !indexSlice.includes('memberLabel')
+        && !indexSlice.includes('sharedItemOrigin'), 'the index does not show the sharer');
       // Grouping: tree order beats the alphabet and first appearance,
       // settled stays last inside its category, unplaced trails.
       const { groupSharedRowsByBucket } = loadGroupsHelpers();
@@ -16312,6 +16316,115 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     }
     const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
     assert(sw.includes("'js/shared-pointers.js'"), 'sw.js PRECACHE_URLS must list shared-pointers.js');
+  });
+
+  test('shared routing: origin stamp, legacy fallback, matcher precedence', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'shared-routing.js')).href);
+    // The stamp wins and is frozen; '' is General, absence is null.
+    assert(m.sharedItemOrigin({ item_type: 'todo', created_by: 'creator', payload: { category: 'Edited' },
+      origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' } }).bucket_name === 'Boo',
+      'the immutable stamp beats a payload an editor rewrote');
+    assert(m.sharedItemOrigin({ item_type: 'habit', created_by: 'a', creator_category: '' }).bucket_name === '',
+      "'' is the sharer's General, a real bucket");
+    assert(m.sharedItemOrigin({ item_type: 'todo', created_by: 'a', payload: {} }).bucket_name === null,
+      'no stamp at all is null, never General');
+    assert(m.sharedItemOrigin({ item_type: 'list_item', created_by: 'a', payload: { list_name: 'Courses' } }).bucket_name === 'Courses',
+      'list items fall back to list_name');
+
+    const item = (over = {}) => ({ id: 'i', item_type: 'todo', group_id: 'g1', created_by: 'a',
+      origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, ...over });
+    const rule = (over = {}) => ({ id: 'r1', group_id: 'g1', type: 'todo', member_id: 'a',
+      bucket_id: 'boo', bucket_name: 'Boo', target_id: 'coo', ...over });
+    const catchAll = { id: 'rc', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: null, bucket_name: null, catch_all: true, target_id: 'rest' };
+    const ask = (rules, it = item(), myMemberId = 'b') =>
+      m.matchRoutingRule(rules, { groupId: 'g1', type: 'todo', item: it, myMemberId })?.id || null;
+    assert(ask([catchAll, rule()]) === 'r1', 'a specific origin beats the catch-all, whatever the order');
+    assert(ask([catchAll], item({ origin: { member_id: 'a', bucket_id: 'other', bucket_name: 'Other' } })) === 'rc',
+      'anything else from the member takes the catch-all');
+    assert(ask([rule({ bucket_name: 'Renamed since' })]) === 'r1',
+      'ids on both sides: a rename cannot break the rule');
+    assert(ask([rule()], item({ origin: { member_id: 'a', bucket_id: 'same-name-elsewhere', bucket_name: 'Boo' } })) === null,
+      'ids on both sides: a same-named bucket elsewhere cannot steal it');
+    assert(ask([rule()], { id: 'old', item_type: 'todo', created_by: 'a', payload: { category: 'Boo' } }) === 'r1',
+      'a stamped rule still catches the bucket\'s pre-stamp items by name');
+    assert(ask([rule({ bucket_id: null })]) === 'r1', 'and a name rule catches stamped items');
+    assert(ask([rule(), catchAll], item(), 'a') === null, 'own items are never routed');
+    assert(ask([rule()], item({ origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, created_by: 'b' }), 'b') === null,
+      'created_by reassigned to me on removal does not make it routable');
+    assert(ask([rule({ group_id: 'g2' })]) === null && ask([rule({ type: 'habit' })]) === null
+      && ask([rule({ member_id: 'c' })]) === null, 'group, type and member all scope a rule');
+    assert(!m.validRoutingTarget(null) && !m.validRoutingTarget({ kind: 'section', name: 'S' })
+      && !m.validRoutingTarget({ name: '__shared__' }) && m.validRoutingTarget({ name: '' }),
+      'missing, section and Shared targets are broken; General is a real target');
+    assert(m.parseRoutingRules('junk').length === 0 && m.parseRoutingRules(JSON.stringify([rule(), { id: 'x' }])).length === 1,
+      'a corrupt blob reads as no rules, a junk rule drops alone');
+  });
+
+  test('shared routing: resolver lands routed, Shared otherwise, cursors advance', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'shared-routing.js')).href);
+    const rules = [
+      { id: 'r1', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo', target_id: 'coo' },
+      { id: 'r2', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'gone-src', bucket_name: 'Gone', target_id: 'deleted' },
+      { id: 'r3', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'sec-src', bucket_name: 'Sec', target_id: 'section' },
+    ];
+    const tables = {
+      settings: [{ key: m.SHARED_ROUTING_KEY, value: JSON.stringify(rules) }],
+      todo_categories: [
+        { id: 'coo', name: 'Coo', kind: 'bucket' }, { id: 'section', name: 'S', kind: 'section' },
+        { id: 'sh', name: '__shared__', kind: 'bucket' },
+      ],
+      todos: [{ id: 'p1', category_id: 'coo', sort_order: 7 }, { id: 'p2', category_id: 'coo', sort_order: 3 }],
+    };
+    const db = { from: (table) => ({ select: () => {
+      const rows = tables[table] || [];
+      const q = { eq: () => Promise.resolve({ data: rows, error: null }) };
+      q.then = (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej);
+      return q;
+    } }) };
+    const sharing = { getCurrentMemberId: async () => 'b' };
+    const item = (bucketId, over = {}) => ({ id: bucketId + Math.random(), item_type: 'todo', group_id: 'g1',
+      created_by: 'a', origin: { member_id: 'a', bucket_id: bucketId, bucket_name: bucketId }, ...over });
+    const items = [item('boo'), item('boo'), item('gone-src'), item('sec-src'), item('unruled')];
+    const resolver = await m.createRoutingResolver({ db, sharing, type: 'todo', items });
+    const first = resolver.targetFor(items[0]);
+    const second = resolver.targetFor(items[1]);
+    assert(first.row.id === 'coo' && first.sort_order === 8, 'a routed arrival joins the bottom of its bucket');
+    assert(second.sort_order === 9, 'a bulk arrival keeps its order behind the first, never one shared slot');
+    assert(resolver.targetFor(items[2]) === null, 'a deleted target lands in Shared, rule left standing');
+    assert(resolver.targetFor(items[3]) === null, 'a target turned section lands in Shared');
+    assert(resolver.targetFor(items[4]) === null, 'no rule, no routing');
+    assert(resolver.targetFor(item('boo', { created_by: 'b', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } })) === null,
+      'my own item never routes, even from a ruled bucket id');
+    const quiet = await m.createRoutingResolver({ db, sharing, type: 'habit', items });
+    assert(quiet === null, 'no rules for the type, no table reads and no resolver');
+  });
+
+  test('shared routing: every share site stamps, every sync asks, subviews wired', () => {
+    const stamps = { 'todos.js': 4, 'habits.js': 4, 'lists.js': 3 };
+    for (const [file, n] of Object.entries(stamps)) {
+      const src = jsFiles[file];
+      assert((src.match(/originStamp\(/g) || []).length === n,
+        `${file} must stamp the origin at all ${n} share sites, found ${(src.match(/originStamp\(/g) || []).length}`);
+      assert(src.includes('createRoutingResolver(') && src.includes('routing?.targetFor('),
+        `${file} sync must ask the resolver where an arrival lands`);
+    }
+    assert(!jsFiles['events.js'].includes('originStamp'), 'events have no bucket and stamp nothing');
+    const drive = jsFiles['sharing-drive.js'];
+    assert(drive.includes('origin: { member_id,') && drive.includes('habitData.origin'),
+      'the adapter completes the stamp with the member id only it knows');
+    assert(jsFiles['lists.js'].indexOf('routing?.targetFor(') < jsFiles['lists.js'].indexOf('getOrCreateSharedList(localLists)', jsFiles['lists.js'].indexOf('routing?.targetFor(')),
+      'lists ask the rule before creating a Shared list');
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes("data-action=\"groups-subview\"") && groups.includes('groups-routing-target')
+      && groups.includes("part: 'header'") && groups.includes("part: 'members'"),
+      'the detail is a slim header over Items / Routing / Members & settings');
+    const delegation = jsFiles['delegation.js'];
+    assert(delegation.includes("'groups-subview': 1") && delegation.includes("case 'groups-routing-target':"),
+      'the subview switch is read-only-safe; the select has its explicit change case');
+    assert(!delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows')).includes('groups-routing-target'),
+      'picking a target is a mutation and stays out of the read-only allowlist');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/shared-routing.js'"), 'sw.js PRECACHE_URLS must list shared-routing.js');
   });
 
   // ===================================================================

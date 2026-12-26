@@ -2574,6 +2574,35 @@ a.sharing-drive-link{text-decoration:none;}
   .groups-sidebar,.groups-detail{transition:none;}
 }
 
+/* Group subviews: slim header above, one pane below. The switcher is
+   the tabs' own .page-filters/.filter-btn, left-aligned like a filter
+   row; on the phone the three labels share the width. */
+.groups-detail .sharing-group-card-header .sharing-group-header{margin-bottom:0;}
+.groups-subviews{margin:14px 0;}
+.groups-subviews .filter-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;}
+@media (max-width: 560px){
+  .groups-subviews .filter-btn{flex:1;justify-content:center;padding:6px 4px;min-height:36px;}
+}
+/* Routing: one card per member, origins on the left, my bucket on the
+   right. Rows wrap on the phone rather than squeezing the picker. */
+.groups-routing{display:flex;flex-direction:column;gap:14px;max-width:700px;margin:0 auto;}
+.groups-routing-hint{margin:0;}
+.groups-routing-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;}
+.groups-routing-member{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:.95rem;font-weight:600;color:var(--text);}
+.groups-routing-type-name{display:flex;align-items:center;gap:6px;margin:12px 0 6px;font-size:.78rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;}
+.groups-routing-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:5px 0;}
+.groups-routing-row + .groups-routing-row{border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);}
+.groups-routing-origin{display:flex;align-items:center;gap:7px;flex:1 1 180px;min-width:0;color:var(--text);font-size:.88rem;}
+.groups-routing-origin-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;}
+.groups-routing-catchall .groups-routing-origin-name{color:var(--muted);font-weight:500;}
+.groups-routing-count{font-size:.74rem;color:var(--muted);white-space:nowrap;}
+.groups-routing-target{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;}
+.groups-routing-select{padding:7px 32px 7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:.85rem;font-family:inherit;cursor:pointer;max-width:240px;min-width:0;text-overflow:ellipsis;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:12px;}
+.groups-routing-select:disabled{opacity:.6;cursor:default;}
+.groups-routing-broken{display:inline-flex;align-items:center;gap:5px;font-size:.76rem;color:var(--red);}
+.groups-routing-hidden{display:inline-flex;align-items:center;gap:6px;font-size:.76rem;color:var(--muted);}
+.groups-routing-hidden .welcome-todo-cat-label{padding:0;}
+
 /* ── Auth prompt modal ────────────────────────────────────────── */
 .auth-prompt-modal{max-width:480px;padding:2rem;text-align:center;}
 .auth-prompt-modal h3{margin:0.5rem 0 0.25rem;font-size:1.2rem;}

@@ -7,6 +7,7 @@ import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItem
 import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
+import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
 
@@ -2169,6 +2170,12 @@ async function _doSyncSharedTodos() {
     allShared.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'todos',
     async () => { if (await syncSharedTodos()) await refreshTodos(); });
 
+  // Landing rules (js/shared-routing.js), loaded only when a pointer
+  // might actually be planted; null keeps every arrival in Shared.
+  const routing = allShared.some(sh => !localBySharedId.has(sh.id))
+    ? await createRoutingResolver({ db: state.db, sharing: state.sharing, type: 'todo', items: allShared })
+    : null;
+
   // Create pointers for new shared TODOs
   for (const sh of allShared) {
     if (!localBySharedId.has(sh.id)) {
@@ -2180,8 +2187,14 @@ async function _doSyncSharedTodos() {
       // Double-check DB to avoid race with shareTodoFromAdd
       const { data: existing } = await state.db.from('todos').select('id').eq('shared_id', sh.id).limit(1);
       if (existing?.length) continue;
+      // A rule writes category and category_id together: the name
+      // alone could resolve to a same-named bucket in another section.
+      const routed = routing?.targetFor(sh);
       const { error } = await state.db.from('todos').insert({
-        text: '', category: SHARED_CATEGORY, priority: 'normal', done: false,
+        text: '', priority: 'normal', done: false,
+        ...(routed
+          ? { category: routed.row.name ?? '', category_id: routed.row.id, sort_order: routed.sort_order }
+          : { category: SHARED_CATEGORY }),
         shared_id: sh.id, shared_group_id: sh.group_id,
       });
       if (error) { console.warn('syncSharedTodos: failed to create pointer', sh.id, error); continue; }
@@ -2268,6 +2281,7 @@ async function shareTodoFromAdd(btn) {
         id: sharedId,
         item_type: 'todo',
         payload: { text, category: cat?.name ?? '', priority },
+        origin: originStamp(cat?.id || catId, cat?.name ?? ''),
         assignees,
         onStaged,
       });
@@ -2423,6 +2437,7 @@ async function shareExistingTodo(id, el) {
         id: sharedId,
         item_type: 'todo',
         payload,
+        origin: originStamp(cat?.id || catIdForTodo(todo), cat?.name ?? ''),
         onStaged,
       });
       // 2. The shared upload runs in the background: success toasts, failure
@@ -2515,6 +2530,7 @@ async function bulkShareTodoCategory(catId, el) {
               id: sharedId,
               item_type: 'todo',
               payload,
+              origin: originStamp(cat?.id || catId, cat?.name ?? ''),
               onStaged,
             });
             await Promise.race([stagedP, upload.then(() => {}, () => {})]);
@@ -2944,7 +2960,7 @@ window.openTodoImportModal = async function() {
         let onStaged;
         let wasStaged = false;
         const stagedP = new Promise(resolve => { onStaged = () => { wasStaged = true; resolve(); }; });
-        const upload = state.sharing.addItem(it.group_id, { id: sharedId, item_type: 'todo', payload, onStaged });
+        const upload = state.sharing.addItem(it.group_id, { id: sharedId, item_type: 'todo', payload, origin: originStamp(it.catId, it.catName), onStaged });
         await Promise.race([stagedP, upload.then(() => {}, () => {})]);
         if (!wasStaged) throw new Error(`Could not stage "${it.title}" in the group`);
         const { error: ptrErr } = await state.db.from('todos').insert({

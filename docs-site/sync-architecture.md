@@ -354,7 +354,7 @@ sequenceDiagram
     App->>JOIN: "Poll every 15s (per-group files)"
     App->>App: "Poll: a changed group.json name updates<br/>the local groups row too (creator rename)"
     App->>Page: "On sharing-changed → re-render sharing UI"
-    App->>App: "sharing-changed → syncShared*<br/>repair duplicates, defer own items inside<br/>the shared_at grace period, create missing pointers"
+    App->>App: "sharing-changed → syncShared*<br/>repair duplicates, defer own items inside<br/>the shared_at grace period, create missing pointers<br/>(routing rule, else __shared__)"
     App->>CAL: "Pointer inserts dirty the tables → on flush<br/>syncTable resolves dates through the payload →<br/>dated shared items get events titled<br/>[TODO][category][group] / [Habit][category][group]"
     App->>CAL: "On later sharing-changed: diff payload fields + group name vs fingerprint → markCalDirty on real change<br/>drive syncTable directly (no local row is written, so no flush would consume the dirty marks)<br/>events created, patched or deleted (a creator rename re-titles via the group-name field)"
 

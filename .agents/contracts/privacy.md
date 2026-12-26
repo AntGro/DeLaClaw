@@ -148,7 +148,7 @@ stay in the feature contracts; this file is the mechanism they share.
   calendar fingerprints exclude the flag. Changing that is a product
   decision with a migration of already-synced titles, not a renderer
   tweak.
-- Sharing an item stamps its origin bucket's **name** on the group item, hidden bucket included, by decision — receivers route arrivals by it and the Routing pane shows it plainly. The bucket, its other items and its flag never travel; only that one name, frozen at share. A receiver's own hidden routing target stays dots with its eye, and routed items mask on arrival.
+- Sharing an item stamps its origin bucket's **name and bucket id** on the group item, hidden bucket included, by decision — receivers route arrivals by them and the Routing pane shows the name plainly. The bucket, its other items and its flag never travel; only that name and id, frozen at share. A receiver's own hidden routing target stays dots with its eye, and routed items mask on arrival.
 - Storage, backup, export, sharing payloads, attachment grants and
   counts are untouched — exports are not gated either (his earlier
   decision stands; the gate guards screens, not files the user asks

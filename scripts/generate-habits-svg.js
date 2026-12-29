@@ -948,7 +948,7 @@ function paintHabitsToolbar(out, ty, roots) {
       // Phone filter buttons carry a 60.3px minimum width.
       const w = Math.max(60.3, 10 + textWidth(label, 13.12, active ? 600 : 500));
       if (active) out.push(pathEl(roundRectPath(px, fy, w, fh, 18, 18, 18, 18), mixSrgb(T.accent, T.bg, 10)));
-      out.push(textEl(px + 5, baseline(fy, fh, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.muted }));
+      out.push(textEl(px + 5, baseline(fy, fh, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.filterText }));
       px += w + 4;
     });
     const selY = fy + 36;
@@ -980,12 +980,12 @@ function paintHabitsToolbar(out, ty, roots) {
   }
   const fy = ty + 4;
   // Filter pills: All (active: accent text on the accent-dim wash),
-  // Overdue, Today, Tomorrow (muted text, transparent at rest).
+  // Overdue, Today, Tomorrow (filter-text, transparent at rest).
   let px = 16;
   [[S.all, true], [S.overdue, false], [S.today, false], [S.tomorrow, false]].forEach(([label, active]) => {
     const w = 10 + textWidth(label, 13.12, active ? 600 : 500);
     if (active) out.push(pathEl(roundRectPath(px, fy, w, G.filterH, 14, 14, 14, 14), mixSrgb(T.accent, T.bg, 10)));
-    out.push(textEl(px + 5, baseline(fy, G.filterH, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.muted }));
+    out.push(textEl(px + 5, baseline(fy, G.filterH, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.filterText }));
     px += w + 4;
   });
   // Sort select (native <select> at rest: label + chevron zone).

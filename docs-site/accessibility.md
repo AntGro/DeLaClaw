@@ -7,7 +7,7 @@ DeLaClaw has basic accessibility support but several gaps that should be address
 ## What works
 
 - **Keyboard shortcuts**: Alt+Left/Right to navigate between tabs
-- **Swipe navigation**: on touch devices, swipe left/right to move to the next/previous tab (same tab order as Alt+Left/Right, wraps around)
+- **Swipe navigation**: on touch devices, swipe left/right to move to the next/previous tab (same tab order as Alt+Left/Right, wraps around). Two surfaces keep the gesture for themselves: a swipe that starts on the calendar's rendered content — the day cells, mini-months or day list, plus a small margin around them — moves to the next/previous day, week, month or year instead, and a swipe that starts on an announcements tip card steps to the next/previous tip (stopping at the first and last tip). A swipe starting anywhere else — the calendar toolbar above the grid, or the empty space below a short month's cells — switches tabs as before. Every swipe-initiated change is animated: the tip card slides, the calendar's old and new periods slide across the grid (with the grid's height easing between them where the layout lets it), and a tab switch slides the incoming view in from the swipe's side. The same actions from buttons, the tab bar or the keyboard are instant, and all of these transitions are skipped under reduced motion
 - **Escape key**: closes the modals on one explicit list in `utils.js` — snooze, confirm, and the TODO, habit, birthday, event, list, category, section-delete, migration and compare modals — each through its own close function, so privacy cleanup runs. It does **not** close everything: Settings, the calendar day panel, the sharing and group dialogs, and most Memory modals (decks, texts, PAO cells and import/export) have no Escape handler and need their own close or cancel button. Practice sessions, the chunk panel, menus, pickers and inline editing handle Escape themselves
 - **Form labels**: login form has proper `<label for="...">` associations
 - **Search clear buttons**: have `aria-label="Clear search"`
@@ -44,7 +44,7 @@ Some buttons have `title` attributes (which provides a tooltip but is not reliab
 
 ### 4. Missing alt attributes on images — fixed
 
-Both `<img>` elements in the birthday avatar cropping UI (`avatar-crop-img` in `js/birthdays.js`) carry `alt="Avatar preview"`. Decorative images elsewhere take an empty `alt` with `aria-hidden`. Kept here, numbered, so the rest of this list keeps its references.
+The `<img>` element in the avatar cropping UI (`avatar-crop-img` in `js/avatar-crop.js`, shared by the birthday and group flows) carries `alt="Avatar preview"`. Decorative images elsewhere take an empty `alt` with `aria-hidden`. Kept here, numbered, so the rest of this list keeps its references.
 
 ## Important issues
 
@@ -56,6 +56,10 @@ The `--muted` color is `#6c6f7e` on dark (`#08090d` background) and `#71717a` on
 - Light theme: `#71717a` on `#edeeed` = contrast ratio ~4.2:1. Also fails AA for normal text.
 
 `--muted` is used extensively for secondary labels, timestamps, and metadata.
+
+Modal form labels and fields are no longer in this class (v2.38.1): labels render in `--text` at 600 weight, and modal inputs, selects and textareas carry the dedicated `--field-bg` / `--field-border` tokens — measured in the browser at 12.6–15.2:1 for labels and 2.8–3.7:1 for the field border against the tinted modal body, in both themes. The issue stands for secondary text elsewhere.
+
+Filter and group-subview labels are no longer in this class either (v2.40.2): `.filter-btn` inactive labels render as `color-mix(in srgb, var(--text) 78%, transparent)` — against the tinted body actually behind the rows they measured 3.6:1 as `--muted`, and 7.3–7.6:1 (light) / 8.9–9.1:1 (dark) after the change, in the browser. The issue stands for the remaining `--muted` text, the `.page-sort` select among it.
 
 **Recommendation**: Increase lightness of `--muted` in dark theme (e.g. `#8b8d9a`) and decrease in light theme (e.g. `#5c5c66`) to meet 4.5:1 minimum.
 
@@ -73,7 +77,7 @@ There is no mechanism to skip the header and tab navigation when using Tab to na
 
 ### 8. Dynamic content not announced
 
-When data loads or updates (e.g. after adding a task, completing a habit), there is no ARIA live region to announce the change to screen readers.
+When data loads or updates (e.g. after adding a task, completing a habit), there is no ARIA live region to announce the change to screen readers. The group conversation inherits this whole: messages arriving on the 4-second poll repaint the log unannounced, and the unread count — group row, Group tab, document title — is labelled (`aria-label` on the pill) but never spoken as it changes. The conversation's own controls do carry accessible names (composer, send, edit, delete), so it adds no new case of issue 3; what it adds is a surface where unannounced change is the normal case, not an edge.
 
 **Recommendation**: Add an `aria-live="polite"` region for toast notifications and status updates. The existing `showToast()` function could update this region.
 
@@ -95,6 +99,10 @@ The kebab menu is keyboard-operable (v2.32.169): the kebab exposes `aria-haspopu
 
 **Recommendation**: Review and increase padding on the remaining small interactive elements for mobile viewports, and consider 44px row targets.
 
+### 12. List check toggle exposed no state — fixed
+
+The Lists check button (`.list-check-btn`) carried no `aria-pressed` and a hardcoded English `title="Toggle"`: an item's done state existed only as a row CSS class and an icon, so the accessibility tree offered a state-less toggle — an automated read of a real checklist bucket reported every item unchecked, done ones included. Since v2.40.8 the button renders `aria-pressed` from the item's checked state, is named by the `common.done` / `common.undo` strings (the pair the TODO toggle already used, in all three languages), and the toggle handler re-asserts `aria-pressed` from the settled state in its cleanup, so the error path that skips the re-render cannot leave it stale.
+
 ## Fixed since this audit was written
 
-Issues 4, 9 and 10 above, each verified in the code rather than taken on trust: alt text on the birthday avatar crop images, `aria-hidden="true"` on generated icons, and `<html lang>` following the language setting. They stay in the list, marked fixed, because other documents and commits refer to these numbers. Everything else here is still open — no dialog role, no focus trap, no skip link and no live region exists in `js/` or `index.html` today.
+Issues 4, 9, 10 and 12 above, each verified in the code rather than taken on trust: alt text on the birthday avatar crop images, `aria-hidden="true"` on generated icons, `<html lang>` following the language setting, and `aria-pressed` on the list check toggle. They stay in the list, marked fixed, because other documents and commits refer to these numbers. Everything else here is still open — no dialog role, no focus trap, no skip link and no live region exists in `js/` or `index.html` today.

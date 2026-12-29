@@ -9,19 +9,17 @@
 // A failed write keeps the typed text and shows the error.
 //
 // Privacy: the worker decides what's masked (data.js) and this file
-// only honours it. A masked habit's name stays in a closure until its
-// eye is clicked, so it reaches the DOM in no form at all before
-// then — no text, no title, no aria-label. The reveal goes into
-// privacy-pure's session set, which here means this document: Chrome
-// destroys the popup when it closes, so the next open starts masked
-// again with nothing to clear. There's no idle timer as in the app,
-// because a popup that loses focus is already gone.
+// only honours it. There is no eye and no reveal: the app may gate
+// reveals behind the device's biometrics, and the extension can
+// neither see that per-device setting nor run the check, so a reveal
+// here would walk around the gate. A masked habit arrives as dots —
+// the real name never leaves the worker — and revealing happens in
+// the app.
 // ===================================================================
 
 import { VARIANT } from './variant.js';
 import { makeT, pickLang } from './i18n.js';
 import { buildCaptureText, PRIVACY_MASK, TODO_PRIORITIES } from './data.js';
-import { isPrivacyKeyRevealed, privacyKey, revealPrivacyKey } from './privacy-pure.js';
 
 const t = makeT(pickLang(chrome.i18n.getUILanguage()));
 
@@ -126,48 +124,6 @@ function fillCategories(categories, defaultCategoryId) {
   els.todoCategory.value = defaultCategoryId || '';
 }
 
-// The app's Lucide eye (js/icons.js), built node by node because the
-// popup sets no markup at all. Keep the path in step with LUCIDE_PATHS.
-function eyeIcon() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  for (const [k, v] of Object.entries({
-    width: '15', height: '15', viewBox: '0 0 24 24', fill: 'none',
-    stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round',
-    'stroke-linejoin': 'round', 'aria-hidden': 'true',
-  })) svg.setAttribute(k, v);
-  const outline = document.createElementNS(ns, 'path');
-  outline.setAttribute('d', 'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0');
-  const pupil = document.createElementNS(ns, 'circle');
-  pupil.setAttribute('cx', '12');
-  pupil.setAttribute('cy', '12');
-  pupil.setAttribute('r', '3');
-  svg.append(outline, pupil);
-  return svg;
-}
-
-// One habit's eye reveals that habit and nothing else. The popup shows
-// no buckets, so there's no subtree to open — a sibling in the same
-// hidden bucket keeps its own eye.
-function privacyEye(habit, nameEl) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'privacy-eye-btn';
-  btn.title = t('reveal');
-  btn.setAttribute('aria-label', t('reveal'));
-  btn.appendChild(eyeIcon());
-  btn.addEventListener('click', () => {
-    revealPrivacyKey(privacyKey('habits', habit.id));
-    nameEl.classList.remove('privacy-mask');
-    nameEl.removeAttribute('role');
-    nameEl.removeAttribute('aria-label');
-    nameEl.removeAttribute('title');
-    nameEl.textContent = habit.name || '';
-    btn.remove();
-  });
-  return btn;
-}
-
 function renderHabits(habits, today) {
   els.loadingHabits.hidden = true;
   els.habitList.replaceChildren();
@@ -177,9 +133,7 @@ function renderHabits(habits, today) {
     li.className = 'habit-row';
     const name = document.createElement('span');
     name.className = 'habit-name';
-    // A habit revealed earlier in this popup stays revealed if the
-    // list renders again; closing the popup is what re-hides it.
-    const masked = h.masked && !isPrivacyKeyRevealed(privacyKey('habits', h.id));
+    const masked = h.masked;
     if (masked) {
       name.classList.add('privacy-mask');
       name.setAttribute('role', 'img');
@@ -190,7 +144,6 @@ function renderHabits(habits, today) {
       name.textContent = h.name || '';
     }
     li.appendChild(name);
-    if (masked) li.appendChild(privacyEye(h, name));
     if (h.next_due && h.next_due < today) {
       const badge = document.createElement('span');
       badge.className = 'overdue-badge';

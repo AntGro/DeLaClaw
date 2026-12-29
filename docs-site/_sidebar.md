@@ -29,6 +29,9 @@
   - [ADR 0008 — Category schema](adrs/0008-category-schema-fk-cascade-protected.md)
   - [ADR 0009 — Cloudflare Pages hosting](adrs/0009-cloudflare-pages-hosting.md)
   - [ADR 0010 — Nested sections](adrs/0010-nested-sections.md)
+  - [ADR 0011 — Announcements as bundled content](adrs/0011-announcements-as-bundled-content.md)
+  - [ADR 0012 — Group avatars inline](adrs/0012-group-avatars-inline-in-group-json.md)
+  - [ADR 0013 — Biometric privacy gate](adrs/0013-biometric-privacy-gate-local-webauthn.md)
 - **Legal**
   - [Privacy](privacy.md)
   - [Attributions](attributions.md)

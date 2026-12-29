@@ -24,7 +24,8 @@ import { LOGOS } from './backend-logos.js';
 import { decodeInviteEnvelope } from './sharing-envelope.js';
 import { serializeAttachments } from './attachments.js';
 import { normalizePrivacy } from './privacy-pure.js';
-import { SHARING_POINTER_TABLES } from './sharing-interface.js';
+import { SHARING_POINTER_TABLES, isRenderableGroupAvatarDataUrl, GROUP_AVATAR_SIZE } from './sharing-interface.js';
+import { pickAvatarImage } from './avatar-crop.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
 
@@ -77,6 +78,27 @@ export function visibleMembers(group) {
   return (group?.members || []).filter(m => m.status !== 'left');
 }
 
+/**
+ * The group's avatar (creator-set photo, inline in group.json) as a
+ * round image at the given size, or '' when none is set. The field is
+ * remote content — it arrives from the creator's Drive — so only the
+ * allowlisted JPEG data URL shape renders; anything else (an external
+ * URL, an SVG, an oversized string) renders as no avatar at all.
+ * Acceptance is the render tier (isRenderableGroupAvatarDataUrl): an
+ * avatar stored under the old 384×384 limits still shows, until the
+ * creator's client migrates it down to the current size.
+ */
+export function groupAvatarImgHtml(group, size = 22) {
+  if (!isRenderableGroupAvatarDataUrl(group?.avatar)) return '';
+  return `<span class="sharing-avatar sharing-group-avatar" style="width:${size}px;height:${size}px"><img src="${esc(group.avatar)}" alt="" width="${size}" height="${size}"></span>`;
+}
+
+/** The group avatar, or the generic placeholder disc when unset/invalid. */
+export function groupAvatarHtml(group, size = 36) {
+  return groupAvatarImgHtml(group, size)
+    || `<span class="sharing-avatar sharing-group-avatar sharing-group-avatar-placeholder" style="width:${size}px;height:${size}px">${lucideIcon('users', Math.min(48, Math.max(12, Math.round(size * 0.55))), 'currentColor')}</span>`;
+}
+
 /** Small avatar circle HTML. */
 export function avatarDot(member, size = 24) {
   const label = memberLabel(member);
@@ -85,19 +107,35 @@ export function avatarDot(member, size = 24) {
   return `<span class="sharing-avatar" style="width:${size}px;height:${size}px;background:${color};font-size:${Math.round(size * 0.42)}px" title="${esc(label)}">${esc(ini)}</span>`;
 }
 
+/** The header's counts, in pieces the one line can shed by width:
+ *  members in words, members as an icon and a number for the narrowest
+ *  phones, and the shared items, first to go. One renderer for the
+ *  card and the in-place count refresh, so a poll cannot flatten the
+ *  pieces back into a sentence that wraps. The sidebar row keeps the
+ *  full sentence at every width. */
+export function sharingGroupStatsHtml(group) {
+  const memberCount = visibleMembers(group).length;
+  const itemCount = state.sharing.getItems(group.id).length;
+  const memberStr = memberCount === 1 ? t('sharing.member') : t('sharing.members', memberCount);
+  const itemStr = itemCount === 1 ? t('sharing.shared_item') : t('sharing.shared_items', itemCount);
+  return `<span class="sharing-group-count-members">${esc(memberStr)}</span>`
+    + `<span class="sharing-group-count-short" title="${esc(memberStr)}">${lucideIcon('users', 13, 'currentColor')} ${memberCount}</span>`
+    + `<span class="sharing-group-count-items">\u00b7 ${esc(itemStr)}</span>`;
+}
+
 /**
  * Render one group's management card (header, members, invite row, delete).
  * Used by the Group tab — the data-action handlers are identical everywhere
  * the card appears.
  */
-export async function sharingGroupCardHtml(group) {
+// `part` splits the card for the Group tab's subviews: 'header' is the
+// one-line name/stats/actions band that stays above every subview, 'members'
+// the roster, invite row and delete button behind Members.
+// The whole card remains the default, one renderer either way.
+export async function sharingGroupCardHtml(group, { part } = {}) {
   let currentMember = null;
   try { currentMember = await state.sharing.getCurrentMember(group.id); } catch { currentMember = null; }
   const isCreator = !!currentMember && currentMember.member_id === group.created_by;
-  const memberCount = visibleMembers(group).length;
-  const itemCount = state.sharing.getItems(group.id).length;
-  const memberStr = memberCount === 1 ? t('sharing.member') : t('sharing.members', memberCount);
-  const itemStr = itemCount === 1 ? t('sharing.shared_item') : t('sharing.shared_items', itemCount);
   const inviteCode = isCreator ? state.sharing.getInviteLink(group.id) : null;
   const invitePlaceholder = t('sharing.invite_placeholder');
 
@@ -106,14 +144,15 @@ export async function sharingGroupCardHtml(group) {
   const isDisconnected = healthStatus !== 'healthy';
   const disconnectedClass = isDisconnected ? ' sharing-group-disconnected' : '';
   const disconnectedStamp = isDisconnected
-    ? `<span class="sharing-group-disconnected-stamp">${lucideIcon('wifi-off', 14, 'currentColor')} ${t('sharing.group_disconnected')}</span>`
+    ? `<span class="sharing-group-disconnected-stamp" title="${esc(t('sharing.group_disconnected'))}">${lucideIcon('wifi-off', 14, 'currentColor')} <span class="sharing-group-disconnected-text">${t('sharing.group_disconnected')}</span></span>`
     : '';
 
-  let html = `<div class="sharing-group-card${disconnectedClass}">
-    <div class="sharing-group-header">
+  const avatarTitle = isRenderableGroupAvatarDataUrl(group.avatar) ? t('sharing.change_group_photo') : t('sharing.set_group_photo');
+  const headerHtml = `<div class="sharing-group-header">
+      ${isCreator ? `<button type="button" class="sharing-group-avatar-btn" data-action="sharing-group-avatar" data-group-id="${esc(group.id)}" title="${esc(avatarTitle)}" aria-label="${esc(avatarTitle)}"${isDisconnected ? ' disabled' : ''}>${groupAvatarHtml(group, 36)}</button>` : `<span class="sharing-group-avatar-wrap">${groupAvatarHtml(group, 36)}</span>`}
       <div class="sharing-group-info">
-        <h4>${esc(group.name)}${disconnectedStamp}</h4>
-        <span class="sharing-group-stats">${memberStr} \u00b7 ${itemStr}</span>
+        <h4 title="${esc(group.name)}"><span class="sharing-group-name">${esc(group.name)}</span>${disconnectedStamp}</h4>
+        <span class="sharing-group-stats">${sharingGroupStatsHtml(group)}</span>
       </div>
       <div class="sharing-group-actions">
         ${group.folderId ? `<a class="sharing-action-btn sharing-action-btn-compact sharing-drive-link" href="https://drive.google.com/drive/folders/${encodeURIComponent(group.folderId)}" target="_blank" rel="noopener" title="${t('sharing.open_drive_folder')}" aria-label="${t('sharing.open_drive_folder')}">${LOGOS.googledrive(14)}</a>` : ''}
@@ -121,7 +160,9 @@ export async function sharingGroupCardHtml(group) {
         ${isCreator ? `<button class="sharing-action-btn sharing-action-btn-compact sharing-rename-btn" data-action="sharing-rename-group" data-group-id="${esc(group.id)}" title="${t('sharing.rename_group')}" aria-label="${t('sharing.rename_group')}"${isDisconnected ? ' disabled' : ''}>${lucideIcon('pencil', 14)}</button>` : ''}
         ${!isCreator ? `<button class="sharing-action-btn sharing-action-btn-compact sharing-leave-btn" data-action="sharing-unjoin-group" data-group-id="${esc(group.id)}" title="${t('sharing.leave')}" aria-label="${t('sharing.leave')}"${isDisconnected ? ' disabled' : ''}>${lucideIcon('log-out', 14)}</button>` : ''}
       </div>
-    </div>
+    </div>`;
+  if (part === 'header') return `<div class="sharing-group-card sharing-group-card-header${disconnectedClass}">${headerHtml}</div>`;
+  let html = `<div class="sharing-group-card${disconnectedClass}">${part === 'members' ? '' : headerHtml}
     <div class="sharing-members">`;
 
   for (const member of visibleMembers(group)) {
@@ -471,6 +512,73 @@ async function sharingRenameGroup(groupId, el) {
   cancelBtn.addEventListener('click', cancel);
 }
 
+// ── Group avatar (creator-only photo) ───────────────────────────
+// The header avatar opens this preview for the creator (the button
+// renders for creators only, and the opener re-checks, since
+// delegation can be triggered programmatically); everyone else sees
+// the plain image. Upload runs the shared crop pipeline and persists
+// through the adapter's creator-gated setter; remove clears it.
+
+async function sharingGroupAvatar(groupId) {
+  const group = state.sharing?.getGroup(groupId);
+  if (!group) return;
+  let currentMember = null;
+  try { currentMember = await state.sharing.getCurrentMember(groupId); } catch { currentMember = null; }
+  if (!currentMember || currentMember.member_id !== group.created_by) return;
+  const hasPhoto = isRenderableGroupAvatarDataUrl(group.avatar);
+  let overlay = document.getElementById('groupAvatarPreviewOverlay');
+  if (overlay) overlay.remove();
+  overlay = document.createElement('div');
+  overlay.id = 'groupAvatarPreviewOverlay';
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = `<div class="modal avatar-preview-modal">
+    <h2>${esc(group.name)}</h2>
+    <div class="avatar-preview-frame">${groupAvatarHtml(group, 128)}</div>
+    <div class="avatar-preview-actions">
+      <button class="avatar-action-btn" data-action="sharing-group-avatar-pick" data-group-id="${esc(group.id)}" title="${esc(hasPhoto ? t('sharing.change_group_photo') : t('sharing.set_group_photo'))}">${lucideIcon('upload', 18)}</button>
+      ${hasPhoto ? `<button class="avatar-action-btn avatar-remove-btn" data-action="sharing-group-avatar-remove" data-group-id="${esc(group.id)}" title="${esc(t('sharing.remove_group_photo'))}">${lucideIcon('trash-2', 18)}</button>` : ''}
+    </div>
+    <div class="modal-actions">
+      <button class="modal-cancel" data-action="sharing-group-avatar-close">${t('common.close')}</button>
+    </div>
+  </div>`;
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+  document.getElementById('app').appendChild(overlay);
+  overlay.style.display = 'flex';
+}
+
+function sharingGroupAvatarClose() {
+  const overlay = document.getElementById('groupAvatarPreviewOverlay');
+  if (overlay) overlay.remove();
+}
+
+async function sharingGroupAvatarPick(groupId) {
+  const saved = await pickAvatarImage({
+    title: t('sharing.group_photo'),
+    size: GROUP_AVATAR_SIZE,
+    onSave: (dataUrl) => state.sharing.setGroupAvatar(groupId, dataUrl),
+  });
+  if (!saved) return;
+  sharingGroupAvatarClose();
+  showToast(t('sharing.group_photo_updated'), 'success');
+  window.renderGroups?.();
+}
+
+async function sharingGroupAvatarRemove(groupId, el) {
+  const btn = el?.closest('button') || el;
+  if (btn?.disabled) return;
+  setBtnBusy(btn, true);
+  try {
+    await state.sharing.setGroupAvatar(groupId, null);
+    sharingGroupAvatarClose();
+    showToast(t('sharing.group_photo_removed'), 'success');
+    window.renderGroups?.();
+  } catch (e) {
+    showToast(e.message, 'error');
+    setBtnBusy(btn, false);
+  }
+}
+
 // ── Group cleanup helpers ──────────────────────────────────────
 
 /**
@@ -652,20 +760,30 @@ async function _convertGroupItemsToPersonal(groupId) {
 }
 
 /**
- * Re-read the item views from the DB. Used after local item mutations that
- * bypass the shared sync (keep-copies conversion, group item deletion): the
- * conversion severs the shared link, so the sharing-changed sync detects no
- * change and the in-memory caches would keep rendering stale group chips.
- * Dynamic imports avoid a static cycle (todos/habits/lists import sharing-ui).
+ * Re-read one item type from the DB after a local pointer write the shared
+ * sync cannot see. The sync reports a change only when it plants, drops
+ * or repairs a pointer itself, or shared content moves —
+ * a pointer this device merely re-files (a routing rule applied) or
+ * severs (keep-copies conversion) is none of those, so the tabs, which
+ * render from their caches on a switch, would keep showing the old
+ * placement or group chip until an incidental refresh. Forced past the
+ * refresh cooldown, like a privacy write: the row was just written, and
+ * a reload left to trail it would repaint the old state meanwhile.
+ * Dynamic imports avoid a static cycle (todos/habits/lists import sharing-ui). The refresh's own
+ * event (todos-changed / habits-changed) repaints Welcome or the calendar
+ * when either is open; closed, they render the fresh cache on the switch,
+ * as lists do — lists have no listener to carry.
  */
+export async function refreshItemView(type) {
+  if (type === 'todo') await (await import('./todos.js')).refreshTodos(true);
+  else if (type === 'habit') await (await import('./habits.js')).refreshHabits(true);
+  else if (type === 'list_item') await (await import('./lists.js')).refreshLists(true);
+  else if (type === 'event') await (await import('./events.js')).refreshEvents();
+}
+
+/** Every type, for the group-wide writes (leave, delete). */
 async function _refreshViewsAfterItemsChanged() {
-  const [{ refreshTodos }, { refreshHabits }, { refreshLists }, { refreshEvents }] = await Promise.all([
-    import('./todos.js'), import('./habits.js'), import('./lists.js'), import('./events.js'),
-  ]);
-  await refreshTodos();
-  await refreshHabits();
-  await refreshLists();
-  await refreshEvents();
+  for (const type of ['todo', 'habit', 'list_item', 'event']) await refreshItemView(type);
 }
 
 /**
@@ -1319,6 +1437,10 @@ window.sharingRemoveMember = sharingRemoveMember;
 window.sharingUnjoinGroup = sharingUnjoinGroup;
 window.sharingEditMyName = sharingEditMyName;
 window.sharingRenameGroup = sharingRenameGroup;
+window.sharingGroupAvatar = sharingGroupAvatar;
+window.sharingGroupAvatarPick = sharingGroupAvatarPick;
+window.sharingGroupAvatarRemove = sharingGroupAvatarRemove;
+window.sharingGroupAvatarClose = sharingGroupAvatarClose;
 window.sharingDeleteGroup = sharingDeleteGroup;
 window.sharingCopyCode = sharingCopyCode;
 window.sharingCopyMemberCode = sharingCopyMemberCode;

@@ -3,14 +3,15 @@
 // ===================================================================
 import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
-import state, { SHARED_CATEGORY, TODO_MAX_LEN, tabColor } from './state.js';
-import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, onColorFor } from './utils.js';
+import state, { TODO_MAX_LEN, tabColor } from './state.js';
+import { esc, escQ, renderMd, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, onColorFor, interactionInProgress } from './utils.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 import { initItemHoverDelay, inlineEditText, captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
-import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, getHabitCategories, isMyCreatedSharedHabit, isAutoHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml } from './habits.js';
-import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, getTodoCategories, todoPrivacyChain, todoNodePrivacyChain } from './todos.js';
+import { formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, getHabitCategoryColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, isMyCreatedSharedHabit, isAutoHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml, habitBucketPickerOptions } from './habits.js';
+import { getCategoryColor, getTodos, catIdForTodo, getCatDisplayName, getTodoCatPath, todoPrivacyChain, todoNodePrivacyChain, todoBucketPickerOptions } from './todos.js';
+import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isMasked, privacyChainForItem, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, revealPrivacy, bucketLabelHtml, privacyLabelEyeKey } from './privacy.js';
 import { attachmentsHtml } from './attachments.js';
-import { compareOrderKeys } from './sections-pure.js';
 import { getFlashcards, getTexts, getRevisableTextProgress, getPaoTrainingDecks, retrievability } from './flashcards.js';
 import { sharedBadge } from './sharing-ui.js';
 import { parseLocalDate, isHabitSnoozed, toDateStr, isDateOnly, isDueOverdue, isDueSoon, compareDueDates, addDays } from './calendar-pure.js';
@@ -83,7 +84,14 @@ function getAge(birthdayStr) {
 
 // ── Data fetch ──
 
-async function refreshWelcome() {
+// Welcome fetches nothing — its data arrives through the gated views,
+// whose *-changed listeners repaint it. The gate (no cooldown) covers
+// the refetches that start here, stale-tab and auth recovery: held
+// while an interaction is in progress, so the render chained on this
+// promise lands after it, never under it.
+const refreshWelcome = createRefreshGate(loadWelcome, { cooldownMs: 0, held: interactionInProgress });
+
+async function loadWelcome() {
   if (!state.db.connected) return;
   // Welcome is a today page: any data refresh re-anchors the strip.
   wCalWeekOffset = 0;
@@ -224,9 +232,9 @@ window.welcomeSnooze = welcomeSnooze;
 // Double-clicking a masked row to edit it is an explicit ask to see
 // the text. No re-render — that would destroy the row the inline
 // editor is about to anchor on.
-function revealRowForEdit(item) {
+async function revealRowForEdit(item) {
   const key = item?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
-  if (key) revealPrivacy(key, { rerender: false });
+  return !key || revealPrivacy(key, { rerender: false });
 }
 
 // ── Render a focus TODO item (same structure as todos.js) ──
@@ -310,8 +318,8 @@ function initWelcomeFocusHover() {
     rowSelector: '.todo-row',
     textSelector: '.todo-text',
     editingSelector: '.task-edit-input, .todo-edit-wrapper',
-    onDblClick: (item) => {
-      revealRowForEdit(item);
+    onDblClick: async (item) => {
+      if (!await revealRowForEdit(item)) return;
       const id = item.dataset.todoId;
       if (id && typeof window.editTodoInline === 'function') {
         window.editTodoInline(id, item);
@@ -404,8 +412,8 @@ function initWelcomeFocusHabitHover() {
     actionsSelector: '.habit-actions',
     rowSelector: '.habit-row',
     textSelector: '.habit-name',
-    onDblClick: (item) => {
-      revealRowForEdit(item);
+    onDblClick: async (item) => {
+      if (!await revealRowForEdit(item)) return;
       const id = item.dataset.habitId;
       if (id && typeof window.editHabitInline === 'function') {
         window.editHabitInline(id, item);
@@ -468,6 +476,7 @@ function welcomeCalToday() {
 function renderWelcome() {
   const container = document.getElementById('welcomeView');
   if (!container) return;
+  closeBucketPicker(); // a body-level picker must not outlive the repaint
   syncWelcomeCaches();
 
   const now = new Date();
@@ -575,21 +584,12 @@ function renderWelcome() {
   // Focus TODOs section
   html += `<div class="welcome-section" id="welcome-bucket-todos" style="--cat-color:${tabColor('todos')};--cat-on-color:${onColorFor(tabColor('todos'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('list-checks', 18)} <span>${esc(t('welcome.focus_todos'))}</span></div>`;
-  // Quick-add TODO with category selector — buckets only (never
-  // sections), in tree order, labelled by full path
-  const todoCatIds = Array.from(getTodoCategories().values())
-    .filter(c => c.name !== SHARED_CATEGORY && c.kind !== 'section')
-    .sort((a, b) => compareOrderKeys(getTodoCatOrderKey(a.id), getTodoCatOrderKey(b.id)))
-    .map(c => c.id);
+  // Quick-add TODO with the shared coloured bucket picker — the
+  // TODO tab's own options (buckets only, never sections or Shared,
+  // tree order, segment-masked with eyes), mounted after the paint.
+  const todoCatIds = todoBucketPickerOptions().map(o => o.value);
   html += `<div class="welcome-quick-add">`;
-  html += `<select class="welcome-quick-cat-select" data-action="update-next-sibling-category">`;
-  for (const catId of todoCatIds) {
-    // A closed dropdown still holds its options in the DOM, so a
-    // masked bucket is masked here too — it stays selectable.
-    const label = getTodoCatPath(catId); // segment-masked
-    html += `<option value="${esc(catId)}">${esc(label)}</option>`;
-  }
-  html += `</select>`;
+  html += `<span class="welcome-quick-cat-select" data-quick-picker="todo"></span>`;
   html += `<input type="text" placeholder="${esc(t('todos.add_todo_placeholder'))}" maxlength="${TODO_MAX_LEN}" class="todo-cat-input" data-category="${esc(todoCatIds[0] || '')}" data-priority="medium" data-action="welcome-quick-add-todo-on-enter">`;
   html += `<button class="todo-add-priority-btn" data-action="open-quick-add-priority-picker" title="${esc(t('todos.set_priority'))}">${lucideIcon('flag', 16, '#eab308')}</button>`;
   html += `<button class="todo-add-deadline-btn" data-action="open-quick-add-deadline-picker" title="${esc(t('todos.set_deadline'))}">${lucideIcon('calendar', 16, 'var(--muted)')}</button>`;
@@ -624,18 +624,11 @@ function renderWelcome() {
   // Habits due
   html += `<div class="welcome-section" id="welcome-bucket-habits" style="--cat-color:${tabColor('habits')};--cat-on-color:${onColorFor(tabColor('habits'))}">`;
   html += `<div class="welcome-section-header">${lucideIcon('repeat', 18)} <span>${esc(t('welcome.habits_due'))}</span></div>`;
-  // Quick-add Habit (opens modal pre-filled with name + category)
-  const habitCatIds = Array.from(getHabitCategories().values())
-    .filter(c => c.name !== SHARED_CATEGORY && c.kind !== 'section')
-    .sort((a, b) => compareOrderKeys(getHabitCatOrderKey(a.id), getHabitCatOrderKey(b.id)))
-    .map(c => c.id);
+  // Quick-add Habit (opens modal pre-filled with name + category),
+  // the Habits tab's own picker options, as above.
+  const habitCatIds = habitBucketPickerOptions().map(o => o.value);
   html += `<div class="welcome-quick-add">`;
-  html += `<select class="welcome-quick-cat-select" data-action="update-next-sibling-category">`;
-  for (const catId of habitCatIds) {
-    const label = getHabitCatPath(catId); // segment-masked
-    html += `<option value="${esc(catId)}">${esc(label)}</option>`;
-  }
-  html += `</select>`;
+  html += `<span class="welcome-quick-cat-select" data-quick-picker="habit"></span>`;
   html += `<input type="text" placeholder="${esc(t('habits.quick_add_placeholder'))}" maxlength="1000" class="todo-cat-input habit-add-input" data-category="${esc(habitCatIds[0] || '')}" data-action="welcome-quick-add-habit-on-enter">`;
   html += `<button data-action="welcome-add-habit-from-quick">+</button>`;
   html += `</div>`;
@@ -864,6 +857,16 @@ function renderWelcome() {
   const scrollY = window.scrollY;
   const innerScrolls = captureInnerScrollPositions(container);
   container.innerHTML = html;
+  // The quick-add pickers: a pick writes the input's data-category,
+  // the one place the add paths have always read it from.
+  for (const [kind, options] of [['todo', todoBucketPickerOptions], ['habit', habitBucketPickerOptions]]) {
+    const field = container.querySelector(`[data-quick-picker="${kind}"]`);
+    const input = field?.nextElementSibling;
+    if (field && input) mountBucketPicker(field, {
+      options, value: input.dataset.category || '', ariaLabel: t('common.category'),
+      onPick: (value) => { input.dataset.category = value; },
+    });
+  }
   window.scrollTo(0, scrollY);
   restoreInnerScrollPositions(container, innerScrolls);
 

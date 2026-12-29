@@ -490,6 +490,9 @@ function buildModel(input) {
     proposalPaths: SECT.flattenTree(tree.roots)
       .filter(n => n.kind === 'bucket' && n.id !== sharedDeckId && deckType(n.id) !== 'pao')
       .map(n => SECT.pathLabelOf(n, treeById)),
+    proposalColor: Object.fromEntries(SECT.flattenTree(tree.roots)
+      .filter(n => n.kind === 'bucket' && n.id !== sharedDeckId && deckType(n.id) !== 'pao')
+      .map(n => [SECT.pathLabelOf(n, treeById), n.row?.color || n.color || '#6c6f7e'])),
   };
 }
 
@@ -539,12 +542,13 @@ function measureProposal(model, d, propW) {
   const aSegs = [{ text: 'A:', bold: true }, { text: ' ' }, ...renderMdSegs(d.proposed_back)];
   const qLines = wrapSegs(qSegs, innerW, 13.44, 400);
   const aLines = wrapSegs(aSegs, innerW, 13.44, 400);
-  // Deck select: the widest option label drives the native width.
-  const labels = model.proposalPaths.map(v => v || 'General');
+  // The shared bucket picker's trigger: it takes the row's spare
+  // width to a 280 cap (measured 272.5x25 in the demo card), dot and
+  // Lucide chevron, not the native select's widest-option width.
   const current = d.proposed_deck || '';
-  if (current && !labels.includes(current)) labels.push(current);
   const selLabel = current || 'General';
-  const selW = Math.max(...labels.map(l => textWidth(l, 13.12, 400))) + 38;
+  const selW = Math.min(280, innerW - textWidth('Deck:', 13.12, 700) - 6);
+  const selColor = model.proposalColor[current] || '#6c6f7e';
   // Action buttons, wrapped like flex-wrap with gap 8.
   const btnDefs = [
     { label: 'Accept', icon: 'check', cls: 'accept' },
@@ -563,7 +567,7 @@ function measureProposal(model, d, propW) {
   if (row.length) rows.push(row);
   const actH = rows.length * 26 + (rows.length - 1) * 8;
   const h = 87 + qLines.length * 20.16 + aLines.length * 20.16 + actH;
-  return { qLines, aLines, selLabel, selW, rows, h };
+  return { qLines, aLines, selLabel, selW, selColor, rows, h };
 }
 
 // A text row: title/author line, meta line, chunk segment bar.
@@ -769,7 +773,7 @@ function paintToolbar(out, ty, hasPao) {
       // Phone filter buttons carry a 60.3px minimum width.
       const w = Math.max(60.3, textWidth(label, 13.12, active ? 600 : 500) + 10);
       if (active) out.push(pathEl(roundRectPath(x, ty + 8, w, 36, 18, 18, 18, 18), mixSrgb(T.accent, T.bg, 10)));
-      out.push(textEl(x + 5, baseline(ty + 8, 36, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.muted }));
+      out.push(textEl(x + 5, baseline(ty + 8, 36, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.filterText }));
       x += w + 4;
     }
     out.push(textEl(16, baseline(ty + 44, 36, 13.12), 'Default', { size: 13.12, weight: 500, fill: T.muted }));
@@ -792,7 +796,7 @@ function paintToolbar(out, ty, hasPao) {
   for (const [label, active] of filters) {
     const w = textWidth(label, 13.12, active ? 600 : 500) + 10;
     if (active) out.push(pathEl(roundRectPath(x, ty + 4, w, 29, 20, 20, 20, 20), mixSrgb(T.accent, T.bg, 10)));
-    out.push(textEl(x + 5, baseline(ty + 4, 29, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.muted }));
+    out.push(textEl(x + 5, baseline(ty + 4, 29, 13.12), label, { size: 13.12, weight: active ? 600 : 500, fill: active ? T.accent : T.filterText }));
     x += w + 4;
   }
   // Sort select ('Default'), native width measured live.
@@ -944,13 +948,13 @@ function paintProposal(out, p, x, y, w) {
   cy += 4;
   for (const line of p.aLines) { paintSegLine(out, ix, cy, line, 13.44, T.text, 20.16); cy += 20.16; }
   cy += 6;
-  // Deck row: 'Deck:' + the select.
+  // Deck row: 'Deck:' + the bucket picker trigger.
   out.push(textEl(ix, baseline(cy, 25, 13.12), 'Deck:', { size: 13.12, weight: 700, fill: T.muted }));
   const selX = ix + textWidth('Deck:', 13.12, 700) + 6;
   out.push(pathEl(roundRectPath(selX, cy, p.selW, 25, 6, 6, 6, 6), T.bg, `stroke="${T.border}"`));
-  out.push(textEl(selX + 8, baseline(cy, 25, 13.12), p.selLabel, { size: 13.12, fill: T.text }));
-  // The native select arrow: a small filled triangle, dark.
-  out.push(`<path d="M ${r1(selX + p.selW - 21)} ${r1(cy + 10)} H ${r1(selX + p.selW - 11)} L ${r1(selX + p.selW - 16)} ${r1(cy + 16)} Z" fill="${T.text}" opacity="0.75"/>`);
+  out.push(`<circle cx="${r1(selX + 13)}" cy="${r1(cy + 12.5)}" r="5" fill="${p.selColor}"/>`);
+  out.push(textEl(selX + 25, baseline(cy, 25, 13.12), p.selLabel, { size: 13.12, fill: T.text }));
+  out.push(iconSvg('chevron-down', 14, T.muted, selX + p.selW - 22, cy + (25 - 14) / 2));
   cy += 25 + 8;
   for (const row of p.rows) {
     let bx = ix;

@@ -227,7 +227,8 @@ test('Sharing refresh handler centralizes sync before render', () => {
   assert(handlerIdx !== -1, 'main.js must own a single async sharing-changed handler');
   const handler = main.slice(handlerIdx, main.indexOf('  // Show demo banner', handlerIdx));
   // Each sync reports whether anything affecting the display changed; the
-  // handler refreshes only the views that need it — no unconditional
+  // handler refreshes only the views that need it (external, unawaited:
+  // a held view blocks neither the edit nor the other syncs) — no unconditional
   // full refresh of all three views.
   for (const seq of [
     ['syncSharedTodos', 'refreshTodos'],
@@ -239,11 +240,11 @@ test('Sharing refresh handler centralizes sync before render', () => {
     assert(positions[0] < positions[1],
       `sharing handler must run ${seq.join(' -> ')}`);
   }
-  assert(/if \(await syncSharedTodos\(\)\) await refreshTodos\(\);/.test(handler),
+  assert(/if \(await syncSharedTodos\(\)\) repaint\.push\(refreshTodos\);/.test(handler),
     'todos refresh must be conditional on the sync reporting changes');
-  assert(/if \(await syncSharedHabits\(\)\) await refreshHabits\(\);/.test(handler),
+  assert(/if \(await syncSharedHabits\(\)\) repaint\.push\(refreshHabits\);/.test(handler),
     'habits refresh must be conditional on the sync reporting changes');
-  assert(/if \(await syncSharedListItems\(\)\) await refreshLists\(\);/.test(handler),
+  assert(/if \(await syncSharedListItems\(\)\) repaint\.push\(refreshLists\);/.test(handler),
     'lists refresh must be conditional on the sync reporting changes');
   assert(!jsFiles['todos.js'].includes("document.addEventListener('sharing-changed'"),
     'todos.js must not register its own sharing-changed listener');
@@ -283,7 +284,9 @@ test('Purge handler refreshes views directly (syncs cannot see the purge)', () =
   const purgeEnd = slice.indexOf("dispatchEvent(new CustomEvent('sharing-changed'))");
   assert(purgeEnd !== -1, 'purge handler still notifies sharing-changed for footer/pane');
   const before = slice.slice(0, purgeEnd);
-  for (const r of ['await refreshTodos();', 'await refreshHabits();', 'await refreshLists();']) {
+  // Forced: a reload inside the 500ms cooldown would otherwise trail
+  // it (and wait out an edit), leaving the purged items rendering.
+  for (const r of ['await refreshTodos(true);', 'await refreshHabits(true);', 'await refreshLists(true);', 'await refreshEvents();']) {
     assert(before.includes(r), `purge handler must call ${r} directly`);
   }
 });
@@ -524,6 +527,39 @@ test('style.css pins .welcome-container to full width (no flex shrink-wrap)', ()
   assert(rule[1].includes('width:100%'), '.welcome-container must keep width:100%');
 });
 
+// The phone header is fixed, so every view owes it clearance above
+// its own top padding. The Group tab hid under the navigator on a
+// phone (Dec 2026) because its later #groupsView padding shorthand
+// beat the shared clearance rule at equal specificity. The clearance
+// is one variable now, and structurally no view-ID rule may declare
+// padding without reading it — a new shorthand cannot silently drop
+// it again. Structural only: the suite has no layout engine, the px
+// were measured in Chromium (header 43px, clearance 44px).
+test('style.css every view top padding carries the fixed-header clearance', () => {
+  assert(styleCss.includes('--fixed-header-clearance: 0px;'),
+    'clearance is zero while the header is sticky');
+  assert(styleCss.includes(':root{--fixed-header-clearance:44px;}'),
+    'the phone block that fixes the header sets the clearance');
+  assert(styleCss.includes('#welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView{padding-top:var(--fixed-header-clearance);}'),
+    'views with no top padding of their own take the clearance bare');
+  const viewIds = ['welcomeView', 'todosView', 'habitsView', 'calendarView', 'flashcardsView', 'listsView', 'groupsView'];
+  let paddingRules = 0;
+  for (const [, selector, body] of styleCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = selector.trim();
+    // The view element itself, not a descendant (#calendarView > ...).
+    if (!viewIds.some(id => new RegExp(`#${id}(?=\\s*[,]|$)`).test(sel))) continue;
+    if (!/(^|;)padding(-top)?:/.test(body)) continue;
+    paddingRules++;
+    assert(body.includes('var(--fixed-header-clearance)'),
+      `${sel.slice(0, 60)} declares padding without the fixed-header clearance: ${body.trim().slice(0, 80)}`);
+  }
+  assert(paddingRules >= 3, `expected the shared rule and both Group rules, saw ${paddingRules}`);
+  // The slider detail starts at its top instead of inheriting a long
+  // list's scroll (measured: 463px carried over before the reset).
+  assert(jsFiles['groups.js'].includes("window.matchMedia('(max-width: 900px)').matches && _groupSubview !== 'messages') window.scrollTo(0, 0)"),
+    'selecting a group in the slider scrolls to the top — the conversation alone lands at its end');
+});
+
 // The confirm modal's message is plain text (textContent), so the
 // overflow-wrap:anywhere on links inside it never applies to a long
 // unbroken filename — Remove "att.d_…"? ran past the modal edge
@@ -534,6 +570,107 @@ test('style.css wraps long unbroken names in the confirm modal message', () => {
   assert(rule, 'Missing .confirm-action-msg rule');
   assert(rule[1].includes('overflow-wrap:anywhere'),
     'the confirm message must break long unbroken tokens instead of overflowing the modal');
+});
+
+// Modal form contrast (v2.38.1): labels sat in --muted (3.2:1 dark /
+// 4.1:1 light against the tinted modal body) and fields in --bg with a
+// --border edge measuring 1.0–1.2:1 against that body — the whole form
+// read as one grey wash (Antoine's Add Event screenshot, Dec 2026).
+// Labels now take --text at 600 weight and fields their own
+// --field-bg/--field-border tokens; the Timed/All day segmented
+// control's unselected half takes --text too. Structural pins: the
+// suite has no layout engine — the ratios (labels 12.6–15.2:1, field
+// border 2.8–3.7:1 against the tinted body, both themes) were
+// measured in Chromium on the event and birthday modals.
+test('style.css modal form labels and fields carry the contrast tokens', () => {
+  assert(styleCss.includes('--field-bg: rgb(17,19,24);'),
+    'dark theme field background token');
+  assert(styleCss.includes('--field-bg: rgb(255,255,255);'),
+    'light theme field background token');
+  assert(styleCss.includes('--field-border: color-mix(in srgb, var(--text) 45%, transparent);'),
+    'field border derives from --text so one declaration serves both themes');
+  const label = styleCss.match(/\.modal label\{([^}]*)\}/);
+  assert(label && label[1].includes('color:var(--text)') && label[1].includes('font-weight:600'),
+    'modal labels render in full-strength text at 600 weight');
+  for (const sel of ['.modal input{', '.modal textarea:not(.task-edit-input){', '.modal select{']) {
+    const i = styleCss.indexOf(sel);
+    assert(i >= 0, `missing rule ${sel}`);
+    const rule = styleCss.slice(i, styleCss.indexOf('}', i));
+    assert(rule.includes('background:var(--field-bg)') && rule.includes('border:1px solid var(--field-border)'),
+      `${sel} must use the field tokens, got: ${rule.slice(0, 120)}`);
+  }
+  assert(!/\.modal (input|textarea|select)[^{]*\{[^}]*background:var\(--bg\)/.test(styleCss),
+    'no modal field may fall back to the washed-out --bg background');
+  const segBtn = styleCss.match(/\.event-mode button \{([^}]*)\}/);
+  assert(segBtn && segBtn[1].includes('color: var(--text)'),
+    'the unselected segmented segment renders in --text, not --muted');
+});
+
+// Phone modal overflow (v2.38.2): the Edit Event modal scrolled
+// horizontally on Antoine's iPhone and its delete button was clipped
+// in Chromium too. Three measured causes: the cat-color h2 bled a
+// hardcoded -28px while the phone modal padding is 20px/16px (the h2
+// measured 392.5px wide inside a 370.5px modal at 390px — the modal's
+// scrollWidth exceeded its clientWidth by exactly the 12px mismatch);
+// a five-button .modal-actions row totals 366px against a 336.5px
+// content box at 390px (96px at 320px) and flex-end pushes the excess
+// past the left edge; the event time grid's plain 1fr tracks are
+// minmax(auto,1fr), so an oversized native date/time input can push
+// past its column into the next. Structural pins: the suite has no
+// layout engine — the geometry (scrollWidth == clientWidth, gap 8px,
+// nothing outside the modal box at 390/320, FR) was measured in
+// Chromium on the edit-event, add-event and edit-birthday modals.
+test('style.css phone modals cannot scroll horizontally', () => {
+  assert(!styleCss.includes('margin:-28px -28px 16px -28px'),
+    'the cat-color h2 bleed must derive from the modal padding vars, never a hardcoded -28px');
+  const h2 = styleCss.match(/--cat-color"\] \.modal h2\{([^}]*)\}/);
+  assert(h2 && h2[1].includes('calc(-1 * var(--modal-pad-top,28px))') && h2[1].includes('calc(-1 * var(--modal-pad-x,28px))'),
+    'the cat-color h2 bleed tracks --modal-pad-top/--modal-pad-x');
+  const phone = styleCss.slice(styleCss.indexOf('@media(max-width:480px)'));
+  assert(/\.modal\{[^}]*--modal-pad-x:16px/.test(phone) && /\.modal\{[^}]*--modal-pad-top:20px/.test(phone),
+    'the phone modal rule restates its padding in the bleed vars');
+  assert(/\.modal-actions\{flex-wrap:wrap;\}/.test(phone),
+    'phone modal action rows wrap instead of overflowing the left edge');
+  assert(styleCss.includes('grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);'),
+    'the event time grid tracks have a zero floor');
+  assert(styleCss.includes('grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);'),
+    'the phone event time grid tracks have a zero floor');
+});
+
+// iOS Safari paints native date/time controls at their localised
+// string's intrinsic width, past the grid track (the End box over the
+// Start box, the sheet pannable), honouring neither the minmax(0,1fr)
+// tracks above nor capped inputs — v2.38.2 measured clean in Chromium
+// and desktop WebKit while Antoine's iPhone on v2.38.2 still showed
+// both faults. The fix binds the inputs themselves (width/min/max on
+// every modal date/time/datetime-local input, not just the event
+// grid's) and, on touch-primary devices only, strips the native
+// chrome: appearance:none is what makes iOS size the control like a
+// text field. The block must stay scoped to (hover:none) and
+// (pointer:coarse) — fine pointers keep the native control, so
+// desktop rendering is untouched (verified inert in Chromium and
+// WebKit desktop-class contexts; the active state verified under
+// touch-media emulation: values readable, indicator painted in
+// Chromium, showPicker live). Real-iOS efficacy rests on that
+// mechanism and Antoine's retest — no engine here can prove it.
+test('style.css modal date/time inputs are track-bound, with the iOS appearance reset touch-scoped', () => {
+  const bound = styleCss.match(/\.modal input\[type="date"\],\.modal input\[type="time"\],\.modal input\[type="datetime-local"\]\{([^}]*)\}/);
+  assert(bound && bound[1].includes('width:100%') && bound[1].includes('min-width:0') && bound[1].includes('max-width:100%') && bound[1].includes('box-sizing:border-box'),
+    'every modal date/time input carries its own width bounds, not just its track');
+  const touch = styleCss.slice(styleCss.indexOf('@media (hover:none) and (pointer:coarse)'));
+  assert(touch.length > 0 && touch.indexOf('@media (hover:none) and (pointer:coarse)') === 0,
+    'the touch-scoped block exists');
+  const reset = touch.match(/\.modal input\[type="date"\],\.modal input\[type="time"\],\.modal input\[type="datetime-local"\]\{([^}]*)\}/);
+  assert(reset && reset[1].includes('-webkit-appearance:none') && reset[1].includes('appearance:none'),
+    'the appearance reset strips the native chrome on touch devices');
+  assert(touch.includes('::-webkit-date-and-time-value') && touch.includes('margin:0'),
+    'the value pseudo margin is zeroed under appearance:none');
+  assert(touch.includes('.event-time-grid,.event-schedule-stack{overflow:hidden}'),
+    'the event datetime grid clips a still-wide control instead of widening the sheet');
+  const outside = styleCss.slice(0, styleCss.indexOf('@media (hover:none) and (pointer:coarse)'))
+    + touch.slice(touch.indexOf('}', touch.indexOf('.event-time-grid')) + 1);
+  assert(!/\.modal input\[type="(date|time)"\][^{]*\{[^}]*appearance:none/.test(outside),
+    'no appearance reset on modal date/time inputs outside the touch scope — desktops keep the native control');
 });
 
 // Phone Welcome rows are full-width, so they show titles, not the
@@ -756,9 +893,11 @@ test('style.css keeps the TODO inline-edit rows inside the card', () => {
 // arrow is painted flush against the edge on iOS Safari, so every
 // select outside a modal reuses the modal select's custom chevron
 // (appearance:none, 12px icon at right 12px, 32px right padding)
-// instead of the native arrow.
+// instead of the native arrow. The bucket choices are no longer
+// selects at all — the shared picker's trigger carries a Lucide
+// chevron inside its own padding.
 test('select chevrons sit clear of the right border', () => {
-  for (const cls of ['select.inline-edit-input', '.welcome-quick-cat-select']) {
+  for (const cls of ['select.inline-edit-input']) {
     const rule = styleCss.match(new RegExp(cls.replace('.', '\\.') + '\\{([^}]*)\\}'));
     assert(rule, `Missing ${cls} rule`);
     assert(rule[1].includes('appearance:none'), `${cls} must hide the native arrow, or it sits flush against the right border on iOS Safari`);
@@ -1315,7 +1454,7 @@ function loadSwipeHelpers() {
   const start = utils.indexOf('// ── Pure swipe helpers ──');
   const end = utils.indexOf('// ── End pure swipe helpers ──');
   assert(start !== -1 && end > start, 'could not find the pure swipe helpers block in utils.js');
-  return new Function(`${utils.slice(start, end)}; return { SWIPE_MIN_DX, SWIPE_MAX_DT_MS, SWIPE_MIN_RATIO, swipeDirection };`)();
+  return new Function(`${utils.slice(start, end)}; return { SWIPE_MIN_DX, SWIPE_MAX_DT_MS, SWIPE_MIN_RATIO, SWIPE_CONTENT_MARGIN, swipeDirection, swipeScope, swipeStartInRect };`)();
 }
 
 test('Swipe navigation: swipeDirection recognises quick mostly-horizontal swipes only', () => {
@@ -1330,6 +1469,36 @@ test('Swipe navigation: swipeDirection recognises quick mostly-horizontal swipes
   assert(swipeDirection(-80, 40, 150) === 'next', 'a mostly-horizontal diagonal still counts');
   assert(swipeDirection(-80, 60, 150) === null, 'a diagonal past the 1.5x ratio does not count');
   assert(swipeDirection(0, -120, 150) === null, 'a vertical swipe never switches tabs');
+});
+
+test('Swipe navigation: swipeScope routes a swipe by where it started', () => {
+  const { swipeScope } = loadSwipeHelpers();
+  assert(swipeScope() === 'tab', 'no descriptor falls through to tab switching');
+  assert(swipeScope({}) === 'tab', 'a swipe starting on no scoped surface switches tabs');
+  assert(swipeScope({ calendar: true }) === 'calendar', 'a swipe starting on the calendar grid navigates the calendar');
+  assert(swipeScope({ tip: true }) === 'tip', 'a swipe starting on a tip card steps through the tips');
+  assert(swipeScope({ calendar: false, tip: false }) === 'tab', 'explicit non-scope still switches tabs');
+  assert(swipeScope({ calendar: true, tip: true }) === 'tip',
+    'the scopes are disjoint subtrees; the tip tie-break only documents the order');
+});
+
+test('Swipe navigation: the calendar scope is the rendered content box plus a margin', () => {
+  const { swipeScope, swipeStartInRect, SWIPE_CONTENT_MARGIN } = loadSwipeHelpers();
+  // A short month on a phone: content (weekday header + day cells)
+  // occupies y 200..560 of a grid box that flex-fills down to y 780.
+  const rect = { top: 200, left: 0, bottom: 560, right: 390 };
+  assert(SWIPE_CONTENT_MARGIN === 32, 'the content margin is 32px');
+  const scoped = (x, y) => swipeScope({ calendar: swipeStartInRect(x, y, rect), tip: false });
+  assert(scoped(195, 400) === 'calendar', 'a start inside the rendered content navigates the calendar');
+  assert(scoped(195, 560) === 'calendar', 'a start on the last cell row still navigates the calendar');
+  assert(scoped(195, 560 + 32) === 'calendar', 'a start within the margin below the content still navigates the calendar');
+  assert(scoped(195, 560 + 33) === 'tab', 'a start past the margin switches tabs');
+  assert(scoped(195, 740) === 'tab', 'a start in the empty grid tail far below the cells switches tabs');
+  assert(scoped(195, 200 - 32) === 'calendar', 'the margin forgives a start just above the content too');
+  assert(scoped(195, 200 - 33) === 'tab', 'past the margin above the content switches tabs');
+  assert(swipeStartInRect(195, 400, null) === false, 'no rendered content (null rect) claims no swipe');
+  assert(swipeStartInRect(195, 575, rect, 10) === false, 'an explicit smaller margin is honoured');
+  assert(swipeStartInRect(195, 575, rect, 20) === true, 'an explicit larger margin is honoured');
 });
 
 test('Swipe navigation: main.js wires touch listeners mirroring Alt+Arrow', () => {
@@ -1361,6 +1530,199 @@ test('Swipe navigation: main.js wires touch listeners mirroring Alt+Arrow', () =
   const utils = jsFiles['utils.js'];
   assert(utils.includes('swipeDirection,'),
     'utils.js: swipeDirection must be exported');
+});
+
+test('Swipe navigation: scoped surfaces consume the swipe instead of switching tabs', () => {
+  const main = jsFiles['main.js'];
+  // The scope decision is one decision point in the touchend handler,
+  // factored through the pure helper — not a second listener.
+  assert(main.includes('swipeScope({'),
+    'main.js: the touchend handler must decide the swipe scope via swipeScope');
+  assert(main.includes("closest('#calendarGrid')"),
+    'main.js: the calendar scope is a swipe starting inside #calendarGrid (the toolbar above it stays tab behaviour)');
+  assert(main.includes("closest('.groups-tip-card')"),
+    'main.js: the tip scope is a swipe starting inside a .groups-tip-card');
+  assert(main.includes('window.calendarNav'),
+    'main.js: a calendar-scoped swipe must reuse calendarNav (no duplicated period logic)');
+  assert(main.includes('window.groupsTipStep'),
+    'main.js: a tip-scoped swipe must reuse groupsTipStep (which clamps at both ends)');
+  const scopeAt = main.indexOf('swipeScope({');
+  const tabsAt = main.indexOf('getVisibleTabs()', main.indexOf("addEventListener('touchend'"));
+  assert(scopeAt !== -1 && tabsAt > scopeAt,
+    'main.js: the scope dispatch must run before the tab fall-through in the same handler');
+  const utils = jsFiles['utils.js'];
+  assert(utils.includes('swipeScope,'),
+    'utils.js: swipeScope must be exported');
+  // The calendar scope is geometric: the start point is tested
+  // against the rendered content's rect (captured at touchstart from
+  // the calendar module), not the flex-filled grid box alone.
+  assert(main.includes('window.calendarContentRect'),
+    'main.js: the touchstart handler must capture the calendar content rect from the calendar module');
+  assert(main.includes('swipeStartInRect(startX, startY, startCalRect)'),
+    'main.js: the calendar scope must test the start point against the captured content rect');
+  assert(utils.includes('swipeStartInRect,') && utils.includes('SWIPE_CONTENT_MARGIN,'),
+    'utils.js: swipeStartInRect and SWIPE_CONTENT_MARGIN must be exported');
+  const calendar = jsFiles['calendar.js'];
+  assert(calendar.includes('function calendarContentRect()')
+    && calendar.includes('window.calendarContentRect = calendarContentRect;'),
+    'calendar.js: calendarContentRect must exist and be exposed on window for the swipe handler');
+  assert(calendar.includes("querySelectorAll('.cal-weekdays, .cal-day, .cal-mini, .cal-dayview')"),
+    'calendar.js: the content rect unions the rendered content (weekday header, day cells, mini-months, day list), never the stretching week/month row boxes');
+});
+
+test('Tips: stepping slides the neighbouring card in instead of flash-cutting', () => {
+  const groups = jsFiles['groups.js'];
+  assert(groups.includes('function _tipCardHtmlAt(index)'),
+    'groups.js: a per-index card renderer must exist so a slide can render both neighbours');
+  assert(groups.includes('function _slideToTip(next)') && groups.includes('_slideToTip(next);'),
+    'groups.js: step and goto must both route through the slide transition');
+  assert(groups.includes('groups-tip-track') && groups.includes("classList.add('is-sliding')"),
+    'groups.js: the slide must ride a track inside the clipped wrap');
+  assert(groups.includes("matchMedia('(prefers-reduced-motion: reduce)')"),
+    'groups.js: the slide must be gated on prefers-reduced-motion (instant swap under it)');
+  assert(groups.includes("typeof wrap.animate !== 'function'"),
+    'groups.js: without the Web Animations API the swap stays an instant repaint');
+  assert(styleCss.includes('.groups-tip-track{display:flex;')
+    && styleCss.includes('.groups-tips.is-sliding{overflow:hidden;}')
+    && styleCss.includes('.groups-tip-track>.groups-tip-card{flex:0 0 100%;'),
+    'style.css: the track lays the two cards side by side at full wrap width, clipped by the wrap');
+});
+
+test('Calendar: a swipe-scoped period change slides instead of flash-cutting', () => {
+  const calendar = jsFiles['calendar.js'];
+  assert(calendar.includes('function calendarNavAnimated(delta)')
+    && calendar.includes('window.calendarNavAnimated = calendarNavAnimated;'),
+    'calendar.js: the animated nav must exist and be exposed on window for the swipe handler');
+  // The anchor advance is one shared helper: the instant nav and
+  // the slide can never disagree about where a step lands.
+  assert(calendar.includes('function _advanceCalAnchor(delta)'),
+    'calendar.js: the anchor advance must be factored out of calendarNav');
+  const navBody = calendar.slice(
+    calendar.indexOf('function calendarNav(delta)'),
+    calendar.indexOf('function calendarNavAnimated(delta)'));
+  assert(navBody.includes('_advanceCalAnchor(delta)') && navBody.includes('renderCalendar()')
+    && !navBody.includes('cal-slide'),
+    'calendar.js: calendarNav stays the instant advance + plain render (buttons/keyboard never slide)');
+  assert(calendar.includes('cal-slide-track') && calendar.includes("classList.add('is-sliding')"),
+    'calendar.js: the slide must ride a track inside the clipped grid');
+  assert(calendar.includes("matchMedia('(prefers-reduced-motion: reduce)')")
+    && calendar.includes("typeof grid.animate !== 'function'"),
+    'calendar.js: the slide must be gated on prefers-reduced-motion and on the Web Animations API');
+  assert(calendar.includes('function _settleCalSlide()') && calendar.includes('_settleCalSlide();'),
+    'calendar.js: a nav requested mid-slide must settle the running slide first');
+  const renderBody = calendar.slice(
+    calendar.indexOf('function renderCalendar()'),
+    calendar.indexOf('function renderMonthView'));
+  assert(renderBody.includes('_cancelCalSlide();'),
+    'calendar.js: a plain repaint must cancel a running slide before it repaints');
+  assert(styleCss.includes('#calendarGrid.is-sliding{overflow:hidden;}')
+    && styleCss.includes('.cal-slide-track{display:flex;')
+    && styleCss.includes('.cal-slide-pane{flex:0 0 100%;'),
+    'style.css: the grid clips while sliding; the panes are full-width flex columns on a track');
+  const main = jsFiles['main.js'];
+  assert(main.includes('window.calendarNavAnimated || window.calendarNav'),
+    'main.js: a calendar-scoped swipe must take the animated nav, falling back to the plain one');
+});
+
+test('Swipe navigation: a swiped tab switch slides the incoming view in; other switches stay instant', () => {
+  const main = jsFiles['main.js'];
+  assert(main.includes('function switchView(view, skipHash, opts)'),
+    'main.js: switchView must take an opts param so only the swipe path can ask for the slide');
+  assert(main.includes('function _animateSwipedViewIn(view, dir)'),
+    'main.js: the incoming-view slide must be a dedicated helper');
+  assert(main.includes('opts.swipeDir') && main.includes('_animateSwipedViewIn(view, opts.swipeDir)'),
+    'main.js: switchView must slide only when a swipe direction was passed');
+  assert(main.includes("switchView(tabs[next].key, false, { swipeDir: dir })"),
+    'main.js: the swipe handler must pass its direction to switchView');
+  assert(main.includes("matchMedia('(prefers-reduced-motion: reduce)')"),
+    'main.js: the view slide must be gated on prefers-reduced-motion');
+  // The keyboard path (Alt+Arrow) must not pass a direction.
+  const kb = main.slice(
+    main.indexOf('KEYBOARD SHORTCUT'),
+    main.indexOf('window.switchView = switchView;'));
+  assert(kb.includes('switchView(tabs[next].key);') && !kb.includes('swipeDir'),
+    'main.js: Alt+Arrow keeps the instant switch');
+});
+
+// ===================================================================
+// 22d2. renderMd underscore italic: _text_ → <em>, Slack-style
+// boundaries — snake_case, URLs and code stay literal
+// ===================================================================
+function loadRenderMd() {
+  const utils = jsFiles['utils.js'];
+  const start = utils.indexOf('function esc(');
+  const bt = utils.indexOf('function buildTable');
+  const end = utils.indexOf('\n}', bt) + 2;
+  const dlStart = utils.indexOf('const DEEP_LINK_TYPE_MAP');
+  const pdl = utils.indexOf('function parseDeepLink');
+  const pdlEnd = utils.indexOf('\n}', pdl) + 2;
+  assert(start !== -1 && end > start && dlStart !== -1 && pdlEnd > pdl, 'could not slice renderMd out of utils.js');
+  // esc() reads textContent → innerHTML off a scratch element; the
+  // stub serialises a text node the way a browser does.
+  const fakeDocument = {
+    createElement: () => ({
+      _t: '',
+      set textContent(v) { this._t = v; },
+      get innerHTML() { return this._t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
+    }),
+  };
+  return new Function('document', `${utils.slice(start, end)}\n${utils.slice(dlStart, pdlEnd)}; return { renderMd, mdPlainText };`)(fakeDocument);
+}
+
+test('renderMd: underscore italic renders at word boundaries only', () => {
+  const { renderMd } = loadRenderMd();
+  assert(renderMd('_em_') === '<em>em</em>', 'a lone _em_ is italic');
+  assert(renderMd('word _em_ word') === 'word <em>em</em> word', 'spaced _em_ is italic');
+  assert(renderMd('(_em_)') === '(<em>em</em>)', 'parenthesised _em_ is italic');
+  assert(renderMd('**gras** et _italique_') === '<strong>gras</strong> et <em>italique</em>', 'bold and underscore italic coexist');
+  assert(renderMd('**_both_**') === '<strong><em>both</em></strong>', 'underscore italic nests inside bold');
+  assert(renderMd('_one_ and _two_') === '<em>one</em> and <em>two</em>', 'two spans on one line both render');
+  assert(renderMd('_a_b_') === '<em>a_b</em>', 'an underscore inside a span does not close it early');
+  assert(renderMd('le _café_ oui') === 'le <em>café</em> oui', 'accented letters are word characters for the boundaries');
+});
+
+test('renderMd: underscores stay literal in identifiers, URLs and code', () => {
+  const { renderMd, mdPlainText } = loadRenderMd();
+  assert(renderMd('a_b_c') === 'a_b_c', 'snake_case is untouched');
+  assert(renderMd('café_em_ non') === 'café_em_ non', 'an opening _ after a letter never fires');
+  assert(renderMd('foo _bar_baz') === 'foo _bar_baz', 'a closing _ before a letter never fires');
+  assert(renderMd('_em') === '_em', 'an unbalanced _ is untouched');
+  assert(renderMd('_ spaced _') === '_ spaced _', 'whitespace inside the markers never fires');
+  assert(renderMd('__double__') === '__double__', '__ is not parsed (bold is **)');
+  assert(renderMd('`a_b_c`') === '<code class="md-inline-code">a_b_c</code>', 'underscores in a code span stay literal');
+  assert(renderMd('`_em_`') === '<code class="md-inline-code">_em_</code>', 'a code span of _em_ stays literal');
+  assert(renderMd('```\n_code_ block\n```') === '<pre class="md-code-block"><code>_code_ block</code></pre>', 'underscores in a code block stay literal');
+  assert(renderMd('[text](https://example.com/a_b_c)') === '<a href="https://example.com/a_b_c" target="_blank" rel="noopener">text</a>',
+    'underscores in a markdown link URL stay literal');
+  assert(renderMd('see https://example.com/my_page_here now') === 'see <a href="https://example.com/my_page_here" target="_blank" rel="noopener">https://example.com/my_page_here</a> now',
+    'underscores in a bare URL stay literal');
+  assert(renderMd('https://example.com/_foo_/') === '<a href="https://example.com/_foo_/" target="_blank" rel="noopener">https://example.com/_foo_/</a>',
+    'a _word_ segment inside a URL is not emphasis');
+  assert(renderMd('[_em_](https://example.com)') === '<a href="https://example.com" target="_blank" rel="noopener"><em>em</em></a>',
+    'a link label can still be italic');
+  assert(mdPlainText('a _em_ and a_b_c') === 'a em and a_b_c', 'mdPlainText strips the same markers and no others');
+});
+
+test('mdPlainText: underscores inside code and bare URLs are literal text, not emphasis', () => {
+  const { mdPlainText } = loadRenderMd();
+  // The audit's two examples: renderMd displays both intact, so the
+  // plain text must too — the code delimiters going first must not
+  // expose the contents to the emphasis passes.
+  assert(mdPlainText('`_my_var_`') === '_my_var_', 'a code span keeps its underscores');
+  assert(mdPlainText('https://example.com/_foo_/') === 'https://example.com/_foo_/', 'a _word_ segment inside a bare URL is not emphasis');
+  assert(mdPlainText('see www.example.com/_foo_/ now') === 'see www.example.com/_foo_/ now', 'a www. bare URL keeps its underscores');
+  assert(mdPlainText('```js\n_my_var_\n```') === '_my_var_\n', 'a code block keeps its contents verbatim');
+  assert(mdPlainText('run `_my_var_` then _go_') === 'run _my_var_ then go', 'code stays literal while prose emphasis still strips');
+  // The lift covers every emphasis pass, not just the underscore one:
+  // markers inside code are content the renderer shows as written.
+  assert(mdPlainText('`**not bold**`') === '**not bold**', 'asterisk markers inside a code span are content, not emphasis');
+  // Emphasis stripping on unprotected text is unchanged.
+  assert(mdPlainText('a _b_ c') === 'a b c', 'underscore emphasis still strips in prose');
+  assert(mdPlainText('x_y_z and a_b_c') === 'x_y_z and a_b_c', 'intraword underscores stay literal');
+  // A link's URL never reaches the emphasis passes: the label comes
+  // out clean however many underscores the address carries.
+  assert(mdPlainText('[docs](https://example.com/_foo_/)') === 'docs', 'a link keeps its label, URL underscores irrelevant');
+  assert(mdPlainText('[the _guide_](https://example.com/_foo_/)') === 'the guide', 'label emphasis strips, URL underscores do not corrupt it');
 });
 
 // ===================================================================
@@ -1631,7 +1993,7 @@ test('Chunk repair: a duplicate index keeps the reviewed copy', () => {
 
 test('Chunk repair: refreshFlashcards repairs by delta and never deletes by text_id', () => {
   const fc = jsFiles['flashcards.js'];
-  const start = fc.indexOf('async function refreshFlashcards()');
+  const start = fc.indexOf('async function loadFlashcards()');
   const end = fc.indexOf('// ── Deck Nav Buttons ──', start);
   assert(start !== -1 && end > start, 'could not find refreshFlashcards in flashcards.js');
   const body = fc.slice(start, end);
@@ -2566,6 +2928,281 @@ test('toggleListItemCheck has per-item pending guard and button state', () => {
 });
 
 // ===================================================================
+// 25e2. List check toggle exposes its state: aria-pressed + i18n name
+// ===================================================================
+test('list check button carries aria-pressed and an i18n name', () => {
+  const lists = jsFiles['lists.js'];
+  assert(!lists.includes('title="Toggle"'),
+    'lists.js: the check button title must not be the hardcoded English "Toggle"');
+
+  // Render the real row builder with stubbed collaborators and inspect
+  // the emitted button for a checked and an unchecked item.
+  const start = lists.indexOf('function renderListItem(');
+  const end = lists.indexOf('function renderListNavButtons', start);
+  assert(start !== -1 && end !== -1, 'lists.js: renderListItem block not found');
+  const renderListItem = new Function(
+    'isMasked', 'listItemPrivacyChain', 'lucideIcon', 'truncateWithShowMore',
+    'MAX_META_DISPLAY', 'attachmentsHtml', 'listItemAttachments', 'state',
+    'sharedBadge', 'esc', 't', 'privacyMaskHtml', 'privacyEyeBtn',
+    'privacyKey', 'privacyActionBtn', '_myCreatedSharedListItemIds',
+    `${lists.slice(start, end)}; return renderListItem;`
+  )(
+    () => false, () => [], () => '<svg></svg>', (text) => String(text),
+    120, () => '', { pendingFor: () => [] },
+    { driveAdapter: null, sharing: null },
+    () => '', (s) => String(s),
+    (k) => ({ 'common.done': 'Done', 'common.undo': 'Undo' })[k] || k,
+    () => '', () => '', () => '', () => '', new Set()
+  );
+  const btnOf = (html) => {
+    const m = html.match(/<button class="list-check-btn"[^>]*>/);
+    assert(m, 'renderListItem must emit the .list-check-btn button');
+    return m[0];
+  };
+  const checkedBtn = btnOf(renderListItem({ id: 'a', text: 'x', checked: 1 }));
+  assert(checkedBtn.includes('aria-pressed="true"'),
+    'a checked item must render aria-pressed="true"');
+  assert(checkedBtn.includes('title="Undo"') && checkedBtn.includes('aria-label="Undo"'),
+    'a checked item names the button with common.undo');
+  const uncheckedBtn = btnOf(renderListItem({ id: 'b', text: 'y', checked: 0 }));
+  assert(uncheckedBtn.includes('aria-pressed="false"'),
+    'an unchecked item must render aria-pressed="false"');
+  assert(uncheckedBtn.includes('title="Done"') && uncheckedBtn.includes('aria-label="Done"'),
+    'an unchecked item names the button with common.done');
+
+  // The toggle handler re-asserts aria-pressed from the settled state in
+  // its finally, so the no-repaint error path cannot leave it stale.
+  const fnStart = lists.indexOf('async function toggleListItemCheck');
+  const fnEnd = lists.indexOf('async function deleteListItem', fnStart);
+  const fn = lists.slice(fnStart, fnEnd);
+  assert(fn.includes("setAttribute('aria-pressed'") && fn.includes('settled.checked'),
+    'toggleListItemCheck must re-assert aria-pressed from the settled item state');
+});
+
+// ===================================================================
+// 25e3. List JSON export: displayed content only, display order,
+// section name-tree
+// ===================================================================
+test('list JSON export builders emit displayed content in display order', () => {
+  const lists = jsFiles['lists.js'];
+  const start = lists.indexOf('// ── Pure list JSON export builders ──');
+  const end = lists.indexOf('// ── End pure list JSON export builders ──');
+  assert(start !== -1 && end !== -1, 'lists.js: pure JSON export builders block not found');
+  // listItemExportEntry calls normalizeAttachments from the shared
+  // module — concatenate its pure block, same idiom as
+  // loadListItemHelpers.
+  const attJs = jsFiles['attachments.js'];
+  const attStart = attJs.indexOf('// ── Pure attachment helpers ──');
+  const attEnd = attJs.indexOf('// ── End pure attachment helpers ──');
+  assert(attStart !== -1 && attEnd > attStart, 'attachments.js: pure attachment helpers block not found');
+  const { buildListBucketExport, buildListSectionExport, listExportFileName } = new Function(
+    `${attJs.slice(attStart, attEnd)}\n${lists.slice(start, end)}; return { buildListBucketExport, buildListSectionExport, listExportFileName };`
+  )();
+
+  const items = [
+    { id: 'i2', list_id: 'b1', text: 'Second', checked: 0, note: 'a note', sort_order: 1, created_at: 't2', updated_at: 't2' },
+    { id: 'i1', list_id: 'b1', text: 'First', checked: 0, note: null, sort_order: 0, created_at: 't1', updated_at: 't1' },
+    { id: 'i3', list_id: 'b1', text: 'Done one', checked: 1, note: null, sort_order: 0, created_at: 't3', updated_at: 't3' },
+    { id: 'i4', list_id: 'b1', text: 'With files', checked: 0, note: null, sort_order: 2, attachments: [{ drive_file_id: 'f1', name: 'a.pdf', size: 10, url: 'https://drive.google.com/file/d/f1/view', uploaded_by: 'demo' }], shared_id: 'sh1', shared_group_id: 'g1', privacy: 'hidden', _shared: { payload: {} }, created_at: 't4', updated_at: 't4' },
+    { id: 'i5', list_id: 'b1', text: 'No files', checked: 0, note: null, sort_order: 3, attachments: [], created_at: 't5', updated_at: 't5' },
+    { id: 'x1', list_id: 'b2', text: 'Other bucket', checked: 0, note: null, sort_order: 0, created_at: 't6', updated_at: 't6' },
+  ];
+
+  const bucket = buildListBucketExport(items, 'b1');
+  assert(Array.isArray(bucket) && bucket.length === 5, 'bucket export is an array of that bucket\'s items only');
+  assert(bucket.map(i => i.text).join(',') === 'First,Second,With files,No files,Done one',
+    'bucket export order: unchecked by sort_order, checked at the bottom');
+  const noted = bucket.find(i => i.text === 'Second');
+  assert(JSON.stringify(Object.keys(noted)) === JSON.stringify(['text', 'note', 'checked']),
+    'entry keys are text, note, checked — in that order');
+  assert(noted.note === 'a note' && noted.checked === false, 'note carries through; checked is a real boolean');
+  const first = bucket.find(i => i.text === 'First');
+  assert(!('note' in first), 'an empty note is omitted — nothing is displayed');
+  assert(bucket.find(i => i.text === 'Done one').checked === true, 'a stored 1 exports as boolean true');
+  const withFiles = bucket.find(i => i.text === 'With files');
+  assert(JSON.stringify(Object.keys(withFiles)) === JSON.stringify(['text', 'checked', 'attachments']),
+    'attachments come after checked when present');
+  assert(withFiles.attachments.length === 1 && withFiles.attachments[0].name === 'a.pdf',
+    'attachments export as the stored parsed array');
+  assert(!('attachments' in bucket.find(i => i.text === 'No files')),
+    'empty attachments are omitted');
+  assert(!/"id"|"list_id"|"sort_order"|"shared|"_shared"|"privacy"|"owner_id"|"created_at"|"updated_at"/.test(JSON.stringify(bucket)),
+    'no ids, sort order, sharing fields or timestamps anywhere in the bucket export');
+  assert(JSON.stringify(buildListBucketExport(items, 'no-such-bucket')) === '[]',
+    'an empty bucket exports an empty array');
+
+  const node = (row, kind, children = []) => ({ id: row.id, row, kind, children });
+  const b1 = node({ id: 'b1', name: 'Bucket One', color: '#14b8a6', icon: 'list' }, 'bucket');
+  const b2 = node({ id: 'b2', name: 'Bucket Two' }, 'bucket');
+  const sub = node({ id: 's2', name: 'Sub', color: '#8b5cf6', icon: 'folder' }, 'section', [b2]);
+  const secNode = node({ id: 's1', name: 'Sec', shortname: 'S', color: '#8b5cf6', icon: 'folder' }, 'section', [b1, sub]);
+  const sec = buildListSectionExport(secNode, items);
+  assert(JSON.stringify(Object.keys(sec)) === JSON.stringify(['name', 'buckets', 'sections']),
+    'section export keys are name, buckets, sections — in that order');
+  assert(sec.name === 'Sec', 'the section exports by name only (no colour/icon/shortname)');
+  assert(sec.buckets.length === 1 && sec.buckets[0].name === 'Bucket One',
+    'direct buckets nest under the section by name');
+  assert(JSON.stringify(Object.keys(sec.buckets[0])) === JSON.stringify(['name', 'items']),
+    'a bucket node is exactly { name, items }');
+  assert(sec.buckets[0].items.map(i => i.text).join(',') === 'First,Second,With files,No files,Done one',
+    'bucket items keep display order inside the section export');
+  assert(sec.sections.length === 1 && sec.sections[0].name === 'Sub',
+    'sub-sections nest recursively under sections');
+  assert(sec.sections[0].buckets[0].name === 'Bucket Two'
+    && sec.sections[0].buckets[0].items.map(i => i.text).join(',') === 'Other bucket',
+    'the sub-section carries its own buckets and items');
+  assert(!('sections' in sec.sections[0]), 'a section with no sub-sections has no sections key');
+  const bucketsOnly = buildListSectionExport(node({ id: 's3', name: 'Flat' }, 'section', [b1]), items);
+  assert('buckets' in bucketsOnly && !('sections' in bucketsOnly),
+    'a section holding only buckets has no sections key');
+  const sectionsOnly = buildListSectionExport(node({ id: 's4', name: 'Outer' }, 'section', [sub]), items);
+  assert(!('buckets' in sectionsOnly) && 'sections' in sectionsOnly,
+    'a section holding only sub-sections has no buckets key');
+  assert(!/"id"|"list_id"|"sort_order"|"color"|"icon"|"shortname"/.test(JSON.stringify(sec)),
+    'no ids or node display metadata anywhere in the section export');
+
+  assert(listExportFileName({ name: 'Travel Destinations' }) === 'Travel Destinations.json', 'filename from the node name');
+  assert(listExportFileName({ name: 'a/b:c*d?' }) === 'a-b-c-d-.json', 'filename sanitises hostile characters');
+  assert(listExportFileName({ name: '  ' }) === 'list.json', 'a blank name falls back');
+  assert(listExportFileName({ name: '..' }) === 'list.json', 'a dot-only name falls back');
+  assert(listExportFileName({}) === 'list.json', 'a missing name falls back');
+});
+
+test('list JSON export is wired into both header kebabs and delegation', () => {
+  const lists = jsFiles['lists.js'];
+  assert((lists.match(/data-action="export-list-json-copy"/g) || []).length === 2,
+    'copy-as-JSON entry appears on the bucket and the section header');
+  assert((lists.match(/data-action="export-list-json-download"/g) || []).length === 2,
+    'download-JSON entry appears on the bucket and the section header');
+  assert(lists.includes('window.exportListJsonCopy = exportListJsonCopy')
+    && lists.includes('window.exportListJsonDownload = exportListJsonDownload'),
+    'export handlers are exposed on window');
+  const delegation = jsFiles['delegation.js'];
+  assert(delegation.includes("case 'export-list-json-copy': callWindow('exportListJsonCopy', [getId(el)]);"),
+    'delegation routes the copy export');
+  assert(delegation.includes("case 'export-list-json-download': callWindow('exportListJsonDownload', [getId(el)]);"),
+    'delegation routes the download export');
+});
+
+test('list JSON export mirrors the active search filter', async () => {
+  const lists = jsFiles['lists.js'];
+  const sp = await import(pathToFileURL(path.join(JS_DIR, 'sections-pure.js')).href);
+  const pp = await import(pathToFileURL(path.join(JS_DIR, 'privacy-pure.js')).href);
+  pp.clearPrivacyReveals();
+
+  // Drive the real resolveListJsonExport (plus the render path's own
+  // search helpers, sliced from lists.js) with fake module state:
+  // the pure blocks the builder test uses, listNodeNameMatches,
+  // listNodeSearchVisible, and the resolver block, with the module
+  // globals they read passed in as factory arguments.
+  const attJs = jsFiles['attachments.js'];
+  const attStart = attJs.indexOf('// ── Pure attachment helpers ──');
+  const attEnd = attJs.indexOf('// ── End pure attachment helpers ──');
+  const itemStart = lists.indexOf('// ── Pure list-item helpers ──');
+  const itemEnd = lists.indexOf('// ── End pure list-item helpers ──');
+  const expStart = lists.indexOf('// ── Pure list JSON export builders ──');
+  const expEnd = lists.indexOf('// ── End pure list JSON export builders ──');
+  assert(attStart !== -1 && itemStart !== -1 && expStart !== -1, 'lists export search test: pure blocks not found');
+  const nameStart = lists.indexOf('function listNodeNameMatches');
+  const nameEnd = lists.indexOf('\n}', nameStart) + 2;
+  const visStart = lists.indexOf('function listNodeSearchVisible');
+  const visEnd = lists.indexOf('\n}', visStart) + 2;
+  const resStart = lists.indexOf('function listItemsShownUnderSearch');
+  const resEnd = lists.indexOf('async function copyListJsonText');
+  assert(nameStart !== -1 && visStart !== -1 && resStart !== -1 && resEnd > resStart,
+    'lists export search test: search/resolver blocks not found');
+  const makeResolver = new Function('state', '_listTree', 'listSearchQuery', 'listRowById',
+    'isSectionRow', 'descendantsOf', 'descendantBucketIds', 'isMasked', 'listItemPrivacyChain', 'listNodePrivacyChain',
+    `${attJs.slice(attStart, attEnd)}\n${lists.slice(itemStart, itemEnd)}\n${lists.slice(expStart, expEnd)}\n${lists.slice(nameStart, nameEnd)}\n${lists.slice(visStart, visEnd)}\n${lists.slice(resStart, resEnd)}; return { resolveListJsonExport };`);
+
+  const rows = [
+    { id: 's1', name: 'Trips', kind: 'section', parent_id: null, sort_order: 0 },
+    { id: 'b1', name: 'Packing', kind: 'bucket', parent_id: 's1', sort_order: 0 },
+    { id: 'b2', name: 'Souvenirs', kind: 'bucket', parent_id: 's1', sort_order: 1 },
+    { id: 's2', name: 'Europe', kind: 'section', parent_id: 's1', sort_order: 2 },
+    { id: 'b3', name: 'Passport photos', kind: 'bucket', parent_id: 's2', sort_order: 0 },
+    { id: 'b4', name: 'Rome', kind: 'bucket', parent_id: 's2', sort_order: 1 },
+    { id: 'b5', name: 'Expenses', kind: 'bucket', parent_id: null, sort_order: 1 },
+  ];
+  const items = [
+    { id: 'p1', list_id: 'b1', text: 'Passport', checked: 0, note: null, sort_order: 0 },
+    { id: 'p2', list_id: 'b1', text: 'Charger', checked: 0, note: null, sort_order: 1 },
+    { id: 'p3', list_id: 'b1', text: 'Passport secret', checked: 0, note: null, sort_order: 2, privacy: 'hidden' },
+    { id: 'p4', list_id: 'b2', text: 'Postcards', checked: 0, note: null, sort_order: 0 },
+    { id: 'p5', list_id: 'b3', text: 'Visa form', checked: 0, note: null, sort_order: 0 },
+    { id: 'p6', list_id: 'b3', text: 'Passport copy', checked: 0, note: null, sort_order: 1 },
+    { id: 'p7', list_id: 'b4', text: 'Colosseum', checked: 0, note: null, sort_order: 0 },
+    // A standalone bucket exercising text, note and attachment-name
+    // matches, a non-match, and a masked match.
+    { id: 'r1', list_id: 'b5', text: 'Receipt for taxi', checked: 0, note: null, sort_order: 0 },
+    { id: 'r2', list_id: 'b5', text: 'Lunch', checked: 0, note: 'keep the receipt', sort_order: 1 },
+    { id: 'r3', list_id: 'b5', text: 'Photo', checked: 0, note: null, sort_order: 2, attachments: [{ drive_file_id: 'f9', name: 'receipt.jpg', size: 5, url: 'https://drive.google.com/file/d/f9/view', uploaded_by: 'demo' }] },
+    { id: 'r4', list_id: 'b5', text: 'Unrelated', checked: 0, note: null, sort_order: 3 },
+    { id: 'r5', list_id: 'b5', text: 'Receipt secret', checked: 0, note: null, sort_order: 4, privacy: 'hidden' },
+  ];
+  const tree = sp.buildSectionTree(rows);
+  const state = { allLists: rows, allListItems: items };
+  const itemChain = (item) => pp.privacyChainForItem({ table: 'list_items', row: item, bucketTable: 'lists', bucketId: item.list_id, byId: tree.byId });
+  const nodeChain = (id) => pp.privacyChainForNode('lists', id, tree.byId);
+  const resolveFor = (q) => makeResolver(state, tree, q,
+    (id) => rows.find(r => r.id === id) || null,
+    sp.isSectionRow, sp.descendantsOf, sp.descendantBucketIds, pp.isMasked, itemChain, nodeChain).resolveListJsonExport;
+  // The gate decision exportListJson makes over a resolved export.
+  const wouldGate = (r) => r.nodeRows.some(row => pp.isMasked(nodeChain(row.id)))
+    || r.scopeItems.some(i => pp.isMasked(itemChain(i)));
+
+  // Bucket under search: text, note and attachment-name matches only;
+  // the masked match is neither exported nor gate-triggering.
+  const bucketSearch = resolveFor('receipt')('b5');
+  assert(bucketSearch.value.map(i => i.text).join(',') === 'Receipt for taxi,Lunch,Photo',
+    'bucket export under search carries only the matching items');
+  assert(bucketSearch.scopeItems.map(i => i.id).join(',') === 'r1,r2,r3',
+    'bucket gate scope under search is the exported set');
+  assert(!wouldGate(bucketSearch), 'a masked item the search excludes does not trigger the reveal gate');
+
+  // Section under search: the hidden descendant bucket is absent, the
+  // name-matched bucket is present with its matching items only, and
+  // the masked item is out of the payload and the gate scope.
+  const secSearch = resolveFor('passport')('s1');
+  assert(secSearch.value.name === 'Trips', 'section export root under search');
+  assert(secSearch.value.buckets.length === 1 && secSearch.value.buckets[0].name === 'Packing',
+    'a descendant bucket with no match and no name match is absent under search');
+  assert(secSearch.value.buckets[0].items.map(i => i.text).join(',') === 'Passport',
+    'a shown bucket contributes only its matching items (masked match excluded)');
+  assert(secSearch.value.sections.length === 1 && secSearch.value.sections[0].name === 'Europe',
+    'a sub-section with a matching descendant stays in the export');
+  const europe = secSearch.value.sections[0];
+  assert(europe.buckets.length === 1 && europe.buckets[0].name === 'Passport photos',
+    'the name-matched bucket is present; the unmatched one is absent');
+  assert(europe.buckets[0].items.map(i => i.text).join(',') === 'Passport copy',
+    'a name-matched bucket still contributes only its matching items');
+  assert(secSearch.nodeRows.map(r => r.id).join(',') === 's1,b1,s2,b3',
+    'section gate scope follows the exported nodes under search');
+  assert(secSearch.scopeItems.map(i => i.id).join(',') === 'p1,p6',
+    'section gate scope follows the exported items under search');
+  assert(!wouldGate(secSearch), 'no masked content in the searched export, so no reveal gate');
+
+  // A section name match brings every descendant node along, with
+  // items still filtered per item — exactly the on-screen cards.
+  const secName = resolveFor('trips')('s1');
+  assert(secName.value.buckets.map(b => b.name).join(',') === 'Packing,Souvenirs',
+    'a section name match keeps every direct bucket in the export');
+  assert(secName.value.buckets[0].items.length === 0 && secName.value.buckets[1].items.length === 0,
+    'name-brought buckets render empty when no item matches, and export empty too');
+  assert(secName.value.sections[0].buckets.map(b => b.name).join(',') === 'Passport photos,Rome',
+    'a section name match keeps the nested buckets too');
+
+  // No query: the export is the full content, gate included.
+  const full = resolveFor('')('s1');
+  assert(full.scopeItems.length === 7, 'unfiltered section export covers every descendant item');
+  assert(full.value.buckets[0].items.map(i => i.text).join(',') === 'Passport,Charger,Passport secret',
+    'unfiltered export keeps the masked item in the payload (behind the gate)');
+  assert(wouldGate(full), 'unfiltered export of masked content still routes through the reveal gate');
+  const fullBucket = resolveFor('')('b5');
+  assert(fullBucket.value.length === 5, 'unfiltered bucket export carries every item');
+});
+
+// ===================================================================
 // 25f. Shared list add action passes the clicked button element
 // ===================================================================
 test('Shared list add action passes clicked button element', () => {
@@ -2820,8 +3457,8 @@ test('sharing group load is all-or-nothing: a failed file download skips the who
   const dlBody = drive.slice(dlStart, dlEnd);
   assert(!dlBody.includes('return null'),
     'loadGroup must not degrade failed item downloads to null (partial group)');
-  assert(dlBody.includes('throw downloadError(`${ITEM_TYPES[i]}.json for group ${groupId}`, err)'),
-    'loadGroup must throw a labeled error when an item-file download fails');
+  assert(dlBody.includes('throw downloadError(`${fileKeys[i]}.json for group ${groupId}`, err)'),
+    'loadGroup must throw a labeled error when a file download fails, conversation files included');
 
   // loadAll: a joined load that fails with definite access loss (404, or a
   // 403 with a known access-loss reason) is purged immediately via
@@ -3292,7 +3929,7 @@ test('Group tab shows with loading state while init is pending', () => {
   // pane was removed). The tab renders a loading state while the async
   // Drive sharing init is pending and fills in on completion.
   const groups = fs.readFileSync(path.join(JS_DIR, 'groups.js'), 'utf-8');
-  const renderFn = groups.slice(groups.indexOf('async function renderGroups'));
+  const renderFn = groups.slice(groups.indexOf('async function paintGroups'));
   assert(renderFn.includes("'googledrive'") && renderFn.includes("t('common.loading')"),
     'renderGroups must render a loading state while Drive sharing init is pending');
   assert(renderFn.includes('sharingInitFailed'),
@@ -4059,6 +4696,190 @@ test('restore skips the legacy sharing tables by name', () => {
     'restore must filter the backup manifest through the legacy skip');
   assert(mainSrc.includes('const importOrder = metaTables;') && mainSrc.includes('for (const table of metaTables)'),
     'the insert order and the demo/drive reseed must both use the filtered manifest');
+});
+
+test('backup restore: category tables are reinstated verbatim, not re-derived (demo path)', async () => {
+  const { createDemoAdapter } =
+    await import(pathToFileURL(path.join(__dirname, '..', 'js', 'adapters', 'demo.js')).href);
+  const { materializeDemoCategories } =
+    await import(pathToFileURL(path.join(JS_DIR, 'demo-categories.js')).href);
+  // A backup-shaped dataset: category rows are authoritative and items
+  // carry leaf names + exported FKs (the audit's shape — Reading >
+  // Non-Fiction > History is three levels). Ids are foreign (bk-*) so a
+  // re-derivation, which mints demo-cat-* ids, cannot pass unnoticed.
+  const cat = (id, name, kind, parent_id, sort_order, extra = {}) => ({
+    id, name, shortname: null, color: '#3b82f6', sort_order,
+    is_protected: false, kind, parent_id,
+    created_at: '2026-01-01', updated_at: '2026-01-01', ...extra,
+  });
+  const prot = (id, name, sort_order) => cat(id, name, 'bucket', null, sort_order, { is_protected: true });
+  const backup = {
+    todo_categories: [
+      prot('bk-tc-default', '', 0), prot('bk-tc-shared', '__shared__', 9999),
+      cat('bk-tc-personal', 'Personal', 'bucket', null, 1),
+      cat('bk-tc-reading', 'Reading', 'section', null, 2),
+      cat('bk-tc-fiction', 'Fiction', 'bucket', 'bk-tc-reading', 0),
+      cat('bk-tc-essays', 'Essays', 'bucket', 'bk-tc-reading', 1),
+      cat('bk-tc-nonfic', 'Non-Fiction', 'section', 'bk-tc-reading', 2),
+      cat('bk-tc-history', 'History', 'bucket', 'bk-tc-nonfic', 0),
+      cat('bk-tc-science', 'Science', 'bucket', 'bk-tc-nonfic', 1),
+      cat('bk-tc-work', 'Work', 'bucket', null, 3),
+    ],
+    habit_categories: [
+      prot('bk-hc-default', '', 0), prot('bk-hc-shared', '__shared__', 9999),
+      cat('bk-hc-health', 'Health', 'section', null, 1),
+      cat('bk-hc-sleep', 'Sleep', 'bucket', 'bk-hc-health', 0),
+      cat('bk-hc-fitness', 'Fitness', 'bucket', null, 2),
+    ],
+    flashcard_decks: [
+      prot('bk-fd-default', '', 0), prot('bk-fd-shared', '__shared__', 9999),
+      cat('bk-fd-geo', 'Geography', 'section', null, 1),
+      cat('bk-fd-capitals', 'World Capitals', 'bucket', 'bk-fd-geo', 0),
+      cat('bk-fd-vocab', 'Vocabulary', 'bucket', null, 2),
+    ],
+    todos: [
+      { id: 'bk-t1', text: 'novel', category: 'Fiction', category_id: 'bk-tc-fiction' },
+      { id: 'bk-t2', text: 'rome', category: 'History', category_id: 'bk-tc-history' },
+      { id: 'bk-t3', text: 'dangling fk', category: 'Fiction', category_id: 'bk-gone' },
+      { id: 'bk-t4', text: 'path, no fk', category: 'Reading > Non-Fiction > Science', category_id: null },
+      { id: 'bk-t5', text: 'uncategorised', category: '', category_id: null },
+    ],
+    habits: [{ id: 'bk-h1', name: 'read in bed', category: 'Sleep', category_id: 'bk-hc-sleep' }],
+    flashcards: [{ id: 'bk-f1', front: 'France', deck: 'World Capitals', deck_id: 'bk-fd-capitals' }],
+    texts: [],
+  };
+  const ALL_CATS = ['todo_categories', 'habit_categories', 'flashcard_decks'];
+
+  // The restore sequence performImportFromText runs on in-memory
+  // backends: reseed the backup, then materialize with preserve.
+  const adapter = createDemoAdapter({});
+  adapter.reseed(backup);
+  materializeDemoCategories(adapter._store, backup, { preserveTables: ALL_CATS });
+  const store = adapter._store;
+
+  for (const table of ALL_CATS) {
+    assert(store[table].length === backup[table].length,
+      `${table}: all ${backup[table].length} rows restored, got ${store[table].length}`);
+    const byId = new Map(store[table].map(r => [r.id, r]));
+    for (const row of backup[table]) {
+      const got = byId.get(row.id);
+      assert(got && got.name === row.name && got.kind === row.kind
+        && (got.parent_id ?? null) === (row.parent_id ?? null) && got.sort_order === row.sort_order,
+        `${table}: row ${row.id} restored verbatim (name/kind/parent_id/sort_order)`);
+    }
+    assert(store[table].filter(r => r.is_protected).length === 2,
+      `${table}: exactly one protected pair after restore`);
+  }
+  const tcById = new Map(store.todo_categories.map(r => [r.id, r]));
+  assert(tcById.get('bk-tc-history').parent_id === 'bk-tc-nonfic'
+    && tcById.get('bk-tc-nonfic').parent_id === 'bk-tc-reading',
+    'the 3-level chain Reading > Non-Fiction > History survives the restore');
+  const todoById = new Map(store.todos.map(t => [t.id, t]));
+  assert(todoById.get('bk-t1').category_id === 'bk-tc-fiction' && todoById.get('bk-t2').category_id === 'bk-tc-history',
+    'todos keep their exported category_id');
+  assert(todoById.get('bk-t3').category_id === 'bk-tc-fiction',
+    'a dangling category_id is repaired from the leaf category string');
+  assert(todoById.get('bk-t4').category_id === 'bk-tc-science',
+    'a path category string with no FK resolves by walking the restored tree');
+  assert(todoById.get('bk-t5').category_id === 'bk-tc-default',
+    'an uncategorised todo falls back to the protected default row');
+  assert(store.habits[0].category_id === 'bk-hc-sleep' && store.flashcards[0].deck_id === 'bk-fd-capitals',
+    'habit and flashcard FKs resolve against the restored rows');
+
+  // Negative control: deriving from the same backup-shaped data (the
+  // pre-fix behaviour) flattens the tree — the preserve flag is what
+  // fixes the restore, not the fixture.
+  const flat = createDemoAdapter({});
+  flat.reseed(JSON.parse(JSON.stringify(backup)));
+  materializeDemoCategories(flat._store, JSON.parse(JSON.stringify(backup)), {});
+  assert(!flat._store.todo_categories.some(r => r.id.startsWith('bk-')),
+    'deriving from exported data replaces every exported row id (the pre-fix bug)');
+  const flatFiction = flat._store.todo_categories.find(r => r.name === 'Fiction');
+  assert(flatFiction && flatFiction.parent_id === null,
+    'deriving from exported data flattens leaf-named buckets to the root (the pre-fix bug)');
+  assert(flat._store.todo_categories.length !== backup.todo_categories.length,
+    'deriving from exported data changes the row count (the pre-fix bug)');
+
+  // Seed path unchanged: a dataset with no category rows still derives
+  // the tree from path strings.
+  const seedData = {
+    todos: [{ id: 's1', text: 'x', category: 'Reading > Fiction' }],
+    habits: [], flashcards: [], texts: [],
+    todo_categories: [], habit_categories: [], flashcard_decks: [],
+  };
+  const seeded = createDemoAdapter({});
+  seeded.reseed(seedData);
+  materializeDemoCategories(seeded._store, seedData, {});
+  const fiction = seeded._store.todo_categories.find(r => r.name === 'Fiction');
+  assert(fiction && fiction.parent_id
+    && seeded._store.todo_categories.find(r => r.id === fiction.parent_id)?.name === 'Reading',
+    'seed data still derives nested sections from path strings');
+  assert(seeded._store.todos[0].category_id === fiction.id && seeded._store.todos[0].category === 'Fiction',
+    'seed items are enriched with the derived bucket and leaf name');
+});
+
+test('backup restore: import passes the backup category tables as preserved and skips protected rows by flag', () => {
+  const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf8');
+  assert(mainSrc.includes("import { materializeDemoCategories } from './demo-categories.js'"),
+    'main.js must import the category materializer');
+  assert(/const preserveTables = \[\.\.\.CATEGORY_TABLES\][\s\S]*?Array\.isArray\(backup\[table\]\) && backup\[table\]\.length > 0/.test(mainSrc),
+    'performImportFromText must compute preserveTables from the category tables the backup carries');
+  assert(mainSrc.includes('setDemoCategoriesFromData(reseedData, { preserveTables })'),
+    'the post-reseed materialization must receive preserveTables');
+  assert(mainSrc.includes('CATEGORY_TABLES.has(table) && (r.is_protected === true || r.is_protected === 1)'),
+    'the insert loop must skip protected category rows by flag, not only by legacy id');
+});
+
+test('backup restore: Local schema keeps the restored category tree and a single protected pair', async () => {
+  let Database;
+  try {
+    ({ Database } = await import('bun:sqlite'));
+  } catch {
+    console.log('  (skip: bun:sqlite unavailable for the Local restore test)');
+    return;
+  }
+  const db = new Database(':memory:');
+  db.exec(fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf8'));
+  // The server's insert is a plain per-row INSERT of the row's columns
+  // (server.js handleInsert) — mirror it to replay the Local import.
+  const insertRow = (table, row) => {
+    const cols = Object.keys(row).filter(c => row[c] !== undefined);
+    db.prepare(`INSERT INTO "${table}" (${cols.map(c => `"${c}"`).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+      .run(...cols.map(c => row[c] === true ? 1 : row[c] === false ? 0 : row[c]));
+  };
+  // A demo-origin backup: protected rows carry demo-cat-* ids (NOT the
+  // legacy ids), so only the is_protected flag keeps them out.
+  const backupCats = [
+    { id: 'demo-cat-todo_categories-default', name: '', shortname: null, color: '#6c6f7e', sort_order: 0, is_protected: true, kind: 'bucket', parent_id: null },
+    { id: 'demo-cat-todo_categories-shared', name: '__shared__', shortname: null, color: '#6c6f7e', sort_order: 9999, is_protected: true, kind: 'bucket', parent_id: null },
+    { id: 'bk-reading', name: 'Reading', shortname: null, color: '#3b82f6', sort_order: 6, is_protected: false, kind: 'section', parent_id: null },
+    { id: 'bk-nonfic', name: 'Non-Fiction', shortname: null, color: '#3b82f6', sort_order: 2, is_protected: false, kind: 'section', parent_id: 'bk-reading' },
+    { id: 'bk-history', name: 'History', shortname: null, color: '#14b8a6', sort_order: 0, is_protected: false, kind: 'bucket', parent_id: 'bk-nonfic' },
+    { id: 'bk-fiction', name: 'Fiction', shortname: null, color: '#ec4899', sort_order: 0, is_protected: false, kind: 'bucket', parent_id: 'bk-reading' },
+  ];
+  // Delete phase: non-protected rows only (protected rows survive).
+  for (const row of db.prepare('SELECT id, is_protected FROM todo_categories').all()) {
+    if (!row.is_protected) db.prepare('DELETE FROM todo_categories WHERE id = ?').run(row.id);
+  }
+  // Insert phase with the import's filter: legacy ids and any protected
+  // category row (by flag) are skipped.
+  const LEGACY = new Set(['_default_todo_cat', '_shared_todo_cat']);
+  for (const row of backupCats) {
+    if (LEGACY.has(row.id) || row.is_protected === true || row.is_protected === 1) continue;
+    insertRow('todo_categories', row);
+  }
+  insertRow('todos', { id: 'bk-todo-1', text: 'rome', category: 'History', category_id: 'bk-history' });
+  const rows = db.prepare('SELECT id, name, kind, parent_id FROM todo_categories').all();
+  const byId = new Map(rows.map(r => [r.id, r]));
+  assert(byId.get('bk-history')?.parent_id === 'bk-nonfic' && byId.get('bk-nonfic')?.parent_id === 'bk-reading',
+    'Local restore keeps the 3-level parent chain');
+  assert(db.prepare('SELECT COUNT(*) AS n FROM todo_categories WHERE is_protected = 1').get().n === 2,
+    'Local restore keeps exactly the target\'s own protected pair (no demo-cat duplicates)');
+  assert(byId.has('_default_todo_cat') && byId.has('_shared_todo_cat'),
+    'the Local protected rows are the schema-seeded ones');
+  const joined = db.prepare('SELECT c.name AS cat FROM todos t JOIN todo_categories c ON c.id = t.category_id WHERE t.id = ?').get('bk-todo-1');
+  assert(joined?.cat === 'History', 'a restored todo resolves its category through the FK');
+  db.close();
 });
 
 test('sharing isReady is only ever called through the optional-call guard', () => {
@@ -4939,11 +5760,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // DM Sans): the container caps at 1200 wide and centres, so the
     // 1440 default canvas only moves it sideways — both item columns
     // cap at 750, the strip cells at 152.3 (one chip line shorter since
-    // the category edge replaced the dot — live strip 152.4 at 1280), the flash/birthday row at
+    // the category edge replaced the dot — live strip 152.4 at 1280;
+    // one chip line taller again since the birthday chip carries the
+    // turning age, v2.39.0), the flash/birthday row at
     // 319.2 and Overview at 283 — the PAO entry (2.32.330) adds its
     // separator, counts and button to the row (79.4, the texts
     // block's own constants) and one Memory overview row (24.8).
-    assert(first.includes('viewBox="0 0 1440 1905.7"'), 'the default render must match the measured live height');
+    assert(first.includes('viewBox="0 0 1440 1923.4"'), 'the default render must match the measured live height');
     assert(first.includes('Good afternoon'), 'the greeting freezes at the noon reference');
     assert(first.includes('Monday, 7 December 2026'), 'the header date is the frozen reference date');
   });
@@ -5401,6 +6224,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(svg.includes('width="361.8"') && svg.includes('id="phoneFrameClip"'),
         `${name}: the iPhone render carries the phone frame (90% root, continuous-corner clip)`);
       assert(svg.includes('<path d="M 96 0'), `${name}: the frame clip is the continuous-corner path`);
+      assert(svg.includes('transform="translate(1.5 1.5)" fill="none" stroke="#000000" stroke-width="3"'),
+        `${name}: the frame rings the screen with the thin black bezel`);
       assert(svg.includes('>9:41<'), `${name}: the frame paints the status bar clock over the reserved strip`);
       const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', `${name}-iphone.svg`), 'utf-8');
       assert(svg === committed,
@@ -5517,6 +6342,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phoneSvg.includes('viewBox="0 0 402 874"'), 'the phone tour canvas is 402x874');
     assert(phoneSvg.includes('width="361.8"') && phoneSvg.includes('id="phoneFrameClip"'),
       'the phone tour carries the phone frame (90% root, continuous-corner clip)');
+    assert(phoneSvg.includes('transform="translate(1.5 1.5)" fill="none" stroke="#000000" stroke-width="3"'),
+      'the phone tour rings the screen with the thin black bezel');
     assert((phoneSvg.match(/phoneFrameClip/g) || []).length === 2,
       'the phone tour is framed once — its composed pages render unframed');
   });
@@ -6701,13 +7528,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // mid-upload is never settled by a flush whose payload excluded it.
       const runFlush = drive.slice(drive.indexOf('async function _runSharedFlush'));
       const snapshotIdx = runFlush.indexOf('_sharedWaiters.delete(key)');
-      const uploadIdx = runFlush.indexOf('await saveTypedItems(groupId, type)');
+      const uploadIdx = runFlush.indexOf('await saveTypedItems(groupId, type, { bestEffort })');
       assert(snapshotIdx !== -1 && uploadIdx !== -1 && snapshotIdx < uploadIdx,
         'must snapshot the waiter list before the upload starts');
       assert(/if \(\(_sharedWaiters\.get\(key\) \|\| \[\]\)\.length\) _armSharedFlush\(groupId, type\)/.test(runFlush),
         'mutations staged mid-upload must get a fresh timer afterwards');
-      assert(/catch \(err\) \{[\s\S]*?_sharedDirty\.delete\(key\)/.test(runFlush),
-        'a failed flush must clear the dirty mark so the poll skip cannot wedge');
+      assert(runFlush.includes("if (!(_sharedWaiters.get(key) || []).length) _sharedDirty.delete(key);"),
+        'dirty must mean waiters still unflushed: a settled generation clears it, a mid-flight or deferred one keeps it');
     });
 
     test('sharing poll skips types with unflushed changes or an upload in flight', () => {
@@ -7165,7 +7992,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('auto-repair heals count-mismatched chunk progress by delta, never by delete-all', () => {
       const flashJs = jsFiles['flashcards.js'];
-      const start = flashJs.indexOf('async function refreshFlashcards()');
+      const start = flashJs.indexOf('async function loadFlashcards()');
       const end = flashJs.indexOf('// ── Deck Nav Buttons ──', start);
       assert(start !== -1 && end > start, 'could not find refreshFlashcards in flashcards.js');
       const body = flashJs.slice(start, end);
@@ -7921,8 +8748,25 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the scroll-edge observer must unobserve disconnected hosts');
       assert(iu.includes('_scrollEdgeObserved.delete(entry.target)'),
         'the scroll-edge observer must forget disconnected hosts, so an element reinserted later is observed again');
-      assert(iu.includes('const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR;'),
-        'the shadow selector must cover exactly the scrollable-list containers');
+      assert(iu.includes("const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR + ', .groups-messages-log, .groups-list';"),
+        'the shadow selector must cover the scrollable-list containers plus the group conversation log and sidebar list');
+      // The log keeps its reader's place by its own logic (groups.js):
+      // it must never join the grid capture/restore selector, whose
+      // restore would fight the conversation's scroll handling.
+      const listSel = iu.match(/const SCROLLABLE_LIST_SELECTOR = '([^']+)'/)[1];
+      assert(!listSel.includes('groups-messages-log') && !listSel.includes('groups-list'),
+        'the group scrollers must stay out of the grid scroll capture/restore selector');
+      // Content changes that move neither the card's size nor the
+      // scroll position (a poll repaint up in the history, a seen-by
+      // line, a growing draft or edit) owe no observer or scroll
+      // event: groups.js re-measures the log itself.
+      const grp = fs.readFileSync(path.join(JS_DIR, 'groups.js'), 'utf-8');
+      assert(grp.includes("import { updateScrollEdgeShadows } from './item-utils.js'"),
+        'groups.js must reuse the shared scroll-edge helper, never a copy');
+      assert((grp.match(/updateScrollEdgeShadows\(/g) || []).length >= 6,
+        'the log must be re-measured after repaints, arrivals, receipts and draft growth, and the sidebar after a paint');
+      assert(grp.includes('class="groups-messages-log scroll-edge-host"') && grp.includes('class="groups-list scroll-edge-host"'),
+        'the host class must be in the markup: the strips\' flex gaps are part of the height, and adding them after the arrival scroll-to-end leaves a bottom shadow at the very bottom');
       assert(!iu.includes("SCROLLABLE_LIST_SELECTOR + ', .welcome-calendar-strip'"),
         'the Welcome calendar strip must NOT be a scroll-edge host: it is a grid, and the host pseudo-elements would become grid items and displace its day cells');
       // The cue is an overlay: sticky pseudo-element strips painting
@@ -7942,6 +8786,39 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // edge via per-container --edge-pad vars (v2.32.209).
       assert(css.includes('transform:translateY(var(--edge-pad-bottom,0px))') && css.includes('--edge-pad-bottom:10px'),
         'padded scrollers must compensate the strip placement with --edge-pad vars');
+      assert(css.includes('--edge-pad-top:14px;--edge-pad-bottom:14px') && css.includes('--edge-pad-top:12px;--edge-pad-bottom:12px'),
+        'the messages log must compensate its padding (14px, 12px on the phone) so the strips sit flush with the card edges');
+      // Full bleed (v2.34.5 on the conversation log, v2.34.6 every
+      // host): negative margins take back the horizontal padding so a
+      // strip can run across the whole padding box, the shadow
+      // reaching the card's sides instead of stopping where the items
+      // do. Every host declares the var with its own horizontal
+      // padding; a scroller inset by its parent's padding (Welcome
+      // items, the group sidebar list, week chips) takes that padding
+      // into itself — negative margins widen it to the card's edges,
+      // its own padding keeps the items in place.
+      assert(css.includes('margin-left:calc(-1 * var(--edge-pad-x,0px));margin-right:calc(-1 * var(--edge-pad-x,0px))'),
+        'the strips must take back the horizontal padding with negative margins, defaulting to none');
+      assert(css.slice(css.indexOf('.groups-messages-log{background'), css.indexOf('}', css.indexOf('.groups-messages-log{background'))).includes('--edge-pad-x:14px'),
+        'the messages log must declare its 14px horizontal padding');
+      assert(css.includes('.groups-messages-log{padding:12px 10px;--edge-pad-top:12px;--edge-pad-bottom:12px;--edge-pad-x:10px;}'),
+        'the phone log must restate --edge-pad-x with its 10px horizontal padding');
+      assert(css.includes('--edge-pad-bottom:4px;--edge-pad-x:16px;') && css.includes('.task-list{padding:10px 12px 4px;--edge-pad-x:12px;}'),
+        'the bucket task lists must declare their 16px horizontal padding (12px on the phone)');
+      assert(css.includes('--edge-pad-bottom:10px;--edge-pad-x:8px;'),
+        'the TODO/habit category lists must declare their 8px horizontal padding');
+      assert(css.includes('.list-item-list{padding:0 16px 4px;flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;--edge-pad-x:16px;}'),
+        'the list-item lists must declare their 16px horizontal padding');
+      assert(css.includes('margin-left:-20px;margin-right:-20px;padding-left:20px;padding-right:20px;--edge-pad-x:20px;')
+        && css.includes('.welcome-items{margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px;--edge-pad-x:10px;}'),
+        'Welcome items must take the section padding (20px, 10px on the phone) into the scroller so their strips bleed to the card edges');
+      assert(css.includes('margin-left:-14px;margin-right:-14px;padding-left:14px;padding-right:14px;--edge-pad-x:14px;'),
+        'the group sidebar list must take the sidebar padding (14px) into itself so its strips bleed to the card edges');
+      assert(css.includes('.cal-week-page .cal-day { padding-left: 0; padding-right: 0; }')
+        && css.includes('.cal-week-page .cal-chips { padding-left: 6px; padding-right: 6px; --edge-pad-x:6px; }'),
+        'week cells must hand their 6px horizontal padding to the head and the chips scroller so the chip strips bleed to the cell edges');
+      assert((css.match(/--edge-pad-x:\d/g) || []).length === 10,
+        'every scroll-edge host declares --edge-pad-x exactly once per padding variant (10 declarations): a new host without one renders inset, on purpose');
       const main = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(main.includes('initScrollEdgeShadows()'), 'boot must install the scroll-edge listener');
     });
@@ -7975,7 +8852,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'grid chips must sort Birthday first, then Events, TODOs, Habits last');
     });
 
-    test('calendar: collectRangeEvents honors the show override', async () => {
+    test('calendar: collectRangeEvents honors the show override; birthday chip carries the turning age, a masked chip does not', async () => {
       // calendar.js touches DOM at import (listeners, esc, layout): stub it.
       // Modules stay imported afterwards; their listeners hang off the stub.
       const saved = { document: globalThis.document, localStorage: globalThis.localStorage, window: globalThis.window, addEventListener: globalThis.addEventListener };
@@ -8004,6 +8881,22 @@ test('share popover is viewport-bound with scrollable group and member lists', (
           const cell = cal.dayCellHTML('2026-10-28', true, all, 'Wed');
           assert(cell.includes('data-action="open-calendar-day"') && cell.includes('cal-birthday'),
             'day cell must open the day panel and carry the birthday chip');
+          // The chip annotates the name with the turning age — the
+          // occurrence's sub, the string the day panel row shows
+          // (born 1990-10-28, this occurrence turns 36).
+          const occ = (all.get('2026-10-28') || []).find(e => e.type === 'birthday');
+          assert(occ && occ.sub === 'Turns 36', 'birthday occurrence must carry the turning age as its sub');
+          assert(cell.includes('<span class="cal-chip-age">Turns 36</span>'),
+            'birthday chip must render the turning age as its secondary suffix');
+          // Masked: the age is stripped at collection with the
+          // name, so the chip carries no suffix and no age text.
+          state.allBirthdays = [{ id: 'b2', name: 'Hidden Person', birthday: '1990-10-28', privacy: 'hidden' }];
+          const masked = cal.collectRangeEvents('2026-10-26', '2026-11-01', { todo: true, habit: true, birthday: true, event: true });
+          const mOcc = (masked.get('2026-10-28') || []).find(e => e.type === 'birthday');
+          assert(mOcc && mOcc.masked && mOcc.sub === '', 'masked birthday must collect with an empty sub');
+          const mCell = cal.dayCellHTML('2026-10-28', true, masked, 'Wed');
+          assert(!mCell.includes('cal-chip-age') && !mCell.includes('Turns'),
+            'masked birthday chip must not render the turning age');
         } finally {
           state.allBirthdays = prev;
         }
@@ -8975,8 +9868,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // syncShared* -> refresh* and tear down in-flight inline edits/drags.
       // Only remote changes (poll's items-changed) and structural events
       // may trigger the re-sync.
-      assert(/if \(!event\.startsWith\('item-'\)\)\s*document\.dispatchEvent\(new CustomEvent\('sharing-changed'\)\)/.test(main),
-        'onUpdate must filter item-* events before dispatching sharing-changed');
+      assert(/if \(!event\.startsWith\('item-'\) && event !== 'messages-changed' && event !== 'read-cursors-changed'\) \{\s*document\.dispatchEvent\(new CustomEvent\('sharing-changed'\)\);/.test(main),
+        'onUpdate must filter item-* and conversation events before dispatching sharing-changed');
     });
 
     test('saveEditHabit: single shared mutation regardless of last-done change', () => {
@@ -9015,8 +9908,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // method. A post-flush emit fires ~2s later and round-trips through
       // sharing-changed -> syncShared* -> refresh*, tearing down in-flight
       // inline edits and drags (the emit is redundant with the caller's
-      // optimistic refresh; at staging time the 500ms refresh cooldown
-      // absorbs it).
+      // optimistic refresh; at staging time any refresh it provokes
+      // coalesces with the caller's own in the gate).
       const emits = [...drive.matchAll(/emit\('item-updated', \{ groupId, item \}\);/g)];
       assert(emits.length === 3, `expected 3 item-updated emits, found ${emits.length}`);
       for (const m of emits) {
@@ -9727,7 +10620,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // the pointer must carry the source category id, not __shared__.
       const cases = [
         [todosSrc, 'bulkShareTodoCategory', 'category_id: catId'],
-        [habitsSrc, 'bulkShareHabitCategory', 'category_id: habit.category_id || _defaultHabitCatId'],
+        [habitsSrc, 'bulkShareHabitCategory', 'category_id: catRow?.id || catIdForHabit(habit)'],
         [listsSrc, 'bulkShareList', 'list_id: listId'],
       ];
       for (const [src, name, marker] of cases) {
@@ -9743,8 +10636,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('forceSave flushes dirty shared types immediately; destroy clears timers', () => {
       const forceBody = methodBody('forceSave', 'async poll()');
-      assert(forceBody.includes('_runSharedFlush(groupId, type)'),
-        'forceSave must run the debounced flush for dirty types');
+      assert(forceBody.includes('_runSharedFlush(groupId, type, { bestEffort: true })'),
+        'forceSave must run the debounced flush for dirty types, best-effort');
       assert(/clearTimeout\(_sharedFlushTimers\.get\(key\)\)/.test(forceBody),
         'forceSave must cancel the pending debounce timer before flushing');
       const destroyStart = drive.indexOf('destroy()');
@@ -10363,6 +11256,82 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         '_updateGroupRowName must retry the row update once on failure');
       assert(drive.includes('group.json stays authoritative'),
         'the retry comment must record that the Drive write is not rolled back');
+    });
+
+    test('setGroupAvatar is creator-only and part of the sharing interface contract', () => {
+      assert(iface.includes("setGroupAvatar:           'fn'"),
+        'SHARING_INTERFACE must require setGroupAvatar');
+      assert(drive.includes('async setGroupAvatar(groupId, dataUrl, opts = {})'),
+        'drive adapter must implement setGroupAvatar(groupId, dataUrl)');
+      const body = drive.slice(drive.indexOf('async setGroupAvatar(groupId, dataUrl, opts = {})'),
+        drive.indexOf('async setGroupAvatar(groupId, dataUrl, opts = {})') + 1400);
+      assert(body.includes('await assertCreator(groupId);'),
+        'setGroupAvatar must assert the caller is the creator');
+      assert(body.includes('dataUrl !== null && !isGroupAvatarDataUrl(dataUrl)'),
+        'setGroupAvatar must allowlist the value (null clears, anything else must be a JPEG data URL)');
+      assert(body.includes('const prevAvatar = e.group.avatar ?? null;'),
+        'setGroupAvatar must capture the previous avatar before the upload');
+      assert(body.includes('e.group.avatar = prevAvatar;'),
+        'setGroupAvatar must restore the previous avatar if saveGroup throws');
+      assert(body.includes('await _updateGroupRowAvatar(groupId, dataUrl);'),
+        'setGroupAvatar must mirror the avatar onto the local groups row');
+      assert(body.includes("emit('group-changed', { groupId, group: e.group });"),
+        'setGroupAvatar must emit group-changed so the pane picks it up');
+      assert(body.includes('if (dataUrl === prevAvatar) return e.group;'),
+        'setting the standing avatar (or clearing an unset one) must be a no-op');
+    });
+
+    test('rename and avatar refresh group.json before writing, without merging rosters', () => {
+      const helper = drive.slice(drive.indexOf('async function refreshGroupForWholeEdit'),
+        drive.indexOf('/** Persist group.json'));
+      assert(helper.includes('await driveDownload(tok, e.gMeta.fileId)'),
+        'the refresh must download the standing group.json');
+      assert(helper.includes('Object.assign(e.group, await normalizeGroup(data, groupId))'),
+        'the refresh must adopt the downloaded group wholesale');
+      assert(!helper.includes('mergeMemberLists'),
+        'the refresh must never merge rosters (a merge could resurrect a removed member)');
+      const rename = drive.slice(drive.indexOf('async renameGroup(groupId, newName)'),
+        drive.indexOf('async setGroupAvatar(groupId, dataUrl, opts = {})'));
+      assert(rename.includes('await refreshGroupForWholeEdit(e, groupId);'),
+        'renameGroup must refresh before staging the new name');
+      const avatar = drive.slice(drive.indexOf('async setGroupAvatar(groupId, dataUrl, opts = {})'),
+        drive.indexOf('async setGroupAvatar(groupId, dataUrl, opts = {})') + 1400);
+      assert(avatar.includes('await refreshGroupForWholeEdit(e, groupId);'),
+        'setGroupAvatar must refresh before staging the avatar');
+    });
+
+    test('the group avatar allowlist lives in the interface and bounds the field', () => {
+      assert(iface.includes("export const GROUP_AVATAR_PREFIX = 'data:image/jpeg;base64,';"),
+        'the allowlist must accept only JPEG data URLs');
+      assert(iface.includes('export const GROUP_AVATAR_MAX_LENGTH = 40000;'),
+        'the cap for a newly set avatar is 40,000 chars (measured ~1.5x the 192x192 q0.7 noise ceiling)');
+      assert(iface.includes('export const GROUP_AVATAR_LEGACY_MAX_LENGTH = 150000;'),
+        'renderers keep accepting stored avatars up to the old 150,000-char ceiling');
+      assert(iface.includes('export function isGroupAvatarDataUrl(value,'),
+        'the predicate must be shared by the setter and every renderer');
+      assert(iface.includes('export function isRenderableGroupAvatarDataUrl(value)'),
+        'the render tier must be a named predicate, not a magic number at the call site');
+    });
+
+    test('group avatar renders only through the allowlist, header button is creator-only', () => {
+      assert(ui.includes('export function groupAvatarImgHtml(group, size = 22)'),
+        'sharing-ui must export the avatar image renderer');
+      assert(ui.includes('if (!isRenderableGroupAvatarDataUrl(group?.avatar)) return \'\';'),
+        'a non-conforming avatar field must render as no avatar (render tier, so legacy avatars still show)');
+      assert(ui.includes('data-action="sharing-group-avatar"'),
+        'the header avatar must be a delegation action');
+      assert(ui.includes('${isCreator ? `<button type="button" class="sharing-group-avatar-btn"'),
+        'the header avatar button must render for creators only; non-creators get the plain image');
+      assert(ui.includes('window.sharingGroupAvatar = sharingGroupAvatar;'),
+        'sharingGroupAvatar must be exposed for delegation');
+      assert(ui.includes('await state.sharing.setGroupAvatar(groupId, null);'),
+        'the remove action must clear through the adapter setter');
+      assert(jsFiles['groups.js'].includes("groupAvatarImgHtml(group, 22) || lucideIcon('users', 16)"),
+        'the sidebar row must show the photo when set and the generic icon otherwise');
+      assert(jsFiles['sharing.js'].includes("'setGroupAvatar', 'deleteOwnedGroups'"),
+        'the offline cache adapter must refuse setGroupAvatar read-only');
+      assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/avatar-crop.js'"),
+        'the crop helper must be precached, or the PWA installs without it');
     });
 
     test('shared-sync drives the calendar sync directly after the fingerprint marks pointers dirty', () => {
@@ -11298,6 +12267,74 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       } finally { p.clearPrivacyReveals(); }
     });
 
+    test('privacy-gate-pure: off, open window, and verify — pinned at the boundary', async () => {
+      const g = await import(pathToFileURL(path.join(JS_DIR, 'privacy-gate-pure.js')).href);
+      const rec = { enabled: true, credentialId: 'AbC-_123', createdAt: 1 };
+      const now = 1000000;
+      assert(g.GATE_WINDOW_MS === 10 * 60 * 1000, 'the unlock window is ten minutes');
+      assert(g.gateDecision(null, 0, now) === 'off', 'no record: reveals work as before the gate');
+      assert(g.gateDecision({ ...rec, enabled: false }, 0, now) === 'off', 'disabled: off');
+      assert(g.gateDecision({ enabled: true }, 0, now) === 'off',
+        'enabled without a credential is off — a gate nobody can pass locks the user out');
+      assert(g.gateDecision(rec, now + 1, now) === 'open', 'inside the window: no prompt');
+      assert(g.gateDecision(rec, now, now) === 'verify', 'at the deadline the window is closed');
+      assert(g.gateDecision(rec, now - 1, now) === 'verify', 'past it: prompt again');
+      assert(g.gateDecision(rec, 0, now) === 'verify', 'never unlocked this session: prompt');
+      // The stored record: only flag, id and enrolment time survive.
+      assert(g.parseGateRecord(null) === null && g.parseGateRecord('') === null
+        && g.parseGateRecord('not json') === null && g.parseGateRecord('{"enabled":true}') === null
+        && g.parseGateRecord('{"credentialId":"has spaces!"}') === null,
+        'garbage in the slot reads as no gate, never a broken one');
+      const parsed = g.parseGateRecord(JSON.stringify({ ...rec, secret: 'x' }));
+      assert(parsed.credentialId === 'AbC-_123' && parsed.enabled === true && !('secret' in parsed),
+        'the record carries the credential id and nothing extra');
+      assert(g.parseGateRecord('{"credentialId":"abc","enabled":"yes"}').enabled === false,
+        'only a real true turns the gate on');
+      // base64url round-trip, including bytes that produce + and /.
+      const bytes = new Uint8Array([0, 251, 255, 190, 1, 2, 3]);
+      const enc = g.bytesToBase64url(bytes);
+      assert(!/[+/=]/.test(enc), 'credential ids store as base64url, got ' + enc);
+      assert([...g.base64urlToBytes(enc)].join(',') === [...bytes].join(','), 'and round-trip exactly');
+      // authenticatorData: 32 bytes rpIdHash, then flags; UV is 0x04.
+      const ad = (flags) => { const b = new Uint8Array(37); b[32] = flags; return b; };
+      assert(g.authenticatorUserVerified(ad(0x05)), 'UP+UV: verified');
+      assert(g.authenticatorUserVerified(ad(0x04)), 'UV alone: verified');
+      assert(!g.authenticatorUserVerified(ad(0x01)), 'presence without verification is not enough');
+      assert(!g.authenticatorUserVerified(new Uint8Array(32)), 'truncated data is not verified');
+      assert(!g.authenticatorUserVerified(null) && !g.authenticatorUserVerified(undefined),
+        'missing data is not verified');
+      assert(g.authenticatorUserVerified(ad(0x05).buffer), 'an ArrayBuffer works too');
+    });
+
+    test('privacy gate: every reveal path goes through the awaited chokepoint', async () => {
+      // Structural, and labelled so: the flow itself (enrol, prompt,
+      // window, refusal) is exercised in a browser with a virtual
+      // authenticator, which this suite cannot run. What it can pin is
+      // that no caller reveals without awaiting the gate's answer.
+      const views = ['todos.js', 'habits.js', 'lists.js', 'events.js', 'birthdays.js', 'calendar.js', 'welcome.js'];
+      for (const f of views) {
+        const src = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
+        for (const line of src.split('\n')) {
+          if (!line.includes('revealPrivacy(') || line.includes('import')) continue;
+          assert(line.includes('await revealPrivacy(') || line.includes('return !key || revealPrivacy('),
+            `${f} must await the gate before showing content: ${line.trim()}`);
+        }
+        assert(!src.includes('revealPrivacyKey'), `${f} must not reach past the chokepoint into the reveal set`);
+      }
+      const privacy = fs.readFileSync(path.join(JS_DIR, 'privacy.js'), 'utf8');
+      assert(privacy.includes('if (masked && !await ensurePrivacyUnlocked()) return false'),
+        'the chokepoint asks the gate and a refusal reveals nothing');
+      assert(privacy.includes("value === 'visible' || (value === 'inherit' && current === 'hidden')"),
+        'unmasking by setting is gated like a reveal');
+      const gate = fs.readFileSync(path.join(JS_DIR, 'privacy-gate.js'), 'utf8');
+      assert(gate.includes("userVerification: 'required'") && gate.includes("authenticatorAttachment: 'platform'"),
+        'platform authenticator, user verification required, on enrol and reveal');
+      assert(gate.includes('if (_pendingVerify) return _pendingVerify'),
+        'concurrent reveals share one prompt — a double-tap never stacks OS prompts');
+      assert(!gate.includes('state.db') && !gate.includes('SCOPED'),
+        'the gate is device-local: nothing synced, nothing per-backend');
+    });
+
     test('privacy: migration 2.32.305 adds the column on both backends', async () => {
       const tables = ['todo_categories', 'habit_categories', 'todos', 'habits',
         'birthdays', 'events', 'lists', 'list_items'];
@@ -11437,7 +12474,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(habitsSrc.includes('if (!isSection && (updates.shortname !== oldShortname'), 'habits: section rename must not resync calendar');
       // Welcome quick-add excludes sections
       const welcomeSrc = fs.readFileSync(path.join(JS_DIR, 'welcome.js'), 'utf-8');
-      assert((welcomeSrc.match(/kind !== 'section'/g) || []).length >= 2, 'welcome quick-add must exclude sections for TODOs and Habits');
+      assert(welcomeSrc.includes('todoBucketPickerOptions') && welcomeSrc.includes('habitBucketPickerOptions')
+        && todosSrc.includes("n.kind === 'bucket' && n.id !== _sharedCatId")
+        && habitsSrc.includes("n.kind === 'bucket' && n.id !== _sharedHabitCatId"),
+        'welcome quick-add must ask the tabs bucket-only picker options, sections and Shared excluded');
       // Backup exports whole rows, so kind/parent_id travel with no change
       const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(mainSrc.includes("select('*')") || mainSrc.includes('select("*")'), 'backup must stay whole-row');
@@ -11495,8 +12535,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // Demo showcases one nested deck; derivation understands paths.
       const demo = fs.readFileSync(path.join(JS_DIR, 'demo-data.js'), 'utf-8');
       assert(demo.includes("deck: 'Geography > World Capitals'"), 'demo must nest a deck under a section sample');
-      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
-      assert(mainSrc.includes("buildCatRows([...(data.flashcards || []), ...(data.texts || [])], 'deck', 'flashcard_decks', true)"),
+      const catSrc = fs.readFileSync(path.join(JS_DIR, 'demo-categories.js'), 'utf-8');
+      assert(catSrc.includes("buildCatRows([...(data.flashcards || []), ...(data.texts || [])], 'deck', 'flashcard_decks', true)"),
         'demo deck rows must be built with path support');
     });
 
@@ -11639,13 +12679,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'demo chooser must document and resolve list sections');
       assert((chooser.match(/Non-Fiction > History|Non-fiction > Histoire|No ficción > Historia/g) || []).length === 3,
         'demo chooser prompt must show a two-level path example in all three languages');
-      // The demo category derivation in main.js must understand paths.
-      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
-      assert(mainSrc.includes("buildCatRows(data.todos, 'category', 'todo_categories', true)"),
+      // The demo category derivation (js/demo-categories.js, called
+      // from main.js) must understand paths.
+      const catSrc = fs.readFileSync(path.join(JS_DIR, 'demo-categories.js'), 'utf-8');
+      assert(catSrc.includes("buildCatRows(data.todos, 'category', 'todo_categories', true)"),
         'demo todo categories must be built with path support');
-      assert(mainSrc.includes("buildCatRows(data.habits, 'category', 'habit_categories', true)"),
+      assert(catSrc.includes("buildCatRows(data.habits, 'category', 'habit_categories', true)"),
         'demo habit categories must be built with path support');
-      assert(mainSrc.includes("kind === 'section' ? '#3b82f6'"), 'demo derivation must create section rows in the bold default section color');
+      assert(catSrc.includes("kind === 'section' ? '#3b82f6'"), 'demo derivation must create section rows in the bold default section color');
     });
 
     test('demo events (2.32.43): sampled data seeds events, chooser prompt teaches them', () => {
@@ -11801,10 +12842,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         && solo.flashcard_decks[0].pao_code === null && solo.pao_entries.length === 1,
         'a lone grid object with no name or code still builds a default-coded deck');
 
-      // Explicit deck rows must survive main.js deriving the rest.
-      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
-      assert(mainSrc.includes('for (const row of (data.flashcard_decks || []))'),
-        'setDemoCategoriesFromData must keep explicit demo deck rows (the PAO grid)');
+      // Explicit deck rows must survive the category materializer
+      // deriving the rest (js/demo-categories.js, called from main.js).
+      const catSrc = fs.readFileSync(path.join(JS_DIR, 'demo-categories.js'), 'utf-8');
+      assert(catSrc.includes('for (const row of (data.flashcard_decks || []))'),
+        'materializeDemoCategories must keep explicit demo deck rows (the PAO grid)');
     });
 
     test('sections: section chips navigate via explicit delegation cases, sections have copy-link', () => {
@@ -11933,8 +12975,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(mainSrc.includes("!parseDeepLink(window.location.hash)"),
         'the login gate must not replaceState #login over a deep-link hash');
-      assert(mainSrc.includes('switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash))'),
-        'the initial switchView must skip its hash sync when the hash is a deep link');
+      assert(mainSrc.includes('switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH)'),
+        'the initial switchView must skip its hash sync when the hash is a deep link or the Tips view link');
       assert(mainSrc.includes('switchView(view, true);'),
         'navigateToItem must keep the deep-link hash instead of replacing it with #<view>');
     });
@@ -12434,16 +13476,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'habit delete confirm must render the habit name with renderMd');
     });
 
-    test('release gate: groups and agents show coming soon, logic untouched', () => {
+    test('release gate: agents show coming soon, groups ungated, logic untouched', () => {
       const state = fs.readFileSync(path.join(JS_DIR, 'state.js'), 'utf-8');
-      assert(state.includes('export const COMING_SOON = { groups: true, agents: true };'),
-        'the release gate flags must live in state.js, both on');
+      assert(state.includes('export const COMING_SOON = { agents: true };'),
+        'the release gate flags must live in state.js, agents only — the groups gate is removed');
       const groups = fs.readFileSync(path.join(JS_DIR, 'groups.js'), 'utf-8');
-      const gateAt = groups.indexOf('groupsGateOpen({ gateOn: COMING_SOON.groups');
-      assert(gateAt !== -1 && gateAt < groups.indexOf("activeMode === 'demo'"),
-        'renderGroups must apply the release gate before any group UI');
-      assert(groups.includes("t('coming_soon.groups_title')") && groups.includes("t('coming_soon.groups_hint')"),
-        'the groups gate must use the coming_soon i18n strings');
+      assert(!groups.includes('COMING_SOON') && !groups.includes('groupsGateOpen')
+        && !groups.includes('groupsUnlockInput') && !groups.includes('coming_soon.groups'),
+        'renderGroups must not gate the Group tab behind a phrase or flag');
       const agents = fs.readFileSync(path.join(JS_DIR, 'agents-ui.js'), 'utf-8');
       const aGateAt = agents.indexOf('if (COMING_SOON.agents) {');
       assert(aGateAt !== -1 && aGateAt < agents.indexOf("==='demo'"),
@@ -12451,8 +13491,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(agents.includes("t('coming_soon.agents_title')") && agents.includes("t('coming_soon.agents_hint')"),
         'the agents gate must use the coming_soon i18n strings');
       const i18n = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
-      for (const key of ['groups_title', 'groups_hint', 'groups_unlock_label', 'groups_unlock_placeholder', 'agents_title', 'agents_hint']) {
+      for (const key of ['agents_title', 'agents_hint']) {
         assert(i18n.split(`${key}:`).length - 1 >= 3, `coming_soon.${key} must exist in EN, FR and ES`);
+      }
+      for (const key of ['groups_title', 'groups_hint', 'groups_unlock_label', 'groups_unlock_placeholder']) {
+        assert(!i18n.includes(` ${key}:`), `coming_soon.${key} must be gone with the groups gate`);
       }
     });
 
@@ -13328,25 +14371,15 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const start = groupsJs.indexOf('// ── Pure groups helpers ──');
       const end = groupsJs.indexOf('// ── End pure groups helpers ──');
       assert(start !== -1 && end > start, 'could not find the pure groups helpers block in groups.js');
-      return new Function(`${groupsJs.slice(start, end)}; return { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY, buildSharedIndex, sharedIndexRow, groupSharedRowsByBucket };`)();
+      return new Function(`${groupsJs.slice(start, end)}; return { buildSharedIndex, sharedIndexRow, groupSharedRowsByBucket, messageDayKey, seenByMemberIds };`)();
     }
 
-    test('groups: early-access phrase match and gate decision', () => {
-      const { isGroupsAlphaPhrase, groupsGateOpen, GROUPS_UNLOCK_KEY } = loadGroupsHelpers();
-      assert(isGroupsAlphaPhrase('Alpha Group'), 'exact phrase matches');
-      assert(isGroupsAlphaPhrase('alpha group'), 'match is case-insensitive');
-      assert(isGroupsAlphaPhrase('  Alpha Group  '), 'surrounding whitespace is trimmed');
-      assert(!isGroupsAlphaPhrase('Alpha'), 'partial phrase rejected');
-      assert(!isGroupsAlphaPhrase('Alpha Groups'), 'longer phrase rejected');
-      assert(!isGroupsAlphaPhrase(''), 'empty rejected');
-      assert(!isGroupsAlphaPhrase(null), 'non-string rejected');
-      assert(GROUPS_UNLOCK_KEY === 'claw_cc_groups_unlocked', 'unlock persists under the claw_cc_ key');
-      assert(groupsGateOpen({ gateOn: false, unlocked: false, groupCount: 0 }) === true, 'gate off opens for everyone');
-      assert(groupsGateOpen({ gateOn: true, unlocked: true, groupCount: 0 }) === true, 'phrase unlock opens');
-      assert(groupsGateOpen({ gateOn: true, unlocked: false, groupCount: 2 }) === true, 'existing group members get in automatically');
-      assert(groupsGateOpen({ gateOn: true, unlocked: false, groupCount: 0 }) === false, 'gate holds otherwise');
-      assert(jsFiles['groups.js'].includes('data-action="groups-alpha-phrase"'), 'gate renders the phrase box');
-      assert(jsFiles['delegation.js'].includes("'groupsAlphaPhrase'"), 'delegation routes the phrase box input');
+    test('groups: no access gate — no phrase, no persisted unlock, no delegation route', () => {
+      assert(!jsFiles['groups.js'].includes('alpha group'), 'the early-access phrase is gone');
+      assert(!jsFiles['groups.js'].includes('claw_cc_groups_unlocked'), 'no unlock state is read or written');
+      assert(!jsFiles['groups.js'].includes('groups-alpha-phrase'), 'no phrase box is rendered');
+      assert(!jsFiles['delegation.js'].includes('groupsAlphaPhrase'), 'delegation has no phrase route');
+      assert(!jsFiles['utils.js'].includes('groupsUnlockInput'), 'the held-typed selectors carry no unlock box');
     });
 
     test('groups: shared-items index normalises shapes, orders settled last, omits empty types', () => {
@@ -13391,11 +14424,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(groups.includes('ALL_TABS.find(tab => tab.key === key)') && groups.includes('onColorFor(meta.color)'), 'index bands take tab colour and derived text from ALL_TABS');
       assert(!/SHARED_INDEX[\s\S]{0,300}#[0-9a-f]{6}/.test(groups), 'no second copy of the tab colours in groups.js');
       assert(styleCss.includes('.welcome-section[style*="--cat-color"],.groups-shared-section[style*="--cat-color"]'), 'index cards share Welcome tinted body');
-      for (const rule of ['#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}',
+      for (const rule of ['#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:calc(var(--fixed-header-clearance) + 14px) 14px 14px;}',
         '.groups-layout{flex:1;display:flex;gap:14px;', '.groups-shared-index{margin-top:14px;display:grid;gap:14px;'])
         assert(styleCss.includes(rule), `14px rhythm: ${rule.slice(0, 32)}`);
       assert(groups.includes(".eq('shared_id', sharedId).eq('shared_group_id', groupId)"), 'click-through resolves the pointer in the DB');
-      assert(!groups.includes('renderMd('), 'remote item text never renders as live markdown in the index');
+      assert(!groups.slice(0, groups.indexOf('// ── Conversation ──')).includes('renderMd('),
+      'remote item text never renders as live markdown in the index (the conversation below is the one markdown surface)');
       // Nav colour follows the view, never position: ALL_TABS paints
       // --tab-color by data-view, no nth-child colour rule survives,
       // Welcome and the SVG kit read the same identity.
@@ -13408,7 +14442,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const utilsJs = jsFiles['utils.js'];
       const mdStart = utilsJs.indexOf('function mdPlainText');
       const mdEnd = utilsJs.indexOf('\n}', mdStart) + 2;
-      const mdPlainText = new Function(`${utilsJs.slice(mdStart, mdEnd)}; return mdPlainText;`)();
+      const emStart = utilsJs.indexOf('const UNDERSCORE_EM_RE');
+      // One slice from the emphasis regex through mdPlainText: the
+      // lifter mdPlainText shares with underscoreItalic sits between.
+      const mdPlainText = new Function(`${utilsJs.slice(emStart, mdEnd)}; return mdPlainText;`)();
       assert(mdPlainText('Add payment as [expense](https://example.com/x)') === 'Add payment as expense', 'link keeps its label');
       assert(mdPlainText('[train](#todo/abc-1) **soon** *maybe* `code`') === 'train soon maybe code', 'deep link, emphasis and code markers go');
       assert(mdPlainText('see https://example.com/a') === 'see https://example.com/a', 'bare URLs stay as written');
@@ -13422,8 +14459,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // day panel paint.
       assert(groups.includes("'id,parent_id,kind,sort_order,privacy,name,color'"), 'the index load carries bucket names and colours');
       assert(groups.includes('bucketLabelHtml(bucket.color'), 'the index paints the shared bucket label');
-      assert(!groups.includes('row.origin'), 'the sharer origin bucket never renders');
-      assert(!groups.includes('avatarDot') && !groups.includes('memberLabel'), 'the index does not show the sharer');
+      assert(!groups.includes('row.origin'), 'the sharer origin bucket never renders in the index');
+      // Routing names the sharer on purpose (a rule is about a person);
+      // the index slice, up to that pane, still must not.
+      const indexSlice = groups.slice(groups.indexOf('// ── Shared-items index'), groups.indexOf('// ── Routing'));
+      assert(indexSlice.length > 1000 && !indexSlice.includes('avatarDot') && !indexSlice.includes('memberLabel')
+        && !indexSlice.includes('sharedItemOrigin'), 'the index does not show the sharer');
       // Grouping: tree order beats the alphabet and first appearance,
       // settled stays last inside its category, unplaced trails.
       const { groupSharedRowsByBucket } = loadGroupsHelpers();
@@ -14590,7 +15631,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'shared items must read attachments from the sharing payload');
       assert(attSrc.includes("shareFileWithGroup(item.shared_group_id, record.drive_file_id, 'reader')"),
         'an attachment on a shared item must be shared with the group before the payload update');
-      assert(listsSrc.includes("window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the item for the session first');
+      assert(listsSrc.includes("window.attachToListItem = async (id, el) => {") && listsSrc.includes("await revealPrivacy(privacyKey('list_items', id)"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the item through the gate first');
       assert(listsSrc.includes('window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el)'), 'the remove flow must be window-exposed for delegation');
       const delSrc = jsFiles['delegation.js'];
       assert(delSrc.includes("case 'attach-to-list-item':"), 'delegation must route the attach action');
@@ -14702,7 +15743,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'shared TODOs must read attachments from the sharing payload');
       assert(todosSrc.includes('sharedTodoPayload(todo, { attachments: payload })'),
         'shared TODO attachment writes must go through the live payload');
-      assert(todosSrc.includes("window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the TODO for the session first');
+      assert(todosSrc.includes("window.attachToTodo = async (id, el) => {") && todosSrc.includes("await revealPrivacy(privacyKey('todos', id)"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the TODO through the gate first');
       assert(todosSrc.includes('window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(todosSrc.includes('shareAttachmentsWithGroup(groupId, todoAttachmentsShare)'), 'sharing a TODO must grant its files first');
       assert(todosSrc.includes('attachments: serializeAttachments(todo.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -14813,7 +15854,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'shared habits must read attachments top-level, not from a payload');
       assert(habitsSrc.includes('await state.sharing.updateSharedHabit(habit.shared_group_id, habit.shared_id, { attachments: payload })'),
         'shared habit attachment writes must publish the array top-level');
-      assert(habitsSrc.includes("window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the habit for the session first');
+      assert(habitsSrc.includes("window.attachToHabit = async (id, el) => {") && habitsSrc.includes("await revealPrivacy(privacyKey('habits', id)"), 'the attach flow must be window-exposed for delegation, and attaching must reveal the habit through the gate first');
       assert(habitsSrc.includes('window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(habitsSrc.includes('shareAttachmentsWithGroup(groupId, habitAttachmentsShare)'), 'sharing a habit must grant its files first');
       assert(habitsSrc.includes('attachments: serializeAttachments(habit.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -14843,7 +15884,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'eventPayload must carry the records so share, unshare and copy carry them');
       assert(eventsSrc.includes('payload: sharedEventPayload(ev, { ...fields, all_day: !!fields.all_day })'),
         'saving an edit on a shared event must merge onto the live payload, never a from-scratch one');
-      assert(eventsSrc.includes("window.attachToEvent = (id, el) => { revealPrivacy(privacyKey('events', id), { rerender: false }); return eventAttachments.attach(id, el); };"), 'the attach flow must be window-exposed for delegation, revealing a masked event first (the day-row paperclip)');
+      assert(eventsSrc.includes("window.attachToEvent = async (id, el) => {") && eventsSrc.includes("await revealPrivacy(privacyKey('events', id)"), 'the attach flow must be window-exposed for delegation, revealing a masked event through the gate first (the day-row paperclip)');
       assert(eventsSrc.includes('window.removeEventAttachment = (id, fileId, el) => eventAttachments.remove(id, fileId, el)'), 'the remove flow must be window-exposed for delegation');
       assert(eventsSrc.includes('shareAttachmentsWithGroup(groupId, evAttachmentsShare)'), 'sharing an event must grant its files first');
       assert(eventsSrc.includes('attachments: serializeAttachments(fields.attachments)'), 'unshare and copy-to-personal must carry the records');
@@ -15782,9 +16823,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'open habits show, and so do habits in a visible bucket under a hidden section');
     assert(byId.h6.masked, 'a garbage privacy value inherits rather than unhiding the habit');
     assert(!byId.h7.masked, 'a habit with no category has nothing to inherit from');
-    // The name does travel, deliberately: the eye reveals from memory
-    // instead of going back to Drive. Nothing else about the row does.
-    assert(byId.h1.name === 'Take the pill', 'the masked name reaches the popup in memory, for the eye');
+    // The name never travels: the app may gate reveals behind
+    // biometrics, and an eye in the popup would walk around it.
+    assert(byId.h1.name === data.PRIVACY_MASK, 'the masked name never leaves the worker');
     assert(Object.keys(byId.h1).sort().join(',') === 'id,masked,name,next_due',
       'and the rest of the row stays in the worker');
     assert(data.popupDueHabits(habits, [], today, []).find((h) => h.id === 'h1').masked === false,
@@ -15809,19 +16850,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     }
     const popup = fs.readFileSync(path.join(EXT_PROD, 'popup.js'), 'utf8');
-    assert(!popup.includes('innerHTML'), 'the eye is built node by node; the popup still sets no markup');
+    assert(!popup.includes('innerHTML'), 'the popup still sets no markup');
     assert(popup.includes('name.textContent = PRIVACY_MASK'),
       'a masked habit puts the placeholder in the DOM and nothing else');
-    assert(popup.includes("revealPrivacyKey(privacyKey('habits', habit.id))"),
-      'the eye reveals through privacy-pure\'s session set, which dies with the popup document');
+    assert(!popup.includes('revealPrivacyKey') && !popup.includes('privacy-eye-btn'),
+      'no eye and no reveal in the popup: it can neither see nor run the app\'s biometric gate');
     assert(!popup.includes('chrome.storage') && !worker.includes('revealPrivacyKey'),
       'no reveal is stored anywhere, and the worker never holds one');
-    assert(popup.includes("t('reveal')") && popup.includes("t('hiddenContent')"),
-      'the eye and the mask must carry translated labels');
+    assert(popup.includes("t('hiddenContent')"), 'the mask must carry a translated label');
     const i18n = await import(pathToFileURL(path.join(EXT_PROD, 'i18n.js')).href);
     for (const lang of ['en', 'fr', 'es']) {
-      assert(i18n.STRINGS[lang].reveal && i18n.STRINGS[lang].hiddenContent,
-        `${lang} needs both privacy strings`);
+      assert(i18n.STRINGS[lang].hiddenContent && !i18n.STRINGS[lang].reveal,
+        `${lang} needs the mask string and no reveal string`);
     }
     // Writes don't disturb the flag: a quick-added TODO carries no
     // privacy key, so one filed into a hidden category is hidden in
@@ -15833,8 +16873,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(worker.includes('{ ...h, next_due, is_finished, updated_at: nowIso }'),
       'Done must spread the habit row, or it would drop privacy along with everything else it doesn\'t know about');
     const css = fs.readFileSync(path.join(EXT_PROD, 'popup.css'), 'utf8');
-    assert(css.includes('.privacy-mask') && css.includes('.privacy-eye-btn'),
-      'popup.css must style the mask and the eye');
+    assert(css.includes('.privacy-mask') && !css.includes('.privacy-eye-btn'),
+      'popup.css styles the mask and carries no eye');
   });
 
   test('extension i18n: every popup string exists in EN, FR and ES', async () => {
@@ -16214,6 +17254,358 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(sw.includes("'js/shared-pointers.js'"), 'sw.js PRECACHE_URLS must list shared-pointers.js');
   });
 
+  test('shared routing: origin stamp, legacy fallback, matcher precedence', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'shared-routing.js')).href);
+    // The stamp wins and is frozen; '' is General, absence is null.
+    assert(m.sharedItemOrigin({ item_type: 'todo', created_by: 'creator', payload: { category: 'Edited' },
+      origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' } }).bucket_name === 'Boo',
+      'the immutable stamp beats a payload an editor rewrote');
+    assert(m.sharedItemOrigin({ item_type: 'habit', created_by: 'a', creator_category: '' }).bucket_name === '',
+      "'' is the sharer's General, a real bucket");
+    assert(m.sharedItemOrigin({ item_type: 'todo', created_by: 'a', payload: {} }).bucket_name === null,
+      'no stamp at all is null, never General');
+    assert(m.sharedItemOrigin({ item_type: 'list_item', created_by: 'a', payload: { list_name: 'Courses' } }).bucket_name === 'Courses',
+      'list items fall back to list_name');
+
+    const item = (over = {}) => ({ id: 'i', item_type: 'todo', group_id: 'g1', created_by: 'a',
+      origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, ...over });
+    const rule = (over = {}) => ({ id: 'r1', group_id: 'g1', type: 'todo', member_id: 'a',
+      bucket_id: 'boo', bucket_name: 'Boo', target_id: 'coo', ...over });
+    const catchAll = { id: 'rc', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: null, bucket_name: null, catch_all: true, target_id: 'rest' };
+    const ask = (rules, it = item(), myMemberId = 'b') =>
+      m.matchRoutingRule(rules, { groupId: 'g1', type: 'todo', item: it, myMemberId })?.id || null;
+    assert(ask([catchAll, rule()]) === 'r1', 'a specific origin beats the catch-all, whatever the order');
+    assert(ask([catchAll], item({ origin: { member_id: 'a', bucket_id: 'other', bucket_name: 'Other' } })) === 'rc',
+      'anything else from the member takes the catch-all');
+    assert(ask([rule({ bucket_name: 'Renamed since' })]) === 'r1',
+      'ids on both sides: a rename cannot break the rule');
+    assert(ask([rule()], item({ origin: { member_id: 'a', bucket_id: 'same-name-elsewhere', bucket_name: 'Boo' } })) === null,
+      'ids on both sides: a same-named bucket elsewhere cannot steal it');
+    assert(ask([rule()], { id: 'old', item_type: 'todo', created_by: 'a', payload: { category: 'Boo' } }) === 'r1',
+      'a stamped rule still catches the bucket\'s pre-stamp items by name');
+    assert(ask([rule({ bucket_id: null })]) === 'r1', 'and a name rule catches stamped items');
+    assert(ask([rule(), catchAll], item(), 'a') === null, 'own items are never routed');
+    assert(ask([rule()], item({ origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, created_by: 'b' }), 'b') === 'r1',
+      'created_by reassigned to me on removal does not make it mine: the stamp still routes it');
+    assert(ask([rule({ group_id: 'g2' })]) === null && ask([rule({ type: 'habit' })]) === null
+      && ask([rule({ member_id: 'c' })]) === null, 'group, type and member all scope a rule');
+    assert(!m.validRoutingTarget(null) && !m.validRoutingTarget({ kind: 'section', name: 'S' })
+      && !m.validRoutingTarget({ name: '__shared__' }) && m.validRoutingTarget({ name: '' }),
+      'missing, section and Shared targets are broken; General is a real target');
+    assert(m.parseRoutingRules('junk').length === 0 && m.parseRoutingRules(JSON.stringify([rule(), { id: 'x' }])).length === 1,
+      'a corrupt blob reads as no rules, a junk rule drops alone');
+  });
+
+  test("shared routing: a former member's stamped items still route, pre-stamp cannot be recovered", async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'shared-routing.js')).href);
+    const p = await import(pathToFileURL(path.join(JS_DIR, 'shared-pointers.js')).href);
+    // 'a' shared, then left or was removed: removal rewrote created_by
+    // to the creator 'b', and a load maps a leaver the same way. The
+    // stamp is the only field still naming 'a'.
+    const stamped = (over = {}) => ({ id: 's', item_type: 'todo', group_id: 'g1', created_by: 'b',
+      origin: { member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo' }, ...over });
+    const specific = { id: 'r1', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo', target_id: 'coo' };
+    const catchAll = { id: 'rc', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: null, bucket_name: null, catch_all: true, target_id: 'rest' };
+    const creatorRule = { ...specific, id: 'rb', member_id: 'b' };
+    const ask = (rules, it, myMemberId, type = 'todo') =>
+      m.matchRoutingRule(rules, { groupId: 'g1', type, item: it, myMemberId })?.id || null;
+
+    assert(!m.isOwnSharedItem(stamped(), 'b') && m.sharedItemOrigin(stamped()).member_id === 'a',
+      "the creator does not own a former member's stamped item, whatever created_by says");
+    assert(ask([specific, catchAll], stamped(), 'b') === 'r1',
+      'a removed member\'s stamped item takes its specific rule for the creator');
+    assert(ask([specific, catchAll], stamped({ origin: { member_id: 'a', bucket_id: 'else', bucket_name: 'Else' } }), 'b') === 'rc',
+      'and the former member\'s catch-all takes their other buckets');
+    assert(ask([creatorRule, specific], stamped(), 'c') === 'r1',
+      'for another member it is still the former member\'s item, never the creator\'s');
+    // What the pane counts and the apply sweep governs is this matcher
+    // over the group's items: both former-member items, not my own.
+    const group = [stamped(), stamped({ id: 's2' }),
+      stamped({ id: 'mine', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } })];
+    assert(group.filter(it => ask([specific], it, 'b') === 'r1').length === 2,
+      'counts and sweep see the former member\'s items and skip the creator\'s own');
+    for (const [type, over] of [
+      ['habit', { item_type: 'habit', creator_category: 'Boo' }],
+      ['list_item', { item_type: 'list_item', payload: { list_name: 'Boo' } }],
+    ]) {
+      assert(ask([{ ...specific, type }], stamped(over), 'b', type) === 'r1',
+        `a former member's stamped ${type} routes for the creator too`);
+    }
+
+    // Pre-stamp, the rewrite overwrote the only sharer field there was.
+    const preStamp = { id: 'old', item_type: 'todo', group_id: 'g1', created_by: 'b', payload: { category: 'Boo' } };
+    assert(m.isOwnSharedItem(preStamp, 'b') && ask([specific, catchAll, creatorRule], preStamp, 'b') === null,
+      'a pre-stamp former-member item reads as the creator\'s own and cannot be recovered');
+    assert(ask([specific, creatorRule], preStamp, 'c') === 'rb',
+      'for another member that same item follows the rewrite to the creator');
+    assert(m.sharedItemOrigin({ item_type: 'habit', created_by: 'b', origin: { bucket_id: 'boo', bucket_name: 'Boo' } }).member_id === 'b',
+      'a stamp whose member half never landed falls back to created_by');
+
+    // The other direction: mine stays mine.
+    const mineRewritten = stamped({ created_by: 'c', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } });
+    assert(m.isOwnSharedItem(mineRewritten, 'b')
+      && ask([{ ...specific, member_id: 'b' }, { ...specific, id: 'rc2', member_id: 'c' }], mineRewritten, 'b') === null,
+      'an item I originated never routes, even with created_by rewritten away');
+
+    // Grace reads the same resolver, so the stamp reopens no race:
+    // my fresh share waits for my pointer, a former member's arrival
+    // has no pointer of mine in flight and lands at once, and an
+    // unstamped event reads created_by exactly as before.
+    const now = Date.parse('2026-12-14T00:00:00.000Z');
+    const fresh = { shared_at: '2026-12-13T23:59:30.000Z' };
+    assert(p.ownShareGraceDelay({ ...mineRewritten, ...fresh }, 'b', now) === 30000,
+      'my stamped share keeps its grace even if created_by says otherwise');
+    assert(p.ownShareGraceDelay({ ...stamped(), ...fresh }, 'b', now) === 0,
+      'a former member\'s item handed to the creator gets no own-share grace');
+    assert(p.ownShareGraceDelay({ id: 'e', item_type: 'event', created_by: 'b', ...fresh }, 'b', now) === 30000,
+      'events stamp nothing, so their grace still reads created_by');
+    const deferred = await p.deferredOwnShareKeys(
+      [{ ...stamped(), ...fresh }, { ...mineRewritten, id: 's3', ...fresh }],
+      { getCurrentMemberId: async () => 'b' }, 'test-former', null, now);
+    assert(deferred.size === 1 && deferred.has(p.sharedPointerKey('g1', 's3')),
+      'a sync defers only my own fresh share, never the former member\'s arrival');
+  });
+
+  test('shared routing: resolver lands routed, Shared otherwise, cursors advance', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'shared-routing.js')).href);
+    const rules = [
+      { id: 'r1', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'boo', bucket_name: 'Boo', target_id: 'coo' },
+      { id: 'r2', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'gone-src', bucket_name: 'Gone', target_id: 'deleted' },
+      { id: 'r3', group_id: 'g1', type: 'todo', member_id: 'a', bucket_id: 'sec-src', bucket_name: 'Sec', target_id: 'section' },
+    ];
+    const tables = {
+      settings: [{ key: m.SHARED_ROUTING_KEY, value: JSON.stringify(rules) }],
+      todo_categories: [
+        { id: 'coo', name: 'Coo', kind: 'bucket' }, { id: 'section', name: 'S', kind: 'section' },
+        { id: 'sh', name: '__shared__', kind: 'bucket' },
+      ],
+      todos: [{ id: 'p1', category_id: 'coo', sort_order: 7 }, { id: 'p2', category_id: 'coo', sort_order: 3 }],
+    };
+    const db = { from: (table) => ({ select: () => {
+      const rows = tables[table] || [];
+      const q = { eq: () => Promise.resolve({ data: rows, error: null }) };
+      q.then = (res, rej) => Promise.resolve({ data: rows, error: null }).then(res, rej);
+      return q;
+    } }) };
+    const sharing = { getCurrentMemberId: async () => 'b' };
+    const item = (bucketId, over = {}) => ({ id: bucketId + Math.random(), item_type: 'todo', group_id: 'g1',
+      created_by: 'a', origin: { member_id: 'a', bucket_id: bucketId, bucket_name: bucketId }, ...over });
+    const items = [item('boo'), item('boo'), item('gone-src'), item('sec-src'), item('unruled')];
+    const resolver = await m.createRoutingResolver({ db, sharing, type: 'todo', items });
+    const first = resolver.targetFor(items[0]);
+    const second = resolver.targetFor(items[1]);
+    assert(first.row.id === 'coo' && first.sort_order === 8, 'a routed arrival joins the bottom of its bucket');
+    assert(second.sort_order === 9, 'a bulk arrival keeps its order behind the first, never one shared slot');
+    assert(resolver.targetFor(items[2]) === null, 'a deleted target lands in Shared, rule left standing');
+    assert(resolver.targetFor(items[3]) === null, 'a target turned section lands in Shared');
+    assert(resolver.targetFor(items[4]) === null, 'no rule, no routing');
+    assert(resolver.targetFor(item('boo', { created_by: 'b', origin: { member_id: 'b', bucket_id: 'boo', bucket_name: 'Boo' } })) === null,
+      'my own item never routes, even from a ruled bucket id');
+    const former = resolver.targetFor(item('boo', { created_by: 'b' }));
+    assert(former.row.id === 'coo' && former.sort_order === 10,
+      'a former member\'s stamped arrival lands in the ruled bucket for the creator, cursor and all');
+    const quiet = await m.createRoutingResolver({ db, sharing, type: 'habit', items });
+    assert(quiet === null, 'no rules for the type, no table reads and no resolver');
+  });
+
+  test('shared routing: every share site stamps, every sync asks, subviews wired', () => {
+    const stamps = { 'todos.js': 4, 'habits.js': 4, 'lists.js': 3 };
+    for (const [file, n] of Object.entries(stamps)) {
+      const src = jsFiles[file];
+      assert((src.match(/originStamp\(/g) || []).length === n,
+        `${file} must stamp the origin at all ${n} share sites, found ${(src.match(/originStamp\(/g) || []).length}`);
+      assert(src.includes('createRoutingResolver(') && src.includes('routing?.targetFor('),
+        `${file} sync must ask the resolver where an arrival lands`);
+    }
+    assert(!jsFiles['events.js'].includes('originStamp'), 'events have no bucket and stamp nothing');
+    const drive = jsFiles['sharing-drive.js'];
+    assert(drive.includes('origin: { member_id,') && drive.includes('habitData.origin'),
+      'the adapter completes the stamp with the member id only it knows');
+    assert(jsFiles['lists.js'].indexOf('routing?.targetFor(') < jsFiles['lists.js'].indexOf('getOrCreateSharedList(localLists)', jsFiles['lists.js'].indexOf('routing?.targetFor(')),
+      'lists ask the rule before creating a Shared list');
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes("data-action=\"groups-subview\"") && groups.includes('groups-routing-target')
+      && groups.includes("part: 'header'") && groups.includes("part: 'members'"),
+      'the detail is a slim header over Items / Routing / Members & settings');
+    const delegation = jsFiles['delegation.js'];
+    assert(delegation.includes("'groups-subview': 1") && delegation.includes("case 'groups-routing-target':"),
+      'the subview switch is read-only-safe; the picker trigger has its explicit click case');
+    assert(!delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows')).includes('groups-routing-target'),
+      'picking a target is a mutation and stays out of the read-only allowlist');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/shared-routing.js'"), 'sw.js PRECACHE_URLS must list shared-routing.js');
+    // One identity resolver: the pane, the matcher and the grace period
+    // all ask shared-routing, and no routing surface reads created_by
+    // for itself. Unshare-vs-copy in the tabs is the deliberate exception.
+    assert(groups.includes('isOwnSharedItem(') && groups.includes('sharedItemOrigin(')
+      && !groups.includes('created_by'), 'the Routing pane groups by the stamp resolver alone');
+    assert(jsFiles['shared-pointers.js'].includes("import { isOwnSharedItem } from './shared-routing.js'")
+      && !jsFiles['shared-pointers.js'].includes('item.created_by'),
+      'the grace period shares routing\'s identity, never a second reading');
+  });
+
+  test('a local pointer write the sync cannot see re-reads its own type', () => {
+    // The shared sync reports a change only when it plants, drops or
+    // repairs a pointer or shared content moves. A routing apply merely
+    // re-files pointers this device already holds, so nothing downstream
+    // would ever re-read the tabs' caches — moved items kept sitting in
+    // Shared there until an incidental refresh.
+    const groups = jsFiles['groups.js'];
+    const commit = groups.slice(groups.indexOf('const commit = async'),
+      groups.indexOf("if (!value) {", groups.indexOf('const commit = async')));
+    assert(commit.indexOf('refreshItemView(type)') > commit.indexOf('.update(patch)'),
+      'the routing commit re-reads the affected type after the pointer moves');
+    assert(commit.includes('failed < moves.length'),
+      'a run where every move failed has nothing new to read');
+    assert(!commit.includes('sharing-changed'),
+      'never the sync round-trip, which would report no change and refresh nothing');
+    const ui = jsFiles['sharing-ui.js'];
+    const helper = ui.slice(ui.indexOf('export async function refreshItemView'),
+      ui.indexOf('/** Every type', ui.indexOf('export async function refreshItemView')));
+    for (const [type, file, fn] of [['todo', 'todos', 'refreshTodos(true)'],
+      ['habit', 'habits', 'refreshHabits(true)'], ['list_item', 'lists', 'refreshLists(true)'],
+      ['event', 'events', 'refreshEvents()']]) {
+      assert(helper.includes(`type === '${type}'`) && helper.includes(`import('./${file}.js')`)
+        && helper.includes(fn),
+        `${type} re-reads through its own refresh, forced past the cooldown where it has one`);
+    }
+    // One helper for the class: leave/delete write every type, so they
+    // walk it rather than keeping a second, unforced list of refreshes.
+    assert(ui.includes("for (const type of ['todo', 'habit', 'list_item', 'event']) await refreshItemView(type)"),
+      'the group-wide writes share the one forced refresh');
+    // The access-loss purge, the same write in main.js, is pinned forced
+    // by its own test above.
+  });
+
+  test('bucket picker: Routing targets in their colours, dots and eye kept', () => {
+    const groups = jsFiles['groups.js'];
+    const picker = jsFiles['bucket-picker.js'];
+    assert(picker && !groups.includes('<select'),
+      'the Routing target is the shared bucket picker, never a native select a colour cannot enter');
+    assert(groups.includes('bucketPickerTriggerHtml({') && groups.includes('openBucketPicker(el, {')
+      && groups.includes('SHARED_CATEGORY_COLOR, separate: true')
+      && groups.includes('eyeKey: o.eyeKey') && groups.includes('privacyPathSegments('),
+      'Shared in its violet above the divider, then my buckets segment-masked with their eyes');
+    assert(groups.includes('? existing.target_id : null')
+      && groups.includes('if (value !== selectedValue || value) applyRoutingTarget(el, value, value === selectedValue)'),
+      'a broken rule checks no row so Shared still removes it, and the standing bucket re-picked is a retry, Shared alone staying the no-op');
+    assert(groups.includes('_routingPending.has(row.key)') && groups.includes('closeBucketPicker()'),
+      'the pending guard still owns the row, and a repaint never leaves a stale picker on body');
+    assert(picker.includes("setAttribute('role', 'listbox')") && picker.includes('role="option"')
+      && picker.includes('aria-selected=') && picker.includes('privacyEyeBtn(o.eyeKey)')
+      && picker.includes('esc(o.name)') && picker.includes('esc(o.path)'),
+      'a listbox of escaped rows, the chosen one checked, a masked path carrying its eye');
+    assert(picker.includes("e.key === 'Escape'") && picker.includes("e.key === 'ArrowDown'")
+      && picker.includes("e.key === 'Home'") && picker.includes('typed')
+      && picker.includes('!el.contains(e.target)'),
+      'keyboard whole: arrows, Home/End, Escape, typeahead, and a scroll inside the list never closes it');
+    const delegation = jsFiles['delegation.js'];
+    assert(!delegation.slice(delegation.indexOf('function handleChange'), delegation.indexOf('function handleInput')).includes('groups-routing-target'),
+      'no change case survives the select it served');
+    assert(jsFiles['privacy.js'].includes('return privacyPathSegments(table, node, byId, labelFor).join'),
+      'the joined label and the picker segments are one masking, never two');
+    assert(jsFiles['state.js'].includes("SHARED_CATEGORY_COLOR = '#a78bfa'")
+      && ['todos.js', 'habits.js', 'lists.js', 'groups.js'].every(f =>
+        jsFiles[f].includes('SHARED_CATEGORY_COLOR') && !jsFiles[f].includes("'#a78bfa'")),
+      'the Shared violet is one constant, tabs and picker alike');
+    assert(styleCss.includes('color-mix(in srgb,var(--cat-color) 17%,transparent)')
+      && styleCss.includes('html.touch .bucket-picker-option'),
+      'the chosen row tints with its own bucket colour, and touch rows keep their size');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/bucket-picker.js'"), 'sw.js PRECACHE_URLS must list bucket-picker.js');
+  });
+
+  test('routing retry: re-picking the standing target moves Shared stragglers, nothing else prompts', () => {
+    // An item can sit in Shared under a standing rule — it landed
+    // before the rule synced to this device — and normal sync never
+    // re-routes an existing pointer, so re-picking the target must
+    // re-run the apply. The behaviour is DOM-bound (picker, counts
+    // modal, pointer writes) and is proven in a staged browser group;
+    // what the suite pins is that the retry is the one apply path,
+    // with its three edges intact.
+    const groups = jsFiles['groups.js'];
+    const apply = groups.slice(groups.indexOf('async function applyRoutingTarget'),
+      groups.indexOf('/** Switch the detail subview'));
+    assert(apply.includes('retry = retry && !!existing && existing.target_id === value'),
+      'only a valid standing bucket retries; a broken rule and Shared stay changes');
+    assert(apply.includes('const rule = retry ? existing :'),
+      'a retry governs by the rule as it stands, never one rebuilt from the dataset');
+    assert(apply.indexOf('if (retry && !inShared.length) return;') > apply.indexOf('const dispatched =')
+      && apply.indexOf('if (retry && !inShared.length) return;') < apply.indexOf('showConfirmAction('),
+      'outstanding is still in Shared alone: dispatched or hand-placed items never open the modal by themselves');
+    assert(apply.includes('toggleLabel:') && apply.includes('sweep ? governed : inShared'),
+      'when stragglers do prompt, the dispatched sweep is the same unchecked extra as a fresh apply');
+    const commit = apply.slice(apply.indexOf('const commit = async'), apply.indexOf('if (!value) {'));
+    assert(commit.indexOf('if (!retry) {') < commit.indexOf('saveRoutingRules(')
+      && commit.indexOf('saveRoutingRules(') < commit.indexOf('.update(patch)'),
+      'a retry writes pointers only: rewriting the newer-wins blob unchanged could clobber another device\'s concurrent rule edit');
+    assert(apply.includes('if (_routingPending.has(key)) return;')
+      && commit.includes('_routingPending.add(key)'),
+      'the one pending guard covers the retry, modal confirm included');
+  });
+
+  test('bucket picker sweep: one coloured picker wherever a bucket is chosen', () => {
+    const picker = jsFiles['bucket-picker.js'];
+    const delegation = jsFiles['delegation.js'];
+    // No bucket choice is a native select any more; what stays native
+    // is not one bucket (groups, sorts, frequency, timezone, import
+    // type, the batch import's free-text category and checkboxes).
+    for (const f of ['welcome.js', 'todos.js', 'lists.js', 'groups.js']) {
+      assert(!jsFiles[f].includes('<select') && !jsFiles[f].includes("createElement('select')"),
+        `${f} must choose buckets through the shared picker, never a select`);
+    }
+    assert(!jsFiles['flashcards.js'].match(/<select id="(editProposalDeck|editFlashDeck|editTextDeck|importDeckSelect)"/)
+      && !jsFiles['flashcards.js'].includes('data-action="update-proposed-deck"'),
+      'the Memory deck pickers are the shared picker, proposals included');
+    assert(!jsFiles['habits.js'].match(/<select id="(newHabitCategory|editHabitCategory|editHabitCatParent)"/),
+      'the habit category and parent are the shared picker (frequency selects stay)');
+    for (const f of ['welcome.js', 'todos.js', 'habits.js', 'lists.js', 'flashcards.js']) {
+      assert(jsFiles[f].includes('mountBucketPicker(') && jsFiles[f].includes('closeBucketPicker()'),
+        `${f} mounts the one field and a repaint never leaves it stale on body`);
+    }
+    // The field: hidden input under the id the save path already
+    // reads, one delegated action, read-only shut out, options asked
+    // afresh, the eye revealing without repainting the form away.
+    assert(picker.includes('data-action="open-bucket-picker"')
+      && picker.includes('type="hidden"') && picker.includes('revealPrivacy(eye.dataset.privacyKey, { rerender: false })')
+      && picker.includes('bucketNodeOption') && picker.includes('privacyPathSegments('),
+      'one field, segment-masked rows with eyes, a reveal that keeps the form');
+    assert(delegation.includes("case 'open-bucket-picker':")
+      && !delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows')).includes('open-bucket-picker'),
+      'the trigger has its explicit click case and stays out of the read-only allowlist');
+    assert(!delegation.includes('update-next-sibling-category') && !delegation.includes('update-proposed-deck'),
+      'no delegation case survives the selects it served');
+    // A modal scrolling internally moves the trigger and the picker
+    // follows; a page scroll still closes it, and the inline edit
+    // does not read its own body-level picker as a click away.
+    assert(picker.includes('e.target?.contains?.(trigger)') && picker.includes('const rect = position();'),
+      'a container scroll repositions the picker instead of closing it');
+    assert(jsFiles['item-utils.js'].includes("document.getElementById('bucketPickerPopover')"),
+      'the inline edit keeps its open picker, focus outside the root notwithstanding');
+    // Same offers as the selects made: Shared only where it stood,
+    // the import's new deck, a legacy proposal name kept.
+    assert(jsFiles['todos.js'].includes('currentCatId === _sharedCatId')
+      && jsFiles['habits.js'].includes('currentCatId === _sharedHabitCatId')
+      && jsFiles['flashcards.js'].includes("value: '__new'")
+      && jsFiles['flashcards.js'].includes('if (!byPath.has(current'),
+      'Shared, the new deck and the legacy name keep their standing places');
+    // The eye reveals in place: rows repaint inside the open popover,
+    // the closers stand down while the gate prompts, and Routing
+    // hands options as a function so its names come fresh too.
+    assert(picker.includes('paintRows();') && picker.includes('if (revealing) return;')
+      && !picker.includes("if (eye) { closeBucketPicker(); return; }")
+      && jsFiles['groups.js'].includes('options: () => ['),
+      'an eye never closes the dropdown it reveals in, gate prompt included');
+    // A hidden or broken routing target notes it under the trigger,
+    // never beside: beside, the note pushed the trigger out of its
+    // column and stranded the arrow.
+    const css = styleCss;
+    assert(jsFiles['groups.js'].includes('groups-routing-note groups-routing-hidden')
+      && css.includes('.groups-routing-target{display:flex;flex-direction:column')
+      && css.includes('.groups-routing-row{flex-wrap:nowrap'),
+      'routing notes sit under a fixed trigger column, phone one line');
+  });
+
   // ===================================================================
   // PAO GRID (2.32.328)
   // ===================================================================
@@ -16470,7 +17862,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(demo.includes("deck_type: 'pao'") && demo.includes('data.pao_entries')
       && demo.includes('pao_entries: []'),
       'the demo shows a PAO deck and the empty dataset carries the table');
-    assert(jsFiles['main.js'].includes('data.flashcard_decks'),
+    assert(jsFiles['demo-categories.js'].includes('data.flashcard_decks'),
       'explicit demo deck rows must survive the category derivation');
   });
 
@@ -17274,6 +18666,2718 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(!flash.includes('allCards.length') && !flash.includes('allTexts.length')
       && !flash.includes('allTexts.flatMap'),
       'no raw card or text array length/flatMap survives in flashcards.js');
+  });
+
+  // ===================================================================
+  // Refresh cooldown: delayed, never skipped (js/refresh-cooldown.js)
+  // ===================================================================
+  test('refresh gate: a request inside the cooldown trails once, at its fixed end', async () => {
+    const { createRefreshGate } = await import(pathToFileURL(path.join(JS_DIR, 'refresh-cooldown.js')).href);
+    // A fake clock and timer wheel: the whole class is timing, and a
+    // suite that slept through real cooldowns would prove less, slower.
+    const harness = (run, opts = {}) => {
+      let t = 0, seq = 0;
+      const timers = new Map();
+      const gate = createRefreshGate(run, {
+        now: () => t,
+        setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { at: t + ms, fn }); return id; },
+        clearTimer: (id) => timers.delete(id),
+        ...opts,
+      });
+      const advance = async (ms) => {
+        const end = t + ms;
+        for (;;) {
+          const due = [...timers.entries()].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+          if (!due) break;
+          timers.delete(due[0]); t = due[1].at; due[1].fn();
+          await Promise.resolve(); await Promise.resolve();
+        }
+        t = end;
+        await Promise.resolve(); await Promise.resolve();
+      };
+      return { gate, advance, timers, at: () => t };
+    };
+
+    // Cooldown: one trailing refresh, however many ask, at the end the
+    // last completion fixed — later requests never push it back.
+    {
+      const starts = [];
+      let h; h = harness(async () => { starts.push(h.at()); });
+      await h.gate();
+      assert(starts.join() === '0', 'the first request runs at once');
+      await h.advance(100);
+      const a = h.gate(), b = h.gate();
+      assert(a === b, 'requests inside the cooldown share the one trailing refresh');
+      await h.advance(300);
+      const c = h.gate();
+      assert(c === a && starts.length === 1, 'a request at 400ms joins it and runs nothing yet');
+      await h.advance(99);
+      assert(starts.length === 1, 'nothing runs before the cooldown ends');
+      await h.advance(1);
+      await a;
+      assert(starts.join() === '0,500', `exactly one trailing refresh, at 500 not 900, got ${starts}`);
+      await h.advance(5000);
+      assert(starts.length === 2 && h.timers.size === 0, 'and no second repaint behind it');
+      await h.gate();
+      assert(starts.length === 3 && starts[2] === h.at(), 'after the cooldown a request is immediate again');
+    }
+
+    // Forced: runs now, answers the waiters it absorbed, leaves no
+    // trailing refresh behind it.
+    {
+      const starts = [];
+      let h; h = harness(async () => { starts.push(h.at()); return starts.length; });
+      await h.gate();
+      await h.advance(100);
+      const waiting = h.gate();
+      await h.advance(100);
+      const forced = h.gate(true);
+      assert(starts.join() === '0,200', 'a forced request reads now, mid-cooldown');
+      assert(await waiting === 2 && await forced === 2, 'the waiting caller resolves with the forced run');
+      await h.advance(5000);
+      assert(starts.length === 2, 'the absorbed trailing refresh never fires');
+    }
+
+    // In flight: the fetch may predate the change that prompted the
+    // request, so one trailing run follows it — serialised, never
+    // concurrent (the slower fetch used to paint last), and not made to
+    // wait out a cooldown that started after the request arrived.
+    {
+      const starts = [];
+      let release = null, concurrent = 0, worst = 0;
+      let h; h = harness(async () => {
+        starts.push(h.at()); worst = Math.max(worst, ++concurrent);
+        try { if (starts.length === 1) await new Promise(r => { release = r; }); }
+        finally { concurrent--; }
+      });
+      const first = h.gate();
+      await h.advance(300);
+      const a = h.gate(), b = h.gate(), f = h.gate(true);
+      assert(a === b && b === f && starts.length === 1,
+        'plain and forced requests behind a run share its one successor');
+      release();
+      await first; await a;
+      assert(starts.join() === '0,300', `the successor runs as the run settles, not a cooldown later, got ${starts}`);
+      assert(worst === 1, 'two refreshes of one view never run at once');
+      await h.advance(5000);
+      assert(starts.length === 2, 'and the forced request left nothing queued behind it');
+    }
+
+    // Held by an inline edit or a drag: a trailing refresh waits the
+    // interaction out, a forced one does not.
+    {
+      const starts = [];
+      let editing = false;
+      let h; h = harness(async () => { starts.push(h.at()); }, { held: () => editing });
+      await h.gate();
+      await h.advance(100);
+      const waiting = h.gate();
+      editing = true;               // the edit starts inside the window
+      await h.advance(2000);
+      assert(starts.length === 1, 'the trailing refresh does not tear the edit down');
+      editing = false;
+      await h.advance(250);
+      await waiting;
+      assert(starts.length === 2, 'it lands once the interaction ends, still exactly once');
+      await h.advance(100);
+      editing = true;
+      const heldWaiting = h.gate();
+      await h.advance(100);
+      await h.gate(true);
+      assert(starts.length === 3, 'a forced request is never held by an edit');
+      await heldWaiting;
+    }
+
+    // Nothing read, or an error: no cooldown starts, and a delayed
+    // caller hears the error instead of a silent success.
+    {
+      let runs = 0;
+      const h = harness(async () => { runs++; return runs === 1 ? false : undefined; });
+      await h.gate(); await h.gate();
+      assert(runs === 2, 'a load that read nothing starts no cooldown');
+      const e = harness(async () => { if (++runs === 4) throw new Error('load failed'); });
+      await e.gate();
+      await e.advance(100);
+      const waiting = e.gate();
+      const heard = waiting.then(() => null, err => err.message);
+      await e.advance(400);
+      assert(await heard === 'load failed', 'a delayed caller rejects with the trailing run error');
+      await e.gate();
+      assert(runs === 5, 'a failed run starts no cooldown either');
+    }
+
+    // External (a poll, realtime, a stale-tab refetch): held even when
+    // it could run at once, never dropped, coalesced however often the
+    // poll fires during the edit, replayed when it ends.
+    {
+      const starts = [];
+      let editing = false;
+      let h; h = harness(async () => { starts.push(h.at()); }, { held: () => editing });
+      await h.gate(false, { external: true });
+      assert(starts.join() === '0', 'no interaction: an external refresh is immediate, as before');
+      await h.advance(5000);
+      editing = true;
+      const a = h.gate(false, { external: true });
+      await h.advance(3000);
+      const b = h.gate(false, { external: true }), c = h.gate(false, { external: true });
+      assert(a === b && b === c && starts.length === 1,
+        'polls through a long edit coalesce into the one held repaint, none runs');
+      editing = false;
+      await h.advance(250);
+      await a;
+      assert(starts.length === 2, 'it replays exactly once when the interaction ends');
+      await h.advance(5000);
+      assert(starts.length === 2 && h.timers.size === 0, 'no repaint storm behind the replay');
+      // The user's own runs are not held: forced reads now and absorbs a
+      // held external; a plain own request with nothing pending runs now.
+      editing = true;
+      const heldExt = h.gate(false, { external: true });
+      await h.gate(true);
+      await heldExt;
+      assert(starts.length === 3, 'a forced own run is never held and answers the external waiter');
+      await h.advance(5000);
+      assert(starts.length === 3, 'the absorbed external never fires a second repaint');
+    }
+    {
+      // A plain own request mid-edit, nothing pending, is immediate.
+      let runs = 0;
+      const h = harness(async () => { runs++; }, { held: () => true });
+      await h.gate();
+      assert(runs === 1, 'own immediate refresh is not held by an interaction');
+    }
+    {
+      // No cooldown (Memory, events, birthdays, Welcome, Groups): the
+      // hold is the whole point, and an external behind a run in flight
+      // waits out an edit that started during that run.
+      const starts = [];
+      let editing = false, release = null;
+      let h; h = harness(async () => {
+        starts.push(h.at());
+        if (starts.length === 1) await new Promise(r => { release = r; });
+      }, { cooldownMs: 0, held: () => editing });
+      const first = h.gate();
+      const ext = h.gate(false, { external: true });
+      editing = true;
+      release(); await first;
+      await h.advance(2000);
+      assert(starts.length === 1, 'cooldown-free view: the queued external waits the edit out');
+      editing = false;
+      await h.advance(250);
+      await ext;
+      assert(starts.length === 2, 'and replays once after it');
+      await h.gate(false, { external: true });
+      assert(starts.length === 3, 'with no cooldown an unheld external is immediate');
+    }
+  });
+
+  test('refresh cooldowns: one gate, and no skip pattern anywhere', () => {
+    // Structural pin (the behaviour is the fake-clock test above): the
+    // cooldown views and every view an outside change can repaint go
+    // through the one gate, held by the one interaction predicate, and
+    // no external handler drops a change for landing mid-edit.
+    for (const [file, fn, load] of [['todos.js', 'refreshTodos', 'loadTodos'],
+        ['habits.js', 'refreshHabits', 'loadHabits'], ['lists.js', 'refreshLists', 'loadLists']]) {
+      assert(jsFiles[file].includes(`const ${fn} = createRefreshGate(${load}, { held: interactionInProgress });`),
+        `${file} rate-limits through the shared gate, held by an interaction`);
+    }
+    for (const [file, fn, load] of [['flashcards.js', 'refreshFlashcards', 'loadFlashcards'],
+        ['events.js', 'refreshEvents', 'loadEvents'], ['birthdays.js', 'refreshBirthdays', 'loadBirthdays'],
+        ['welcome.js', 'refreshWelcome', 'loadWelcome'], ['groups.js', 'renderGroups', 'paintGroups']]) {
+      assert(jsFiles[file].includes(`${fn} = createRefreshGate(${load}, { cooldownMs: 0, held: interactionInProgress });`),
+        `${file}: no cooldown, but the same hold`);
+    }
+    assert(jsFiles['calendar.js'].includes('repaintCalendarAfterResize = createRefreshGate('),
+      'the calendar resize repaint joins the gate; its data repaints arrive gated');
+    assert(!jsFiles['main.js'].includes('isEditing()) return')
+      && !jsFiles['main.js'].includes('!isEditing()'),
+      'no external handler drops a change mid-edit any more');
+    for (const table of ['todo_categories', 'habit_categories', 'flashcard_decks', 'texts',
+        'text_line_progress', 'pao_entries', 'pao_stats']) {
+      assert(jsFiles['main.js'].includes(`${table}:`), `${table} external changes repaint their view`);
+    }
+    assert((jsFiles['main.js'].match(/external: true/g) || []).length >= 10,
+      'Drive poll, sharing, realtime, flush repair and stale-tab all ask as external');
+    for (const [name, content] of Object.entries(jsFiles)) {
+      assert(!/_lastRefresh\w+/.test(content), `${name}: no per-view refresh timestamp survives`);
+      assert(!/now - \w+ < 500\) return/.test(content),
+        `${name}: no refresh is skipped for landing inside a cooldown`);
+    }
+    assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/refresh-cooldown.js'"),
+      'the gate is precached, or the PWA installs without it');
+  });
+
+  // ===================================================================
+  // SHARING DRIVE ADAPTER, BEHAVIOURAL: poll versions + joined force-save
+  // ===================================================================
+  // The real adapter against a stubbed Drive. Two bugs lived here: a joined
+  // load recorded no file version and the poll stamped one only when the
+  // content had changed, so every joined file (and any identical rewrite of
+  // an owned one) redownloaded on every 15s tick for ever; and forceSave
+  // skipped joined groups outright, so a mutation staged inside the 2s
+  // debounce before a tab hide or close never reached Drive.
+  //
+  // Drained first, on purpose: the fetch stub is a global, and the async
+  // tests above run concurrently with whatever the body does next. Waiting
+  // them out here means nothing else can meet the stub; it is restored in
+  // finally either way.
+  await Promise.all(pendingAsyncTests);
+
+  test('sharing drive: a seen version is never redownloaded, and force-save flushes joined groups', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) saved[k] = globalThis[k];
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    try {
+      // Identity is the email hash, exactly as the adapter derives it
+      // (non-Gmail, so normalization is just the lowercase already here).
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const creatorId = memberId('creator@example.com');
+      const T0 = '2026-12-27T10:00:00.000Z';
+
+      // The stubbed Drive: file id -> { data, modifiedTime }. No ETag header
+      // anywhere, because Drive sends none.
+      const files = new Map();
+      const downloads = new Map();
+      const uploads = [];
+      const failingUploads = new Set();
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          if (failingUploads.has(id)) return reply('boom', 500);
+          uploads.push({ id, body: init.body });
+          // Land the write, as Drive would: the file now holds the payload
+          // at a newer version.
+          const payload = JSON.parse(init.body.match(/\r\n\r\n(\[[\s\S]*\])\r\n--/)[1]);
+          files.set(id, { data: payload, modifiedTime: '2026-12-27T12:00:00.000Z' });
+          return reply({ id, modifiedTime: '2026-12-27T12:00:00.000Z', md5Checksum: crypto.createHash('md5').update(JSON.stringify(payload)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') {
+          downloads.set(id, (downloads.get(id) || 0) + 1);
+          return reply(files.get(id).data);
+        }
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+
+      // A joined group as Drive holds it: creator plus self, both joined,
+      // one shared TODO in the shape normalization produces (so an identical
+      // rewrite really is identical), the other item files empty.
+      const makeJoinedGroup = (gid) => {
+        const fileIds = {};
+        for (const key of ['group', 'todos', 'habits', 'lists', 'events']) fileIds[key] = `${gid}-${key}`;
+        files.set(fileIds.group, { modifiedTime: T0, data: {
+          id: gid, name: `Group ${gid}`, created_by: creatorId, created_at: T0,
+          members: [
+            { member_id: creatorId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+            { member_id: selfId, role: 'member', status: 'joined', display_name: 'Self', joined_at: T0 },
+          ],
+        } });
+        files.set(fileIds.todos, { modifiedTime: T0, data: [{
+          id: `${gid}-todo-1`, item_type: 'todo', payload: { text: 'first' },
+          assignees: [], done: false, done_by: [], done_at: null,
+          created_by: creatorId, created_at: T0, updated_at: T0,
+        }] });
+        for (const key of ['habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+        return { id: gid, kind: 'joined', folder_id: `${gid}-folder`, name: `Group ${gid}`, file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 };
+      };
+      // The group whose upload will fail loads first, so force-save meets it
+      // first and the good group behind it proves the isolation.
+      const rows = [makeJoinedGroup('bad')];
+      const db = { from: (table) => {
+        // Groups rows, plus the personal read cursors the messaging
+        // prime looks for in settings (none held here).
+        if (table === 'settings') return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+        assert(table === 'groups', `the adapter reads only the groups and settings tables, not ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+      const count = id => downloads.get(id) || 0;
+      const total = () => [...downloads.values()].reduce((a, b) => a + b, 0);
+
+      // Joined load: each file once, version recorded.
+      const loaded = await sharing.loadAll();
+      assert(loaded.length === 1 && loaded[0].id === 'bad', 'the joined group loads');
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events']) {
+        assert(count(`bad-${key}`) === 1, `joined load downloads ${key} exactly once, got ${count(`bad-${key}`)}`);
+      }
+      // Unchanged versions: the poll downloads nothing at all. This is the
+      // regression — a joined load used to record no version, so every file
+      // read as newer than the record on every tick.
+      assert(await sharing.poll() === false && total() === 5,
+        `a poll over unchanged files downloads nothing, got ${total()} downloads`);
+
+      // An identical rewrite (newer modifiedTime, same content) is not
+      // downloaded at all: the checksum, not the timestamp, decides.
+      files.get('bad-todos').modifiedTime = '2026-12-27T10:05:00.000Z';
+      files.get('bad-group').modifiedTime = '2026-12-27T10:10:00.000Z';
+      assert(await sharing.poll() === false && total() === 5,
+        'an identical rewrite downloads nothing, item file and group.json alike');
+
+      // A real change still arrives, once.
+      files.get('bad-todos').data.push({
+        id: 'bad-todo-2', item_type: 'todo', payload: { text: 'second' },
+        assignees: [], done: false, done_by: [], done_at: null,
+        created_by: creatorId, created_at: T0, updated_at: T0,
+      });
+      files.get('bad-todos').modifiedTime = '2026-12-27T10:15:00.000Z';
+      assert(await sharing.poll() === true && count('bad-todos') === 2,
+        'a changed item file downloads and reports the change');
+      assert(sharing.getItems('bad', 'todo').some(i => i.id === 'bad-todo-2'),
+        'the new shared TODO is in memory');
+      assert(await sharing.poll() === false && total() === 6, 'the change is downloaded once, not per tick');
+
+      // A second joined group, discovered by the poll as another device's
+      // join would be — behind the first in memory, which is the point below.
+      rows.push(makeJoinedGroup('good'));
+      await sharing.poll();
+      assert(sharing.getAllGroups().length === 2, 'the poll discovers the second joined group');
+
+      // Force-save inside the debounce window, the first group's upload
+      // failing: the good joined group behind it still flushes, now, without
+      // waiting the debounce out.
+      failingUploads.add('bad-todos');
+      const stage = (gid, text) => {
+        let staged;
+        const onStaged = new Promise(r => { staged = r; });
+        const adding = sharing.addItem(gid, { item_type: 'todo', payload: { text }, onStaged: () => staged() });
+        adding.catch(() => {}); // settled below; never unhandled meanwhile
+        return { adding, onStaged };
+      };
+      const bad = stage('bad', 'doomed');
+      const good = stage('good', 'close me now');
+      await Promise.all([bad.onStaged, good.onStaged]);
+      await sharing.forceSave();
+      assert(uploads.length === 1 && uploads[0].id === 'good-todos',
+        `force-save flushes the joined group behind the failing one, got ${JSON.stringify(uploads.map(u => u.id))}`);
+      assert(uploads[0].body.includes('close me now'),
+        'the item staged inside the debounce window is in the uploaded file');
+      const item = await good.adding;
+      assert(uploads[0].body.includes(item.id), 'the upload carries the staged item itself');
+      await assertRejects(bad.adding, 'the failing joined upload still rejects its caller, for the rollback');
+      assert(!sharing.getItems('bad', 'todo').some(i => i.payload?.text === 'doomed'),
+        'and its staging is rolled back, no zombie item');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  // ===================================================================
+  // SHARING DRIVE ADAPTER, BEHAVIOURAL: pre-flush download + reconcile
+  // ===================================================================
+  // The real adapter against a stubbed Drive, debounce timers fired by
+  // hand. Drive sends no ETag, so a dirty item file used to upload blind
+  // and a member who flushed inside the same 15s poll window lost their
+  // rows wholesale. Now the flush downloads, reconciles intent-aware and
+  // uploads the result; what is pinned here is the whole policy — what
+  // survives, what a failed download does on each path, and that a clean
+  // file still costs no request at all.
+  // Drained first, like the block above: the fetch and timer stubs are
+  // globals, restored in finally either way.
+  await Promise.all(pendingAsyncTests);
+
+  test('sharing drive: a dirty flush downloads and reconciles before uploading', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) saved[k] = globalThis[k];
+    const realSetTimeout = saved.setTimeout;
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    // The 2s debounce, fired by hand: a suite that slept it out per scenario
+    // would spend longer here than everywhere else together.
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    const fireTimers = () => { const due = [...timers.values()]; timers.clear(); for (const t of due) t.fn(); };
+    const until = async (fn, msg) => {
+      for (let i = 0; i < 200; i++) { if (fn()) return; await new Promise(r => realSetTimeout(r, 0)); }
+      throw new Error(msg);
+    };
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const creatorId = memberId('creator@example.com');
+      const T0 = '2026-01-01T10:00:00.000Z';
+      const todo = (id, text, updated_at = T0) => ({
+        id, item_type: 'todo', payload: { text }, assignees: [], done: false,
+        done_by: [], done_at: null, created_by: creatorId, created_at: T0, updated_at,
+      });
+
+      // The stubbed Drive: no ETag header anywhere, because Drive sends none.
+      // Every write lands at a newer version, as Drive's modifiedTime would.
+      const files = new Map();
+      const downloadAttempts = new Map();
+      const uploads = [];
+      const failingDownloads = new Map(); // file id -> status
+      let downloadGate = null;             // { promise, release } holding one download open
+      let stamp = 0;
+      const nextStamp = () => `2026-12-27T12:${String(++stamp).padStart(2, '0')}:00.000Z`;
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          const payload = JSON.parse(init.body.match(/\r\n\r\n(\[[\s\S]*\])\r\n--/)[1]);
+          uploads.push({ id, payload });
+          files.set(id, { data: structuredClone(payload), modifiedTime: nextStamp() });
+          return reply({ id, modifiedTime: files.get(id).modifiedTime, md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') {
+          downloadAttempts.set(id, (downloadAttempts.get(id) || 0) + 1);
+          if (downloadGate) { const gate = downloadGate; downloadGate = null; await gate.promise; }
+          if (failingDownloads.has(id)) return reply('boom', failingDownloads.get(id));
+          return reply(files.get(id).data);
+        }
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events']) fileIds[key] = `g-${key}`;
+      files.set(fileIds.group, { modifiedTime: T0, data: {
+        id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+        members: [
+          { member_id: creatorId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: selfId, role: 'member', status: 'joined', display_name: 'Self', joined_at: T0 },
+        ],
+      } });
+      files.set(fileIds.todos, { modifiedTime: T0, data: [todo('a', 'a'), todo('b', 'b'), todo('c', 'c'), todo('d', 'd')] });
+      for (const key of ['habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      const rows = [{ id: 'g', kind: 'joined', folder_id: 'g-folder', name: 'Group g', file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 }];
+      const db = { from: (table) => {
+        // Groups rows, plus the personal read cursors the messaging
+        // prime looks for in settings (none held here).
+        if (table === 'settings') return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+        assert(table === 'groups', `the adapter reads only the groups and settings tables, not ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+      await sharing.loadAll();
+      const events = [];
+      sharing.onUpdate((event) => events.push(event));
+      const attempts = id => downloadAttempts.get(id) || 0;
+      const totalAttempts = () => [...downloadAttempts.values()].reduce((x, y) => x + y, 0);
+      const remote = () => files.get('g-todos').data;
+      const touchRemote = () => { files.get('g-todos').modifiedTime = nextStamp(); };
+      const lastPayload = () => uploads[uploads.length - 1].payload;
+      const texts = items => items.map(i => i.payload?.text);
+      const stage = (run) => {
+        let staged;
+        const onStaged = new Promise(r => { staged = r; });
+        const done = run(() => staged());
+        done.catch(() => {}); // settled below; never unhandled meanwhile
+        return { done, onStaged };
+      };
+      const add = text => stage(cb => sharing.addItem('g', { item_type: 'todo', payload: { text }, onStaged: cb }));
+
+      // A clean group costs nothing: only a dirty file downloads.
+      const cleanAttempts = totalAttempts();
+      await sharing.forceSave();
+      assert(totalAttempts() === cleanAttempts && uploads.length === 0,
+        'force-save over clean files downloads and uploads nothing');
+
+      // Concurrent appends inside one poll window both survive — the bug
+      // itself. The remote append is announced as the poll would announce
+      // it, and the poll does not redownload our own write afterwards.
+      remote().push(todo('r1', 'remote-1'));
+      touchRemote();
+      const mine = add('mine-1');
+      await mine.onStaged;
+      const beforeAppend = attempts('g-todos');
+      fireTimers();
+      await mine.done;
+      assert(attempts('g-todos') === beforeAppend + 1 && uploads.length === 1,
+        'one dirty flush is exactly one download and one upload');
+      assert(texts(lastPayload()).includes('remote-1') && texts(lastPayload()).includes('mine-1'),
+        `both appends are in the uploaded file, got ${JSON.stringify(texts(lastPayload()))}`);
+      assert(texts(sharing.getItems('g', 'todo')).includes('remote-1'), 'the remote append is in memory');
+      assert(events.filter(e => e === 'items-changed').length === 1,
+        'remote changes first seen by the flush are announced once, as the poll announces them');
+      const seenAttempts = totalAttempts();
+      assert(await sharing.poll() === false && totalAttempts() === seenAttempts,
+        'the poll never redownloads the version this flush just wrote');
+
+      // Edits to different rows both survive, each side keeping its own.
+      Object.assign(remote().find(i => i.id === 'a'),
+        { payload: { text: 'remote-a' }, updated_at: '2026-06-01T10:00:00.000Z' });
+      touchRemote();
+      const editB = stage(cb => sharing.updateItem('g', 'b', { payload: { text: 'local-b' } }, { onStaged: cb }));
+      await editB.onStaged;
+      fireTimers();
+      await editB.done;
+      assert(lastPayload().find(i => i.id === 'a').payload.text === 'remote-a'
+        && lastPayload().find(i => i.id === 'b').payload.text === 'local-b',
+        'a remote edit and a local edit to different rows both land');
+
+      // A pending delete is not resurrected, even by a remote edit stamped
+      // far in the future, and the append beside it still arrives.
+      Object.assign(remote().find(i => i.id === 'd'),
+        { payload: { text: 'remote-d' }, updated_at: '2099-01-01T10:00:00.000Z' });
+      remote().push(todo('r2', 'remote-2'));
+      touchRemote();
+      const del = stage(cb => sharing.deleteItem('g', 'd', { onStaged: cb }));
+      await del.onStaged;
+      fireTimers();
+      await del.done;
+      assert(!lastPayload().some(i => i.id === 'd') && texts(lastPayload()).includes('remote-2'),
+        'the delete intent suppresses the stale remote copy, the append survives');
+
+      // The same row on both sides goes to the newer updated_at, as the
+      // engine has always decided it — here the remote edit is newer than
+      // the staging, and the local promise still resolves.
+      Object.assign(remote().find(i => i.id === 'c'),
+        { payload: { text: 'remote-c' }, updated_at: '2099-01-01T10:00:00.000Z' });
+      touchRemote();
+      const editC = stage(cb => sharing.updateItem('g', 'c', { payload: { text: 'local-c' } }, { onStaged: cb }));
+      await editC.onStaged;
+      fireTimers();
+      await editC.done;
+      assert(lastPayload().find(i => i.id === 'c').payload.text === 'remote-c',
+        'same-row conflict: the newer updated_at wins');
+
+      // A remote deletion beats a pending edit: edits carry no intent, and
+      // resurrecting a row another member deleted is the worse surprise.
+      files.get('g-todos').data = remote().filter(i => i.id !== 'b');
+      touchRemote();
+      const editGone = stage(cb => sharing.updateItem('g', 'b', { payload: { text: 'local-b-again' } }, { onStaged: cb }));
+      await editGone.onStaged;
+      fireTimers();
+      await editGone.done;
+      assert(!lastPayload().some(i => i.id === 'b') && !sharing.getItems('g', 'todo').some(i => i.id === 'b'),
+        'the remotely deleted row stays deleted, in the upload and in memory');
+
+      // An unchanged remote is the ordinary path: one download, one upload,
+      // no announcement, no second flush armed by the reconcile itself.
+      events.length = 0;
+      const ordinary = add('mine-2');
+      await ordinary.onStaged;
+      const beforeOrdinary = attempts('g-todos');
+      const uploadsBefore = uploads.length;
+      fireTimers();
+      await ordinary.done;
+      assert(attempts('g-todos') === beforeOrdinary + 1 && uploads.length === uploadsBefore + 1
+        && events.filter(e => e === 'items-changed').length === 0 && timers.size === 0,
+        'an unchanged remote flushes once, announces nothing and arms no dirty loop');
+
+      // A transient download failure on the debounced path writes nothing
+      // and loses nothing: dirty, staging and waiter all stay, the poll
+      // keeps skipping the type, and the retry reconciles whatever landed
+      // during the outage.
+      failingDownloads.set('g-todos', 500);
+      const retried = add('retry-me');
+      await retried.onStaged;
+      let settled = false;
+      retried.done.then(() => { settled = true; }, () => { settled = true; });
+      const uploadsAtFailure = uploads.length;
+      fireTimers();
+      await until(() => timers.size === 1, 'a deferred flush must re-arm its retry');
+      assert(uploads.length === uploadsAtFailure && !settled && sharing.hasPendingUploads()
+        && texts(sharing.getItems('g', 'todo')).includes('retry-me'),
+        'a failed pre-flush download uploads nothing, rolls nothing back and keeps the file dirty');
+      const attemptsAtPoll = attempts('g-todos');
+      await sharing.poll();
+      assert(attempts('g-todos') === attemptsAtPoll, 'the poll still skips the dirty type while it retries');
+      remote().push(todo('r3', 'remote-3'));
+      touchRemote();
+      failingDownloads.delete('g-todos');
+      fireTimers();
+      await retried.done;
+      assert(texts(lastPayload()).includes('retry-me') && texts(lastPayload()).includes('remote-3'),
+        'the retry carries the staged work and what landed during the outage');
+
+      // A remote whose shape is unusable is neither reconciled against (read
+      // as empty it would drop every row without a create intent) nor
+      // overwritten; the flush defers until the file reads as a file again.
+      const goodRemote = remote();
+      files.get('g-todos').data = { oops: true };
+      const guarded = add('guarded');
+      await guarded.onStaged;
+      const uploadsAtGarbage = uploads.length;
+      fireTimers();
+      await until(() => timers.size === 1, 'an unusable remote must defer the flush');
+      assert(uploads.length === uploadsAtGarbage && texts(sharing.getItems('g', 'todo')).includes('remote-3'),
+        'nothing is written and memory keeps its rows');
+      files.get('g-todos').data = goodRemote;
+      fireTimers();
+      await guarded.done;
+      assert(texts(lastPayload()).includes('guarded') && texts(lastPayload()).includes('remote-3'),
+        'once the file reads again the deferred work lands whole');
+
+      // Force-save is the one blind path, and only on a transient download
+      // failure: a retry may never come at tab close, so certain loss of the
+      // staged work is traded against a concurrent write unseen this once.
+      remote().push(todo('r4', 'remote-4'));
+      touchRemote();
+      failingDownloads.set('g-todos', 500);
+      const lastChance = add('last-chance');
+      await lastChance.onStaged;
+      await sharing.forceSave();
+      await lastChance.done;
+      assert(texts(lastPayload()).includes('last-chance') && !texts(lastPayload()).includes('remote-4'),
+        'force-save uploads blind when the download fails transiently, concurrent write and all');
+      failingDownloads.delete('g-todos');
+
+      // A mutation staged while the pre-flush download is in flight belongs
+      // to the next generation: the reconcile happens to carry it, but its
+      // waiter, the dirty mark and a fresh timer all survive the flush that
+      // did not set out to cover it.
+      let releaseGate;
+      downloadGate = { promise: new Promise(r => { releaseGate = r; }) };
+      const first = add('first');
+      await first.onStaged;
+      const attemptsAtGate = attempts('g-todos');
+      fireTimers();
+      await until(() => attempts('g-todos') === attemptsAtGate + 1, 'the flush must reach its download');
+      const second = add('second');
+      await second.onStaged;
+      let secondSettled = false;
+      second.done.then(() => { secondSettled = true; }, () => { secondSettled = true; });
+      releaseGate();
+      await first.done;
+      assert(!secondSettled && sharing.hasPendingUploads() && timers.size === 1,
+        'the mid-flight mutation keeps its waiter, the dirty mark and a timer');
+      fireTimers();
+      await second.done;
+      assert(texts(lastPayload()).includes('first') && texts(lastPayload()).includes('second'),
+        'both generations are on Drive');
+
+      // Definite access loss is not retried and never uploaded blind: the
+      // caller rejects and rolls back, and the poll owns the purge.
+      failingDownloads.set('g-todos', 404);
+      const doomed = add('doomed');
+      await doomed.onStaged;
+      const uploadsAtLoss = uploads.length;
+      fireTimers();
+      await assertRejects(doomed.done, 'access loss must reject the flush, not defer it for ever');
+      assert(uploads.length === uploadsAtLoss && timers.size === 0
+        && !texts(sharing.getItems('g', 'todo')).includes('doomed'),
+        'nothing is written, no retry is armed and the staging is rolled back');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  // ===================================================================
+  // GROUP AVATAR, BEHAVIOURAL: creator-only setter over group.json
+  // ===================================================================
+
+  // Real canvas-encoded JPEGs (Chromium, JPEG q0.7), shared by the
+  // avatar tests below: a photo-like image at the old crop size
+  // (384×384) and at the current one (192×192), plus a legacy stored
+  // avatar — the 384×384 photo padded to ~101K chars: over the new
+  // 40K cap, under the 150K legacy ceiling, 384px frame.
+  const AVATAR_JPEG_384 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAGAAYADASIAAhEBAxEB/8QAGwABAQEAAwEBAAAAAAAAAAAAAAEFAgMGBAf/xABCEAEAAQIDAwYLBAkFAQEAAAAAAQIDBBEUBVOhBhIhNHPBEyIxNUFRUnFygbEVVGHRFjIzQoKRk6LhIyRk8PFDkv/EABoBAQEBAQEBAQAAAAAAAAAAAAACAQMFBAb/xAAvEQEBAAEDAwMCBQIHAAAAAAAAAQIDERIEMTIhM1E0QQUTYXGxI/BScoGRocHR/9oADAMBAAIRAxEAPwDzqivIesKDAUUBRyAUVgKKAooCisBRQFFAUUBRQFFYCigKKAorAUcgFFAUVjRRRgoAKKwHIUAAHklB2BRQFHIBRWAooCigKKwFFAUUBRQFFAUVgKKAooCisBRyAUUBRWNFFGCgAorAchQAAEzM0VIx5zRYjdVLosRuqm0r6OMTyYuixG6qXR4jdS2lZxhyrF0eI3Uro8Ruqm0HGHKsbR4jdSujxG6lsqcYcqxtHiN1K6PEbqWyHGHKsfR4jdSujxG6lsKzjDlWPpMRupXSYjdS2FOMOVY+kxG6ldJf3UtdTjDlWRpL+6ldJf3UtcZxhyrJ0l/dSukv7uWspxhyrJ0l/dyulv7uWqpwhyrK0t/dyaS/u5aynCHKsnS393K6W/u5aynGHKsnS393K6W/u5aqs4Q5VlaW/u5ctLe3ctRThDlWVpb27ldLe3ctRThDlWZpb27k017dy1FOEOVZmmvbuV017dy0xnCHKszTXt3K6a9u5aanCHKszTXt3K6a9u5aSnCHJm6a9u5XTXt3LSU4Q5Vm6a9u5XT3fYlohwhyZunvexKae9u5aQ3hGcqzNPe3cpp727lpo3hGcnitdid7whddid7wh87kb112jv12J3vCF12J3vCHQrN6bR363E73hC63E7zhDoU3ptHfrcTvOELrcTvOEOhTem0d+txO84QutxG84Q6FZvWbR363EbzhC63EbzhDoU3ptHfrcRvOELrcRvOEOhTet2jv1mI3nCF1mI3nCHQrN6bR36zEbzhC6zEbzhDoU3ptHfrMRvOELrMRvOEOhTem0d+sxG84QusxG84Q6FN6bR36zEbzhC6u/vOEOhWb02jv1d/ecIXV395wh0Kb02jv1d/ecIXV395wh0ORvTaO7V395whdXf3nCHSrN6bR3aq/vOELqr+84Q6VN6bR3aq/7fCF1V/2+EOlTem0duqv+3whdVf9vhDqGb02ju1V/wBvhC6q/wC3wh0qb02ju1V72+ELqb3t8IdSm9No7dVe9vhC6q97fCHSG9No7dVe9vhCaq97fCHVmjd6z0duqve3whNXf9vhDqRW9T6O3V3/AG+EJq73t8IdWbir1Z6PPqKx0FFAUUBRWAooCigKKAooCisBRQFFAUVgKOQCigKKxooowUAFFYDkKAAAmZmipGCCNYJmZuKokBFMYSipdRRQFFYCigKKAooCigKKwFFAUUBR32MHicR+xsV1x64jo/mwdKtS1yextcRNXg7fxVZ/R9EcmrvpxNEe6mVcazeMVWzPJu7HkxNE++mXTc2BjaIzp8Hc+Gr82cabxmq7buExGH/a2a6PxmOj+brS0UUBQAUVgOQoAACZmaKkYII1gmZm4qiQEUwSZJlxUljqK5u4orAUUBRQFFAUUBRWAooCixAD7sDsrFY6YminmW/bq6I+XraOythRVTTiMZTPT002p7/yegiIpiIiIiI8kQqY/KbkzsJsPCYaImunw1frrjo/k0YiKYyiIiI9EA6SbJAGgABMRMZTGcT6JfBitjYXERnRT4Kv10R0fyfeMslHlsXs3EYOc66edR7dPk/w+V7OYiYmJjOJ9DF2jseKYm9hafxqtx3OeWHwqZMZRXJQ5CgAAJmZoqRggjWCZmbiqJARTBJkmXFSQEVIxlKK4PoFFAUUBRQFFAUVgKKAooD0Gw9kxlTjMRT+NumfrL4Nj7P12L8eP9K301/j6oeuiIiMojKIXjPunKgDokAAAAAAAAABj7W2bHjYmzH410x9WQ9fMZxlLzm0sHpcT4sf6dfTT+H4OWeO3qrGvkAclCZmaKkYII1gmZm4qiQEUwSZJlxUkBFSMHERUSz1FfM+oUUBRQFFAUVgKKAooCxA+7ZGH1O0rVMx4tM86fkdx6XZeD0WBotzHjz41fvl9YO7mAAAAAAAAAAAAPmx+G1WFqoiPGjpp976Qs3HkZTN9W0rPgMdcpjyTPOj5vkfPtsvcQRrBMzNxVEgIpgkyTLipICKkYOIiokBM2sfEor5X1iigKKAorAUUBRQFFYDd5M2om5fuzHTERTHz/8AIYb0vJunLBXavXcy4QrHuy9muA7IAAAAAAAAAAAAAAYu37eVyzc9cTTPy/8AWQ3dvR/tLdXquZcJYLllPVomZm4kYAimCTJMuKkgIqRg4iKiQEzawzcRFJfOor432iigKKwFFAUUBRWAo5APScnJ/wBhXHquz9Iecb3JuvxL9v1TFUKw7sy7NsB2QAAAAAAAAAAAAAAzNvTlgqI9dyPpLz+ba5Q15UWLfrmZlhovcAQYJMky4qSAipGDiIqJATNrDNxEUkQRUY61FfC+4UVgKKAooCisBRyAUUBo7DveC2hFMzlFymafn5YZ7lbqqt1010zlVTMTBLtR7UdeHvU4ixReo8lcZ+52PocwYW2uUdeysbGHpw1N2JoirnTXl5c/w/Bn/ptd+40f1J/Jm8fRj02rlN5HrR5L9Nrv3Gj+pP5NXYe3vtiq9RVZi1XbiJiIqzzj/v1N4zPptXDHllPRsANcAAAYe2+Uf2TiqMPRYi7VNHOqzqyyZ36bXfuNH9SfyZvH0Y9Nq5TlI9aPJfptd+40f1J/Jq7C27Vti5eoqw8WvBxE9FWeeZvGZ9Nq4Y8sp6NgHXiL1OHsV3q/JRGfva4PPbbveF2hNMT0W4in5+WWetddVyuquqc6qpzlxQwSZJlxUkBFSMHERUSAmbWGbiIpIgiowQRSRRXnPQFFAUUBRWAo5AKKAorGiijGxsLGc2qcLXPRV00e/wBMNx4ymZpqiqmZiYnOJj0PT7Nx9ONs+NMRdp/WjvdcMvsnKPKcsPPNPY0/WWC3uWHnmnsafrLBbe73en9rEanJzF6TbViZnKm5Pg6vn5OOTPrtVUWrdz925nl74n/xwiZpmJicpjpiWOmWMzxuPy/VB8+z8VGNwFjEx/8ASiJn8J9PF9Do/O2WXagPh21i9FsjEXonKrmc2n3z0R9QxxuVkjwu18Xrdq4i/E501V5U/DHRHCHxDs8FPgJvfu87mx+PRm5v0Ukxkjren5E9YxfwU/WXmHp+RPWMX8FP1ls7uPVezk9cwtvY3nVxhKJ6Kemv3+iGhtPaFOCsdExN2r9WPV+Ly9VU1VTVVMzMznMz6VV4KJMky4iQEVIwcRFRICZtYZuIikiCKjBBFJEEmVMdiivMeiKKAorAUcgFFAUVjRRRgoAO2xeuYe7TdtzlVS61B8PKPFRjNoUXYp5s+CiJj8c5ZL7dq9bj4I73xOku729D2sWtp/DclYxER04fFTE/hFUU9+TJer5O4fWcm8dhvTXXVEe/mxlxiHlZjKcpVWaWW+WWPxXsuRuL8JgbuFqnps186n3T/mJ/m9E8DyYxel21bpmcqb0Tbn5+TjEPfKnZ5fV4cdW35HluWmLyow+DpnyzNyqOEd71L882/i9ZtnEVxOdNFXMp90dH1zKro8OWrv8ADNauOw+m2Bs/OMqr9dy5PCI4ZM2zaqv37dmjpquVRTHvmXpOWNumxZ2dZo/Vt010x7o5sJelqZf1MMf3/h5hu8mcdRgZxVcxzqqqaYpp9c9LCfdsz9e57oInqvZyat+/cxN6q7dqzqq4OqZJlxU8ABFSMHERUSAmbWGbiIpIgiowQRSRBJlTCZQRUiX0KK8p6YorAUcgFFAUVjRRRgoAK+TF7UwWBuU28Tf8HVVGcRzZno+UOn9Itk/e4/8AxV+S5p52byVNzxnetJyZn6RbJ+9x/Tq/I/SPZP3uP6dX5H5Wp/hv+xzw+XVtbrcfBHe+F34vGYfHXou4a54SiI5ueUx0/N0K2s9K93Qu+ljs3NhYi9h7NdVq5NE8/wBHp6GZj6Joxt3P96rndH49LlhNq4LAW6reJv8Ag6qp50RzZno+UOvGbRwOOuUaW/FdcROcc2Y6PnBMcu+3o+PDVxx6q4793VRXVbuU10TlVTMTE+qX6Jhts4K/Yt3PDRTNdMTMTE9E+p+cvtw+1sJg7FNvFXvBznPN8WZzj5Q2b9ovrsZwmfw9tjttYTD4O9covRVXTRPMiInpn0cX57MzM5z0y+vE7UwuNs8zC3fCRE+N4sxl/N8Zd+1b0OMmny+X27Jmq3j6L1MRna8aM49Pod+28TexNy1XeuTXPTln6PI+LC7UwGD59F/ERRcmemObM5R8oMTtDC47m6a74TmZ87xZjLP3+5XDKTfb0cvzZn1kkvb0/wCHQ+7Zv69z3Q+F22MdhsDMzibvMirojomc/wCScZbdo+rq7toZNcZ329sz71/ZV+Sfb2zPvX9lX5O35eXw/O8sflouL4Pt7Zn3n+yr8nbhtpYTGVzRh73PqiM5jmzHR84VwyneM5SvpBM2Bm4iKSIIqMEEUkQSZUwmUEVIkTMzTNrH2KK8h6go5AKKAorGiijBQAUVg8jyu842ex75YLe5X+cbPY98sF7fT+1Hm63nQB2cm1sjqc/HP0h9z4dkdTn45+kPueTre5X67o/p8P2Y+2es0fB3y+XB3fA4u3Xn0Z5T7pfVtnrNHwd8s96GlN9KSvz/AFWVw6rLKfavUPh2vb52Fiv00VcJ/wCw+jB3fDYS3Xn05ZT74csRa8NYrt+1TlHvedjeGfr9n6LVxmvoWT7x0bLteDwVM+muZqfXMxTTNUzlERnKUURbt00R5KYiIfLtO74LB1RHlr8WD3NT9ybdPof5Yxb1ybt6u5P70zLR2L5L38Pey2psXyXv4e96GvNtKx+f6C29Vjb+v8VqM3bX7O175aTN21+zte+Xw6HuR7fX/TZf392SA9V+UGzyY69d7LvhjNnkz1672XfCNTwqsPJ6bNxEfC+gQRUYIIpIgkyphMoIqRImZmmbWGaCKS0FHJ4z1hRQFFY0UUYKACisByFB4/lh5xs9j3ywG/yw842ex75YD2+n9rF5ut50AdnJtbI6nPxz9Ifc+HZHU5+OfpD7nk63uV+u6P6fD9mPtnrNHwd8s9obZ6zR8HfLPejo+3H5zrfqM2rsa70XLM+jxo7+5pvP4G74HGW6vRM82fm9A+Lqcds9/l7f4bq89Dj8DH2xd51+i1E9FEZz75bEzERnPkh5u/dm9fruT+9Oce5vS4757/CPxTV46Uw+f+nW1Ni+S9/D3stqbF8l7+HvfV1Ht15f4d9Tj/r/ABWozdtfs7XvlpM3bX7O175fDoe5Hudf9Nl/f3ZID1X5QbHJrr13s++GO2OTXXbvZ98I1PGqx7vSII+OO4gikiCTKmEygipEiZmaZtYZoIpImZmioxqqK8R64orGiijBQAUVgOQoAAPH8sPOVnse+WA3+WHnGz2PfLAe30/tR5ur50AdnJ9uD2jpLM2/Bc/OrPPnZdzv+2v+P/f/AIZY5XQ08rvY+zDreowxmOOXpP0n/j6MZitXdpr5nMypyyzzfODpjjMZtHzZ55amVyy70adO2pimImxnMR0zz/LwZgnPTxz8o6aPUaujv+Xdt2je2vN2zXbizzZqjLPnZ5cGcBhhjh6Yxmtr6mtd9S7j6sFjdHz/APT5/Py/eyyyfKNyxmU2qdPUy08pnhdq1Ptr/j/3/wCHzY3HaymiPB8zmzP72b5BGOjhjd5HfU63X1Mbjll6X9IAOr5Br8m+u3ez74ZDX5Oddu9n3wjPxqse70aCPldRBJlTCZQRUiRMzNM2sM0EUkTMzRUYIIpLZUV4L2hRRgoAKKwHIUAABMzNFSMeQ5X+cbPY98sFvcrvONnse+WC9nQ9uPN1fOgDs5gAAAAAAAAAAAAADW5Oddu9n3wyWtyd67c7PvhOfjVY93okEmXzOhMoIqRImZmmbWGaCKSJmZoqMEEUkTMzRTG6or8+9oUAFFYDkKAAAmZmipGCCNY8lyu842ey75YLd5W+cLPZd8sJ7Gh7cedq+dAHZzAAAAAAAAAAAAAAGtyd65c7PvhktXk91y52ffCc/Fs7vQzKCOEixMzNM2sM0EUkTMzRUYIIpImZmimCCKkS9CoPzr3BRWA5CgAAJmZoqRggjWCZmbiqJeU5W+cLPZd8sJucrPOFnsu+WG9fR9uPg1POgDq5gAAAAAAAAAAAAADV5P8AXLnZ98Mpq8n+uXOz74Tl2bG+mZmmbiozQRSRMzNFRggikiZmaKYIIqRIgimPSKK/NPdHIUAABMzNFSMEEawTMzcVRICKY8pyr84Wey75Ybc5V+cLPZd8sN6uj7cfDqeVAHVzAAAAAAAAAAAAAAGpsDrdzs++GW1Ng9budn3wzLs1vZoI5AmZmiowQRSRMzNFMEEVIkQRTBBGpeochX5l74AAmZmipGCCNYJmZuKokBFMEmSZcVJeW5Vdfs9l3yxG3yp6/a7LvliPU0fCPi1PKgDogAAAAAAAAAAAAAAaewet3Oz74ZjT2F1u52ffDL2G6mZmiICCKSJmZopggipEiCKYII1IgimPWgPy79AJmZoqRggjWCZmbiqJARTBJkmXFSQEVIx5blT1+12XfLFbXKjr9rsu+WK9LS8I+PPyoA6IAAAAAAAAAAAAAAGlsLrVz4O+Ga0th9aufB3wUbiCJSJmZopggipEiCKYII1IgimCCTKol//Z';
+  const AVATAR_JPEG_192 = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCADAAMADASIAAhEBAxEB/8QAGwABAQADAQEBAAAAAAAAAAAAAAIEBQYBAwf/xAA7EAACAgECAQkDCwMFAQAAAAAAAQIDBAURMRIhNVJTcpKhwVGBsQYTFCIyNEFhcZHRVHOTNkKCsuHw/8QAGgEBAAMBAQEAAAAAAAAAAAAAAAECAwQFBv/EACoRAQEAAgIBAwIFBQEAAAAAAAABAgMEEVESIUEiMQUTMmFxI5GhwdHw/9oADAMBAAIRAxEAPwDnkikgkepHjvWEi0gkUkASKSCRSRAJFJBIpIAkUkEikiASKSCRSRAJFJBIpIAkUkEikiASLSCRSQBIpIJFJEAkepBItIgEj3gOB42SNStKq68/IpaXV15+Rr1fd20/Eylfd20/EzfuK9VsFpdXXn5Hq0urrz8jAV93az8TLV13az8TI7ng6rOWmVdefkUtMq68/IwVdd2s/Eyldd2s/Ex3PB1WctMq68/I9Wm1defkYSuu7WfiZ6rru1n4mR3PB1WctNq68/IpabV15+RhK67tZ+JlK63tZ+JjueDqsxadX15eRS06vry8jCV1vaz8TKVtvaz8TI7ng6rNWnV9eRS0+vryMJW29pPxMtW29pPxMdzwdVmLT6+vI9Wn19aRiK23tJ+JlK23tJ+JkdzwdVlrAr60ilgV9aRiK23tJ+Jnqtt7SfiY7ng6rMWBX1pHqwK+tIxFbb2k/EylbZ2k/EyO54Oqy1g19aR79CrX+6Ri/O2dpL92S7rO0l+47ng6rLeFX1pEvCr60jEd1naS8TJd1naS8TLzrwre3OJFJBIpIhoJFJBIpIAkUkEikiASKSCRSRAJFJBIpIAkUkewhKclGMXJvgktzNr0nPnwxprvc3xAw0i0jKlpWdX9rGn7uf4HwcJQlyZRaa/BoijxIpIJFJEAkepBItIgEj3gOB42SDZLYbJbLSK2jZLYbJbNJFLWmSKSCRSRVqJFJBIpIgEikgkUkQCRSQSKSAJG70zQJXxV2Vyq4PhBcX/B7oGmK6X0u5bwg/qRf4v2nSF8cfmq2vlRjU40ORTVGC/JcT6gGiofO7HpyIcm6uM1+a4H0AGgz9FlQnbj7zguMXxX8msSOyNJq+AqpfSa1tGT+svY/aZZ4/MWlatI94DgeNmaw2S2GyWy0ito2S2GyWzSRS0bJbDZDZpIpa16RSQSKSMHQJFJBIpIgEikgkUkASPrTVK66FcftTkor3kJGy0OtT1WrdbqO78hPejqaKYY9MKa1tGC2RYBuzAAAAAAm2uN1Uq5reMlsygByVsXVZKuXGLaZ82zM1ePI1Gzbg9n5GC2Y9e61o2S2GyWy8ilo2S2GyGzSRS0bJbDZLZeRS1jpFJBIpI5HWJFJBIpIAkUkEikiASNloUuTqla6ya8jASPtj2OjIrtXGEkxL7ldmDyEozgpxe8ZLdP2mlyvlXgYmVZj2VZDnXJxbjGO26950Iw15Z3rGdt2DT4Pynwc/LhjV13wnZvs5xSXDf8GbgIzwywvWU6ADSZXyrwMXKsx513ylXJxbjGO2694ThryzvWM7bsGnwflNhahmV4tVV8Z2b7OcUlzJv2/kbecowg5ye0Yrdv2BGeGWF6ynTm9anvqVi6qS8jXtl5FzvvstfGcmz5NlOlLRslsNkNmkilo2S2GyWy8ilo2S2GyWzSRS0SKSCRSRwO4SKSCRSRAJFpBIpIAkUkEikiBu9Ezk4LEse0l9hv8V7DkNa6azP70vibaLcZKSbTXOmvwNHnzlZnXTm95Sm237TTHLudO3hT66mmyzDyqrktp1yjNeTR+m1WRuqhbB7xnFST/Jn59quPyMfAyUua7HSb/OPN8Njq/ktl/SdGhBveVDdb/TivJ+ReLcyevCZxs8vIjiYl2RLhXBy/XZH5k+XdOdj53zyk/f8A+nafK/L+Z0qNCf1r57e5c789jmcPH30bUMprmShWvfJN/BfuKnhz0a7nfmvp8mf9QYv/AC/6s6fXM9KDxK39Z/ba/Bew4/S754+o1W1vaa5Wz9m8WjZSk5ScpNtvnbf4iMOff6k/j/o2S2GyGy8jzrRslsNktl5FLRslsNktmkilo2S2GyWzSRS1kJFJBIpI8t6IkWkEikgCRSQSKSIBI+M87Dqm4WZdEJLjGViTR90jg9d6ayu/6I30aptystZbdlwnbtVqWn/12N/lj/JqMmcLMmycJKUZSbUovdM5I6LD+509xGu3jzVO5XZ+G7bnnlOvhtL8nHs02qn6VW7K3zV/OLf8+Y++h6w9Kst3nXGuxLd2PZJrh8Ti8ubr1Gc48Yz3RuborJw5KPPy4bx9Bnq9Hpvf3a6dn52G3X8y3/39241vVZarkwnyq5QrjtF1vdP2v/72HxWVStMeNDKrlKUuU6lYm9/0/RGtk1iYf9uH7s1GmNvUIN8Xv8GMNXqxyy8J3bPyrq0/vO3RY1kKciM7JxhFb7yk9kuYznqOF/WUf5Y/yaLU+j7fd8UaE00aZnj3a5PxPZcd0n7f7ru45uLZNQhk0yk+CjYm2fRs4zSOlcfveh2LZbPXML08/HP1QbJbDZLZEhaNkthsls0kUtGyWw2S2XkUtbBItIJFJHkPUEikgkUkQCR6kEi0iASOA13pvK7/AKI/QOB+f6703ld/0R28L9d/hzcn9MYB0WH9zp7iOdMiGoZVcFCFu0YrZLkr+Dt367skkTweThx87llPv4eZ3323vG10q35zDUXxg9jSWTlbNzm95S52z6UZN2Pv81Pk8rjzJjZqueuY/Jx+VNXIuy/a9tnrFvJx41LjN8/6IwdM+/1/o/gfG7ItyJKVs+U0tlzbE1WzpsVlcuTJcHsMdVx13D5NvKmzkzb8Tr/Dean0fb7vijQn3tzsm6t12WbxfFclHwJ067rx6qvN5GPI2TLHwzNI6Vx+96HXtnH6T0pR3vQ65srtn1OfD7DZLYbJbKSJtGyWw2S2XkUtGyWw2S2aSKWtykUkEikjw3riR6kEi0iASPeA4HjZINnAa701ld/0O9bOB1zpnK7/AKHdw59d/hy8i/TGCAD0nEAAAAAAAAy9K6To73odY2clpfSdHe9Dq2zHZPdfG+w2S2GyWyshaNkthsls0kUtGyWw2S2aSKWuhSPUgkWkfPPaEj3gOB42SDZLYbJbLSK2jZwet9M5Pf8AQ7ps4XWumMnv+h3cSfVXLv8AswQAeg5AAAAAAAAGVpfSVHeOpbOW0zpGnvHTtmec90wbJbDZLYkRaNkthsls0kUtGyWw2S2aSKWupSPeA4HjZ8290bJbDZLZaRW0bJbDZLZpIpaNnDa10vk9/wBDt2ziNZ6XyO96HZxp9Vc277MIAHc5gAAAAAAAGTpvSNPeOmbOZ07pCnvHSNlbPco2S2GyWy0ilo2S2GyWzSRS0bJbDZLZeRS1/9k=';
+  const AVATAR_LEGACY = 'data:image/jpeg;base64,' + Buffer.concat([
+    Buffer.from(AVATAR_JPEG_384.split(',')[1], 'base64'), Buffer.alloc(70000),
+  ]).toString('base64');
+  // The real Drive adapter against a stubbed Drive. Pinned here: the
+  // creator gate (a member's identical call rejects and writes
+  // nothing), the data-URL allowlist at the adapter boundary, the
+  // rollback when the group.json upload fails, the local-row mirror,
+  // and the clear path. The render side is the same predicate, unit
+  // tested below and pinned in the source tests above.
+  await Promise.all(pendingAsyncTests);
+
+  test('group avatar: creator sets, clears, and is protected from bad values and failed uploads', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) saved[k] = globalThis[k];
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const otherId = memberId('other@example.com');
+      const T0 = '2026-12-27T10:00:00.000Z';
+      const files = new Map();
+      const uploads = [];
+      const rowUpdates = [];
+      const failingUploads = new Set();
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          if (failingUploads.has(id)) return reply('boom', 500);
+          const payload = JSON.parse(String(init.body).split('\r\n\r\n')[2].replace(/\r\n-----dlc-sharing--$/, ''));
+          uploads.push({ id, payload });
+          files.set(id, { data: payload, modifiedTime: '2026-12-27T12:00:00.000Z' });
+          return reply({ id, modifiedTime: '2026-12-27T12:00:00.000Z', md5Checksum: crypto.createHash('md5').update(JSON.stringify(payload)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') return reply(files.get(id).data);
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      // Two joined groups: in 'mine' the caller is the creator, in
+      // 'theirs' a plain member. The roster is what assertCreator
+      // reads, whichever row carried the group in.
+      const makeGroup = (gid, creator, other) => {
+        const fileIds = {};
+        for (const key of ['group', 'todos', 'habits', 'lists', 'events']) fileIds[key] = `${gid}-${key}`;
+        files.set(fileIds.group, { modifiedTime: T0, data: {
+          id: gid, name: `Group ${gid}`, created_by: creator, created_at: T0,
+          members: [
+            { member_id: creator, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+            { member_id: other, role: 'member', status: 'joined', display_name: 'Other', joined_at: T0 },
+          ],
+        } });
+        for (const key of ['todos', 'habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+        return { id: gid, kind: 'joined', folder_id: `${gid}-folder`, name: `Group ${gid}`, file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 };
+      };
+      const rows = [makeGroup('mine', selfId, otherId), makeGroup('theirs', otherId, selfId)];
+      const db = { from: (table) => {
+        if (table === 'settings') return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+        assert(table === 'groups', `the adapter reads only the groups and settings tables, not ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: (payload) => { rowUpdates.push(payload); return { eq: async () => ({ error: null }) }; },
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+      await sharing.loadAll();
+      const events = [];
+      sharing.onUpdate((event) => events.push(event));
+      const groupUploads = () => uploads.filter(u => u.id === 'mine-group');
+      const valid = 'data:image/jpeg;base64,' + Buffer.from('a fake but well-formed jpeg payload').toString('base64');
+      const valid2 = 'data:image/jpeg;base64,' + Buffer.from('a second well-formed payload').toString('base64');
+
+      // Permission first, while nothing is set: a member's call
+      // rejects and reaches no upload — and the creator control with
+      // the identical payload below proves the gate is the caller,
+      // not the value.
+      let permErr = null;
+      try { await sharing.setGroupAvatar('theirs', valid); } catch (e) { permErr = e; }
+      assert(permErr && /creator/i.test(permErr.message), `a member setting the avatar must be refused as not-the-creator, got ${permErr && permErr.message}`);
+      assert(!uploads.some(u => u.id === 'theirs-group'), 'a refused set uploads nothing');
+      assert(!('avatar' in (sharing.getGroup('theirs') || {})), 'a refused set stages nothing');
+
+      // Creator control + the set itself.
+      await sharing.setGroupAvatar('mine', valid);
+      assert(sharing.getGroup('mine').avatar === valid, 'the creator set lands in memory');
+      assert(groupUploads().length === 1 && groupUploads()[0].payload.avatar === valid,
+        'the avatar is uploaded inline in group.json');
+      assert(rowUpdates.some(u => u.avatar === valid), 'the local groups row mirrors the avatar');
+      assert(events.includes('group-changed'), 'the set emits group-changed');
+
+      // No-op: the standing value uploads nothing.
+      await sharing.setGroupAvatar('mine', valid);
+      assert(groupUploads().length === 1, 're-setting the standing avatar is a no-op');
+
+      // The allowlist, at the adapter boundary: every one rejects,
+      // none uploads, the standing avatar survives them all.
+      const oversized = 'data:image/jpeg;base64,' + 'A'.repeat(149980); // valid base64, over even the legacy ceiling
+      for (const [label, bad] of [
+        ['external URL', 'https://example.com/avatar.jpg'],
+        ['legacy-sized JPEG data URL', AVATAR_LEGACY],
+        ['SVG data URL', 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='],
+        ['PNG data URL', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='],
+        ['oversized JPEG data URL', oversized],
+        ['malformed base64', 'data:image/jpeg;base64,AAA'],
+        ['non-base64 characters', 'data:image/jpeg;base64,AB$='],
+        ['a non-string', 42],
+      ]) {
+        let err = null;
+        try { await sharing.setGroupAvatar('mine', bad); } catch (e) { err = e; }
+        assert(err && /JPEG data URL/.test(err.message), `${label} must be rejected by the allowlist, got ${err && err.message}`);
+      }
+      assert(groupUploads().length === 1 && sharing.getGroup('mine').avatar === valid,
+        'rejected values upload nothing and change nothing');
+
+      // Rollback: a failed group.json upload restores the previous
+      // avatar, for a change and for a clear alike.
+      failingUploads.add('mine-group');
+      await assertRejects(sharing.setGroupAvatar('mine', valid2), 'a failed upload must reject');
+      assert(sharing.getGroup('mine').avatar === valid, 'a failed change restores the previous avatar');
+      await assertRejects(sharing.setGroupAvatar('mine', null), 'a failed clear must reject');
+      assert(sharing.getGroup('mine').avatar === valid, 'a failed clear restores the previous avatar');
+      failingUploads.delete('mine-group');
+
+      // Clear: null lands in memory, in the upload and on the row.
+      await sharing.setGroupAvatar('mine', null);
+      assert(sharing.getGroup('mine').avatar === null, 'the clear lands in memory');
+      assert(groupUploads().at(-1).payload.avatar === null, 'the clear is uploaded (avatar: null)');
+      assert(rowUpdates.some(u => 'avatar' in u && u.avatar === null), 'the local groups row mirrors the clear');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  test('group avatar: the allowlist predicate, the demo stub and the offline refusal', async () => {
+    const iface = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+    const { isGroupAvatarDataUrl, isRenderableGroupAvatarDataUrl, groupAvatarDimensions,
+      groupAvatarNeedsDownscale, GROUP_AVATAR_MAX_LENGTH, GROUP_AVATAR_LEGACY_MAX_LENGTH } = iface;
+    const valid = 'data:image/jpeg;base64,' + Buffer.from('payload').toString('base64');
+    assert(isGroupAvatarDataUrl(valid), 'a well-formed JPEG data URL is accepted');
+    assert(!isGroupAvatarDataUrl(null) && !isGroupAvatarDataUrl(undefined) && !isGroupAvatarDataUrl(''),
+      'null/undefined/empty are not avatars (they are the no-avatar state)');
+    assert(!isGroupAvatarDataUrl('data:image/jpeg;base64,'), 'an empty payload is rejected');
+    assert(GROUP_AVATAR_MAX_LENGTH === 40000 && GROUP_AVATAR_LEGACY_MAX_LENGTH === 150000,
+      'the two tiers are 40,000 chars for new avatars and 150,000 for legacy rendering');
+    const atCap = 'data:image/jpeg;base64,' + 'A'.repeat(39976); // total 39,999 chars
+    assert(atCap.length < GROUP_AVATAR_MAX_LENGTH && isGroupAvatarDataUrl(atCap),
+      'a payload just under the new cap is accepted for setting');
+    const legacySized = 'data:image/jpeg;base64,' + 'A'.repeat(99976); // total 99,999 chars
+    assert(!isGroupAvatarDataUrl(legacySized) && isRenderableGroupAvatarDataUrl(legacySized),
+      'a legacy-sized payload is refused by the setter predicate but still renders');
+    const overLegacy = 'data:image/jpeg;base64,' + 'A'.repeat(149980); // total 150,003 chars
+    assert(overLegacy.length > GROUP_AVATAR_LEGACY_MAX_LENGTH && !isRenderableGroupAvatarDataUrl(overLegacy),
+      'a payload over the legacy ceiling is rejected on length alone, at render too');
+    // Dimensions and the downscale predicate, on the real JPEGs above.
+    assert(groupAvatarDimensions(AVATAR_JPEG_384)?.width === 384 && groupAvatarDimensions(AVATAR_JPEG_384)?.height === 384,
+      'the SOF parser reads the 384×384 frame');
+    assert(groupAvatarDimensions(AVATAR_JPEG_192)?.width === 192 && groupAvatarDimensions(AVATAR_JPEG_192)?.height === 192,
+      'the SOF parser reads the 192×192 frame');
+    assert(groupAvatarDimensions(valid) === null && groupAvatarDimensions('https://example.com/x.jpg') === null,
+      'a non-JPEG payload has no readable dimensions');
+    assert(AVATAR_LEGACY.length > GROUP_AVATAR_MAX_LENGTH && AVATAR_LEGACY.length < GROUP_AVATAR_LEGACY_MAX_LENGTH
+      && isRenderableGroupAvatarDataUrl(AVATAR_LEGACY) && groupAvatarNeedsDownscale(AVATAR_LEGACY),
+      'a stored 384px, ~101K avatar renders and is due the downscale');
+    assert(groupAvatarNeedsDownscale(AVATAR_JPEG_384),
+      'a 384px frame alone is due the downscale, even at photo length');
+    assert(!groupAvatarNeedsDownscale(AVATAR_JPEG_192) && !groupAvatarNeedsDownscale(valid)
+      && !groupAvatarNeedsDownscale(null) && !groupAvatarNeedsDownscale('https://example.com/x.jpg'),
+      'a current-size avatar, a non-JPEG value and no avatar are never due the downscale');
+
+    const { createSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing.js')).href);
+    const { buildSharingCacheBlob } = iface;
+    const seed = (createdBy, myRole) => ({
+      group: { id: 'g', name: 'Seeded', backendType: 'demo', created_by: createdBy, members: [
+        { member_id: createdBy, role: 'creator', status: 'joined', display_name: 'Creator' },
+        ...(createdBy === 'demo' ? [] : [{ member_id: 'demo', role: myRole, status: 'joined', display_name: 'Demo' }]),
+      ] },
+      myMemberId: 'demo',
+    });
+    const asCreator = await createSharing('demo', { demoGroups: [seed('demo', 'creator')] });
+    await asCreator.setGroupAvatar('g', valid);
+    assert(asCreator.getGroup('g').avatar === valid, 'the demo stub sets the avatar in memory for a seeded creator');
+    await asCreator.setGroupAvatar('g', null);
+    assert(asCreator.getGroup('g').avatar === null, 'the demo stub clears it');
+    let demoErr = null;
+    try { await asCreator.setGroupAvatar('g', 'https://example.com/x.jpg'); } catch (e) { demoErr = e; }
+    assert(demoErr && /JPEG data URL/.test(demoErr.message), 'the demo stub enforces the same allowlist');
+    const asMember = await createSharing('demo', { demoGroups: [seed('other', 'member')] });
+    let memberErr = null;
+    try { await asMember.setGroupAvatar('g', valid); } catch (e) { memberErr = e; }
+    assert(memberErr && /creator/i.test(memberErr.message), 'the demo stub refuses a non-creator');
+
+    const cached = await createSharing('cache', { snapshot: await buildSharingCacheBlob(asCreator) });
+    let roErr = null;
+    try { await cached.setGroupAvatar('g', valid); } catch (e) { roErr = e; }
+    assert(roErr && roErr.code === 'read_only', `the offline cache adapter must refuse setGroupAvatar read-only, got ${roErr && (roErr.code || roErr.message)}`);
+  });
+
+  // ===================================================================
+  // GROUP MESSAGES, BEHAVIOURAL: the engine, the Drive files, the cache
+  // ===================================================================
+  await Promise.all(pendingAsyncTests);
+
+  test('group avatar/rename: refresh-before-write keeps a remote roster change', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) saved[k] = globalThis[k];
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const otherId = memberId('other@example.com');
+      const thirdId = memberId('third@example.com');
+      const T0 = '2026-12-27T10:00:00.000Z';
+      const files = new Map();
+      const uploads = [];
+      const failingDownloads = new Set();
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          const payload = JSON.parse(String(init.body).split('\r\n\r\n')[2].replace(/\r\n-----dlc-sharing--$/, ''));
+          uploads.push({ id, payload });
+          files.set(id, { data: payload, modifiedTime: '2026-12-27T12:00:00.000Z' });
+          return reply({ id, modifiedTime: '2026-12-27T12:00:00.000Z', md5Checksum: crypto.createHash('md5').update(JSON.stringify(payload)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') {
+          if (failingDownloads.has(id)) return reply('boom', 500);
+          return reply(files.get(id).data);
+        }
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events']) fileIds[key] = `mine-${key}`;
+      files.set('mine-group', { modifiedTime: T0, data: {
+        id: 'mine', name: 'Group mine', created_by: selfId, created_at: T0,
+        members: [
+          { member_id: selfId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: otherId, role: 'member', status: 'joined', display_name: 'Other', joined_at: T0 },
+        ],
+      } });
+      for (const key of ['todos', 'habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      const rows = [{ id: 'mine', kind: 'joined', folder_id: 'mine-folder', name: 'Group mine', file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 }];
+      const db = { from: (table) => {
+        if (table === 'settings') return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+        assert(table === 'groups', `the adapter reads only the groups and settings tables, not ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+      await sharing.loadAll();
+      const valid = 'data:image/jpeg;base64,' + Buffer.from('a fake but well-formed jpeg payload').toString('base64');
+      const groupUploads = () => uploads.filter(u => u.id === 'mine-group');
+      const remoteGroup = () => files.get('mine-group').data;
+
+      // A roster change lands on Drive after this tab loaded the group:
+      // the other member renamed themselves and a third member joined.
+      // This tab's in-memory copy still holds the old roster.
+      remoteGroup().members[1].display_name = 'Other Renamed';
+      remoteGroup().members.push({ member_id: thirdId, role: 'member', status: 'joined', display_name: 'Third', joined_at: T0 });
+      assert(sharing.getGroup('mine').members.length === 2, 'the local copy is stale before the set (2 members)');
+
+      // The avatar set must adopt the remote roster, not overwrite it.
+      await sharing.setGroupAvatar('mine', valid);
+      let payload = groupUploads().at(-1).payload;
+      assert(payload.avatar === valid, 'the avatar lands in the upload');
+      assert(payload.members.length === 3 && payload.members.some(m => m.member_id === thirdId),
+        'the member who joined remotely survives the avatar upload');
+      assert(payload.members.find(m => m.member_id === otherId).display_name === 'Other Renamed',
+        'the remote display-name change survives the avatar upload');
+      assert(sharing.getGroup('mine').members.length === 3, 'the in-memory roster is the adopted one');
+
+      // A removal lands remotely; a rename must not resurrect the row,
+      // and must keep the field the other creator edit already set.
+      remoteGroup().members = remoteGroup().members.filter(m => m.member_id !== otherId);
+      await sharing.renameGroup('mine', 'Lavabo');
+      payload = groupUploads().at(-1).payload;
+      assert(payload.name === 'Lavabo', 'the rename lands in the upload');
+      assert(!payload.members.some(m => m.member_id === otherId),
+        'the member removed remotely is not resurrected by the rename');
+      assert(payload.avatar === valid, 'the rename preserves the avatar already on Drive');
+
+      // A failed refresh download aborts the edit: no upload attempted,
+      // nothing staged locally — never write blind.
+      failingDownloads.add('mine-group');
+      const uploadsBefore = groupUploads().length;
+      await assertRejects(sharing.setGroupAvatar('mine', null), 'a failed refresh must abort the avatar set');
+      await assertRejects(sharing.renameGroup('mine', 'Nope'), 'a failed refresh must abort the rename');
+      assert(groupUploads().length === uploadsBefore, 'an aborted edit uploads nothing');
+      assert(sharing.getGroup('mine').avatar === valid && sharing.getGroup('mine').name === 'Lavabo',
+        'an aborted edit stages nothing locally');
+      failingDownloads.delete('mine-group');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  // ===================================================================
+  // GROUP AVATAR MIGRATION, BEHAVIOURAL: legacy avatars shrink on load
+  // ===================================================================
+  // A group whose stored avatar predates the 192×192/40K limits (here
+  // AVATAR_LEGACY: a 384×384 frame, ~101K chars) is migrated by the
+  // CREATOR's client at load: downscaled through the injected shrinker
+  // and saved back through the ordinary setter. A member's client
+  // attempts nothing. Any shrink failure keeps the legacy avatar and
+  // fails nothing.
+  await Promise.all(pendingAsyncTests);
+
+  test('group avatar migration: the creator\u2019s client shrinks a legacy avatar on load, a member\u2019s never writes', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) saved[k] = globalThis[k];
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const otherId = memberId('other@example.com');
+      const T0 = '2026-12-27T10:00:00.000Z';
+      const iface = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+
+      // One harness per phase: two groups seeded with the legacy
+      // avatar — 'mine' (the caller is the creator) and 'theirs'
+      // (the caller is a plain member).
+      const makeHarness = (downscaleGroupAvatar) => {
+        const files = new Map();
+        const uploads = [];
+        const rowUpdates = [];
+        const reply = (data, status = 200) => ({
+          ok: status < 300, status,
+          headers: { get: () => null },
+          json: async () => structuredClone(data),
+          text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+        });
+        globalThis.fetch = async (url, init = {}) => {
+          url = String(url);
+          if (url.includes('/drive/v3/about')) {
+            return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+          }
+          const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+          if (upload) {
+            const id = upload[1];
+            const payload = JSON.parse(String(init.body).split('\r\n\r\n')[2].replace(/\r\n-----dlc-sharing--$/, ''));
+            uploads.push({ id, payload });
+            files.set(id, { data: payload, modifiedTime: '2026-12-27T12:00:00.000Z' });
+            return reply({ id, modifiedTime: '2026-12-27T12:00:00.000Z', md5Checksum: crypto.createHash('md5').update(JSON.stringify(payload)).digest('hex') });
+          }
+          const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+          assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+          const [, id, query] = file;
+          if (query === 'alt=media') return reply(files.get(id).data);
+          assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+          return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        };
+        const makeGroup = (gid, creator, other) => {
+          const fileIds = {};
+          for (const key of ['group', 'todos', 'habits', 'lists', 'events']) fileIds[key] = `${gid}-${key}`;
+          files.set(fileIds.group, { modifiedTime: T0, data: {
+            id: gid, name: `Group ${gid}`, created_by: creator, created_at: T0, avatar: AVATAR_LEGACY,
+            members: [
+              { member_id: creator, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+              { member_id: other, role: 'member', status: 'joined', display_name: 'Other', joined_at: T0 },
+            ],
+          } });
+          for (const key of ['todos', 'habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+          return { id: gid, kind: 'joined', folder_id: `${gid}-folder`, name: `Group ${gid}`, file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 };
+        };
+        const rows = [makeGroup('mine', selfId, otherId), makeGroup('theirs', otherId, selfId)];
+        const db = { from: (table) => {
+          if (table === 'settings') return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+          assert(table === 'groups', `the adapter reads only the groups and settings tables, not ${table}`);
+          return {
+            select: async () => ({ data: structuredClone(rows), error: null }),
+            update: (payload) => { rowUpdates.push(payload); return { eq: async () => ({ error: null }) }; },
+            delete: () => ({ eq: async () => ({ error: null }) }),
+          };
+        } };
+        const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db,
+          downscaleGroupAvatar ? { downscaleGroupAvatar } : {});
+        return { sharing, uploads, rowUpdates };
+      };
+
+      // Phase A — the shrink succeeds: the creator's group is saved
+      // back at the new size, roster untouched; the member's group is
+      // never even offered to the shrinker.
+      let shrinkCalls = 0;
+      const a = makeHarness(async () => { shrinkCalls++; return AVATAR_JPEG_192; });
+      await a.sharing.loadAll();
+      const mineUploads = a.uploads.filter(u => u.id === 'mine-group');
+      assert(mineUploads.length === 1, `the migration saves the creator\u2019s group exactly once, got ${mineUploads.length} uploads`);
+      const payload = mineUploads[0].payload;
+      assert(payload.avatar === AVATAR_JPEG_192 && payload.avatar.length <= iface.GROUP_AVATAR_MAX_LENGTH,
+        'the saved avatar is the downscaled one, within the new cap');
+      assert(iface.groupAvatarDimensions(payload.avatar)?.width === 192,
+        'the saved avatar declares the 192×192 frame');
+      assert(payload.members.length === 2
+        && payload.members.find(m => m.member_id === selfId)?.display_name === 'Creator'
+        && payload.members.find(m => m.member_id === otherId)?.display_name === 'Other',
+        'the migration upload carries the seeded roster untouched');
+      assert(a.sharing.getGroup('mine').avatar === AVATAR_JPEG_192, 'the migrated avatar lands in memory');
+      assert(a.rowUpdates.some(u => u.avatar === AVATAR_JPEG_192), 'the local groups row mirrors the migrated avatar');
+      assert(!a.uploads.some(u => u.id === 'theirs-group'), 'a member\u2019s client writes nothing for the group it merely belongs to');
+      assert(a.sharing.getGroup('theirs').avatar === AVATAR_LEGACY, 'the member\u2019s group keeps its legacy avatar in memory');
+      assert(shrinkCalls === 1, `the shrinker runs once (the creator\u2019s group only), got ${shrinkCalls}`);
+      assert(!iface.groupAvatarNeedsDownscale(a.sharing.getGroup('mine').avatar),
+        'the migrated avatar satisfies the limits, so the migration retires itself');
+
+      // Phase B — the shrink cannot produce a value (decode failure):
+      // the load still succeeds, nothing is written, the legacy
+      // avatar keeps working.
+      const b = makeHarness(async () => null);
+      await b.sharing.loadAll();
+      assert(b.uploads.filter(u => u.id.endsWith('-group')).length === 0, 'a failed shrink writes nothing');
+      assert(b.sharing.getGroup('mine').avatar === AVATAR_LEGACY, 'a failed shrink keeps the legacy avatar');
+
+      // Phase C — the shrink returns a value still over the cap
+      // (pathological noise): kept legacy, no save, no loop.
+      const c = makeHarness(async () => AVATAR_LEGACY);
+      await c.sharing.loadAll();
+      assert(c.uploads.filter(u => u.id.endsWith('-group')).length === 0, 'an over-cap shrink result is never saved');
+      assert(c.sharing.getGroup('mine').avatar === AVATAR_LEGACY, 'an over-cap shrink result keeps the legacy avatar');
+
+      // Phase D — the shrinker throws: same contract as B.
+      const d = makeHarness(async () => { throw new Error('no canvas here'); });
+      await d.sharing.loadAll();
+      assert(d.uploads.filter(u => u.id.endsWith('-group')).length === 0, 'a throwing shrinker writes nothing');
+      assert(d.sharing.getGroup('mine').avatar === AVATAR_LEGACY, 'a throwing shrinker keeps the legacy avatar');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  // ===================================================================
+  // GROUP AVATAR MIGRATION — the stale-write race (audit of 3836e6f)
+  // ===================================================================
+  // The migration downscales the avatar it read at load, then saves
+  // through setGroupAvatar — whose refresh-before-write adopts the
+  // standing group.json but used to apply the shrunk value
+  // unconditionally. If the creator set a new avatar from another tab
+  // while the shrink ran, the refreshed (newer) avatar was
+  // overwritten by the downscaled legacy one. The setter now takes
+  // expectedAvatar: a refreshed value different from it aborts the
+  // write silently, and the newer value — itself oversized here —
+  // becomes its own migration candidate on the next trigger, because
+  // the attempts map names the value that was shrunk, never the one
+  // that replaced it.
+  await Promise.all(pendingAsyncTests);
+
+  test('group avatar migration: an avatar changed mid-shrink is never overwritten by the downscaled legacy one', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) saved[k] = globalThis[k];
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const otherId = memberId('other@example.com');
+      const T0 = '2026-12-27T10:00:00.000Z';
+      const iface = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const settle = async (cond) => { for (let i = 0; i < 300 && !cond(); i++) await new Promise(r => setTimeout(r, 5)); };
+      // Two more legacy-sized values, distinct from AVATAR_LEGACY and
+      // from each other (a 192 frame padded past the 40K cap: the
+      // length trigger makes them migration candidates).
+      const legacyOf = (photo, pad) => 'data:image/jpeg;base64,' + Buffer.concat([
+        Buffer.from(photo.split(',')[1], 'base64'), Buffer.alloc(pad),
+      ]).toString('base64');
+      const AVATAR_NEWER = legacyOf(AVATAR_JPEG_192, 60000);
+      const AVATAR_REPLACEMENT = legacyOf(AVATAR_JPEG_192, 50000);
+      assert(iface.groupAvatarNeedsDownscale(AVATAR_NEWER) && iface.groupAvatarNeedsDownscale(AVATAR_REPLACEMENT)
+        && AVATAR_NEWER !== AVATAR_LEGACY && AVATAR_REPLACEMENT !== AVATAR_LEGACY && AVATAR_NEWER !== AVATAR_REPLACEMENT,
+        'the race values are distinct, renderable legacy-sized avatars');
+
+      const files = new Map();
+      const uploads = [];
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          const payload = JSON.parse(String(init.body).split('\r\n\r\n')[2].replace(/\r\n-----dlc-sharing--$/, ''));
+          uploads.push({ id, payload });
+          files.set(id, { data: payload, modifiedTime: '2026-12-27T12:00:00.000Z' });
+          return reply({ id, modifiedTime: '2026-12-27T12:00:00.000Z', md5Checksum: crypto.createHash('md5').update(JSON.stringify(payload)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') return reply(files.get(id).data);
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events']) fileIds[key] = `mine-${key}`;
+      files.set(fileIds.group, { modifiedTime: T0, data: {
+        id: 'mine', name: 'Group mine', created_by: selfId, created_at: T0, avatar: AVATAR_LEGACY,
+        members: [
+          { member_id: selfId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: otherId, role: 'member', status: 'joined', display_name: 'Other', joined_at: T0 },
+        ],
+      } });
+      for (const key of ['todos', 'habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      const rows = [{ id: 'mine', kind: 'joined', folder_id: 'mine-folder', name: 'Group mine', file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 }];
+      const db = { from: (table) => {
+        if (table === 'settings') return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+        assert(table === 'groups', `the adapter reads only the groups and settings tables, not ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: (payload) => ({ eq: async () => ({ error: null }) }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+      // The shrinker plays the other tab on its first call: while this
+      // client is still shrinking the legacy avatar, the standing
+      // group.json gains a NEWER (still legacy-sized) avatar.
+      let shrinkCalls = 0;
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db, {
+        downscaleGroupAvatar: async () => {
+          shrinkCalls++;
+          if (shrinkCalls === 1) {
+            const g = files.get('mine-group').data;
+            files.set('mine-group', { modifiedTime: '2026-12-27T12:30:00.000Z', data: { ...g, avatar: AVATAR_NEWER } });
+          }
+          return AVATAR_JPEG_192;
+        },
+      });
+
+      // Phase 1 — the load-time migration shrinks the legacy avatar,
+      // but the refresh inside the setter finds AVATAR_NEWER standing:
+      // the write aborts, nothing is uploaded, the newer avatar wins.
+      await sharing.loadAll();
+      assert(shrinkCalls === 1, 'the load-time migration shrinks the legacy avatar once');
+      assert(uploads.filter(u => u.id === 'mine-group').length === 0,
+        'the stale shrink writes nothing over the newer avatar');
+      assert(files.get('mine-group').data.avatar === AVATAR_NEWER, 'the newer avatar stands on Drive');
+      assert(sharing.getGroup('mine').avatar === AVATAR_NEWER,
+        'the newer avatar stands in memory, adopted by the setter’s refresh');
+
+      // Phase 2 — the standing value is replaced once more, and the
+      // poll brings it into memory: it earns its OWN shrink attempt
+      // (the phase-1 abort retired only the value that was shrunk),
+      // and with the refreshed value matching this time, it migrates.
+      const g2 = files.get('mine-group').data;
+      files.set('mine-group', { modifiedTime: '2026-12-27T12:45:00.000Z', data: { ...g2, avatar: AVATAR_REPLACEMENT } });
+      await sharing.poll();
+      await settle(() => uploads.some(u => u.id === 'mine-group'));
+      assert(shrinkCalls === 2, `the replacement value earns its own shrink attempt, got ${shrinkCalls}`);
+      const mineUploads = uploads.filter(u => u.id === 'mine-group');
+      assert(mineUploads.length === 1 && mineUploads[0].payload.avatar === AVATAR_JPEG_192,
+        'the replacement migrates once it is the standing value (positive control: refreshed == expected writes)');
+      assert(sharing.getGroup('mine').avatar === AVATAR_JPEG_192, 'the migrated replacement lands in memory');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  // ===================================================================
+  // BIRTHDAY AVATAR, BEHAVIOURAL: 192px crops + load-time migration
+  // ===================================================================
+  // New birthday photos are cropped at BIRTHDAY_AVATAR_SIZE (192).
+  // A stored photo over the limits — a frame larger than 192px (the
+  // primary trigger: every pre-limit photo is a 384px frame) or a
+  // data URL longer than 40,000 chars (the backstop) — is downscaled
+  // and saved back when birthdays load, through the real loadBirthdays
+  // against a fake db, with Image/canvas stubbed so the real
+  // downscaleAvatarDataUrl runs. Birthdays are the user's own rows:
+  // no creator gate. A failed shrink keeps the stored photo.
+  await Promise.all(pendingAsyncTests);
+
+  test('birthday avatar: oversized stored photos migrate down on load, current-size ones are left alone', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'Image', 'CustomEvent']) saved[k] = globalThis[k];
+    // A minimal JPEG stream the SOF parser can read: SOI, a JFIF APP0
+    // segment, then SOF0 declaring the frame, then EOI.
+    const jpegDataUrl = (w, h) => 'data:image/jpeg;base64,' + Buffer.from([
+      0xFF, 0xD8,
+      0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+      0xFF, 0xC0, 0x00, 0x11, 0x08, (h >> 8) & 0xFF, h & 0xFF, (w >> 8) & 0xFF, w & 0xFF,
+      0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+      0xFF, 0xD9,
+    ]).toString('base64');
+    const JPEG_192 = jpegDataUrl(192, 192);
+    const JPEG_384 = jpegDataUrl(384, 384);
+    const JPEG_400 = jpegDataUrl(400, 400);
+    const LONG_PNG = 'data:image/png;base64,' + 'A'.repeat(45000); // no frame to read: length alone must trigger
+    let decodeFails = false;
+    globalThis.document = {
+      addEventListener: () => {}, dispatchEvent: () => true,
+      documentElement: { style: { setProperty: () => {} }, classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
+      body: { addEventListener: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+      createElement: (tag) => tag === 'canvas'
+        ? { width: 0, height: 0, getContext: () => ({ drawImage: () => {} }), toDataURL: () => JPEG_192 }
+        : { style: {}, classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
+    };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    globalThis.CustomEvent = class { constructor(type, opts) { this.type = type; this.detail = opts && opts.detail; } };
+    globalThis.Image = class {
+      set src(v) { this._src = v; queueMicrotask(() => { if (decodeFails) { if (this.onerror) this.onerror(); } else if (this.onload) this.onload(); }); }
+    };
+    const state = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const bd = await import(pathToFileURL(path.join(JS_DIR, 'birthdays.js')).href);
+    const crop = await import(pathToFileURL(path.join(JS_DIR, 'avatar-crop.js')).href);
+    const savedDb = state.db, savedRows = state.allBirthdays, savedView = state.currentView;
+    const updates = [];
+    let store = [];
+    const settle = async (cond) => { for (let i = 0; i < 300 && !cond(); i++) await new Promise(r => setTimeout(r, 5)); };
+    try {
+      // The pure decision: dimensions from the SOF marker, and the
+      // two triggers (frame, then length).
+      assert(crop.BIRTHDAY_AVATAR_SIZE === 192 && crop.BIRTHDAY_AVATAR_MAX_LENGTH === 40000,
+        'the birthday limits are a 192px frame and a 40,000-char backstop');
+      assert(crop.jpegDataUrlDimensions(JPEG_384)?.width === 384 && crop.jpegDataUrlDimensions(JPEG_384)?.height === 384,
+        'the generic SOF parser reads the 384×384 frame');
+      assert(crop.jpegDataUrlDimensions(JPEG_192)?.width === 192 && crop.jpegDataUrlDimensions(JPEG_192)?.height === 192,
+        'the generic SOF parser reads the 192×192 frame');
+      assert(crop.jpegDataUrlDimensions('https://example.com/x.jpg') === null && crop.jpegDataUrlDimensions(null) === null,
+        'a non-JPEG value has no readable dimensions');
+      assert(crop.birthdayAvatarNeedsDownscale(JPEG_384), 'a 384px frame is due the downscale');
+      assert(crop.birthdayAvatarNeedsDownscale(LONG_PNG), 'a data URL over the length backstop is due the downscale');
+      assert(!crop.birthdayAvatarNeedsDownscale(JPEG_192) && !crop.birthdayAvatarNeedsDownscale(null)
+        && !crop.birthdayAvatarNeedsDownscale('') && !crop.birthdayAvatarNeedsDownscale('data:image/png;base64,AAAA'),
+        'a current-size photo, no photo and a small value are never due the downscale');
+      // Both crop flows pass the new size (source pin: the calls are
+      // DOM flows, exercised in the browser check instead).
+      assert((jsFiles['birthdays.js'].match(/size: BIRTHDAY_AVATAR_SIZE/g) || []).length === 2,
+        'both birthday crop flows (add + edit) pass BIRTHDAY_AVATAR_SIZE');
+      assert(jsFiles['birthdays.js'].includes('void maybeMigrateBirthdayAvatars();'),
+        'the load kicks the migration off without awaiting it');
+
+      state.db = {
+        connected: true,
+        from: (table) => {
+          assert(table === 'birthdays', `the birthday load reads only the birthdays table, not ${table}`);
+          return {
+            select: () => ({ order: () => Promise.resolve({ data: structuredClone(store), error: null }) }),
+            // A chainable builder in the adapters' shape: every eq
+            // filter must match for the write to land, and select()
+            // (or the await itself) resolves with the landed rows —
+            // an empty array when the row no longer matches, which is
+            // how the migration's conditional write reports a lost
+            // race. Only landed writes are recorded in `updates`.
+            update: (payload) => {
+              const filters = [];
+              const execute = async () => {
+                const row = store.find(r => filters.every(([c, v]) => r[c] === v));
+                if (!row) return { data: [], error: null };
+                Object.assign(row, payload);
+                updates.push({ payload, id: row.id });
+                return { data: [{ ...row }], error: null };
+              };
+              const builder = {
+                eq: (col, val) => { filters.push([col, val]); return builder; },
+                select: () => builder,
+                then: (resolve, reject) => execute().then(resolve, reject),
+              };
+              return builder;
+            },
+          };
+        },
+      };
+      state.currentView = 'welcome';
+
+      // Phase A — a legacy 384px photo migrates exactly once; a
+      // current-size photo and no photo are untouched; a second load
+      // writes nothing (the stored value now satisfies the limits).
+      store = [
+        { id: 'b1', name: 'Legacy', birthday: '1990-01-01', avatar_url: JPEG_384 },
+        { id: 'b2', name: 'Current', birthday: '1991-01-01', avatar_url: JPEG_192 },
+        { id: 'b3', name: 'None', birthday: '1992-01-01', avatar_url: null },
+      ];
+      await bd.refreshBirthdays();
+      await settle(() => updates.length >= 1);
+      await new Promise(r => setTimeout(r, 30));
+      assert(updates.length === 1 && updates[0].id === 'b1' && updates[0].payload.avatar_url === JPEG_192,
+        `the legacy photo is saved back exactly once, at the new size (got ${updates.length} updates)`);
+      assert(state.allBirthdays.find(b => b.id === 'b1')?.avatar_url === JPEG_192, 'the migrated photo lands in memory');
+      assert(state.allBirthdays.find(b => b.id === 'b2')?.avatar_url === JPEG_192, 'the current-size photo is left alone');
+      await bd.refreshBirthdays();
+      await new Promise(r => setTimeout(r, 60));
+      assert(updates.length === 1, 'a second load migrates nothing: the migration retires itself');
+
+      // Phase B — the length backstop migrates a value with no
+      // readable frame.
+      store = [{ id: 'b4', name: 'Long', birthday: '1993-01-01', avatar_url: LONG_PNG }];
+      await bd.refreshBirthdays();
+      await settle(() => updates.length >= 2);
+      assert(updates.length === 2 && updates[1].id === 'b4' && updates[1].payload.avatar_url === JPEG_192,
+        'an over-length stored value is downscaled and saved back');
+
+      // Phase C — the decode fails: the load still succeeds, nothing
+      // is written, the stored photo keeps working.
+      decodeFails = true;
+      store = [{ id: 'b5', name: 'Stuck', birthday: '1994-01-01', avatar_url: JPEG_400 }];
+      await bd.refreshBirthdays();
+      await new Promise(r => setTimeout(r, 80));
+      assert(updates.length === 2, 'a failed shrink writes nothing');
+      assert(state.allBirthdays.find(b => b.id === 'b5')?.avatar_url === JPEG_400,
+        'a failed shrink keeps the stored photo');
+    } finally {
+      state.db = savedDb; state.allBirthdays = savedRows; state.currentView = savedView;
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'Image', 'CustomEvent']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  // ===================================================================
+  // BIRTHDAY AVATAR MIGRATION — the write-back races (audit of 3836e6f)
+  // ===================================================================
+  // The migration's write-back must never overwrite a photo that
+  // changed since the read: (a) a refresh landing mid-shrink replaces
+  // state.allBirthdays wholesale, so the captured row object proves
+  // nothing — the live row is re-read before the write; (b) a change
+  // from another tab landing between that check and the write is
+  // stopped by the update's own avatar condition (0 rows = race lost,
+  // not an error, no in-memory mutation); (c) two rows sharing one
+  // legacy photo both migrate, off a single shrink of the photo.
+  // Scaffold shared by the three tests: the stubbed DOM + a store-
+  // backed fake db in the adapters' chainable shape. JPEG values
+  // carry a variant byte in the JFIF version so each test's legacy
+  // photo is a distinct string — the module's per-value shrink cache
+  // is session-wide, and a value another test already shrank would
+  // never reach the Image stub again. Each test sits alone in its
+  // flush window: the harness starts async tests at registration and
+  // runs a window's tests concurrently, and these own shared stubs.
+  const jpegOf = (w, h, variant) => 'data:image/jpeg;base64,' + Buffer.from([
+    0xFF, 0xD8,
+    0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, variant, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+    0xFF, 0xC0, 0x00, 0x11, 0x08, (h >> 8) & 0xFF, h & 0xFF, (w >> 8) & 0xFF, w & 0xFF,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+    0xFF, 0xD9,
+  ]).toString('base64');
+  const SHRUNK_192 = jpegOf(192, 192, 0x01);
+  const settle = async (cond) => { for (let i = 0; i < 300 && !cond(); i++) await new Promise(r => setTimeout(r, 5)); };
+  const setupBirthdayRace = async (ImageClass, interfereWith = null) => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'Image', 'CustomEvent']) saved[k] = globalThis[k];
+    globalThis.document = {
+      addEventListener: () => {}, dispatchEvent: () => true,
+      documentElement: { style: { setProperty: () => {} }, classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
+      body: { addEventListener: () => {}, classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+      createElement: (tag) => tag === 'canvas'
+        ? { width: 0, height: 0, getContext: () => ({ drawImage: () => {} }), toDataURL: () => SHRUNK_192 }
+        : { style: {}, classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false } },
+    };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    globalThis.CustomEvent = class { constructor(type, opts) { this.type = type; this.detail = opts && opts.detail; } };
+    globalThis.Image = ImageClass;
+    const state = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const bd = await import(pathToFileURL(path.join(JS_DIR, 'birthdays.js')).href);
+    const updates = [];
+    let store = [];
+    let writeAttempts = 0;
+    const savedState = { db: state.db, rows: state.allBirthdays, view: state.currentView };
+    state.db = {
+      connected: true,
+      from: (table) => {
+        assert(table === 'birthdays', `the birthday load reads only the birthdays table, not ${table}`);
+        return {
+          select: () => ({ order: () => Promise.resolve({ data: structuredClone(store), error: null }) }),
+          update: (payload) => {
+            const filters = [];
+            const execute = async () => {
+              writeAttempts++;
+              // Optional interference: another tab's write lands on
+              // the targeted row just before this update is applied.
+              if (interfereWith) {
+                const idFilter = filters.find(([c]) => c === 'id');
+                const target = store.find(r => r.id === idFilter?.[1]);
+                if (target) target.avatar_url = interfereWith;
+              }
+              const row = store.find(r => filters.every(([c, v]) => r[c] === v));
+              if (!row) return { data: [], error: null };
+              Object.assign(row, payload);
+              updates.push({ payload, id: row.id });
+              return { data: [{ ...row }], error: null };
+            };
+            const builder = {
+              eq: (col, val) => { filters.push([col, val]); return builder; },
+              select: () => builder,
+              then: (resolve, reject) => execute().then(resolve, reject),
+            };
+            return builder;
+          },
+        };
+      },
+    };
+    return {
+      state, bd, updates,
+      get store() { return store; },
+      set store(v) { store = v; },
+      get writeAttempts() { return writeAttempts; },
+      restore() {
+        state.db = savedState.db; state.allBirthdays = savedState.rows; state.currentView = savedState.view;
+        for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'Image', 'CustomEvent']) {
+          if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+        }
+      },
+    };
+  };
+
+  await Promise.all(pendingAsyncTests);
+
+  test('birthday avatar migration: a refresh + re-crop landing mid-shrink wins over the migration write', async () => {
+    // A deferred Image: the shrink stays in flight until released.
+    const images = [];
+    const DeferredImage = class { constructor() { images.push(this); } set src(v) { this._src = v; } };
+    const ctx = await setupBirthdayRace(DeferredImage);
+    try {
+      ctx.state.currentView = 'welcome';
+      const LEGACY = jpegOf(384, 384, 0x11);
+      const NEW_PHOTO = jpegOf(192, 192, 0x12); // a re-crop's output: current limits, a different value
+      ctx.store = [{ id: 'b1', name: 'A', birthday: '1990-01-01', avatar_url: LEGACY }];
+      await ctx.bd.refreshBirthdays();
+      await settle(() => images.length >= 1);
+      assert(images.length === 1, 'the shrink of the legacy photo is under way');
+      // While it runs: the user re-crops (the DB row and a fresh load
+      // both carry the new photo; the load replaces state.allBirthdays
+      // with fresh row objects, detaching the migration's captured row).
+      ctx.store[0].avatar_url = NEW_PHOTO;
+      await ctx.bd.refreshBirthdays();
+      assert(ctx.state.allBirthdays.find(b => b.id === 'b1')?.avatar_url === NEW_PHOTO,
+        'the refreshed row carries the new photo');
+      // The shrink of the OLD photo now completes.
+      images[0].onload();
+      await new Promise(r => setTimeout(r, 60));
+      assert(ctx.updates.length === 0, 'the migration writes nothing over the newer photo');
+      assert(ctx.store[0].avatar_url === NEW_PHOTO, 'the stored row keeps the new photo');
+      assert(ctx.state.allBirthdays.find(b => b.id === 'b1')?.avatar_url === NEW_PHOTO,
+        'the in-memory row keeps the new photo');
+    } finally { ctx.restore(); }
+  });
+
+  await Promise.all(pendingAsyncTests);
+
+  test('birthday avatar migration: a value changed between the live check and the write is kept (conditional update)', async () => {
+    const ImmediateImage = class {
+      set src(v) { this._src = v; queueMicrotask(() => { if (this.onload) this.onload(); }); }
+    };
+    const LEGACY = jpegOf(384, 384, 0x21);
+    const OTHER_TAB_PHOTO = jpegOf(192, 192, 0x22);
+    const ctx = await setupBirthdayRace(ImmediateImage, OTHER_TAB_PHOTO);
+    try {
+      ctx.state.currentView = 'welcome';
+      ctx.store = [{ id: 'b1', name: 'A', birthday: '1990-01-01', avatar_url: LEGACY }];
+      await ctx.bd.refreshBirthdays();
+      await settle(() => ctx.writeAttempts >= 1);
+      await new Promise(r => setTimeout(r, 40));
+      assert(ctx.writeAttempts === 1, 'the migration attempted its conditional write');
+      assert(ctx.updates.length === 0, 'the conditional write lands nothing when the stored value moved first');
+      assert(ctx.store[0].avatar_url === OTHER_TAB_PHOTO, 'the other tab’s photo stands in the store');
+      assert(ctx.state.allBirthdays.find(b => b.id === 'b1')?.avatar_url === LEGACY,
+        'the in-memory row is not mutated by a write that never landed');
+    } finally { ctx.restore(); }
+  });
+
+  await Promise.all(pendingAsyncTests);
+
+  test('birthday avatar migration: two rows sharing one legacy photo both migrate, off a single shrink', async () => {
+    let imageCount = 0;
+    const CountingImage = class {
+      constructor() { imageCount++; }
+      set src(v) { this._src = v; queueMicrotask(() => { if (this.onload) this.onload(); }); }
+    };
+    const ctx = await setupBirthdayRace(CountingImage);
+    try {
+      ctx.state.currentView = 'welcome';
+      const LEGACY = jpegOf(384, 384, 0x31);
+      ctx.store = [
+        { id: 'b1', name: 'A', birthday: '1990-01-01', avatar_url: LEGACY },
+        { id: 'b2', name: 'B', birthday: '1991-01-01', avatar_url: LEGACY },
+      ];
+      await ctx.bd.refreshBirthdays();
+      await settle(() => ctx.updates.length >= 2);
+      await new Promise(r => setTimeout(r, 30));
+      assert(ctx.updates.length === 2, `both rows are written back, got ${ctx.updates.length}`);
+      assert(ctx.updates.some(u => u.id === 'b1') && ctx.updates.some(u => u.id === 'b2'),
+        'each row gets its own write');
+      assert(ctx.updates.every(u => u.payload.avatar_url === SHRUNK_192),
+        'both writes carry the one shrunk result');
+      assert(imageCount === 1, `the shared photo is shrunk once, got ${imageCount} decodes`);
+      assert(ctx.state.allBirthdays.every(b => b.avatar_url === SHRUNK_192),
+        'both in-memory rows land on the shrunk photo');
+    } finally { ctx.restore(); }
+  });
+
+
+  // The conversation is messages.json plus read cursors in extra_1.json,
+  // not an item type. Pinned here: the gates in the engine (200 kept,
+  // 5,000 chars, 20 a minute), who may edit and delete, monotonic
+  // receipts and unread counts, a failed send that stays visible and
+  // retries, concurrent sends surviving the pre-flush reconcile on the
+  // real Drive adapter, a former member's words keeping their author,
+  // a joiner loading the retained log, and the offline snapshot.
+  await Promise.all(pendingAsyncTests);
+
+  test('group messages engine: gates, permissions, receipts, failed send', async () => {
+    const gm = await import(pathToFileURL(path.join(JS_DIR, 'group-messages.js')).href);
+    const errOf = async (p) => { try { await p; } catch (e) { return e; } return null; };
+    const T = (min, sec = 0) => `2026-12-27T10:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.000Z`;
+    const members = [
+      { member_id: 'creator', role: 'creator', status: 'joined', display_name: 'Creator' },
+      { member_id: 'self', role: 'member', status: 'joined', display_name: 'Self' },
+      { member_id: 'other', role: 'member', status: 'joined', display_name: 'Other' },
+      { member_id: 'pending', role: 'member', status: 'pending', display_name: 'Pending' },
+    ];
+    const row = (id, author, min, text = id) => ({
+      id, author_id: author, author_name: author, text,
+      sent_at: T(min), edited_at: null, updated_at: T(min),
+    });
+    // One entry, one engine per actor over it, an injectable clock and a
+    // flush that fails on demand. A landed flush acknowledges intents
+    // exactly as the Drive upload does.
+    const entry = gm.ensureMessageState({
+      group: { id: 'g', name: 'G', created_by: 'creator', members },
+      messages: [row('m1', 'other', 1), row('m2', 'former', 2), row('m3', 'creator', 3)],
+      readCursors: [],
+    });
+    let clock = T(10);
+    let seq = 0;
+    let failFlush = false;
+    const personal = new Map();
+    const events = [];
+    const actor = (id) => {
+      let engine;
+      engine = gm.createGroupMessaging({
+        entry: (gid) => (gid === 'g' ? entry : null),
+        me: async () => members.find(m => m.member_id === id) || null,
+        myId: () => id,
+        emit: (event, detail) => events.push({ event, detail }),
+        flush: async (gid, key) => {
+          if (failFlush) throw new Error('Drive upload 500');
+          const spec = engine.fileSpec(gid, key);
+          spec.acknowledge?.(spec.capture?.(spec.readLocal()));
+        },
+        loadPersonalCursor: async (gid) => personal.get(`${id}:${gid}`) || null,
+        savePersonalCursor: async (gid, c) => { personal.set(`${id}:${gid}`, c); },
+        now: () => clock,
+        newId: () => `n${++seq}`,
+      });
+      return engine;
+    };
+    const self = actor('self'), other = actor('other'), creator = actor('creator'), pending = actor('pending');
+
+    // A former member's message keeps its author and snapshot name.
+    const former = self.getMessages('g').find(m => m.id === 'm2');
+    assert(former.author_id === 'former' && former.author_name === 'former' && former.status === 'sent',
+      'a former member\'s words stay theirs, never the creator\'s');
+
+    // Gates: empty, 5,000 exactly, 5,001, a pending invitee writing.
+    assert((await errOf(self.sendMessage('g', '   ')))?.code === 'message_empty', 'empty is a coded gate');
+    const big = await self.sendMessage('g', 'x'.repeat(5000));
+    assert(big.text.length === 5000 && big.status === 'sent' && big.author_id === 'self'
+      && big.author_name === 'Self' && big.sent_at === clock && big.edited_at === null,
+      '5,000 chars lands, stamped with immutable author, snapshot name and UTC send time');
+    const tooLong = await errOf(self.sendMessage('g', 'x'.repeat(5001)));
+    assert(tooLong?.code === 'message_too_long' && tooLong.limit === 5000, '5,001 rejects coded, with the limit');
+    assert((await errOf(pending.sendMessage('g', 'hi')))?.code === 'message_forbidden',
+      'a pending invitee reads the log but does not write it');
+    assert(pending.getMessages('g').length === 4, 'and the retained log is readable to them');
+
+    // Idempotent by id: the standing message, never a second copy.
+    const once = await self.sendMessage('g', 'once', { id: 'fixed' });
+    const twice = await self.sendMessage('g', 'once', { id: 'fixed' });
+    assert(once.id === twice.id && self.getMessages('g').filter(m => m.id === 'fixed').length === 1,
+      'the same send id twice is one message');
+
+    // Edit: author only, edited_at stamped; the creator edits no one else's.
+    clock = T(11);
+    const edited = await self.editMessage('g', 'fixed', 'once, edited');
+    assert(edited.text === 'once, edited' && edited.edited_at === clock && edited.updated_at === clock
+      && edited.sent_at === T(10), 'an edit stamps edited_at and keeps sent_at and log place');
+    assert((await errOf(other.editMessage('g', 'fixed', 'hijack')))?.code === 'message_forbidden',
+      'another member cannot edit my message');
+    assert((await errOf(creator.editMessage('g', 'fixed', 'hijack')))?.code === 'message_forbidden',
+      'the creator cannot edit it either');
+
+    // A failed edit rolls back; a failed send stays, visible, and retries.
+    failFlush = true;
+    assert(await errOf(self.editMessage('g', 'fixed', 'lost edit')), 'a failed edit flush rejects');
+    assert(self.getMessages('g').find(m => m.id === 'fixed').text === 'once, edited',
+      'and the staging is rolled back');
+    const sendErr = await errOf(self.sendMessage('g', 'are you there'));
+    assert(sendErr?.messageId, 'a failed send rejects carrying the message id');
+    const failedMsg = self.getMessages('g').find(m => m.id === sendErr.messageId);
+    assert(failedMsg.status === 'failed' && failedMsg.text === 'are you there',
+      'the failed message stays in the log, visible as failed');
+    // A remote append meanwhile neither drops it nor is dropped by it.
+    self.installRemote('g', 'messages',
+      [...entry.messages.filter(m => m.id !== sendErr.messageId), row('r1', 'other', 12)]);
+    assert(self.getMessages('g').some(m => m.id === 'r1')
+      && self.getMessages('g').find(m => m.id === sendErr.messageId)?.status === 'failed',
+      'a reconcile keeps the pending create beside the remote append');
+    failFlush = false;
+    const retried = await self.retryMessage('g', sendErr.messageId);
+    assert(retried.status === 'sent' && retried.id === sendErr.messageId && retried.sent_at === failedMsg.sent_at,
+      'retry lands the same message, same id and send time');
+    assert((await self.retryMessage('g', sendErr.messageId)).status === 'sent',
+      'retrying a sent message is a no-op');
+
+    // Retry is a write: membership and authorship gate it like edit and
+    // delete. A second failed send, the flush healthy again — a retry
+    // that wrongly went through would land it, so still-failed is proof
+    // nothing flushed.
+    failFlush = true;
+    const sendErr2 = await errOf(self.sendMessage('g', 'second try'));
+    failFlush = false;
+    const failed2 = self.getMessages('g').find(m => m.id === sendErr2.messageId);
+    assert(failed2?.status === 'failed', 'the second send fails and stays visible');
+    assert((await errOf(other.retryMessage('g', sendErr2.messageId)))?.code === 'message_forbidden',
+      'another member cannot retry my failed send');
+    assert(self.getMessages('g').find(m => m.id === sendErr2.messageId).status === 'failed',
+      'and the rejected retry flushed nothing');
+    const selfRow = members.find(m => m.member_id === 'self');
+    selfRow.status = 'left';
+    assert((await errOf(self.retryMessage('g', sendErr2.messageId)))?.code === 'message_forbidden',
+      'a member who has since left cannot retry the failed send');
+    assert((await errOf(self.sendMessage('g', 'second try', { id: sendErr2.messageId })))?.code === 'message_forbidden',
+      'the idempotent send path routes through the same check');
+    selfRow.status = 'pending';
+    assert((await errOf(self.retryMessage('g', sendErr2.messageId)))?.code === 'message_forbidden',
+      'nor can a member fallen back to pending');
+    assert(self.getMessages('g').find(m => m.id === sendErr2.messageId).status === 'failed',
+      'the message is still failed, nothing reached the log');
+    selfRow.status = 'joined';
+    const retried2 = await self.retryMessage('g', sendErr2.messageId);
+    assert(retried2.status === 'sent' && retried2.sent_at === failed2.sent_at,
+      'back to joined, the author retries and it lands, same send time');
+
+    // Delete: author or creator, hard, no tombstone; failure restores.
+    assert((await errOf(other.deleteMessage('g', 'fixed')))?.code === 'message_forbidden',
+      'a third member cannot delete my message');
+    await creator.deleteMessage('g', 'm1');
+    assert(!self.getMessages('g').some(m => m.id === 'm1'), 'the creator deletes anyone\'s, outright');
+    failFlush = true;
+    assert(await errOf(self.deleteMessage('g', 'fixed')), 'a failed delete flush rejects');
+    assert(self.getMessages('g').some(m => m.id === 'fixed'), 'and the message is restored');
+    failFlush = false;
+    await self.deleteMessage('g', 'fixed');
+    assert(!self.getMessages('g').some(m => m.id === 'fixed'), 'the author deletes their own');
+
+    // Prune: newest 200 in (sent_at, id) order, pending protected.
+    const many = Array.from({ length: 205 }, (_, i) => ({
+      ...row(`p${String(i).padStart(3, '0')}`, 'other', 0), sent_at: T(0, 0),
+      updated_at: T(0),
+    }));
+    // Same sent_at throughout: the id tie-break is the whole order.
+    const pruned = gm.pruneMessages(many, new Set(['p000']));
+    assert(pruned.length === 201 && pruned[0].id === 'p000' && pruned[1].id === 'p005'
+      && pruned[pruned.length - 1].id === 'p204',
+      `200 kept deterministic plus the protected pending row, got ${pruned.length} ${pruned[0].id}..${pruned[pruned.length - 1].id}`);
+    assert(gm.pruneMessages(many).length === 200, 'nothing protected, exactly 200');
+
+    // Receipts: monotonic, advance-only, personal authoritative.
+    assert(self.getUnreadCount('g') === 3, `others' messages are unread, own never (got ${self.getUnreadCount('g')})`);
+    const cursor = await self.markMessagesRead('g', 'm3');
+    assert(cursor.up_to_id === 'm3' && self.getUnreadCount('g') === 1,
+      'reading up to m3 leaves the later remote append unread');
+    const published = entry.readCursors.find(c => c.member_id === 'self');
+    assert(published?.up_to_id === 'm3' && personal.get('self:g')?.up_to_id === 'm3',
+      'the cursor is personal and published both');
+    const back = await self.markMessagesRead('g', 'm2');
+    assert(back.up_to_id === 'm3', 'a cursor never goes backwards');
+    // A stale device publishing less cannot unread: max by position.
+    const merged = gm.mergeCursors(
+      [{ member_id: 'self', up_to_at: T(3), up_to_id: 'm3', updated_at: T(11) }],
+      [{ member_id: 'self', up_to_at: T(2), up_to_id: 'm2', updated_at: T(59) },
+       { member_id: 'other', up_to_at: T(3), up_to_id: 'm3', updated_at: T(11) }]);
+    assert(merged.find(c => c.member_id === 'self').up_to_id === 'm3' && merged.length === 2,
+      'cursors merge per member by max position, never by updated_at, absence is not deletion');
+    await self.markMessagesRead('g');
+    assert(self.getUnreadCount('g') === 0, 'opening the conversation reads it whole');
+    assert(events.some(e => e.event === 'messages-changed') && events.some(e => e.event === 'read-cursors-changed'),
+      'views are told, by the house event names');
+
+    // Rate limit: 20 a minute per group, the 21st coded, then the window passes.
+    clock = T(30);
+    for (let i = 0; i < 20; i++) await other.sendMessage('g', `burst ${i}`);
+    const limited = await errOf(other.sendMessage('g', 'one too many'));
+    assert(limited?.code === 'message_rate_limited' && limited.limit === 20 && limited.retryAfterMs > 0,
+      'the 21st send inside a minute rejects coded, with when to retry');
+    await self.sendMessage('g', 'mine still goes');
+    clock = '2026-12-27T10:31:01.000Z';
+    assert((await other.sendMessage('g', 'after the window')).status === 'sent',
+      'the limit is a window, not a ban');
+  });
+
+  test('sharing drive messages: joined log, concurrent sends, poll, receipts', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) saved[k] = globalThis[k];
+    const realSetTimeout = saved.setTimeout;
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    const fireTimers = () => { const due = [...timers.values()]; timers.clear(); for (const t of due) t.fn(); };
+    const until = async (fn, msg) => {
+      for (let i = 0; i < 200; i++) { if (fn()) return; await new Promise(r => realSetTimeout(r, 0)); }
+      throw new Error(msg);
+    };
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const creatorId = memberId('creator@example.com');
+      const T0 = '2026-12-27T09:00:00.000Z';
+      const at = (i) => new Date(Date.parse(T0) + i * 1000).toISOString();
+      const msg = (id, author, i, text = id) => ({
+        id, author_id: author, author_name: author === 'former-id' ? 'Gone' : 'Creator',
+        text, sent_at: at(i), edited_at: null, updated_at: at(i),
+      });
+      const files = new Map();
+      const uploads = [];
+      const failingUploads = new Set();
+      let stamp = 0;
+      const nextStamp = () => `2026-12-27T12:${String(++stamp).padStart(2, '0')}:00.000Z`;
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          if (failingUploads.has(id)) return reply('boom', 500);
+          const payload = JSON.parse(init.body.match(/\r\n\r\n(\[[\s\S]*\])\r\n--/)[1]);
+          uploads.push({ id, payload });
+          files.set(id, { data: structuredClone(payload), modifiedTime: nextStamp() });
+          return reply({ id, modifiedTime: files.get(id).modifiedTime, md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') return reply(files.get(id).data);
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events', 'messages', 'extra_1']) fileIds[key] = `g-${key}`;
+      files.set(fileIds.group, { modifiedTime: T0, data: {
+        id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+        members: [
+          { member_id: creatorId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: selfId, role: 'member', status: 'joined', display_name: 'Self', joined_at: T0 },
+        ],
+      } });
+      for (const key of ['todos', 'habits', 'lists', 'events']) files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      // 205 retained on Drive, a former member's newest among them: a
+      // joiner loads the newest 200, the former author intact.
+      files.set(fileIds.messages, { modifiedTime: T0, data: [
+        ...Array.from({ length: 204 }, (_, i) => msg(`m${String(i).padStart(3, '0')}`, creatorId, i)),
+        msg('former-last', 'former-id', 300, 'so long'),
+      ] });
+      files.set(fileIds.extra_1, { modifiedTime: T0, data: [
+        { member_id: creatorId, up_to_at: at(300), up_to_id: 'former-last', updated_at: at(300) },
+      ] });
+      const rows = [{ id: 'g', kind: 'joined', folder_id: 'g-folder', name: 'Group g', file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 }];
+      const settings = new Map();
+      const db = { from: (table) => {
+        if (table === 'settings') return {
+          select: () => ({ eq: async (col, key) => ({ data: settings.has(key) ? [{ value: settings.get(key) }] : [], error: null }) }),
+          upsert: async (row) => { settings.set(row.key, row.value); return { error: null }; },
+        };
+        assert(table === 'groups', `unexpected table ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+      await sharing.loadAll();
+      const events = [];
+      sharing.onUpdate((event) => events.push(event));
+      const log = sharing.getMessages('g');
+      assert(log.length === 200 && log[log.length - 1].id === 'former-last'
+        && log[log.length - 1].author_id === 'former-id' && log[0].id === 'm005',
+        `a joiner sees the retained 200, former author unrewritten (got ${log.length}, ${log[0]?.id}..${log[log.length - 1]?.id})`);
+      assert(sharing.getReadCursors('g').some(c => c.member_id === creatorId),
+        'the cursors file loads beside the log');
+      assert(sharing.getUnreadCount('g') === 200, 'no cursor yet: the retained log is unread');
+
+      // Concurrent sends inside one poll window both survive the flush.
+      files.get('g-messages').data.push(msg('remote-1', creatorId, 400, 'from the creator'));
+      files.get('g-messages').modifiedTime = nextStamp();
+      let staged;
+      const sending = sharing.sendMessage('g', 'from me', { onStaged: (m) => { staged = m; } });
+      sending.catch(() => {});
+      await until(() => staged, 'the send must stage');
+      assert(staged.status === 'sending' && sharing.getMessages('g').some(m => m.id === staged.id),
+        'optimistic: in the log as sending before the network');
+      assert([...timers.values()][0]?.ms === 400, 'a conversation flushes on the short debounce');
+      fireTimers();
+      const sent = await sending;
+      const payload = uploads[uploads.length - 1].payload;
+      assert(uploads[uploads.length - 1].id === 'g-messages'
+        && payload.some(m => m.id === 'remote-1') && payload.some(m => m.id === sent.id)
+        && payload.length === 200 && payload.every(m => !('status' in m)),
+        'both sends are in the uploaded log, pruned to 200, no local state persisted');
+      assert(sent.status === 'sent' && events.includes('messages-changed'),
+        'landed, and the views were told');
+
+      // A failed upload: visible as failed, retry lands it.
+      failingUploads.add('g-messages');
+      let doomed;
+      const failing = sharing.sendMessage('g', 'retry me', { onStaged: (m) => { doomed = m; } });
+      failing.catch(() => {});
+      await until(() => doomed, 'the doomed send must stage');
+      fireTimers();
+      let sendErr = null;
+      try { await failing; } catch (e) { sendErr = e; }
+      assert(sendErr?.messageId === doomed.id
+        && sharing.getMessages('g').find(m => m.id === doomed.id)?.status === 'failed',
+        'the failed send stays visible, not rolled back');
+      failingUploads.delete('g-messages');
+      const retrying = sharing.retryMessage('g', doomed.id);
+      await until(() => timers.size === 1, 'the retry must arm a flush');
+      fireTimers();
+      assert((await retrying).status === 'sent'
+        && files.get('g-messages').data.some(m => m.id === doomed.id),
+        'the retry lands the same message on Drive');
+
+      // Receipts: personal settings and the published row, advance only.
+      const marking = sharing.markMessagesRead('g');
+      await until(() => timers.size === 1, 'the cursor publish must arm a flush');
+      fireTimers();
+      const cursor = await marking;
+      assert(cursor && sharing.getUnreadCount('g') === 0
+        && JSON.parse(settings.get('group_read_cursor_g')).up_to_id === cursor.up_to_id
+        && files.get('g-extra_1').data.some(c => c.member_id === selfId && c.up_to_id === cursor.up_to_id),
+        'read whole: settings authoritative, extra_1 published');
+      const uploadsBefore = uploads.length;
+      await sharing.markMessagesRead('g');
+      assert(uploads.length === uploadsBefore && timers.size === 0, 'no advance, no write at all');
+
+      // The live seen-by bug: another receipt overwrites the cursor file
+      // inside the same modifiedTime tick this tab recorded, dropping my
+      // row. A timestamp-only poll skips it for good; the checksum sees
+      // the content, the monotonic merge keeps both rows, and the merge
+      // Drive does not hold is republished.
+      const cursorStamp = files.get('g-extra_1').modifiedTime;
+      files.get('g-extra_1').data = [
+        { member_id: creatorId, up_to_at: at(300), up_to_id: 'former-last', updated_at: at(300) },
+        { member_id: 'third-id', up_to_at: cursor.up_to_at, up_to_id: cursor.up_to_id, updated_at: cursor.up_to_at },
+      ];
+      assert(files.get('g-extra_1').modifiedTime === cursorStamp, 'same tick, different content');
+      await sharing.pollGroupMessages('g');
+      assert(sharing.getReadCursors('g').some(c => c.member_id === 'third-id')
+        && sharing.getReadCursors('g').some(c => c.member_id === selfId),
+        'the checksum poll brings the same-tick receipt and keeps mine');
+      await until(() => timers.size === 1, 'the lost row must arm a republish');
+      fireTimers();
+      await until(() => files.get('g-extra_1').data.some(c => c.member_id === selfId)
+        && files.get('g-extra_1').data.some(c => c.member_id === 'third-id'),
+        'the republished cursor file holds every reader');
+
+      // The open-conversation poll: changed files only, then seen.
+      files.get('g-messages').data.push({ ...msg('remote-2', creatorId, 500, 'ping'),
+        sent_at: '2099-01-01T00:00:00.000Z', updated_at: '2099-01-01T00:00:00.000Z' });
+      files.get('g-messages').modifiedTime = nextStamp();
+      assert(await sharing.pollGroupMessages('g') === true
+        && sharing.getMessages('g').some(m => m.id === 'remote-2')
+        && sharing.getUnreadCount('g') === 1,
+        'the 4s poll brings the new message and the unread count follows');
+      assert(await sharing.pollGroupMessages('g') === false, 'a seen version is not redownloaded');
+
+      // Force-save carries a send staged inside the debounce, joined
+      // group and all — tab close must not lose the last words typed.
+      let last;
+      const closing = sharing.sendMessage('g', 'last words', { onStaged: (m) => { last = m; } });
+      closing.catch(() => {});
+      await until(() => last, 'the closing send must stage');
+      await sharing.forceSave();
+      assert((await closing).status === 'sent'
+        && files.get('g-messages').data.some(m => m.id === last.id),
+        'force-save flushes the conversation like the item files');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  test('group messages: demo staging works, the offline snapshot reads and refuses', async () => {
+    if (globalThis.document && !globalThis.document.addEventListener) globalThis.document.addEventListener = () => {};
+    if (!globalThis.window) globalThis.window = { addEventListener: () => {} };
+    else if (!globalThis.window.addEventListener) globalThis.window.addEventListener = () => {};
+    const { createSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing.js')).href);
+    const { buildSharingCacheBlob } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+    const T0 = '2026-12-27T09:00:00.000Z';
+    const demo = await createSharing('demo', { demoGroups: [{
+      group: { id: 'g', name: 'Staged', backendType: 'demo', created_by: 'creator', members: [
+        { member_id: 'creator', role: 'creator', status: 'joined', display_name: 'Creator' },
+        { member_id: 'demo', role: 'member', status: 'joined', display_name: 'Demo' },
+      ] },
+      myMemberId: 'demo',
+      messages: [{ id: 'm1', author_id: 'creator', author_name: 'Creator', text: 'welcome',
+        sent_at: T0, edited_at: null, updated_at: T0 }],
+    }] });
+    assert(demo.getAllGroups().length === 1 && demo.getUnreadCount('g') === 1,
+      'a seeded demo group is a real group with a real log');
+    const sent = await demo.sendMessage('g', 'staged reply');
+    assert(sent.status === 'sent' && demo.getMessages('g').length === 2,
+      'the whole engine runs in demo, settling locally');
+    await demo.markMessagesRead('g', 'm1');
+    const unseeded = await createSharing('demo');
+    assert(unseeded.getAllGroups().length === 0 && unseeded.getMessages('g').length === 0,
+      'unseeded demo seeds nothing of its own');
+
+    const blob = await buildSharingCacheBlob(demo);
+    assert(blob.messagesByGroup.g.messages.length === 2
+      && blob.messagesByGroup.g.messages.every(m => !('status' in m))
+      && blob.messagesByGroup.g.cursors.some(c => c.member_id === 'demo'),
+      'the snapshot carries the landed log and the cursors, no local state');
+    const cached = await createSharing('cache', { snapshot: blob });
+    assert(cached.getMessages('g').length === 2
+      && cached.getMessages('g').every(m => m.status === 'sent')
+      && cached.getUnreadCount('g') === 0 && cached.getMyReadCursor('g')?.up_to_id === 'm1',
+      'offline reads resolve with the live shapes and the same unread count');
+    for (const [label, call] of [
+      ['sendMessage', () => cached.sendMessage('g', 'hi')],
+      ['retryMessage', () => cached.retryMessage('g', 'm1')],
+      ['editMessage', () => cached.editMessage('g', 'm1', 'x')],
+      ['deleteMessage', () => cached.deleteMessage('g', 'm1')],
+      ['markMessagesRead', () => cached.markMessagesRead('g')],
+    ]) {
+      let err = null;
+      try { await call(); } catch (e) { err = e; }
+      assert(err && err.code === 'read_only', `${label} must reject read_only offline, got ${err && (err.code || err.message)}`);
+    }
+    assert(await cached.pollGroupMessages('g') === false, 'no polling read-only');
+
+    // Structural pins the behaviour cannot see: not an item type, the
+    // conversation precached, and no message event re-syncing pointers.
+    const iface = jsFiles['sharing-interface.js'];
+    assert(!/message:\s*\{ file:/.test(iface) && iface.includes('getMessages:'),
+      'messages are in the interface and never a SHARING_ITEM_TYPES entry');
+    assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/group-messages.js'"),
+      'the engine is precached, or the PWA installs without it');
+    assert(jsFiles['main.js'].includes("event !== 'messages-changed'"),
+      'a message never re-broadcasts as sharing-changed');
+  });
+
+  test('group conversation UI: bubbles, composer in flow, counts only outside', () => {
+    const groupsJs0 = jsFiles['groups.js'];
+    const { messageDayKey, seenByMemberIds, messageRunFlags, unreadBadgeText } = new Function(
+      `${groupsJs0.slice(groupsJs0.indexOf('// ── Pure groups helpers ──'), groupsJs0.indexOf('// ── End pure groups helpers ──'))};
+       return { messageDayKey, seenByMemberIds, messageRunFlags, unreadBadgeText };`)();
+    assert(unreadBadgeText(0) === '' && unreadBadgeText(1) === '1' && unreadBadgeText(9) === '9'
+      && unreadBadgeText(99) === '99' && unreadBadgeText(100) === '99+' && unreadBadgeText(214) === '99+',
+      'the tab chip shows the count, capped at 99+');
+    // Local day, not the UTC one: a stamp built from local midnight
+    // plus half an hour belongs to that local day in every timezone.
+    const local = new Date(2026, 11, 27, 0, 30);
+    assert(messageDayKey(local.toISOString()) === '2026-12-27', 'day separator is reader-local');
+    assert(messageDayKey('not a date') === null, 'an unreadable stamp names no day');
+    const msgs = [
+      { id: 'm1', author_id: 'me', sent_at: '2026-12-27T09:00:00Z' },
+      { id: 'm2', author_id: 'me', sent_at: '2026-12-27T10:00:00Z' },
+    ];
+    const after = (m, c) => m.sent_at !== c.up_to_at ? m.sent_at > c.up_to_at : m.id > (c.up_to_id || '');
+    const cursors = [
+      { member_id: 'lea', up_to_at: msgs[1].sent_at, up_to_id: 'm2' },
+      { member_id: 'romain', up_to_at: msgs[0].sent_at, up_to_id: 'm1' },
+      { member_id: 'me', up_to_at: msgs[1].sent_at, up_to_id: 'm2' },
+      { member_id: 'gone', up_to_at: msgs[1].sent_at, up_to_id: 'm2' },
+    ];
+    assert(JSON.stringify(seenByMemberIds(msgs, cursors, 'me', ['me', 'romain', 'lea'], after)) === '["lea"]',
+      'seen-by: latest only, roster only, author and reader aside, behind-cursor excluded');
+    assert(seenByMemberIds([], cursors, 'me', ['lea'], after).length === 0, 'no log, no receipts');
+    const run = (id, author, min) => ({ id, author_id: author,
+      sent_at: new Date(2026, 11, 27, 10, min).toISOString() });
+    const flags = messageRunFlags([run('a','x',0), run('b','x',3), run('c','x',20), run('d','y',21), run('e','y',23)]);
+    assert(JSON.stringify(flags) === JSON.stringify([
+      {first:true,last:false},{first:false,last:true},{first:true,last:true},
+      {first:true,last:false},{first:false,last:true}]),
+      'runs: one author within five minutes, a gap or another author breaks it');
+
+    const groups = jsFiles['groups.js'], delegation = jsFiles['delegation.js'];
+    assert(groups.includes("['messages', 'message-square', 'groups.subview_messages']")
+      && groups.includes("['items', 'routing', 'messages', 'members']"),
+      'Messages is the fourth subview');
+    assert(groups.includes('groups-message-bubble') && groups.includes('SEEN_NAMES_MAX = 3')
+      && groups.includes('SEEN_AVATARS_MAX = 5') && groups.includes('groupsMessageSeen')
+      && delegation.includes("'groups-message-seen'"),
+      'bubbles; receipts name three, then count, the list a tap away');
+    assert(groups.includes('renderMd(message.text)') && !groups.includes('esc(message.text)'),
+      'message markdown through renderMd alone, never double-escaped');
+    const conv = groups.slice(groups.indexOf('function conversationHtml'), groups.indexOf('export function updateGroupUnreadCounts'));
+    assert(conv.indexOf('groups-messages-log') < conv.indexOf('_composerHtml'),
+      'the composer sits outside the repainted log, so a draft survives a poll');
+    assert(groups.includes('_messageDrafts') && jsFiles['utils.js'].includes('.groups-message-input, .groups-message-edit-input'),
+      'per-group drafts, and typed text holds an external whole-tab repaint');
+    assert(groups.includes('startMessagePolling') && groups.includes('stopMessagePolling')
+      && jsFiles['main.js'].includes('syncGroupConversation(); // the 4s message poll'),
+      'the 4s poll lives and dies with the open pane, tab switches included');
+    assert(groups.includes('document.title = total') && groups.includes("querySelector('.tab-badge')")
+      && groups.includes('unreadBadgeText(total)') && groups.includes('groups-list-item-unread')
+      && !groups.includes("(${total})` : t('nav.groups')"),
+      'unread speaks on the row, a chip on the tab and the title — never in the label');
+    assert(!jsFiles['welcome.js'].includes('getMessages') && !jsFiles['welcome.js'].includes('getUnreadCount'),
+      'no Welcome surface for messages, count or word');
+    for (const code of ['message_empty', 'message_too_long', 'message_rate_limited', 'message_forbidden', 'message_not_found']) {
+      assert(groups.includes(`'${code}'`), `the ${code} gate toasts by code`);
+    }
+    assert(groups.includes('retryAfterMs') && groups.includes('crypto.randomUUID()')
+      && groups.includes('_sendPending'), 'rate limit says the wait; a send is guarded and id-minted here');
+    assert(groups.includes('isDesktopLike()') && groups.includes('e.shiftKey'),
+      'Enter sends on desktop, is a newline on the phone');
+    for (const action of ['groups-message-send', 'groups-message-retry', 'groups-message-edit',
+      'groups-message-edit-save', 'groups-message-delete', 'groups-messages-jump', 'groups-message-composer']) {
+      assert(delegation.includes(`'${action}'`), `delegation routes ${action}`);
+    }
+    const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
+    assert(allowed.includes("'groups-messages-jump': 1") && !allowed.includes('groups-message-send')
+      && !allowed.includes('groups-message-delete'), 'read-only may jump, never write');
+    assert(groups.includes('state.readOnlyMode') && groups.includes('messages_read_only'),
+      'the composer says read-only instead of failing on send');
+    const convCode = groups.slice(groups.indexOf('// ── Conversation ──'), groups.indexOf('/** Switch the detail subview'));
+    assert(!convCode.includes('isMasked') && !convCode.includes('privacyMaskHtml'),
+      'messages are unmaskable: no privacy read in the conversation');
+    assert(jsFiles['i18n.js'].includes('conversation history') && jsFiles['i18n.js'].includes('historique de la conversation'),
+      'deleting a group says the history goes too');
+    // The composer can never cover the log: the pane fills the dynamic
+    // viewport for exactly as long as it is open, the log scrolls
+    // inside its card, the composer is in flow below it — no sticky
+    // bar for words to pass under, and scroll/read logic speaks to
+    // the log, never the page.
+    assert(styleCss.includes('body.groups-conversation-open #app{height:100vh;height:100dvh')
+      && styleCss.includes('body.groups-conversation-open .site-footer{display:none;}')
+      && groups.includes("classList.toggle('groups-conversation-open', open)"),
+      'the conversation fills dvh, footer yielding, only while open');
+    const logRule = styleCss.match(/\.groups-messages-log\{[^}]*\}/)?.[0] || '';
+    const composerRule = styleCss.match(/\.groups-composer-wrap\{[^}]*\}/)?.[0] || '';
+    assert(logRule.includes('overflow-y:auto') && logRule.includes('min-height:0')
+      && composerRule.includes('position:relative') && !composerRule.includes('sticky'),
+      'log scrolls inside, composer in flow: ' + logRule + ' / ' + composerRule);
+    assert(groups.includes('_nearLogBottom') && !groups.includes('_nearPageBottom')
+      && groups.includes("classList?.contains('groups-messages-log')")
+      && groups.includes('_captureLogScroll') && groups.includes('log.scrollTop = keepTop'),
+      'near-bottom, read and repaint-place logic all read the log scroller');
+    assert(styleCss.includes('.groups-messages-log>:first-child{margin-top:auto;}'),
+      'a short log sits at its end without the flex-end scroll trap');
+    // One line of header at every width: back chevron, truncating name,
+    // counts shed by width, actions — and the poll refresh rebuilds
+    // the count pieces instead of flattening them.
+    const sharingUi = jsFiles['sharing-ui.js'];
+    assert(groups.includes('groups-detail-head') && groups.includes('aria-label="${esc(t(\'groups.back_to_groups\'))}"')
+      && sharingUi.includes('sharing-group-name') && sharingUi.includes('sharingGroupStatsHtml')
+      && groups.includes('stats.innerHTML = sharingGroupStatsHtml(selected)'),
+      'one-line head, icon back labelled, counts one renderer');
+    assert(styleCss.includes('.sharing-group-name{overflow:hidden;text-overflow:ellipsis')
+      && styleCss.includes('.sharing-group-count-items,.sharing-group-disconnected-text{display:none;}')
+      && styleCss.includes('.sharing-group-count-short{display:inline-flex;}')
+      && styleCss.includes('.groups-sidebar{flex:0 0 100%;width:auto;min-height:0;min-width:0;}'),
+      'name truncates, counts shed in order, long names cannot widen the slider');
+  });
+
+  test('announcements: bundled content, reader state, unread and tip order', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
+    // Bundled, not fetched: the module names no URL and no transport.
+    const src = jsFiles['announcements.js'];
+    assert(!src.includes('fetch(') && !src.includes('XMLHttpRequest') && !src.includes('WebSocket'),
+      'announcements ship with the app — no network read, ever');
+    assert(m.ANNOUNCEMENTS.length >= 1 && m.TIPS.length === 4, 'the first announcement and the four first tips');
+    for (const a of m.ANNOUNCEMENTS) {
+      assert(a.id && a.sent_at && !Number.isNaN(Date.parse(a.sent_at)), 'announcement: stable id and a release-date stamp');
+      for (const lang of ['en', 'fr', 'es']) assert(a.text[lang]?.length > 20, `announcement text in ${lang}`);
+    }
+    assert(m.ANNOUNCEMENTS[0].text.en.includes('cannot see or access any of your data')
+      && m.ANNOUNCEMENTS[0].text.en.includes('privacy as its core principle'),
+      'the first announcement carries the privacy line');
+    const ids = m.ANNOUNCEMENTS.map(a => a.id);
+    assert(new Set(ids).size === ids.length, 'announcement ids are unique — the cursor names one');
+    for (const tip of m.TIPS) {
+      for (const lang of ['en', 'fr', 'es']) {
+        assert(tip.title[lang] && tip.text[lang], `tip ${tip.id} speaks ${lang}`);
+      }
+      assert(['drag', 'link', 'itemdrag', 'birthday'].includes(tip.scene), `tip ${tip.id} names a drawn scene`);
+    }
+    assert(m.TIPS[0].id === 'drag-buckets' && m.TIPS[1].id === 'markdown-link' && m.TIPS[2].id === 'drag-items' && m.TIPS[3].id === 'add-birthday', 'the four decided tips, in order');
+    // The first announcement invites the reader to the tips, in
+    // every language, through the Tips view's own URL.
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(m.ANNOUNCEMENTS[0].text[lang].includes('](#groups/tips)'), `welcome-1 links to the tips in ${lang}`);
+    }
+    // The first announcement also names the way to support the
+    // project — a star on the GitHub repo — in every language.
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(m.ANNOUNCEMENTS[0].text[lang].includes('](https://github.com/AntGro/DeLaClaw)'), `welcome-1 links to the GitHub repo in ${lang}`);
+    }
+    // The first announcement leans on bold for its key phrases —
+    // the offer in the first paragraph and the privacy line in the
+    // PS — in every language.
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(m.ANNOUNCEMENTS[0].text[lang].includes('**'), `welcome-1 carries bold in ${lang}`);
+    }
+    // The mascot speaks as one author, so the conversation's run and
+    // day logic reads the bundled log unchanged.
+    const msgs = m.announceMessages('fr');
+    assert(msgs.every(x => x.author_id === m.MASCOT_MEMBER.member_id && x.author_name === m.MASCOT_NAME),
+      'one author: the mascot');
+    assert(msgs[0].text === m.ANNOUNCEMENTS[0].text.fr, 'the reader language is picked per message');
+    assert(m.announceMessages('de')[0].text === m.ANNOUNCEMENTS[0].text.en, 'an unknown language falls back to English');
+    // Reader state: sanitised on the way in, one blob on the way out.
+    assert(JSON.stringify(m.parseAnnounceState(null)) === '{"last_read_id":null,"seen_tips":[]}',
+      'no state yet is a fresh state');
+    assert(JSON.stringify(m.parseAnnounceState('not json')) === '{"last_read_id":null,"seen_tips":[]}',
+      'a malformed blob is a fresh state, never a crash');
+    const parsed = m.parseAnnounceState(JSON.stringify({
+      last_read_id: 'welcome-1', seen_tips: ['drag-buckets', 'drag-buckets', 'ghost-tip'],
+    }));
+    assert(parsed.last_read_id === 'welcome-1' && JSON.stringify(parsed.seen_tips) === '["drag-buckets"]',
+      'the cursor must name a real announcement; seen tips dedupe and drop the unknown');
+    assert(m.parseAnnounceState(JSON.stringify({ last_read_id: 'ghost' })).last_read_id === null,
+      'a cursor naming nothing unreads the log rather than pointing nowhere');
+    assert(m.unreadAnnounceCount(null) === m.ANNOUNCEMENTS.length, 'no cursor: the whole log is unread');
+    assert(m.unreadAnnounceCount('welcome-1') === m.ANNOUNCEMENTS.length - 1, 'the cursor counts what follows it');
+    assert(m.unreadAnnounceCount('ghost') === m.ANNOUNCEMENTS.length, 'an unknown cursor unreads all');
+    // Tips: unseen first, seen after, standing order inside each side.
+    assert(JSON.stringify(m.orderedTips([]).map(t => t.id)) === '["drag-buckets","markdown-link","drag-items","add-birthday"]', 'all unseen: bundled order');
+    assert(JSON.stringify(m.orderedTips(['drag-buckets']).map(t => t.id)) === '["markdown-link","drag-items","add-birthday","drag-buckets"]',
+      'a seen tip steps behind the unseen ones');
+    assert(m.unseenTipCount(['drag-buckets']) === 3 && m.unseenTipCount(['drag-buckets', 'markdown-link', 'drag-items', 'add-birthday']) === 0,
+      'the unseen count is the pill');
+    // The settings round-trip, against a fake personal db: one key,
+    // one blob — the same store the routing rules use.
+    const store = new Map();
+    const fakeDb = { from(table) {
+      assert(table === 'settings', 'the state lives in the personal settings table');
+      return {
+        select() { return { eq: async (k, key) => ({ data: store.has(key) ? [{ value: store.get(key) }] : [], error: null }) }; },
+        upsert: async (row) => { store.set(row.key, row.value); return { error: null }; },
+      };
+    } };
+    await m.saveAnnounceState(fakeDb, { last_read_id: 'welcome-1', seen_tips: ['drag-buckets'] });
+    assert(store.has(m.ANNOUNCE_STATE_KEY) && store.size === 1, 'one settings key, one blob');
+    const back = await m.loadAnnounceState(fakeDb);
+    assert(back.last_read_id === 'welcome-1' && back.seen_tips[0] === 'drag-buckets', 'the state survives the round-trip');
+    const brokenDb = { from() { return { select() { return { eq: async () => ({ data: null, error: new Error('down') }) }; } }; } };
+    assert(await m.loadAnnounceState(brokenDb) === null,
+      'a failed read reports unavailable (null) — never a fresh state a later save could persist over the real blob');
+    const emptyDb = { from() { return { select() { return { eq: async () => ({ data: [], error: null }) }; },
+      upsert: async () => ({ error: null }) }; } };
+    const fresh = await m.loadAnnounceState(emptyDb);
+    assert(fresh && fresh.last_read_id === null && fresh.seen_tips.length === 0,
+      'a successful read with no row is the one and only fresh state');
+    // Demo fallback: a localStorage-shaped store, surviving a reload.
+    const ls = new Map();
+    const storage = { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, v) };
+    m.saveAnnounceStateLocal(storage, { last_read_id: 'welcome-1', seen_tips: [] });
+    assert(m.loadAnnounceStateLocal(storage).last_read_id === 'welcome-1', 'the demo fallback persists locally');
+    // Scenes: both frames drawn, the drag mid-flight with its slot and
+    // drop line, the typed pattern becoming a rendered link.
+    const labels = { work: 'Work', home: 'Home', personal: 'Personal', projects: 'Projects', hint: 'Press, hold, slide', visit: 'Visit', today: 'today', becomes: 'becomes a link' };
+    for (const variant of ['desktop', 'phone']) {
+      const drag = m.tipSceneSvg('drag', variant, labels);
+      assert(drag.includes('groups-tip-scene-' + variant) && drag.includes('stroke-dasharray="4 3"')
+        && drag.includes('rotate(-6)') && drag.includes('Projects'),
+        `drag scene (${variant}): lifted chip, dashed slot, drop line`);
+      // The scene is the whole app view, not a chip-row vignette:
+      // the header carries the app name (and, on desktop, the tab
+      // labels), and Projects exists three times over — its nav
+      // chip, its bucket card, and the still's lifted chip — so the
+      // drag's consequence (the cards swapping) is in the picture.
+      // Movers animate additively over their slot transform, or
+      // SMIL would replace it and pile them at the origin.
+      assert((drag.split('Projects').length - 1) >= 3
+        && drag.includes('additive="sum"')
+        && (variant === 'phone' || (drag.includes('DeLaClaw') && drag.includes('TODOS'))),
+        `drag scene (${variant}): the whole app view, cards and all`);
+      const link = m.tipSceneSvg('link', variant, labels);
+      assert(link.includes('[DeLaClaw]') && link.includes('text-decoration="underline"')
+        && (link.split('Work').length - 1) >= 2,
+        `link scene (${variant}): the typed pattern and the rendered link, inside the page's Work card`);
+      // The typed line is the rendered item's whole text with the
+      // pattern around the linked word — never the bare pattern —
+      // in every language; a line wider than the field (French on
+      // desktop) scrolls under the reveal window like a real
+      // input, a line that fits does not scroll.
+      for (const L of [{ visit: 'Visit', today: 'today' }, { visit: 'Visiter', today: 'aujourd’hui' }, { visit: 'Visita', today: 'hoy' }]) {
+        const s = m.tipSceneSvg('link', variant, { ...labels, ...L });
+        assert(s.includes(`${L.visit} [DeLaClaw](delaclaw.com) ${L.today}`),
+          `link scene (${variant}): the typed line is the rendered sentence, pattern embedded`);
+        assert(!s.includes('>[DeLaClaw](delaclaw.com)<'),
+          `link scene (${variant}): the bare pattern alone is never the typed line`);
+      }
+      const frDesk = m.tipSceneSvg('link', 'desktop', { ...labels, visit: 'Visiter', today: 'aujourd’hui' });
+      assert(/values="0 0; 0 0; -/.test(frDesk), 'link scene: the overflowing French line scrolls while typing');
+      assert(!/values="0 0; 0 0; -/.test(link), 'link scene: the English line fits and does not scroll');
+      // Typing reads as typing: the reveal steps by whole
+      // characters (discrete clip steps, the scroll stepping with
+      // it), and the cursor steps with the reveal on the same
+      // keyTimes — one advance per keystroke, never a glide
+      // (a linear-ramp cursor was tried and read as wrong).
+      assert(link.includes('<animate attributeName="width" calcMode="discrete"'),
+        `link scene (${variant}): the reveal steps by whole characters, no wipe`);
+      assert(link.includes('<animate attributeName="x" calcMode="discrete"')
+        && !link.includes('<animate attributeName="x" calcMode="linear"'),
+        `link scene (${variant}): the cursor steps with the letters, no linear ramp`);
+      assert(frDesk.includes('<animateTransform attributeName="transform" type="translate" calcMode="discrete"'),
+        'link scene: the overflowing line scrolls a character at a time, not a wipe');
+      // The phone frame is the README gallery's, ported from
+      // svg-kit's phoneFrame at K = 292/402: the continuous-corner
+      // profile (r 60 at kit scale), the status bar with its
+      // punch-hole camera (black body, #1c2733 lens) and wifi fan
+      // (round-capped arcs), and the black bezel — 3 at kit scale,
+      // 2.18 here — closing every phone scene. Each scene's
+      // viewBox is a crop window on that same phone (the frame
+      // itself is the full 642.85-tall scene's; only the window
+      // is cut, to the zone the tip's action plays in), so the
+      // window height is per-scene while the frame inside it is
+      // one and the same phone.
+      const phoneCrops = { drag: '0 0 300 491', link: '0 0 300 281', itemdrag: '0 0 300 375', birthday: '0 0 300 419' };
+      for (const s of ['drag', 'link', 'itemdrag', 'birthday']) {
+        const ph = m.tipSceneSvg(s, 'phone', labels);
+        assert(ph.includes(`viewBox="${phoneCrops[s]}"`)
+          && ph.includes('stroke="#000" stroke-width="2.18"')
+          && ph.includes('fill="#1c2733"')
+          && ph.includes('stroke-linecap="round"'),
+          `phone tip scene (${s}): the gallery phone frame — profile, camera, wifi, bezel`);
+      }
+      // Header fidelity: the storm is generateStorm's own output
+      // (r=180, stroke-width 10 — not a reduced scribble), and the
+      // tabs run in the header's order as the app is run (Memory,
+      // Lists, Calendar), colours resolved per theme via CSS vars.
+      assert(drag.includes('r="180.00"') && drag.includes('stroke-width="10"')
+        && drag.includes('var(--ts-tab-flashcards)') && !drag.includes('#06b6d4'),
+        `scene header (${variant}): the real storm, theme-varied tab colours`);
+      if (variant === 'desktop') {
+        assert(drag.indexOf('MEMORY') > -1 && drag.indexOf('MEMORY') < drag.indexOf('LISTS')
+          && drag.indexOf('LISTS') < drag.indexOf('CALENDAR'),
+          'scene header: Memory and Lists before Calendar, as the header runs');
+      }
+      // Item fidelity: the left edge is a 3px bar clipped to the
+      // item's rounded rect (the generator's technique), never the
+      // old inset pill (a 3-wide rect at +5 with rx 1.5).
+      assert(drag.includes('clipPath') && !drag.includes('rx="1.5"'),
+        `scene items (${variant}): the edge bar is clipped to the item, full height`);
+      // The item-drag scene: the item crosses to Projects and the
+      // counts change — the moved item exists as the mover, the
+      // landed row and the still, and Projects' stats swap 3 → 4.
+      const move = m.tipSceneSvg('itemdrag', variant, labels);
+      assert((move.split('Prepare slides for the standup').length - 1) >= 3
+        && move.includes('additive="sum"') && move.includes('4 pending')
+        && move.includes('class="ts-anim"') && move.includes('class="ts-static"'),
+        `item-drag scene (${variant}): the item lands in Projects, counts follow`);
+      // The birthday scene: the Calendar page whole — its toolbar
+      // and + menu (cake icon), the add-birthday modal, and the new
+      // birthday landing in its day cell as a pink chip.
+      const bday = m.tipSceneSvg('birthday', variant, labels);
+      assert(bday.includes('groups-tip-scene-' + variant) && bday.includes('Emma')
+        && bday.includes('var(--pink)') && bday.includes('Add Birthday')
+        && bday.includes('M20 21v-8a2 2 0 0 0-2-2H6')
+        && bday.includes('calendar-plus'),
+        `birthday scene (${variant}): the Calendar add flow, menu, modal and pink chip`);
+      // The modal's name typing steps too: clip and cursor
+      // discrete, on the same keyTimes — no linear ramp anywhere
+      // a scene types.
+      assert(bday.includes('<animate attributeName="x" calcMode="discrete"')
+        && !bday.includes('calcMode="linear"'),
+        `birthday scene (${variant}): the name cursor steps with its letters`);
+      // The scenes play: pure SMIL on a loop (the README gallery
+      // technique), each carrying a still for reduced-motion readers,
+      // which the stylesheet swaps in.
+      for (const scene of [drag, link, bday]) {
+        assert(scene.includes('animateTransform') && scene.includes('repeatCount="indefinite"')
+          && scene.includes('class="ts-anim"') && scene.includes('class="ts-static"'),
+          `scene (${variant}): SMIL loop with a reduced-motion still`);
+      }
+    }
+    assert(styleCss.includes('@media (prefers-reduced-motion: reduce)')
+      && styleCss.includes('.groups-tip-scene-svg .ts-static{display:inline;}'),
+      'reduced motion swaps the tip scenes to their stills');
+    // Subview chip icons survive phone widths: the ≤560px block sizes
+    // them down instead of hiding them, and the ≤380px row goes 2x2
+    // rather than clipping a label.
+    assert(!styleCss.includes('.groups-subviews .filter-btn svg{display:none;}'),
+      'subview chip icons are never display:none');
+    assert(styleCss.includes('.groups-subviews .filter-btn svg{width:12px;height:12px;flex-shrink:0;}')
+      && styleCss.includes('.groups-subviews{display:grid;grid-template-columns:1fr 1fr;}'),
+      'phone subview chips: 12px icons, 2x2 grid at 380px and under');
+  });
+
+  test('announcements: a failed read never overwrites the stored reader state', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
+    // The audit's regression: a state exists on Drive, the read
+    // fails transiently, the pane opens (mark-read) and a tip is
+    // ticked — nothing may be written, and the stored blob must
+    // survive byte for byte. Then the failure clears and the same
+    // session's next load must retry, find the real state, and
+    // only then write — carrying the seeded seen tips with it.
+    const store = new Map();
+    const writes = [];
+    let down = false;
+    const flakyDb = { from(table) {
+      assert(table === 'settings', 'the state lives in the personal settings table');
+      return {
+        select() { return { eq: async (k, key) => (down
+          ? { data: null, error: new Error('down') }
+          : { data: store.has(key) ? [{ value: store.get(key) }] : [], error: null }) }; },
+        upsert: async (row) => { writes.push(row); store.set(row.key, row.value); return { error: null }; },
+      };
+    } };
+    await m.saveAnnounceState(flakyDb, { last_read_id: null, seen_tips: ['drag-buckets', 'markdown-link'] });
+    const seededBlob = store.get(m.ANNOUNCE_STATE_KEY);
+    writes.length = 0; // the seed write is setup, not the flow's
+    const reader = m.createAnnounceReader({
+      load: () => m.loadAnnounceState(flakyDb),
+      save: v => m.saveAnnounceState(flakyDb, v),
+    });
+    down = true;
+    assert(await reader.ensure() === null && reader.get() === null,
+      'a failed load leaves the state unavailable — not cached as a fresh state');
+    assert(await reader.markRead() === false, 'opening the pane advances nothing while unavailable');
+    assert(await reader.setTipSeen('drag-items', true) === false, 'ticking a tip writes nothing while unavailable');
+    assert(writes.length === 0 && store.get(m.ANNOUNCE_STATE_KEY) === seededBlob,
+      'zero writes while unavailable: the stored blob survives the failed read untouched');
+    down = false;
+    const loaded = await reader.ensure();
+    assert(loaded && JSON.stringify(loaded.seen_tips) === '["drag-buckets","markdown-link"]',
+      'the next load after a failure retries and finds the stored state');
+    assert(await reader.ensure() === loaded, 'a successful load is cached — later ensures do not re-read');
+    assert(await reader.markRead() === true, 'with the state loaded, opening the pane advances the cursor');
+    const after = JSON.parse(store.get(m.ANNOUNCE_STATE_KEY));
+    assert(after.last_read_id === m.ANNOUNCEMENTS[m.ANNOUNCEMENTS.length - 1].id
+      && JSON.stringify(after.seen_tips) === '["drag-buckets","markdown-link"]',
+      'the mark-read write advances the cursor and keeps the seeded seen tips');
+  });
+
+  test('announcements: a failed write reverts the change and reaches the caller', async () => {
+    const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
+    // The mirror of the failed-read rule, on the way out: reads
+    // succeed, saves fail. The tick and the cursor advance must
+    // revert in memory, the stored blob must keep the seeded
+    // value, and the failure must reach the caller as a throw —
+    // groups.js turns it into the error toast; resolving normally
+    // would present an unsaved change as landed. Once saves work
+    // again, the same session writes normally.
+    const store = new Map();
+    let writeDown = false;
+    const db = { from(table) {
+      assert(table === 'settings', 'the state lives in the personal settings table');
+      return {
+        select() { return { eq: async (k, key) => ({ data: store.has(key) ? [{ value: store.get(key) }] : [], error: null }) }; },
+        upsert: async (row) => (writeDown
+          ? { error: new Error('down') }
+          : (store.set(row.key, row.value), { error: null })),
+      };
+    } };
+    await m.saveAnnounceState(db, { last_read_id: null, seen_tips: ['drag-buckets'] });
+    const seededBlob = store.get(m.ANNOUNCE_STATE_KEY);
+    const reader = m.createAnnounceReader({
+      load: () => m.loadAnnounceState(db),
+      save: v => m.saveAnnounceState(db, v),
+    });
+    await reader.ensure();
+    writeDown = true;
+    let threw = false;
+    try { await reader.setTipSeen('markdown-link', true); } catch { threw = true; }
+    assert(threw, 'a failed tip save reaches the caller — it does not resolve as success');
+    assert(JSON.stringify(reader.get().seen_tips) === '["drag-buckets"]',
+      'the tick reverts in memory when its save fails');
+    threw = false;
+    try { await reader.markRead(); } catch { threw = true; }
+    assert(threw && reader.get().last_read_id === null,
+      'a failed cursor save reverts the cursor and reaches the caller');
+    assert(store.get(m.ANNOUNCE_STATE_KEY) === seededBlob,
+      'the stored blob keeps the seeded value through both failed writes');
+    writeDown = false;
+    assert(await reader.setTipSeen('markdown-link', true) === true
+      && JSON.stringify(reader.get().seen_tips) === '["drag-buckets","markdown-link"]',
+      'once saves work again, the same session writes normally');
+    // The view's half of the contract: the save wiring propagates
+    // (no swallow), and both callers surface the standard error
+    // toast on the catch path — the toggle repaints from the
+    // reverted state, the counts recompute after the save settles.
+    const groups = jsFiles['groups.js'];
+    const wiring = groups.slice(groups.indexOf('createAnnounceReader({'), groups.indexOf('function ensureAnnounceState'));
+    assert(!wiring.includes("console.warn('announceState save:'"),
+      'the save wiring no longer swallows write failures');
+    const mark = groups.slice(groups.indexOf('function markAnnouncementsRead'), groups.indexOf('/** Switch the announcements'));
+    assert(mark.includes(".catch(() => showToast(t('toast.update_failed'), 'error'))")
+      && mark.includes('.then(() => updateGroupUnreadCounts())'),
+      'mark-read surfaces a failed save and recomputes the counts from the settled state');
+    const toggle = groups.slice(groups.indexOf('export async function groupsTipSeenToggle'), groups.indexOf('function conversationHtml'));
+    assert(toggle.includes("catch { showToast(t('toast.update_failed'), 'error'); }")
+      && toggle.includes('_repaintTipCard()'),
+      'the tip toggle surfaces a failed save and repaints from the reverted state');
+  });
+
+  test('announcements UI: pinned synthetic group, two subviews, no composer', () => {
+    const groups = jsFiles['groups.js'], delegation = jsFiles['delegation.js'];
+    // Pinned first in every sidebar the tab paints, demo included.
+    assert(groups.includes('announceListItemHtml(announceSelected)') && groups.includes('const listHtml = announceListItemHtml(announceSelected)'),
+      'the announcements row leads both sidebar builders');
+    assert(groups.includes("activeMode === 'demo'") && groups.indexOf('announceListItemHtml(announceSelected)') < groups.indexOf("activeMode === 'demo'") + 4000,
+      'demo paints it too');
+    // Two subviews of its own — and selecting it never asks the
+    // sharing adapter for anything.
+    const sel = groups.slice(groups.indexOf('if (groupId === ANNOUNCE_GROUP_ID)'), groups.indexOf('// A row wearing an unread count'));
+    assert(sel.includes('announceDetailHtml()') && !sel.includes('getAllGroups') && !sel.includes('getMessages')
+      && !sel.includes('detailPaneHtml'), 'selection renders bundled content, no group-file loading');
+    assert(groups.includes("['announcements', 'megaphone', 'groups.announce_subview']")
+      && groups.includes("['tips', 'lightbulb', 'groups.subview_tips']")
+      && groups.includes("!['announcements', 'tips'].includes(subview)"),
+      'Announcements and Tips, nothing else');
+    // The pane borrows the messaging UI and has no way to write.
+    const pane = groups.slice(groups.indexOf('function announceConversationHtml'), groups.indexOf('function announceSubviewHtml'));
+    assert(pane.includes('groups-messages-log') && pane.includes('announce_read_only') && !pane.includes('textarea')
+      && !pane.includes('groupsMessageSend') && !pane.includes('data-action="groups-message-send"'),
+      'the log and a read-only notice — no composer, no send path');
+    // The pane is a reading pane, not a chat: its log top-anchors and
+    // opening it lands at the top, while the shared log rule (pinned
+    // in the conversation test above) keeps real conversations
+    // end-anchored. The split is the announce section class.
+    assert(styleCss.includes('.groups-announce-conversation .groups-messages-log>:first-child{margin-top:0;}'),
+      'the announcements log cancels the end anchor — its first message starts at the top');
+    assert(styleCss.includes('.groups-tips{max-width:700px;'),
+      'the tips column is the conversation column width — the two subviews present one card width');
+    assert(!/\.groups-tip-new\{[^}]*position:absolute/.test(styleCss)
+      && styleCss.includes('.groups-tip-head{') && groups.includes('groups-tip-head'),
+      'the new-tips pill rides the title row in flow — never an absolute overlay on the scene');
+    const syncAnn = groups.slice(groups.indexOf('function syncAnnouncePane'), groups.indexOf('function markAnnouncementsRead'));
+    assert(syncAnn.includes('log.scrollTop = 0;') && !syncAnn.includes('scrollHeight')
+      && syncAnn.includes('markAnnouncementsRead()'),
+      'opening the announcements pane lands at the top and still advances the read cursor');
+    assert(groups.includes('renderMd(message.text)') && groups.includes('_announceMessageHtml')
+      && groups.includes('messageRunFlags(messages)'), 'announcements render as mascot bubbles, markdown and runs as messages do');
+    // The face is the mascot artwork, never the letter-initial dot:
+    // every surface the synthetic group shows an avatar on — the list
+    // row, the message byline, the detail header — goes through the
+    // one helper, which points at the real artwork file.
+    const ann = jsFiles['announcements.js'];
+    assert(ann.includes('mascotAvatarHtml') && ann.includes('icons/clawderlos.svg'),
+      'the mascot avatar helper renders the Clawderlos artwork');
+    assert(!groups.includes('avatarDot(MASCOT_MEMBER') && groups.includes('mascotAvatarHtml(22)')
+      && groups.includes('mascotAvatarHtml(28)') && groups.includes('mascotAvatarHtml(26)'),
+      'row, byline and header all use the mascot artwork, no letter dot');
+    assert(fs.readFileSync(path.join(__dirname, '..', 'icons/clawderlos.svg'), 'utf-8').includes('Clémence Grosnit'),
+      'the avatar artwork file exists and carries its credit');
+    // Unread rides the one mechanism: row pill, tab chip, title.
+    assert(groups.includes('announceUnread()') && groups.includes('let total = announceUnread();')
+      && groups.includes('markAnnouncementsRead') && groups.includes('ensureAnnounceState().then(() => updateGroupUnreadCounts())'),
+      'the announcements cursor feeds the standing counts, loaded before the tab is opened');
+    assert(groups.includes("if (announceUnread() > 0) _announceSubview = 'announcements';"),
+      'a row wearing an unread count lands in Announcements, as a group row lands in Messages');
+    // The state is the reader's own and syncs with personal data;
+    // read-only never pretends to write it.
+    const readerWiring = groups.slice(groups.indexOf('createAnnounceReader({'), groups.indexOf('function ensureAnnounceState'));
+    assert(readerWiring.includes("state.demoMode") && readerWiring.includes('loadAnnounceStateLocal(localStorage)')
+      && readerWiring.includes('await loadAnnounceState(state.db)')
+      && readerWiring.includes('if (state.readOnlyMode) return;')
+      && groups.includes('function ensureAnnounceState() { return _announceReader.ensure(); }'),
+      'settings blob via Drive, localStorage in demo, nothing written read-only');
+    // Tips: pager, seen tick through delegation's change path, the
+    // deck frozen for the visit.
+    for (const action of ['groups-announce-subview', 'groups-tip-step', 'groups-tip-goto']) {
+      assert(delegation.includes(`'${action}'`), `delegation routes ${action}`);
+    }
+    assert(delegation.includes("case 'groups-tip-seen': callWindow('groupsTipSeenToggle', [el]);"),
+      'the seen tick arrives on the change path');
+    const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
+    assert(allowed.includes("'groups-announce-subview': 1") && allowed.includes("'groups-tip-step': 1")
+      && !allowed.includes('groups-tip-seen'), 'read-only may browse the tips, never tick one seen');
+    assert(groups.includes('_tipPending') && groups.includes('_tipOrder = orderedTips(')
+      && groups.includes('groupsTipSeenToggle'), 'the tick is guarded per tip; the order freezes for the visit');
+    assert(styleCss.includes('.groups-tip-scene-phone{display:none;}') && styleCss.includes('.groups-tip-scene-desktop{display:none;}')
+      && styleCss.includes('.groups-announce-note'), 'both scene frames ship; CSS picks by width');
+    // The Tips view's own URL (#groups/tips): groups owns the hash
+    // and the landing; main.js's hash plumbing routes it at the
+    // gate, at startup and on hashchange; renderMd turns the
+    // bundled markdown link into the deep-link anchor whose click
+    // main.js routes to the pane.
+    const main = jsFiles['main.js'];
+    assert(groups.includes("export const ANNOUNCE_TIPS_HASH = '#groups/tips';")
+      && groups.includes('export function openAnnounceTips()')
+      && groups.includes("selectGroup(ANNOUNCE_GROUP_ID, { subview: 'tips' })"),
+      'groups owns the Tips URL and its landing');
+    assert(main.includes('window.location.hash !== ANNOUNCE_TIPS_HASH')
+      && main.includes('location.hash === ANNOUNCE_TIPS_HASH')
+      && main.includes('function navigateToAnnounceTips()')
+      && main.includes("val === 'groups/tips'"),
+      'the hash survives the gate, routes at startup and on hashchange, and the in-app link click lands');
+    assert(jsFiles['utils.js'].includes('(groups\\/tips)'),
+      'renderMd linkifies the Tips URL as a deep-link anchor');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/announcements.js'"), 'sw.js PRECACHE_URLS must list announcements.js');
+    for (const key of ['announce_name', 'announce_read_only', 'tip_seen_label', 'tip_new_one', 'tip_scene_cal_event']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(key + ':', 'g')) || []).length === 3, `i18n key ${key} in all three languages`);
+    }
   });
 
   // ===================================================================

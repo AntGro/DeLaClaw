@@ -33,6 +33,7 @@ User jobs:
 - **Header actions:** two management actions stay in the header and extras sit behind the shared kebab (`overflowActionsHtml` in `item-utils.js`, priority order): sections add-category + edit, buckets share-all + edit (copy link takes a missing slot), with copy-link/delete normally in the menu. Management clusters reveal on hover/focus with a mouse and stay visible on touch-first devices; menu clones keep the original `data-action`/ids, and a share popover chosen from a menu anchors to the visible kebab.
 
 ## Interaction Guards
+- **Refresh gate:** `refreshTodos` is `js/refresh-cooldown.js` over `loadTodos`, never a local timestamp — a request inside the 500ms cooldown or behind a run in flight is delayed into exactly one trailing refresh (fixed end, later requests join it), a trailing or external one (poll, realtime, stale-tab) waits out an interaction (edit, drag, picker, unsnapshotted typed text) and replays coalesced, forced reads now and absorbs it, and a load that read nothing (`false`) starts no cooldown. Skipping lost the change that prompted the request. AGENTS 1.2 carries the class rule
 - **Pending set:** `_pendingTodoToggles = Set<todoId>` for done/undone toggle
   - concurrent toggles on different IDs allowed, same ID blocked
   - pattern: `if (_pending.has(id)) return; _pending.add(id); try { ... } finally { _pending.delete(id); }`
@@ -78,7 +79,7 @@ User jobs:
 ### Category CRUD
 - `openAddCategoryModal` / `saveNewCategory` — create with name, shortname, color
 - `openEditCategoryModal` / `saveEditCategory` — edit name, shortname, color
-- `deleteCategory` — deletes category (CASCADE deletes all its TODOs; sharing cleanup runs first)
+- `deleteCategory` — deletes the category's TODOs explicitly, one by one, then the category row; shared-item deletion propagates to the group in the background, and a failure restores the local rows
 - **Explicit item deletion before category delete**: items are deleted individually before the category row so that calendar dirty tracking (`markDirty`) fires for each item. Drive/Demo have no FK enforcement, so CASCADE alone would not trigger per-item sync
 - Protected default row (`name=''`, `is_protected=1`) cannot be deleted
 - `sort_order` on categories persisted and reorderable via nav button drag
@@ -111,7 +112,7 @@ User jobs:
 - Drag-drop reorder must not reset done state
 - Cross-category drag updates `category_id` FK — must re-number `sort_order` in target
 - Search clear button must stay CSS-only (avoid JS flicker)
-- Category cascade: deleting a category deletes all its TODOs — sharing cleanup runs before CASCADE
+- Category delete: deleting a category deletes all its TODOs — explicitly, item by item, never by FK cascade (the Local schema's CASCADE is a backstop only)
 
 ## Test Hooks
 - `bun tests/tests.js`: esc usage, pendingSet existence, CODEMAP freshness

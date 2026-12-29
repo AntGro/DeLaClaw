@@ -129,7 +129,8 @@ export function resolveMemberStatusConflict(a, b) {
 
 /**
  * Intent-aware merge of group member rosters (keyed on member_id).
- * Used when a group.json write hits a 412 conflict: only rows this client
+ * Used when a group.json write meets a remote roster (the dead 412 branch
+ * and the missing-file recovery in saveGroup): only rows this client
  * actually changed since the load (intents.createdIds) win locally — rows
  * this client merely holds take the newer remote version, so a concurrent
  * join (pending → joined, flipped by the invitee) is not reverted by the
@@ -164,7 +165,7 @@ export function mergeMemberLists(local, remote, intents) {
 
 /**
  * Intent-aware application of a downloaded member roster over the in-memory
- * one, for the periodic poll (the 412-conflict path uses mergeMemberLists).
+ * one, for the periodic poll (the write-side merge is mergeMemberLists).
  * Rule: the remote roster wins wholesale, except rows this tab created but
  * hasn't flushed yet (intents.createdIds) — those are retained even when
  * absent remotely, so the poll can't drop an invite whose upload is still in

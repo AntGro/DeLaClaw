@@ -51,7 +51,9 @@ User jobs:
   `img.src` as a property. Confirmations use textContent paths
 - An avatar is a JPEG data URL in the row itself, so it travels with
   the table — backup, offline cache and Drive file alike. There is no
-  separate binary, no fetch on demand, and no size beyond the crop's
+  separate binary and no fetch on demand. It is the user's own data,
+  not a trust boundary: no render-side cap, only the crop's output
+  size and the load-time migration below bound it
 
 ## i18n
 - **Prefix:** `birthdays.`; calendar strings `calendar.`; month and
@@ -60,8 +62,21 @@ User jobs:
 ## Business Invariants
 - Row: `name`, `birthday` (date-only), optional `note`, `avatar_url`,
   `privacy`. Crop state lives in the modal UI only — re-cropping starts
-  from the stored 384px square, the original photo is not kept
-- Avatar crop persists a 384px JPEG data URL
+  from the stored 192px square, the original photo is not kept
+- Avatar crop persists a 192px JPEG data URL (`BIRTHDAY_AVATAR_SIZE`
+  in avatar-crop.js — the largest rendering is the 128px preview
+  overlay). A stored photo over the limits — a frame larger than
+  192px, or a data URL longer than 40,000 chars — is downscaled and
+  saved back when birthdays load (`maybeMigrateBirthdayAvatars`):
+  best-effort, once per value per session, never blocking the load's
+  render, and any failure keeps the stored photo working. The shrink
+  is per photo, not per row: rows carrying the same photo share one
+  downscale, and each writes its own row back. The write-back is
+  conditional (AGENTS §4): the live row is re-read immediately
+  before the write and the update matches only while the row still
+  holds the exact value that was shrunk, so a re-crop or another
+  tab's change landing mid-shrink wins; a write that lands nowhere
+  mutates nothing in memory
 - Occurrence math (`birthdayInMonth` / `birthdaysInRange`,
   js/calendar-pure.js): JS Date overflow semantics, so Feb 29 reads
   Mar 1 on non-leap years, matching Welcome's `getNextBirthday()`.

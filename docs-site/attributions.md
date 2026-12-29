@@ -104,5 +104,5 @@ The documentation site (`docs-site/`) uses the following libraries loaded from t
 ### Clawderlos (mascot)
 - **Credit**: Clawderlos, the DeLaClaw mascot — designed from a drawing by Clémence Grosnit
 - **Source**: original drawing by Clémence Grosnit; vector artwork built for DeLaClaw
-- **Loaded from**: `screenshots/clawderlos.svg` (self-hosted, in this repository; the same credit is carried in the file itself)
-- **Purpose**: project mascot shown in the README
+- **Loaded from**: `screenshots/clawderlos.svg` (self-hosted, in this repository; the same credit is carried in the file itself); the announcements group's avatar is `icons/clawderlos.svg`, a static cut of the same artwork (animation removed, paths optimised)
+- **Purpose**: project mascot shown in the README and as the announcements group's avatar

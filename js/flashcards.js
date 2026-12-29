@@ -1,12 +1,14 @@
 import { lucideIcon } from './icons.js';
 import { t, getLang } from './i18n.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fetchAll, isTouchDevice, backfillCategoryColors, nextPaletteColor, autoResizeTextarea, onColorFor } from './utils.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fetchAll, isTouchDevice, backfillCategoryColors, nextPaletteColor, autoResizeTextarea, onColorFor, interactionInProgress } from './utils.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
-import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
+import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
+import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
 // ===================================================================
 // FLASHCARDS — Spaced Repetition (Algo-style intervals)
@@ -412,7 +414,13 @@ function getFlashShortname(nameOrId) {
 const DRAFT_COLOR = '#6b7280';
 
 // ── Data Loading ──
-async function refreshFlashcards() {
+// No cooldown — the gate is here for its hold and its serialising: an
+// external reload waits out an edit, drag or typed draft/feedback box
+// and replays after, and one landing behind a run queues one successor
+// instead of painting over it out of order.
+const refreshFlashcards = createRefreshGate(loadFlashcards, { cooldownMs: 0, held: interactionInProgress });
+
+async function loadFlashcards() {
   if (!state.db.connected) return;
   await loadFlashcardDecks();
   allCards = await fetchAll(() => state.db.from('flashcards').select('*').order('created_at'));
@@ -603,6 +611,20 @@ function sectionPracticeButtons(sectionId) {
   return buttons.join('');
 }
 
+// One deck as a picker row (bucket-picker.js): its colour dot, the
+// section path muted ahead of the name. Memory has no masking, so no
+// dots and no eye here — the plain path is the truth.
+function deckPickerOption(node, tree, value = node.id) {
+  const segments = pathSegmentsOf(node, tree.byId);
+  if (!segments[segments.length - 1]) segments[segments.length - 1] = getDeckDisplayName(node.id);
+  return {
+    value,
+    name: segments[segments.length - 1] || '',
+    path: segments.slice(0, -1).join(' > '),
+    color: node.row.color || FLASH_DEFAULT_COLOR,
+  };
+}
+
 // Deck options for the edit modals: only same-type buckets, never
 // __shared__ and never sections (bucket-only pickers). A card in a
 // text deck (or a text in a flashcard deck) would be invisible, since
@@ -617,12 +639,7 @@ function deckOptionsForEdit(type, currentDeckId) {
     .filter(n => n.kind === 'bucket')
     .map(n => n.row)
     .filter(d => d.id !== _sharedDeckId && getDeckType(d.id) === type)
-    .map(d => {
-      const node = tree.byId.get(d.id);
-      const label = node ? pathLabelOf(node, tree.byId) : (d.name || t('common.category_default'));
-      return `<option value="${esc(d.id)}" ${d.id === currentDeckId ? 'selected' : ''}>${esc(label)}</option>`;
-    })
-    .join('');
+    .map(d => deckPickerOption(tree.byId.get(d.id), tree));
 }
 
 // __shared__ deck is shown only when it has items
@@ -852,6 +869,7 @@ function renderFlashSection(node, childrenHtml) {
 function renderAllBuckets() {
   const grid = document.getElementById('flashcardGrid');
   if (!grid) return;
+  closeBucketPicker(); // a body-level picker must not outlive the repaint
   grid.className = 'project-grid';
 
   const q = searchQuery.toLowerCase().trim();
@@ -874,6 +892,18 @@ function renderAllBuckets() {
   const scrollY = window.scrollY;
   const innerScrolls = captureInnerScrollPositions(grid);
   grid.innerHTML = html;
+  // Draft proposals' deck pickers. A pick is the standing mutation
+  // (updateProposedDeck), landed once: the popover closes before the
+  // callback, and read-only never lets the trigger open it.
+  grid.querySelectorAll('[data-proposal-deck]').forEach(field => {
+    const draft = allDrafts.find(d => d.id === field.dataset.proposalDeck);
+    if (!draft) return;
+    mountBucketPicker(field, {
+      options: () => proposalDeckOptions(draft.proposed_deck || ''),
+      value: draft.proposed_deck || '', ariaLabel: t('flashcards.deck'),
+      onPick: (value) => window.updateProposedDeck(draft.id, value),
+    });
+  });
   window.scrollTo(0, scrollY);
   restoreInnerScrollPositions(grid, innerScrolls);
   initFlashcardHoverDelay(grid);
@@ -1045,13 +1075,11 @@ function renderDraftItem(d) {
 
   let proposalHtml = '';
   if (hasProposal) {
-    const suggestedDeck = d.proposed_deck || '';
-    const deckOptions = proposalDeckOptions(suggestedDeck);
     proposalHtml = `<div class="fc-proposal">
       <div class="fc-proposal-label">${lucideIcon('sparkles', 14, '#22c55e')} Proposed card:</div>
       <div class="fc-proposal-qa"><strong>Q:</strong> ${renderMd(d.proposed_front)}</div>
       <div class="fc-proposal-qa"><strong>A:</strong> ${renderMd(d.proposed_back)}</div>
-      <div class="fc-proposal-deck"><strong>${t('flashcards.deck')}:</strong> <select data-action="update-proposed-deck" data-id="${esc(d.id)}">${deckOptions}</select></div>
+      <div class="fc-proposal-deck"><strong>${t('flashcards.deck')}:</strong> <span data-proposal-deck="${esc(d.id)}"></span></div>
       <div class="fc-proposal-actions">
         <button class="fc-proposal-accept" data-action="accept-proposal" data-id="${esc(d.id)}" title="${t('flashcards.accept')}">${lucideIcon('check', 14, '#fff')} <span class="btn-label">${t('flashcards.accept')}</span></button>
         <button class="fc-proposal-edit" data-action="edit-proposal" data-id="${esc(d.id)}" title="${t('common.edit')}">${lucideIcon('pencil', 14)} <span class="btn-label">${t('common.edit')}</span></button>
@@ -1640,7 +1668,6 @@ window.editProposal = function(id) {
   if (!draft) return;
   closeAllFlashModals();
   const currentDeck = draft.proposed_deck || '';
-  const deckOptions = proposalDeckOptions(currentDeck);
   const html = `<div class="modal-overlay" id="editProposalModal" style="display:flex;" data-action="close-edit-proposal" data-overlay-close="true">
     <div class="modal">
       <h2>${lucideIcon('pencil', 18, '#8b5cf6')} ${t('flashcards.edit_proposal')}</h2>
@@ -1649,7 +1676,7 @@ window.editProposal = function(id) {
       <label>${t('flashcards.answer')}</label>
       <textarea id="editProposalBack" rows="4">${esc(draft.proposed_back || '')}</textarea>
       <label>${t('flashcards.deck')}</label>
-      <select id="editProposalDeck">${deckOptions}</select>
+      <span id="editProposalDeckField"></span>
       <div class="modal-actions">
         <button class="modal-cancel" data-action="close-edit-proposal">${t('common.cancel')}</button>
         <button class="modal-save" data-action="save-edited-proposal" data-id="${esc(draft.id)}">${t('common.save')}</button>
@@ -1657,6 +1684,10 @@ window.editProposal = function(id) {
     </div>
   </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  mountBucketPicker(document.getElementById('editProposalDeckField'), {
+    id: 'editProposalDeck', options: () => proposalDeckOptions(currentDeck),
+    value: currentDeck, ariaLabel: t('flashcards.deck'),
+  });
 };
 
 window.closeEditProposalModal = function() {
@@ -1729,13 +1760,13 @@ window.openEditFlashcardModal = function(id) {
   if (!card) return;
   closeAllFlashModals();
   const currentDeckId = deckIdForCard(card);
-  const deckOptions = deckOptionsForEdit('flashcard', currentDeckId);
+  const deckOptions = () => deckOptionsForEdit('flashcard', currentDeckId);
   const html = `<div class="modal-overlay" id="editFlashcardModal" style="display:flex;" data-action="close-edit-flashcard" data-overlay-close="true">
     <div class="modal">
       <h2>${lucideIcon('pencil', 18, '#f59e0b')} ${t('flashcards.edit_card')}</h2>
       <input type="hidden" id="editFlashId" value="${id}">
       <label>${t('flashcards.deck')}</label>
-      <select id="editFlashDeck">${deckOptions}</select>
+      <span id="editFlashDeckField"></span>
       <label>${t('flashcards.question')}</label>
       <textarea id="editFlashFront" rows="3">${esc(card.front)}</textarea>
       <label>${t('flashcards.answer')}</label>
@@ -1747,6 +1778,10 @@ window.openEditFlashcardModal = function(id) {
     </div>
   </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  mountBucketPicker(document.getElementById('editFlashDeckField'), {
+    id: 'editFlashDeck', options: deckOptions,
+    value: currentDeckId, ariaLabel: t('flashcards.deck'),
+  });
 };
 
 window.closeEditFlashcardModal = function() {
@@ -3942,13 +3977,13 @@ window.openEditTextModal = function(id) {
   if (!tx) return;
   closeAllFlashModals();
   const currentDeckId = deckIdForText(tx);
-  const deckOptions = deckOptionsForEdit('text', currentDeckId);
+  const deckOptions = () => deckOptionsForEdit('text', currentDeckId);
   const html = `<div class="modal-overlay" id="editTextModal" style="display:flex;" data-action="close-edit-text" data-overlay-close="true">
     <div class="modal modal-wide">
       <h2>${lucideIcon('pencil', 18, '#f59e0b')} ${t('text_revision.edit_text')}</h2>
       <input type="hidden" id="editTextId" value="${id}">
       <label>${t('flashcards.deck')}</label>
-      <select id="editTextDeck">${deckOptions}</select>
+      <span id="editTextDeckField"></span>
       <label>${t('text_revision.title_label')}</label>
       <input type="text" id="editTextTitle" value="${esc(tx.title)}">
       <label>${t('text_revision.author_label')}</label>
@@ -3981,6 +4016,10 @@ window.openEditTextModal = function(id) {
     </div>
   </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  mountBucketPicker(document.getElementById('editTextDeckField'), {
+    id: 'editTextDeck', options: deckOptions,
+    value: currentDeckId, ariaLabel: t('flashcards.deck'),
+  });
   updateScenePreview(document.getElementById('editTextContent'));
 };
 
@@ -4966,15 +5005,16 @@ window.openImportModal = async function() {
 
   // Bucket-only, tree order, path labels — like deckOptionsForEdit.
   // (Import targets a deck, never a section.)
-  const importTree = getDeckTree();
   // PAO decks are not targets: this modal imports cards or texts, and
   // either would be invisible in a grid. The grid has its own import.
-  const deckOptions = flattenTree(importTree.roots)
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId && getDeckType(n.id) !== 'pao')
-    .map(n => {
-      const label = pathLabelOf(n, importTree.byId) || t('common.category_default');
-      return `<option value="${esc(n.id)}">${esc(label)}</option>`;
-    }).join('');
+  const deckOptions = () => {
+    const importTree = getDeckTree();
+    return [...flattenTree(importTree.roots)
+      .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId && getDeckType(n.id) !== 'pao')
+      .map(n => deckPickerOption(n, importTree)),
+    // No deck yet, so no dot: a plus, below the divider's other side.
+    { value: '__new', name: t('flashcards.new_deck'), icon: 'plus' }];
+  };
 
   const serviceButtons = llmServiceButtons();
 
@@ -5004,11 +5044,10 @@ window.openImportModal = async function() {
 
       <div class="dc-custom-flow" id="importFlow" style="display:none">
         <div class="import-config">
-          <label class="import-config-label">${t('flashcards.import_deck')}
-            <select id="importDeckSelect" class="page-sort">${deckOptions}
-              <option value="__new">+ ${t('flashcards.new_deck')}</option>
-            </select>
-          </label>
+          <!-- a div, not a label: a label would re-fire the picker trigger it wraps, opening and closing it in one tap -->
+          <div class="import-config-label">${t('flashcards.import_deck')}
+            <span id="importDeckField"></span>
+          </div>
           <div id="importNewDeckWrap" class="import-new-deck-wrap" style="display:none">
             <input type="text" id="importNewDeckName" class="import-new-deck-input" placeholder="${t('flashcards.import_new_deck_prompt')}">
           </div>
@@ -5079,7 +5118,10 @@ window.openImportModal = async function() {
   // DOM refs
   const optionsDiv = overlay.querySelector('#importOptions');
   const flowDiv = overlay.querySelector('#importFlow');
-  const deckSelect = overlay.querySelector('#importDeckSelect');
+  const deckSelect = mountBucketPicker(overlay.querySelector('#importDeckField'), {
+    id: 'importDeckSelect', options: deckOptions, ariaLabel: t('flashcards.import_deck'),
+    onPick: () => onDeckChosen(),
+  }).input;
   const newDeckWrap = overlay.querySelector('#importNewDeckWrap');
   const newDeckInput = overlay.querySelector('#importNewDeckName');
   const typeSelect = overlay.querySelector('#importTypeSelect');
@@ -5145,7 +5187,7 @@ window.openImportModal = async function() {
   overlay.querySelector('#importGenerateCard').addEventListener('click', () => showFlow('generate'));
 
   // Deck/type change → regenerate prompt
-  deckSelect.addEventListener('change', () => {
+  function onDeckChosen() {
     if (deckSelect.value === '__new') {
       newDeckWrap.style.display = '';
       newDeckInput.value = '';
@@ -5155,7 +5197,7 @@ window.openImportModal = async function() {
     }
     autoDetectType();
     updatePrompt();
-  });
+  }
   typeSelect.addEventListener('change', updatePrompt);
   newDeckInput.addEventListener('input', updatePrompt);
 
@@ -5471,13 +5513,19 @@ function resolveDraftDeckId(proposed) {
 // the select never drops the draft's current choice.
 function proposalDeckOptions(current) {
   const tree = getDeckTree();
-  const paths = flattenTree(tree.roots)
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId && getDeckType(n.id) !== 'pao')
-    .map(n => pathLabelOf(n, tree.byId));
-  const values = [...new Set([...paths, current || ''])];
-  return values.map(v =>
-    `<option value="${esc(v)}"${v === (current || '') ? ' selected' : ''}>${esc(v || t('common.category_default'))}</option>`
-  ).join('');
+  const byPath = new Map();
+  for (const n of flattenTree(tree.roots)
+    .filter(n => n.kind === 'bucket' && n.id !== _sharedDeckId && getDeckType(n.id) !== 'pao')) {
+    const path = pathLabelOf(n, tree.byId);
+    if (!byPath.has(path)) byPath.set(path, deckPickerOption(n, tree, path));
+  }
+  const options = [...byPath.values()];
+  // A legacy value no current deck answers to keeps its place, icon
+  // for a dot it has no colour for, so the choice is never dropped.
+  if (!byPath.has(current || '')) {
+    options.push({ value: current || '', name: current || t('common.category_default'), icon: 'folder' });
+  }
+  return options;
 }
 
 // Delete one bucket's contents explicitly: cards, texts with their

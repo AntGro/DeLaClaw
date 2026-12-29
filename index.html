@@ -234,7 +234,7 @@ bun run server.js</pre>
       <button class="view-tab" id="tabCalendar" data-action="switch-view" data-view="calendar"><span data-icon="calendar" data-size="18" data-color="currentColor"></span> <span class="tab-label">Calendar</span></button>
       <button class="view-tab" id="tabFlashcards" data-action="switch-view" data-view="flashcards"><span data-icon="brain" data-size="18" data-color="currentColor"></span> <span class="tab-label">Memory</span></button>
       <button class="view-tab" id="tabLists" data-action="switch-view" data-view="lists"><span data-icon="list" data-size="18" data-color="currentColor"></span> <span class="tab-label">Lists</span></button>
-      <button class="view-tab" id="tabGroups" data-action="switch-view" data-view="groups"><span data-icon="users" data-size="18" data-color="currentColor"></span> <span class="tab-label">Group</span></button>
+      <button class="view-tab" id="tabGroups" data-action="switch-view" data-view="groups"><span data-icon="users" data-size="18" data-color="currentColor"></span> <span class="tab-label">Group</span><span class="tab-badge" hidden><span class="tab-badge-num"></span></span></button>
     </div>
     <div class="header-actions">
       <div class="header-menu" id="headerMenu">
@@ -535,8 +535,8 @@ bun run server.js</pre>
               <span class="setting-toggle-text" id="settingsThemeLabel">Toggle theme</span>
               <span class="setting-toggle-switch" id="themeSwitch"></span>
             </div>
-
           </div>
+          <div class="setting-group" id="privacyGateSettings"></div>
         </div>
         <div class="settings-pane" id="settingsPane-data">
           <h3 id="settingsPaneDataTitle">Data</h3>

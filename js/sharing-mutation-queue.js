@@ -18,8 +18,8 @@
  * enqueue(key, { restore, replay }) — call at staging time, synchronously
  *   with the in-memory change. `restore` puts the pre-staging snapshot back
  *   into the current holder; `replay` re-applies this mutation's change.
- *   Both must resolve the holder lazily (a 412 retry may have replaced the
- *   array). Returns an opaque entry handle.
+ *   Both must resolve the holder lazily (the array may have been replaced
+ *   since staging). Returns an opaque entry handle.
  *
  * runSerialized(key, entry, uploadFn) — call for the upload phase. Runs
  *   uploadFn after the item's previous upload has settled. On failure the

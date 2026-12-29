@@ -2,9 +2,10 @@
 // i18n.js — popup strings (spec §7: all interface text through
 // translation keys, EN/FR/ES). The keys are the popup's own — the app's
 // resources hold no quick-add / Done / sign-in strings to reuse. The
-// two privacy strings are the exception: reveal / hiddenContent copy
-// the app's privacy.reveal / privacy.hidden_content word for word, so
-// the eye says the same thing in both places.
+// hiddenContent string is the exception: it copies the app's
+// privacy.hidden_content word for word, so the mask says the same
+// thing in both places. There is no reveal string — the popup never
+// reveals (the app's biometric gate would be a door with no wall).
 // Language follows the browser UI language; unknown locales fall back
 // to English. Diagnostic error details from Drive stay English.
 // ===================================================================
@@ -28,7 +29,6 @@ export const STRINGS = {
     dueHabits: 'Due habits',
     doneButton: 'Done',
     overdue: 'overdue',
-    reveal: 'Reveal for now',
     hiddenContent: 'Hidden content',
     noDueHabits: 'Nothing due.',
     openApp: 'Open DeLaClaw',
@@ -58,7 +58,6 @@ export const STRINGS = {
     dueHabits: 'Habitudes à faire',
     doneButton: 'Fait',
     overdue: 'en retard',
-    reveal: "Révéler pour l'instant",
     hiddenContent: 'Contenu masqué',
     noDueHabits: 'Rien à faire.',
     openApp: 'Ouvrir DeLaClaw',
@@ -88,7 +87,6 @@ export const STRINGS = {
     dueHabits: 'Hábitos pendientes',
     doneButton: 'Hecho',
     overdue: 'atrasado',
-    reveal: 'Revelar por ahora',
     hiddenContent: 'Contenido oculto',
     noDueHabits: 'Nada pendiente.',
     openApp: 'Abrir DeLaClaw',

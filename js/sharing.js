@@ -18,16 +18,26 @@
 //
 // ===================================================================
 
-import { SHARING_INTERFACE, SHARING_ITEM_TYPES, SHARING_FILE_KEYS, validateSharingAdapter } from './sharing-interface.js';
+import { SHARING_INTERFACE, SHARING_ITEM_TYPES, SHARING_FILE_KEYS, validateSharingAdapter, isGroupAvatarDataUrl, GROUP_AVATAR_SIZE } from './sharing-interface.js';
 import { encodeInviteEnvelope } from './sharing-envelope.js';
 import { makeReadOnlyError } from './adapters/offline-cache.js';
+import {
+  createGroupMessaging, ensureMessageState, sanitizeMessages, sanitizeCursors,
+  sortMessages, unreadCount,
+} from './group-messages.js';
 
 // ── Demo stub ─────────────────────────────────────────────────────
 // Satisfies the full SharingInterface so state.sharing is truthy and
-// share buttons render, but every mutation is a no-op.  Group queries
-// return empty → the share popover shows "no groups, go to Settings"
-// where the demo-specific message lives.
-function createDemoSharingStub() {
+// share buttons render, but group and item mutations are no-ops.
+// Unseeded, group queries return empty → the share popover shows "no
+// groups, go to Settings" where the demo-specific message lives, and
+// nothing here seeds a group of its own: a demo group would surface in
+// that popover uninvited. Seeded (config.demoGroups, for staging the
+// conversation in a browser without Drive), the groups are real
+// in-memory entries and messaging is the whole engine over them — the
+// same gates, log and cursors, settling locally instead of flushing.
+// A seed is { group, messages?, readCursors?, myMemberId }.
+function createDemoSharingStub(demoGroups = []) {
   const noop = () => {};
   const asyncNoop = async () => {};
   const stub = {};
@@ -41,10 +51,12 @@ function createDemoSharingStub() {
       // caller expects an array.
       const isArrayQuery = [
         'getAllGroups', 'getItems', 'getAllSharedItems', 'getRequiredGroupFiles',
+        'getMessages', 'getReadCursors',
         ...Object.values(SHARING_ITEM_TYPES).map(t => t.getter),
       ].includes(key);
       const isSyncQuery = ['getGroup', 'getGroupByFolderId', 'getInviteLink',
-        'isJoinedViaLink', 'getCurrentMember', 'getAgentSafeGroup'].includes(key);
+        'isJoinedViaLink', 'getCurrentMember', 'getAgentSafeGroup',
+        'getMyReadCursor'].includes(key);
       if (key === 'loadAll') stub[key] = async () => [];
       else if (isArrayQuery) stub[key] = () => [];
       else if (isSyncQuery) stub[key] = () => null;
@@ -61,9 +73,80 @@ function createDemoSharingStub() {
   // Sync lifecycle helpers
   stub.startPolling = noop;
   stub.stopPolling = noop;
-  stub.onUpdate = noop;
   stub.destroy = noop;
   stub.forceSave = asyncNoop;
+
+  // Seeded groups and the messaging engine over them. Listeners are
+  // real either way, so a staged conversation repaints on the same
+  // events the Drive adapter emits.
+  const entries = new Map();
+  for (const seed of demoGroups || []) {
+    if (!seed?.group?.id) continue;
+    const entry = ensureMessageState({
+      group: seed.group,
+      myMemberId: seed.myMemberId || 'demo',
+      messages: sanitizeMessages(seed.messages || []),
+      readCursors: sanitizeCursors(seed.readCursors || []),
+    });
+    entries.set(seed.group.id, entry);
+  }
+  let listeners = [];
+  const emit = (event, detail) => {
+    for (const fn of listeners) {
+      try { fn(event, detail); } catch (e) { console.error('sharing listener error:', e); }
+    }
+  };
+  stub.onUpdate = (fn) => {
+    listeners.push(fn);
+    return () => { listeners = listeners.filter(f => f !== fn); };
+  };
+  const personal = new Map();
+  const messaging = createGroupMessaging({
+    entry: (groupId) => entries.get(groupId) || null,
+    me: async (groupId) => {
+      const e = entries.get(groupId);
+      return e?.group.members?.find(m => m.member_id === e.myMemberId) || null;
+    },
+    myId: (groupId) => entries.get(groupId)?.myMemberId || null,
+    emit,
+    loadPersonalCursor: async (groupId) => personal.get(groupId) || null,
+    savePersonalCursor: async (groupId, cursor) => { personal.set(groupId, cursor); },
+  });
+  for (const key of ['getMessages', 'sendMessage', 'retryMessage', 'editMessage',
+    'deleteMessage', 'getReadCursors', 'getMyReadCursor', 'getUnreadCount',
+    'markMessagesRead', 'pollGroupMessages', 'startMessagePolling',
+    'stopMessagePolling']) {
+    stub[key] = (...args) => messaging[key](...args);
+  }
+  if (entries.size) {
+    stub.loadAll = async () => stub.getAllGroups();
+    stub.getAllGroups = () => [...entries.values()].map(e => e.group);
+    stub.getGroup = (groupId) => entries.get(groupId)?.group || null;
+    stub.getAgentSafeGroup = stub.getGroup;
+    stub.getCurrentMember = (groupId) => {
+      const e = entries.get(groupId);
+      return e?.group.members?.find(m => m.member_id === e.myMemberId) || null;
+    };
+    stub.getCurrentMemberId = async (groupId) => entries.get(groupId)?.myMemberId || null;
+    stub.hasPendingCreate = () => false;
+    // The avatar setter is real over seeded entries (unlike rename,
+    // which stays a no-op here): same creator gate and allowlist as
+    // the Drive adapter, settling in memory and emitting like it.
+    stub.setGroupAvatar = async (groupId, dataUrl) => {
+      const e = entries.get(groupId);
+      if (!e) throw new Error(`Group ${groupId} not loaded`);
+      const me = e.group.members?.find(m => m.member_id === e.myMemberId) || null;
+      if (!me || (me.role !== 'creator' && me.member_id !== e.group.created_by)) {
+        throw new Error('Only the group creator can do this');
+      }
+      if (dataUrl !== null && !isGroupAvatarDataUrl(dataUrl)) {
+        throw new Error('Group avatar must be a JPEG data URL within the size limit');
+      }
+      e.group.avatar = dataUrl;
+      emit('group-changed', { groupId, group: e.group });
+      return e.group;
+    };
+  }
   return stub;
 }
 
@@ -132,13 +215,35 @@ function createCachedSharing(blob) {
   stub.hasPendingCreate = () => false;
   stub.poll = async () => false;
 
+  // The conversation as the snapshot held it: landed rows only (the
+  // builder drops the outbox), every one sent, cursors beside them so
+  // unread counts read as they did online. A blob written before
+  // messages has no logs, never an error.
+  const messagesByGroup = blob?.messagesByGroup || {};
+  const cachedMessages = (groupId) => sanitizeMessages(messagesByGroup[groupId]?.messages || []);
+  const cachedCursors = (groupId) => sanitizeCursors(messagesByGroup[groupId]?.cursors || []);
+  stub.getMessages = (groupId) => sortMessages(cachedMessages(groupId))
+    .map(m => ({ ...m, status: 'sent' }));
+  stub.getReadCursors = (groupId) => cachedCursors(groupId).map(c => ({ ...c }));
+  stub.getMyReadCursor = (groupId) =>
+    cachedCursors(groupId).find(c => c.member_id === memberIds[groupId]) || null;
+  stub.getUnreadCount = (groupId) => unreadCount(
+    cachedMessages(groupId), stub.getMyReadCursor(groupId), memberIds[groupId] || null);
+  stub.pollGroupMessages = async () => false;
+  stub.startMessagePolling = () => {};
+  stub.stopMessagePolling = () => {};
+
   const rejectReadOnly = async () => { throw makeReadOnlyError(); };
   for (const key of [
-    'createGroup', 'deleteGroup', 'renameGroup', 'deleteOwnedGroups', 'leaveJoinedGroups',
+    'createGroup', 'deleteGroup', 'renameGroup', 'setGroupAvatar', 'deleteOwnedGroups', 'leaveJoinedGroups',
     'inviteUser', 'removeUser', 'unjoinGroup', 'tryDirectJoin', 'joinWithFileIds', 'reconnectGroup',
     'addItem', 'updateItem', 'deleteItem', 'completeItem', 'uncompleteItem',
     'addSharedHabit', 'updateSharedHabit', 'deleteSharedHabit', 'addSharedHabitCompletion',
     'shareFileWithGroup', 'revokeFileWithGroup', 'sweepAttachmentGrants',
+    // Sending is blocked read-only like every other mutation; marking
+    // read too — a cursor this boot cannot publish or persist would
+    // only pretend the group was read.
+    'sendMessage', 'retryMessage', 'editMessage', 'deleteMessage', 'markMessagesRead',
   ]) stub[key] = rejectReadOnly;
   return stub;
 }
@@ -161,13 +266,23 @@ export async function createSharing(backendType, config = {}) {
         config.personalFolderId,
         config.capabilities,
         config.db,
-        { onSyncActivity: config.onSyncActivity },
+        {
+          onSyncActivity: config.onSyncActivity,
+          // The legacy group-avatar downscale (stored 384×384 photos
+          // re-encoded at the current 192×192) needs canvas/Image, so
+          // the DOM helper is injected — lazily, keeping the adapter
+          // itself free of DOM image work.
+          downscaleGroupAvatar: async (dataUrl) => {
+            const { downscaleAvatarDataUrl } = await import('./avatar-crop.js');
+            return downscaleAvatarDataUrl(dataUrl, GROUP_AVATAR_SIZE);
+          },
+        },
       );
       break;
     }
 
     case 'demo': {
-      adapter = createDemoSharingStub();
+      adapter = createDemoSharingStub(config.demoGroups);
       break;
     }
 

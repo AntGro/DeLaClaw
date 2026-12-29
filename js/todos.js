@@ -1,14 +1,17 @@
 import { lucideIcon } from './icons.js';
-import state, { TODO_MAX_LEN, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
+import state, { TODO_MAX_LEN, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, SHARED_CATEGORY_COLOR } from './state.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress } from './utils.js';
 import { isDateOnly, isDueOverdue, isDueSoon, compareDueDates, dropInvalidDateOnly, nextSaturdayStr, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, orderKeyOf, compareOrderKeys } from './sections-pure.js';
 import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
+import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
+import { mountBucketPicker, bucketNodeOption, bucketRootOption, closeBucketPicker } from './bucket-picker.js';
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 
 // ===================================================================
 // TODOS — DATA & CRUD (Category Card Layout)
@@ -68,6 +71,23 @@ function getTodoCatPath(catId) {
 function getTodoCatOrderKey(catId) {
   const node = _todoTree.byId.get(catId);
   return node ? orderKeyOf(node, _todoTree.byId) : [0];
+}
+
+/** The bucket choices as picker rows (bucket-picker.js): buckets
+ *  only, tree order, segment-masked with their eyes. Shared joins,
+ *  first and in its violet, only for an item already sitting in it,
+ *  so it can be moved out but never chosen into. Welcome's quick-add
+ *  and the inline edit ask here, so the two cannot drift. */
+function todoBucketPickerOptions(currentCatId) {
+  const options = [..._todoTree.byId.values()]
+    .filter(n => n.kind === 'bucket' && n.id !== _sharedCatId)
+    .sort((a, b) => compareOrderKeys(orderKeyOf(a, _todoTree.byId), orderKeyOf(b, _todoTree.byId)))
+    .map(n => bucketNodeOption('todo_categories', n, _todoTree.byId,
+      { color: n.row.color || GENERAL_CATEGORY_COLOR }));
+  const shared = currentCatId === _sharedCatId ? _todoTree.byId.get(_sharedCatId) : null;
+  if (shared) options.unshift(bucketNodeOption('todo_categories', shared, _todoTree.byId,
+    { color: SHARED_CATEGORY_COLOR }));
+  return options;
 }
 
 // ── Nested sections ────────────────────────────────────────────────
@@ -208,13 +228,13 @@ async function setCategoryColor(nameOrId, color) {
   cat.color = color;
 }
 
-function openEditCategoryModal(catId) {
+async function openEditCategoryModal(catId) {
   const cat = _todoCatMap.get(catId);
   if (!cat) return;
   // Editing is explicit intent: the modal shows the real name, and the
   // reveal keeps the card behind it honest for the rest of the session
   // window. No re-render — the modal is about to cover the view.
-  revealPrivacy(privacyKey('todo_categories', catId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('todo_categories', catId), { rerender: false, masked: isMasked(todoNodePrivacyChain(catId)) })) return;
   const modal = document.getElementById('editCategoryModal');
   modal.innerHTML = editCategoryModalHTML();
   document.getElementById('editCategoryOldName').value = catId; // store ID, not name
@@ -291,23 +311,23 @@ async function saveEditCategory() {
 }
 
 
-let _lastRefreshTodos = 0;
-async function refreshTodos(force = false) {
-  if (!state.db.connected) return;
-  // Cooldown: skip if a refresh completed within 500ms (avoids double-fetch
-  // when explicit refresh + realtime-triggered refresh fire back-to-back).
-  // A privacy write passes force: the flag must land now, not whenever
-  // the next incidental refresh happens to fall outside the cooldown.
-  const now = Date.now();
-  if (!force && now - _lastRefreshTodos < 500) return;
+// Rate-limited through the one refresh gate (js/refresh-cooldown.js):
+// a request inside the cooldown, or behind a run in flight, is
+// delayed into a single trailing refresh, never skipped, and a
+// forced one (a row just written) reads now. loadTodos returns false
+// when it read nothing, so no cooldown starts over a failed load.
+const refreshTodos = createRefreshGate(loadTodos, { held: interactionInProgress });
+
+async function loadTodos() {
+  if (!state.db.connected) return false;
   await loadTodoCategories();
   let data;
   try {
     data = await fetchAll(() => state.db.from('todos').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: true }));
   } catch (error) {
-    if (error.code === '42P01' || error.message?.includes('does not exist')) return;
+    if (error.code === '42P01' || error.message?.includes('does not exist')) return false;
     showToast(t('toast.failed_to_load'), 'error');
-    return;
+    return false;
   }
   allTodos = data || [];
   for (const td of allTodos) td.attachments = normalizeAttachments(td.attachments);
@@ -357,8 +377,6 @@ async function refreshTodos(force = false) {
   // would otherwise normalize silently to a different day on render.
   // In-memory only; the stored value is untouched until re-saved.
   for (const td of allTodos) td.due_date = dropInvalidDateOnly(td.due_date);
-
-  _lastRefreshTodos = Date.now();
 
   if (state.currentView === 'todos') {
     renderTodos();
@@ -424,6 +442,7 @@ function getFilteredTodosForCategory(catId) {
 function renderTodos() {
   const grid = document.getElementById('todoCategoryGrid');
   if (!grid) return;
+  closeBucketPicker(); // a body-level picker must not outlive the repaint
   cleanupDragArtifacts();
 
   // A background sharing sync can re-render while the user is typing in a
@@ -646,7 +665,7 @@ function renderCategoryCard(catId) {
 
   const escapedCatId = escQ(catId);
 
-  const catColor = isSharedDeck ? '#a78bfa' : (cat.color || GENERAL_CATEGORY_COLOR);
+  const catColor = isSharedDeck ? SHARED_CATEGORY_COLOR : (cat.color || GENERAL_CATEGORY_COLOR);
 
   const catDragHandle = '';
 
@@ -1296,7 +1315,7 @@ async function editTodoInline(id, itemEl, opts = {}) {
   // Editing — pencil or double-click, same path — is explicit intent,
   // so the TODO reveals first. No re-render: the editor is about to
   // replace this row's text in place, and a repaint would detach it.
-  revealPrivacy(privacyKey('todos', id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('todos', id), { rerender: false, masked: isMasked(todoPrivacyChain(todo)) })) return;
   if (!itemEl) itemEl = document.querySelector(`.todo-item[data-todo-id="${id}"]`);
   if (!itemEl) return;
   const textEl = opts.textEl || itemEl.querySelector('.todo-text');
@@ -1363,29 +1382,17 @@ async function editTodoInline(id, itemEl, opts = {}) {
   const catLabel = document.createElement('label');
   catLabel.className = 'inline-edit-label';
   catLabel.textContent = t('common.category');
-  const catSelect = document.createElement('select');
-  catSelect.className = 'inline-edit-input';
-  // Buckets only (a TODO can never sit in a section), tree order, full
-  // path labels so same-named buckets stay distinguishable.
-  const catRows = [..._todoTree.byId.values()]
-    .filter(n => n.kind === 'bucket' && n.id !== _sharedCatId)
-    .sort((a, b) => compareOrderKeys(orderKeyOf(a, _todoTree.byId), orderKeyOf(b, _todoTree.byId)))
-    .map(n => n.row);
-  // Include Shared in dropdown if the todo is in the shared deck (so user can move it out)
+  // The shared coloured picker, the same buckets the select offered
+  // (Shared first only for a TODO already in it); the hidden input is
+  // what collectExtra reads, as it read the select.
   const todoCatId = catIdForTodo(todo);
-  if (todoCatId === _sharedCatId) {
-    const sharedCat = _todoCatMap.get(_sharedCatId);
-    if (sharedCat) catRows.unshift(sharedCat);
-  }
-  catRows.forEach(c => {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = c.name === SHARED_CATEGORY ? t('sharing.shared') : (c.name === '' ? t('common.category_default') : getTodoCatPath(c.id));
-    if (c.id === todoCatId) opt.selected = true;
-    catSelect.appendChild(opt);
+  const catField = document.createElement('span');
+  const catSelect = mountBucketPicker(catField, {
+    options: () => todoBucketPickerOptions(todoCatId),
+    value: todoCatId, ariaLabel: t('common.category'),
   });
   catRow.appendChild(catLabel);
-  catRow.appendChild(catSelect);
+  catRow.appendChild(catField);
 
   // Wrap deadline + category in extras container
   const extras = document.createElement('div');
@@ -1511,7 +1518,7 @@ function editCategoryModalHTML() {
     <label>${t('todos.category_name')}</label>
     <input type="text" id="editCategoryName" maxlength="80" data-action="save-edit-category-on-enter">
     <label>${t('common.section_parent')}</label>
-    <select id="editCategoryParent"></select>
+    <span id="editCategoryParentField"></span>
     <div class="modal-row">
       <div class="modal-field">
         <label>${t('common.shortname')}</label>
@@ -1532,19 +1539,25 @@ function editCategoryModalHTML() {
 /** Fill the edit modal's parent picker: Root + section rows, excluding
  *  the row being edited and its descendants (never move into itself). */
 function populateTodoParentSelect(currentRow) {
-  const sel = document.getElementById('editCategoryParent');
-  if (!sel) return;
-  const excluded = new Set();
-  if (currentRow) {
-    excluded.add(currentRow.id);
-    const node = _todoTree.byId.get(currentRow.id);
-    if (node) for (const d of descendantsOf(node)) excluded.add(d.id);
-  }
-  const sections = [..._todoTree.byId.values()]
-    .filter(n => n.kind === 'section' && !excluded.has(n.id) && !n.row.is_protected);
-  sel.innerHTML = `<option value="">${esc(t('common.section_root'))}</option>` + sections
-    .map(n => `<option value="${esc(n.id)}">${esc(privacyPathLabel('todo_categories', n, _todoTree.byId))}</option>`).join('');
-  sel.value = currentRow?.parent_id || '';
+  const field = document.getElementById('editCategoryParentField');
+  if (!field) return;
+  mountBucketPicker(field, {
+    id: 'editCategoryParent',
+    value: currentRow?.parent_id || '',
+    ariaLabel: t('common.section_parent'),
+    options: () => {
+      const excluded = new Set();
+      if (currentRow) {
+        excluded.add(currentRow.id);
+        const node = _todoTree.byId.get(currentRow.id);
+        if (node) for (const d of descendantsOf(node)) excluded.add(d.id);
+      }
+      return [bucketRootOption(), ...[..._todoTree.byId.values()]
+        .filter(n => n.kind === 'section' && !excluded.has(n.id) && !n.row.is_protected)
+        .map(n => bucketNodeOption('todo_categories', n, _todoTree.byId,
+          { color: n.row.color || SECTION_DEFAULT_COLOR }))];
+    },
+  });
 }
 
 function initTodoModals() {
@@ -2169,6 +2182,12 @@ async function _doSyncSharedTodos() {
     allShared.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'todos',
     async () => { if (await syncSharedTodos()) await refreshTodos(); });
 
+  // Landing rules (js/shared-routing.js), loaded only when a pointer
+  // might actually be planted; null keeps every arrival in Shared.
+  const routing = allShared.some(sh => !localBySharedId.has(sh.id))
+    ? await createRoutingResolver({ db: state.db, sharing: state.sharing, type: 'todo', items: allShared })
+    : null;
+
   // Create pointers for new shared TODOs
   for (const sh of allShared) {
     if (!localBySharedId.has(sh.id)) {
@@ -2180,8 +2199,14 @@ async function _doSyncSharedTodos() {
       // Double-check DB to avoid race with shareTodoFromAdd
       const { data: existing } = await state.db.from('todos').select('id').eq('shared_id', sh.id).limit(1);
       if (existing?.length) continue;
+      // A rule writes category and category_id together: the name
+      // alone could resolve to a same-named bucket in another section.
+      const routed = routing?.targetFor(sh);
       const { error } = await state.db.from('todos').insert({
-        text: '', category: SHARED_CATEGORY, priority: 'normal', done: false,
+        text: '', priority: 'normal', done: false,
+        ...(routed
+          ? { category: routed.row.name ?? '', category_id: routed.row.id, sort_order: routed.sort_order }
+          : { category: SHARED_CATEGORY }),
         shared_id: sh.id, shared_group_id: sh.group_id,
       });
       if (error) { console.warn('syncSharedTodos: failed to create pointer', sh.id, error); continue; }
@@ -2268,6 +2293,7 @@ async function shareTodoFromAdd(btn) {
         id: sharedId,
         item_type: 'todo',
         payload: { text, category: cat?.name ?? '', priority },
+        origin: originStamp(cat?.id || catId, cat?.name ?? ''),
         assignees,
         onStaged,
       });
@@ -2376,7 +2402,7 @@ const todoAttachments = createAttachmentQueue({
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
 function todoAttachmentPending(id) { return todoAttachments.pendingFor(id); }
-window.attachToTodo = (id, el) => { revealPrivacy(privacyKey('todos', id), { rerender: false }); return todoAttachments.attach(id, el); };
+window.attachToTodo = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!await revealPrivacy(privacyKey('todos', id), { rerender: false, masked: todo ? isMasked(todoPrivacyChain(todo)) : true })) return; return todoAttachments.attach(id, el); };
 window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
 window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
 window.retryTodoAttachment = (id, fileId, el) => todoAttachments.retry(id, fileId, el);
@@ -2423,6 +2449,7 @@ async function shareExistingTodo(id, el) {
         id: sharedId,
         item_type: 'todo',
         payload,
+        origin: originStamp(cat?.id || catIdForTodo(todo), cat?.name ?? ''),
         onStaged,
       });
       // 2. The shared upload runs in the background: success toasts, failure
@@ -2515,6 +2542,7 @@ async function bulkShareTodoCategory(catId, el) {
               id: sharedId,
               item_type: 'todo',
               payload,
+              origin: originStamp(cat?.id || catId, cat?.name ?? ''),
               onStaged,
             });
             await Promise.race([stagedP, upload.then(() => {}, () => {})]);
@@ -2693,7 +2721,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoActionsHtml, todoPriorityFlagBtn, todoAttachmentPending, todoPrivacyChain, todoNodePrivacyChain };
+export { refreshTodos, renderTodos, getCategoryColor, setCategoryColor, loadTodoCategories, getTodoCategories, initTodoModals, getTodoCounts, getTodos, syncSharedTodos, repairSharedTodoPointers, SHARED_CATEGORY, catIdForTodo, getCatDisplayName, getTodoCatPath, getTodoCatOrderKey, editTodoInline, todoActionsHtml, todoPriorityFlagBtn, todoAttachmentPending, todoPrivacyChain, todoNodePrivacyChain, todoBucketPickerOptions };
 
 window.setTodoFilter = setTodoFilter;
 window.addTodoToCategory = addTodoToCategory;
@@ -2944,7 +2972,7 @@ window.openTodoImportModal = async function() {
         let onStaged;
         let wasStaged = false;
         const stagedP = new Promise(resolve => { onStaged = () => { wasStaged = true; resolve(); }; });
-        const upload = state.sharing.addItem(it.group_id, { id: sharedId, item_type: 'todo', payload, onStaged });
+        const upload = state.sharing.addItem(it.group_id, { id: sharedId, item_type: 'todo', payload, origin: originStamp(it.catId, it.catName), onStaged });
         await Promise.race([stagedP, upload.then(() => {}, () => {})]);
         if (!wasStaged) throw new Error(`Could not stage "${it.title}" in the group`);
         const { error: ptrErr } = await state.db.from('todos').insert({

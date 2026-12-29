@@ -12,7 +12,7 @@ Cross-cutting app configuration — tabs, theme, language, calendar sync, usage 
 ## UI / UX
 - **Reused components:** `.settings-nav-btn` with `data-pane`, `.settings-data-btn`, `.setting-group`, `.setting-hint`, `.usage-stats-container`, `.page-empty-state`
 - **Panes** (index.html nav, no sharing pane): general, calendar, data, stats, agents, account
-  - **general** — tab visibility/order, language picker (EN/FR/ES), theme toggle
+  - **general** — tab visibility/order, language picker (EN/FR/ES), theme toggle, the biometric reveal gate (`js/privacy-gate.js` renders its own group; privacy.md owns the semantics)
   - **calendar** — Google Calendar sync (hidden until Drive makes it applicable); see calendar-sync.md
   - **data** — backup export/import
   - **stats** — DB age, active days, streak via `daily_visits`
@@ -42,8 +42,8 @@ Cross-cutting app configuration — tabs, theme, language, calendar sync, usage 
 
 ### Category Tables
 - `todo_categories`, `habit_categories`, `flashcard_decks` — each has a protected default row (`name=''`, `is_protected=1`) guarded on Local by per-table triggers (`trg_protect_todo_categories`, `trg_protect_habit_categories`, `trg_protect_flashcard_decks`, each with a `_upd` variant; there is no `protect_category_row()` function). Drive/Demo have no trigger enforcement — app code must not delete or rename protected rows
-- Item FKs use CASCADE on delete — deleting a user category deletes its items
-- App-level sharing cleanup runs before CASCADE to propagate shared-item deletion to all group members
+- Item FKs are CASCADE in the Local schema only — a backstop. Deleting a user category deletes its items explicitly, on every backend; no delete relies on the cascade
+- Shared-item deletion propagates to all group members from that explicit deletion pass, not from any cascade
 - Shortnames live directly on category/deck/list table rows as a `shortname` column (not in settings table)
 
 ### Backend Picker
@@ -61,7 +61,8 @@ Cross-cutting app configuration — tabs, theme, language, calendar sync, usage 
 ### Backup Export/Import
 - `BACKUP_TABLES` (main.js) is the enumeration, in restore order: category/deck parents → habits/texts/lists → todos, completions, flashcards, notes, text progress, `pao_entries`, `pao_stats`, birthdays, events, list items → settings, daily_visits → `groups`. A new table is backed up only when added there, parents before children. **Not in the backup:** `prompts`, `gcal_sync`, `agent_grants`, and shared item payloads (they live in the group folders; `groups` rows are metadata and file ids). The legacy `sharing_groups`/`sharing_members`/`sharing_items` names are skipped by name on import and stored by no adapter
 - Export is strict: a table that fails after one retry aborts the whole backup naming the missing tables — a partial backup is never downloaded, copied or pushed as success. `_meta` is `{version: 1, exported_at, tables}`; there is no `source_url`
-- Import: calendar settings are snapshotted before any table is touched and mirrored events cleared first; clear runs in reverse `_meta.tables` order (protected rows skipped individually), insert forward, protected default ids skipped, `owner_id` stripped from every row. Stale group refs are cleared across `SHARING_POINTER_TABLES` when sharing is ready. In-memory backends then reseed, run pending migrations if the backup's schema is behind, re-inject the pre-import calendar settings over the backup's, refresh and reconcile the calendar — migrations run after the restore, not before settings
+- Import: calendar settings are snapshotted before any table is touched and mirrored events cleared first; clear runs in reverse `_meta.tables` order (protected rows skipped individually), insert forward, protected default ids skipped, `owner_id` stripped from every row. Category/deck inserts also skip any row flagged `is_protected`, whatever backend minted its id — the target's protected pair survives the clear, so the backup's pair is never inserted alongside it. Stale group refs are cleared across `SHARING_POINTER_TABLES` when sharing is ready. In-memory backends then reseed, run pending migrations if the backup's schema is behind, re-inject the pre-import calendar settings over the backup's, refresh and reconcile the calendar — migrations run after the restore, not before settings
+- Category tables a backup carries are reinstated **verbatim** on every backend (ids, `parent_id`, `sort_order`) — nested sections survive a restore. On in-memory backends the post-reseed materialization (`js/demo-categories.js`) preserves those rows and the items' exported `category_id`/`deck_id`; derivation from item strings is only for tables the backup lacks (seed/LLM datasets carry no category rows). Exported items name leaf buckets only, so a derived restore cannot rebuild the tree — it flattens sections (the v2.40.16 fix)
 
 ## Adapter & Backend
 - All backends implement settings table

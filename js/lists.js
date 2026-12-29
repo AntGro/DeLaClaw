@@ -1,13 +1,16 @@
 import { lucideIcon } from './icons.js';
-import state, { LIST_NOTE_MAX_LEN, MAX_META_DISPLAY } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, truncateWithShowMore, fetchAll, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
+import state, { LIST_NOTE_MAX_LEN, MAX_META_DISPLAY, SHARED_CATEGORY_COLOR } from './state.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, truncateWithShowMore, fetchAll, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress } from './utils.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, starBucketCarriedFields } from './sections-pure.js';
 import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t } from './i18n.js';
 import { sharedBadge, assigneeDots, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
+import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
+import { mountBucketPicker, bucketNodeOption, bucketRootOption, closeBucketPicker } from './bucket-picker.js';
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy } from './privacy.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 
 // ===================================================================
 // LISTS — GENERIC USER-CREATED LISTS (bucket layout)
@@ -42,6 +45,64 @@ function listItemMatchesSearch(item, q) {
     || normalizeAttachments(item.attachments).some(a => (a.name || '').toLowerCase().includes(query));
 }
 // ── End pure list-item helpers ──
+
+// ── Pure list JSON export builders ──
+// The kebab export (copy / download) carries only the content shown
+// on screen — no ids, sort order or timestamps. An item entry is
+// { text, note?, checked, attachments? } in that key order: the note
+// is omitted when empty (nothing is displayed), `checked` is a real
+// boolean, and attachments appear only when the item has any, as the
+// stored parsed array. A bucket exports as a bare array of its item
+// entries in display order. A section exports as the displayed tree
+// by name — { name, buckets?, sections? } — where each bucket is
+// { name, items } and sub-sections nest recursively; the `buckets`
+// and `sections` keys are omitted when empty. (v2.40.19 exported the
+// stored records verbatim; trimmed to displayed content in v2.40.20
+// at Antoine's word.)
+function listItemExportEntry(item) {
+  const entry = { text: item.text ?? '' };
+  if (item.note) entry.note = item.note;
+  entry.checked = !!item.checked;
+  const attachments = normalizeAttachments(item.attachments);
+  if (attachments.length) entry.attachments = attachments;
+  return entry;
+}
+// Display order, mirroring renderLists: unchecked first by
+// sort_order, checked at the bottom.
+function listExportItemCompare(a, b) {
+  if ((a.checked || 0) !== (b.checked || 0)) return (a.checked || 0) - (b.checked || 0);
+  return (a.sort_order || 0) - (b.sort_order || 0);
+}
+function listItemsInExportOrder(items, listId) {
+  return (items || []).filter(i => i.list_id === listId).sort(listExportItemCompare);
+}
+function buildListBucketExport(items, listId) {
+  return listItemsInExportOrder(items, listId).map(listItemExportEntry);
+}
+function buildListBucketExportNode(bucketRow, items) {
+  return { name: bucketRow.name ?? '', items: buildListBucketExport(items, bucketRow.id) };
+}
+function buildListSectionExport(node, items) {
+  const out = { name: node?.row?.name ?? '' };
+  const buckets = [];
+  const sections = [];
+  for (const child of node?.children || []) {
+    if (child.kind === 'bucket') buckets.push(buildListBucketExportNode(child.row, items));
+    else sections.push(buildListSectionExport(child, items));
+  }
+  if (buckets.length) out.buckets = buckets;
+  if (sections.length) out.sections = sections;
+  return out;
+}
+// Download filename from the node name: filesystem-hostile characters
+// become '-', surrounding dots/spaces are trimmed, capped at 100
+// chars; an empty result falls back to 'list'.
+function listExportFileName(row) {
+  const raw = row && row.name != null ? String(row.name) : '';
+  const clean = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 100);
+  return `${clean || 'list'}.json`;
+}
+// ── End pure list JSON export builders ──
 
 let listSearchQuery = '';
 
@@ -192,15 +253,15 @@ async function ensureListSectionChain(segments, startParentId = null, guardId = 
 // DATA
 // ===================================================================
 
-let _lastRefreshLists = 0;
-async function refreshLists(force = false) {
-  if (!state.db.connected) return;
-  // Cooldown: skip if a refresh completed within 500ms (avoids double-fetch
-  // when explicit refresh + realtime-triggered refresh fire back-to-back).
-  // A privacy write passes force: the flag must land now, not whenever
-  // the next incidental refresh happens to fall outside the cooldown.
-  const now = Date.now();
-  if (!force && now - _lastRefreshLists < 500) return;
+// Rate-limited through the one refresh gate (js/refresh-cooldown.js):
+// a request inside the cooldown, or behind a run in flight, is
+// delayed into a single trailing refresh, never skipped, and a
+// forced one (a row just written) reads now. loadLists returns false
+// when it read nothing, so no cooldown starts over a failed load.
+const refreshLists = createRefreshGate(loadLists, { held: interactionInProgress });
+
+async function loadLists() {
+  if (!state.db.connected) return false;
   let lists;
   try {
     lists = await fetchAll(() => state.db
@@ -209,9 +270,9 @@ async function refreshLists(force = false) {
       .order('sort_order', { ascending: true })
       .order('name', { ascending: true }));
   } catch (e1) {
-    if (e1.code === '42P01' || e1.message?.includes('does not exist')) return;
+    if (e1.code === '42P01' || e1.message?.includes('does not exist')) return false;
     showToast(t('toast.failed_to_load'), 'error');
-    return;
+    return false;
   }
   state.allLists = lists || [];
   for (const row of state.allLists) normalizeSectionFields(row);
@@ -224,9 +285,9 @@ async function refreshLists(force = false) {
       .select('*')
       .order('sort_order', { ascending: true }));
   } catch (e2) {
-    if (e2.code === '42P01' || e2.message?.includes('does not exist')) return;
+    if (e2.code === '42P01' || e2.message?.includes('does not exist')) return false;
     showToast(t('toast.failed_to_load'), 'error');
-    return;
+    return false;
   }
   state.allListItems = items || [];
   for (const item of state.allListItems) item.attachments = normalizeAttachments(item.attachments);
@@ -267,8 +328,6 @@ async function refreshLists(force = false) {
     state.allListItems = state.allListItems.filter(i => !i.shared_id || i._shared);
   }
 
-  _lastRefreshLists = Date.now();
-
   if (state.currentView === 'lists') {
     renderLists();
   }
@@ -282,6 +341,7 @@ async function refreshLists(force = false) {
 function renderLists() {
   const grid = document.getElementById('listsGrid');
   if (!grid) return;
+  closeBucketPicker(); // a body-level picker must not outlive the repaint
   cleanupDragArtifacts();
 
   // A background sharing sync can re-render while the user is typing in a
@@ -429,6 +489,8 @@ function renderListSection(node, grouped, ancestorMatched = false) {
           `<button class="todo-cat-shortname-btn" data-action="open-add-list-in-section" data-id="${esc(list.id)}" title="${esc(t('lists.add_list'))}">${lucideIcon('folder-plus', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="open-edit-list" data-id="${esc(list.id)}" title="${t('lists.edit_list')}">${lucideIcon('pencil', 14)}</button>`,
           `<button class="todo-cat-shortname-btn" data-action="copy-item-link" data-link-type="list" data-id="${esc(list.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="export-list-json-copy" data-id="${esc(list.id)}" title="${t('lists.export_json_copy')}">${lucideIcon('copy', 14)}</button>`,
+          `<button class="todo-cat-shortname-btn" data-action="export-list-json-download" data-id="${esc(list.id)}" title="${t('lists.export_json_download')}">${lucideIcon('download', 14)}</button>`,
           privacyActionBtn('lists', list, 'todo-cat-shortname-btn'),
           `<button class="todo-cat-delete-btn" data-action="delete-list-section" data-id="${esc(list.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 14)}</button>`,
         ])}
@@ -487,6 +549,8 @@ function renderListCard(list, items, idx) {
         shareListBtn,
         `<button class="archive-project-btn" data-action="open-edit-list" data-id="${esc(list.id)}" title="${t('lists.edit_list')}">${lucideIcon('pencil', 14)}</button>`,
         `<button class="archive-project-btn" data-action="copy-item-link" data-link-type="list" data-id="${esc(list.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>`,
+        `<button class="archive-project-btn" data-action="export-list-json-copy" data-id="${esc(list.id)}" title="${t('lists.export_json_copy')}">${lucideIcon('copy', 14)}</button>`,
+        `<button class="archive-project-btn" data-action="export-list-json-download" data-id="${esc(list.id)}" title="${t('lists.export_json_download')}">${lucideIcon('download', 14)}</button>`,
         privacyActionBtn('lists', list, 'archive-project-btn'),
         `<button class="todo-cat-delete-btn" data-action="delete-list" data-id="${esc(list.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>`,
       ])}</div>`;
@@ -517,6 +581,11 @@ function renderListItem(item) {
   const checkIcon = item.checked
     ? lucideIcon('check-square', 16, 'var(--accent)')
     : lucideIcon('square', 16, 'var(--muted)');
+  // The check button is a toggle: its state must reach the accessibility
+  // tree (aria-pressed), not just the row's CSS class and the icon, and
+  // its name is the action it performs — the same common.done/common.undo
+  // pair the TODO toggle uses.
+  const checkTitle = item.checked ? t('common.undo') : t('common.done');
   const noteHtml = item.note && !masked
     ? `<div class="list-item-note">${truncateWithShowMore(item.note, MAX_META_DISPLAY, item.id, 'listnote')}</div>`
     : '';
@@ -543,7 +612,7 @@ function renderListItem(item) {
   return `<div class="bucket-item list-item${checkedCls}" data-item-id="${item.id}">
     ${sharedHtml}
     <div class="list-item-row">
-      <button class="list-check-btn" data-action="toggle-list-item-check" data-id="${esc(item.id)}" title="Toggle">${checkIcon}</button>
+      <button class="list-check-btn" data-action="toggle-list-item-check" data-id="${esc(item.id)}" title="${checkTitle}" aria-label="${checkTitle}" aria-pressed="${item.checked ? 'true' : 'false'}">${checkIcon}</button>
       <div class="list-item-content">
         <span class="list-item-text">${masked ? privacyMaskHtml() + privacyEyeBtn(privacyKey('list_items', item.id)) : truncateWithShowMore(item.text, 120, item.id, 'listtext')}</span>
         ${noteHtml}
@@ -752,13 +821,13 @@ function editListItemInline(id) {
   return editListItemInlineFull(id);
 }
 
-function editListItemInlineFull(id) {
+async function editListItemInlineFull(id) {
   const item = (state.allListItems || []).find(x => x.id === id);
   if (!item) return;
   // Editing — pencil or double-click, same path — is explicit
   // intent, so the item reveals first. No re-render: the editor is
   // about to replace this row's text in place.
-  revealPrivacy(privacyKey('list_items', id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('list_items', id), { rerender: false, masked: isMasked(listItemPrivacyChain(item)) })) return;
   const el = document.querySelector(`.list-item[data-item-id="${id}"] .list-item-text`);
   if (!el) return;
 
@@ -806,23 +875,27 @@ function editListItemInlineFull(id) {
     const listLabel = document.createElement('label');
     listLabel.className = 'inline-edit-label';
     listLabel.textContent = t('common.list');
-    const listSelect = document.createElement('select');
-    listSelect.className = 'inline-edit-input';
-    allLists
-      .filter(l => l.name !== SHARED_LIST_NAME || l.id === item.list_id)
-      .forEach(l => {
-        const opt = document.createElement('option');
-        opt.value = l.id;
-        opt.textContent = l.name === SHARED_LIST_NAME ? t('sharing.shared') : (isMasked(listNodePrivacyChain(l.id)) ? PRIVACY_MASK : l.name);
-        if (l.id === item.list_id) opt.selected = true;
-        listSelect.appendChild(opt);
-      });
+    // The shared coloured picker over exactly the rows the select
+    // offered, in its order — Shared only for an item already in it,
+    // sections as they stood. Paths read segment-masked with eyes
+    // where the select could only dot the whole name.
+    const listField = document.createElement('span');
+    listField.className = 'list-inline-picker';
+    mountBucketPicker(listField, {
+      value: item.list_id, ariaLabel: t('common.list'),
+      options: () => (state.allLists || [])
+        .filter(l => l.name !== SHARED_LIST_NAME || l.id === item.list_id)
+        .map(l => _listTree.byId.get(l.id)).filter(Boolean)
+        .map(n => n.row.name === SHARED_LIST_NAME
+          ? { ...bucketNodeOption('lists', n, _listTree.byId, { color: SHARED_CATEGORY_COLOR, emptyIsGeneral: false }), name: t('sharing.shared'), path: '' }
+          : bucketNodeOption('lists', n, _listTree.byId, { color: getListColor(n.row), emptyIsGeneral: false })),
+    });
     listRow.appendChild(listLabel);
-    listRow.appendChild(listSelect);
+    listRow.appendChild(listField);
     extras.appendChild(listRow);
   }
 
-  const listSelect = extras.querySelector('select');
+  const listSelect = extras.querySelector('.list-inline-picker input[type="hidden"]');
 
   inlineEditText(el, item.text, {
     maxLength: 2000,
@@ -1011,7 +1084,15 @@ async function toggleListItemCheck(id, btnEl) {
     _pendingListItemToggles.delete(id);
     // The render above rebuilt the grid; glide moved rows to their new ranks.
     animateRowsFromSnapshot(listsGrid, '.list-item', 'data-item-id', rowSnapshot);
-    toToggle.forEach(b => { b.disabled = false; b.classList.remove('saving', 'is-pending'); b.removeAttribute('aria-busy'); });
+    // Re-assert aria-pressed from the settled state: after a re-render
+    // these nodes are detached and this is a no-op, but on the error path
+    // (no re-render, no state change) the live buttons must still report
+    // the state the item actually kept.
+    const settled = (state.allListItems || []).find(x => x.id === id);
+    toToggle.forEach(b => {
+      b.disabled = false; b.classList.remove('saving', 'is-pending'); b.removeAttribute('aria-busy');
+      if (settled) b.setAttribute('aria-pressed', settled.checked ? 'true' : 'false');
+    });
   }
 }
 
@@ -1134,7 +1215,7 @@ function editListModalHTML() {
     <input type="text" id="editListName" maxlength="100"
       data-action="save-edit-list-on-enter">
     <label>${t('common.section_parent')}</label>
-    <select id="editListParent"></select>
+    <span id="editListParentField"></span>
     <div class="modal-row">
       <div class="modal-field">
         <label>${t('common.shortname')}</label>
@@ -1232,28 +1313,34 @@ async function saveNewList() {
 /** Fill the edit modal's parent picker: Root + sections, excluding the
  *  row being edited and its descendants. */
 function populateListParentSelect(currentRow) {
-  const sel = document.getElementById('editListParent');
-  if (!sel) return;
-  const excluded = new Set();
-  if (currentRow) {
-    excluded.add(currentRow.id);
-    const node = _listTree.byId.get(currentRow.id);
-    if (node) for (const d of descendantsOf(node)) excluded.add(d.id);
-  }
-  const sections = [..._listTree.byId.values()]
-    .filter(n => n.kind === 'section' && !excluded.has(n.id) && n.row.name !== SHARED_LIST_NAME);
-  sel.innerHTML = `<option value="">${esc(t('common.section_root'))}</option>` + sections
-    .map(n => `<option value="${esc(n.id)}">${esc(privacyPathLabel('lists', n, _listTree.byId))}</option>`).join('');
-  sel.value = currentRow?.parent_id || '';
+  const field = document.getElementById('editListParentField');
+  if (!field) return;
+  mountBucketPicker(field, {
+    id: 'editListParent',
+    value: currentRow?.parent_id || '',
+    ariaLabel: t('common.section_parent'),
+    options: () => {
+      const excluded = new Set();
+      if (currentRow) {
+        excluded.add(currentRow.id);
+        const node = _listTree.byId.get(currentRow.id);
+        if (node) for (const d of descendantsOf(node)) excluded.add(d.id);
+      }
+      return [bucketRootOption(), ...[..._listTree.byId.values()]
+        .filter(n => n.kind === 'section' && !excluded.has(n.id) && n.row.name !== SHARED_LIST_NAME)
+        .map(n => bucketNodeOption('lists', n, _listTree.byId,
+          { color: getListColor(n.row), emptyIsGeneral: false }))];
+    },
+  });
 }
 
-function openEditListModal(listId) {
+async function openEditListModal(listId) {
   const list = (state.allLists || []).find(l => l.id === listId);
   if (!list) return;
   // Editing is explicit intent: the modal shows the real name, and
   // the reveal keeps the card behind it honest. No re-render — the
   // modal is about to cover the view.
-  revealPrivacy(privacyKey('lists', listId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('lists', listId), { rerender: false, masked: isMasked(listNodePrivacyChain(listId)) })) return;
   const modal = document.getElementById('editListModal');
   modal.innerHTML = editListModalHTML();
   document.getElementById('editListId').value = listId;
@@ -1495,7 +1582,7 @@ async function getOrCreateSharedList(localLists) {
   const maxOrder = localLists.reduce((m, l) => Math.max(m, l.sort_order || 0), 0);
   const { data: created, error } = await state.db.from('lists').insert({
     name: SHARED_LIST_NAME,
-    color: '#a78bfa',
+    color: SHARED_CATEGORY_COLOR,
     icon: 'users',
     sort_order: maxOrder + 1,
   }).select().single();
@@ -1596,7 +1683,11 @@ async function _doSyncSharedListItems() {
     if (prevSeen !== undefined && prevSeen !== sh.updated_at) needsRefresh = true;
   }
 
-  // Create pointers for new shared items — always land in the "Shared" list
+  const routing = sharedItems.some(sh => !existingSharedIds.has(sh.id))
+    ? await createRoutingResolver({ db: state.db, sharing: state.sharing, type: 'list_item', items: sharedItems })
+    : null;
+
+  // Create pointers for new shared items — a landing rule's list, or Shared
   for (const sh of sharedItems) {
     if (existingSharedIds.has(sh.id)) continue;
 
@@ -1606,10 +1697,9 @@ async function _doSyncSharedListItems() {
     if (state.sharing.hasPendingCreate(sh.group_id, sh.id)) continue;
     if (deferred.has(sharedPointerKey(sh.group_id, sh.id))) continue;
 
-    let targetList = await getOrCreateSharedList(localLists);
-    if (!targetList) continue;
-
-    // DB check to prevent race duplicates
+    // DB check to prevent race duplicates, before a rule spends a
+    // sort slot or the Shared list is created for an item that
+    // turns out to be planted already.
     try {
       const existing = await fetchAll(() => state.db
         .from('list_items')
@@ -1618,16 +1708,25 @@ async function _doSyncSharedListItems() {
       if (existing && existing.length > 0) continue;
     } catch { /* proceed */ }
 
-    const items = localItemsForOrder.filter(i => i.list_id === targetList.id);
-    const maxOrder = items.reduce((m, i) => Math.max(m, i.sort_order || 0), 0);
+    // The rule first: when every arrival routes, no empty Shared
+    // list is created just to be looked at.
+    const routed = routing?.targetFor(sh);
+    const targetList = routed?.row || await getOrCreateSharedList(localLists);
+    if (!targetList) continue;
+    const sortOrder = routed ? routed.sort_order
+      : localItemsForOrder.filter(i => i.list_id === targetList.id)
+          .reduce((m, i) => Math.max(m, i.sort_order || 0), 0) + 1;
 
     await state.db.from('list_items').insert({
       list_id: targetList.id,
       text: '',
-      sort_order: maxOrder + 1,
+      sort_order: sortOrder,
       shared_id: sh.id,
       shared_group_id: sh.group_id,
     });
+    // Keep the snapshot honest, or a bulk arrival all lands on one
+    // sort_order and orders by whatever the fetch happened to return.
+    localItemsForOrder.push({ list_id: targetList.id, sort_order: sortOrder });
     needsRefresh = true;
   }
 
@@ -1708,6 +1807,7 @@ async function shareListItemFromAdd(btn, listId) {
         id: presetId,
         item_type: 'list_item',
         payload: { text, list_name: listObj?.name || '' },
+        origin: originStamp(listObj?.id || actualListId, listObj?.name || ''),
         onStaged,
       });
       upload.then(
@@ -1791,6 +1891,7 @@ async function shareExistingListItem(id, el) {
         id: sharedId,
         item_type: 'list_item',
         payload,
+        origin: originStamp(listObj?.id || item.list_id, listObj?.name || ''),
         onStaged,
       });
       upload.then(
@@ -1891,6 +1992,7 @@ async function bulkShareList(listId, el) {
               id: sharedId,
               item_type: 'list_item',
               payload,
+              origin: originStamp(listObj?.id || listId, listObj?.name || ''),
               onStaged,
             });
             await Promise.race([stagedP, upload.then(() => {}, () => {})]);
@@ -2079,6 +2181,152 @@ document.addEventListener('input', e => {
   }
 });
 
+// ── JSON export (bucket / section kebab) ──────────────────────────
+// Read-only: the payload is built from the in-memory rows the UI
+// renders, so demo and Drive agree. Masked content in scope goes
+// through the same reveal gate as edit/attach — the export carries
+// real text, so an unrevealed hidden bucket, section or item blocks
+// it until the privacy gate unlocks. Under an active search the
+// export mirrors the filtered view instead (see the helpers below),
+// and the gate scope follows the exported set.
+const _pendingListJsonExports = new Set();
+
+// The items renderLists shows from `items` under the current search:
+// the same per-item predicate its grouped build applies — a masked
+// item answers nothing about itself, checked items included, and
+// anything else must match the query. Only called with a query set.
+function listItemsShownUnderSearch(items) {
+  return (items || []).filter(item =>
+    !(isMasked(listItemPrivacyChain(item)) || !listItemMatchesSearch(item, listSearchQuery)));
+}
+
+// The grouped map renderLists builds (bucket id → shown items),
+// which listNodeSearchVisible reads to decide node visibility.
+function listSearchGrouped(shownItems) {
+  const grouped = {};
+  for (const l of state.allLists || []) grouped[l.id] = [];
+  for (const item of shownItems) {
+    if (grouped[item.list_id]) grouped[item.list_id].push(item);
+  }
+  return grouped;
+}
+
+// The ancestorMatched value renderLists renders a node's children
+// with: the node's own name match, or any ancestor's — renderListLevel
+// ORs listNodeNameMatches down the path from the root, which is all
+// this walk recomputes (the exported node is on screen, so every
+// ancestor above it rendered too).
+function listNodeSearchMatched(node) {
+  const q = listSearchQuery.toLowerCase();
+  let matched = false;
+  const seen = new Set();
+  for (let cur = node; cur && !seen.has(cur.id); cur = cur.parentId ? _listTree.byId.get(cur.parentId) : null) {
+    seen.add(cur.id);
+    if (listNodeNameMatches(cur, q)) matched = true;
+  }
+  return matched;
+}
+
+// A copy of a section node holding only the children renderLists
+// would paint under the current search: each child passes the same
+// listNodeSearchVisible check renderListLevel applies, and the
+// matched flag propagates into sub-sections exactly as on screen.
+function pruneListSectionForSearch(node, grouped, matched) {
+  const q = listSearchQuery.toLowerCase();
+  const children = [];
+  for (const child of node.children || []) {
+    if (!listNodeSearchVisible(child, grouped, matched)) continue;
+    children.push(child.kind === 'section'
+      ? pruneListSectionForSearch(child, grouped, matched || listNodeNameMatches(child, q))
+      : child);
+  }
+  return { ...node, children };
+}
+
+function resolveListJsonExport(id) {
+  const row = listRowById(id);
+  if (!row) return null;
+  const allItems = state.allListItems || [];
+  if (isSectionRow(row)) {
+    const node = _listTree.byId.get(id);
+    if (listSearchQuery && node) {
+      // Mirror the rendered view: shown items only, and only the
+      // descendant nodes the search leaves on screen. The gate scope
+      // follows the exported set, so a masked item the search already
+      // excludes cannot block an export that doesn't carry it.
+      const shownItems = listItemsShownUnderSearch(allItems);
+      const pruned = pruneListSectionForSearch(node, listSearchGrouped(shownItems), listNodeSearchMatched(node));
+      const bucketIds = descendantBucketIds(pruned);
+      const scopeItems = bucketIds.flatMap(bid => listItemsInExportOrder(shownItems, bid));
+      const nodeRows = [row, ...descendantsOf(pruned).map(n => n.row)];
+      return { row, scopeItems, nodeRows, value: buildListSectionExport(pruned, shownItems) };
+    }
+    const bucketIds = node ? descendantBucketIds(node) : [];
+    const scopeItems = bucketIds.flatMap(bid => listItemsInExportOrder(allItems, bid));
+    const nodeRows = node ? [row, ...descendantsOf(node).map(n => n.row)] : [row];
+    return { row, scopeItems, nodeRows, value: buildListSectionExport(node || { row, children: [] }, allItems) };
+  }
+  if (listSearchQuery) {
+    const shownItems = listItemsShownUnderSearch(allItems);
+    return { row, scopeItems: listItemsInExportOrder(shownItems, id), nodeRows: [row], value: buildListBucketExport(shownItems, id) };
+  }
+  return { row, scopeItems: listItemsInExportOrder(allItems, id), nodeRows: [row], value: buildListBucketExport(allItems, id) };
+}
+
+async function copyListJsonText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
+  }
+}
+
+function downloadListJson(text, fileName) {
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function exportListJson(id, mode) {
+  if (!id || _pendingListJsonExports.has(`${id}:${mode}`)) return;
+  const resolved = resolveListJsonExport(id);
+  if (!resolved) return;
+  const masked = resolved.nodeRows.some(r => isMasked(listNodePrivacyChain(r.id)))
+    || resolved.scopeItems.some(i => isMasked(listItemPrivacyChain(i)));
+  _pendingListJsonExports.add(`${id}:${mode}`);
+  try {
+    if (masked && !await revealPrivacy(privacyKey('lists', id), { rerender: false, masked: true })) return;
+    const json = JSON.stringify(resolved.value, null, 2);
+    if (mode === 'copy') {
+      await copyListJsonText(json);
+      showToast(t('lists.export_json_copied'), 'success');
+    } else {
+      downloadListJson(json, listExportFileName(resolved.row));
+      showToast(t('lists.export_json_downloaded'), 'success');
+    }
+  } catch (e) {
+    console.error('List JSON export failed:', e);
+    showToast(t('lists.export_json_error'), 'error');
+  } finally {
+    _pendingListJsonExports.delete(`${id}:${mode}`);
+  }
+}
+
+async function exportListJsonCopy(id) { await exportListJson(id, 'copy'); }
+async function exportListJsonDownload(id) { await exportListJson(id, 'download'); }
+
 export { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers, getListPath, listItemPrivacyChain, listNodePrivacyChain };
 
 // Window bindings
@@ -2096,6 +2344,8 @@ window.deleteListSectionMoveUp = deleteListSectionMoveUp;
 window.deleteListSectionSubtree = deleteListSectionSubtree;
 window.navigateToList = navigateToList;
 window.navigateToListSection = navigateToListSection;
+window.exportListJsonCopy = exportListJsonCopy;
+window.exportListJsonDownload = exportListJsonDownload;
 window.renderLists = renderLists;
 window.quickAddListItem = quickAddListItem;
 window.toggleListItemCheck = toggleListItemCheck;
@@ -2104,7 +2354,7 @@ window.editListItemInlineFull = editListItemInlineFull;
 window.deleteListItem = deleteListItem;
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
-window.attachToListItem = (id, el) => { revealPrivacy(privacyKey('list_items', id), { rerender: false }); return listItemAttachments.attach(id, el); };
+window.attachToListItem = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!await revealPrivacy(privacyKey('list_items', id), { rerender: false, masked: item ? isMasked(listItemPrivacyChain(item)) : true })) return; return listItemAttachments.attach(id, el); };
 window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el);
 window.cancelListItemAttachment = (id, pid, el) => listItemAttachments.cancel(id, pid, el);
 window.retryListItemAttachment = (id, pid, el) => listItemAttachments.retry(id, pid, el);

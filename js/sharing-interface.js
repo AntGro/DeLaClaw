@@ -20,7 +20,10 @@
 //                 invited_label?: string, joined_at?: string|null }
 //
 // Group         { id: string, name: string, backendType: string,
-//                 created_by: string|null, members: GroupMember[], folderId?: string }
+//                 created_by: string|null, members: GroupMember[], folderId?: string,
+//                 avatar?: string|null /* creator-set group photo: a JPEG data
+//                 URL (isGroupAvatarDataUrl) inline in group.json, or
+//                 null/absent for none — never an external URL */ }
 //
 // SharedItem    { id: string, group_id: string, group_name?: string,
 //                 item_type: 'todo'|'habit'|'list_item'|'event',
@@ -28,6 +31,19 @@
 //                 done_by?: string[], created_by: string, created_at: string,
 //                 shared_at?: string, /* when it entered the group; absent on pre-field items */
 //                 updated_at: string }
+//
+// GroupMessage  { id: string, author_id: string, /* immutable; never created_by,
+//                                  which removal rewrites to the creator */
+//                 author_name: string, /* send-time pseudo snapshot; the roster
+//                                  name wins while the author is a member */
+//                 text: string, sent_at: string, /* absolute UTC; views render local */
+//                 edited_at: string|null, updated_at: string,
+//                 status: 'sent'|'sending'|'failed' } /* local only, annotated by
+//                                  getMessages; never in the shared file */
+//
+// ReadCursor    { member_id: string, up_to_at: string, up_to_id: string,
+//                 updated_at: string } /* read up to (up_to_at, up_to_id) in log
+//                                  order; monotonic per member, merged by max */
 //
 // Identity invariant:
 // Emails are permission material, not identity. Shared identity is
@@ -88,9 +104,118 @@ export async function buildSharingCacheBlob(s) {
     try { currentMemberIds[g.id] = await s.getCurrentMemberId(g.id); }
     catch { currentMemberIds[g.id] = null; }
   }
+  // The conversation, landed rows only: a sending or failed message is
+  // this tab's outbox, not the group's log, and an offline boot must
+  // not present it as delivered. Cursors ride along, mine at its
+  // authoritative value (getReadCursors already resolves that), so
+  // unread counts read the same offline as on. Additive like a file
+  // key: a blob written before messages boots with empty logs.
+  const messagesByGroup = {};
+  for (const g of groups) {
+    messagesByGroup[g.id] = {
+      messages: (s.getMessages?.(g.id) || [])
+        .filter(m => m.status === 'sent')
+        .map(({ status, ...m }) => m),
+      cursors: s.getReadCursors?.(g.id) || [],
+    };
+  }
   let currentUser = null;
   try { currentUser = await s.getCurrentUser(); } catch { /* identity is optional in the blob */ }
-  return { v: 1, groups, itemsByGroup, currentUser, currentMemberIds };
+  return { v: 1, groups, itemsByGroup, messagesByGroup, currentUser, currentMemberIds };
+}
+
+/**
+ * The group avatar allowlist — the trust boundary for a field that
+ * arrives inside group.json from another user's Drive.
+ *
+ * A group photo is stored inline in group.json as a data URL produced
+ * by the avatar crop pipeline (192×192, JPEG quality 0.7 — see
+ * js/avatar-crop.js). Only that exact shape is ever honoured, so a
+ * crafted group.json cannot point a member's app at an external URL
+ * (tracking, or worse) or smuggle in an SVG. Two length tiers:
+ *
+ * - GROUP_AVATAR_MAX_LENGTH (40,000 chars) is the cap for a NEWLY SET
+ *   avatar, enforced by every setter. It is sized to the 192×192
+ *   pipeline: measured in Chromium, the worst case at 192×192 q0.7 is
+ *   per-pixel noise at ~27K data-URL characters (2×2-block noise
+ *   ~26K; a photo-like image ~4K), so 40K leaves ~1.5× headroom over
+ *   the entropy ceiling while keeping the most-downloaded group file
+ *   small — the photo is only ever displayed at 22–36px.
+ * - GROUP_AVATAR_LEGACY_MAX_LENGTH (150,000 chars) is the ceiling
+ *   RENDERERS accept. Avatars stored before the crop dropped from
+ *   384×384 (whose noise ceiling measured ~104K chars) can run to the
+ *   old cap; they must keep rendering, never vanish. The creator's
+ *   client downscales such an avatar to the new limits on load and
+ *   saves it back (see maybeMigrateGroupAvatar in sharing-drive.js),
+ *   so the legacy tier only ever shrinks.
+ *
+ * Setters validate with isGroupAvatarDataUrl (the new cap);
+ * renderers and "is a photo set?" checks validate with
+ * isRenderableGroupAvatarDataUrl (the legacy ceiling).
+ */
+export const GROUP_AVATAR_PREFIX = 'data:image/jpeg;base64,';
+export const GROUP_AVATAR_SIZE = 192; // px — the crop pipeline's output edge for group avatars
+export const GROUP_AVATAR_MAX_LENGTH = 40000;
+export const GROUP_AVATAR_LEGACY_MAX_LENGTH = 150000;
+
+export function isGroupAvatarDataUrl(value, maxLength = GROUP_AVATAR_MAX_LENGTH) {
+  if (typeof value !== 'string') return false;
+  if (value.length > maxLength) return false;
+  if (!value.startsWith(GROUP_AVATAR_PREFIX)) return false;
+  const payload = value.slice(GROUP_AVATAR_PREFIX.length);
+  return payload.length > 0 && payload.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
+}
+
+/** Render-side acceptance: a stored avatar at either tier renders. */
+export function isRenderableGroupAvatarDataUrl(value) {
+  return isGroupAvatarDataUrl(value, GROUP_AVATAR_LEGACY_MAX_LENGTH);
+}
+
+/**
+ * The pixel dimensions a JPEG data URL declares, read from its SOF
+ * marker — no decode, so it runs anywhere. Returns null when the
+ * value is not a parseable JPEG stream.
+ */
+export function groupAvatarDimensions(value) {
+  if (typeof value !== 'string' || !value.startsWith(GROUP_AVATAR_PREFIX)) return null;
+  let bytes;
+  try {
+    const bin = atob(value.slice(GROUP_AVATAR_PREFIX.length));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch { return null; }
+  if (bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return null;
+  let off = 2;
+  while (off + 4 <= bytes.length) {
+    if (bytes[off] !== 0xFF) return null;
+    const marker = bytes[off + 1];
+    if (marker === 0xDA) return null; // SOS: image data starts, no SOF seen
+    const segLen = (bytes[off + 2] << 8) | bytes[off + 3];
+    if (segLen < 2) return null;
+    // SOF0–SOF15 carry the frame size, except DHT (C4), JPG (C8), DAC (CC).
+    if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+      if (off + 9 > bytes.length) return null;
+      const height = (bytes[off + 5] << 8) | bytes[off + 6];
+      const width = (bytes[off + 7] << 8) | bytes[off + 8];
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    off += 2 + segLen;
+  }
+  return null;
+}
+
+/**
+ * True when a stored avatar predates the current limits — longer than
+ * the new cap, or declaring a frame larger than the 192px output —
+ * and is therefore due the creator-side downscale on load. A value
+ * that does not even render (not an allowlisted data URL) is not
+ * ours to migrate; it stays ignored, as before.
+ */
+export function groupAvatarNeedsDownscale(value) {
+  if (!isRenderableGroupAvatarDataUrl(value)) return false;
+  if (value.length > GROUP_AVATAR_MAX_LENGTH) return true;
+  const dims = groupAvatarDimensions(value);
+  return !!dims && (dims.width > GROUP_AVATAR_SIZE || dims.height > GROUP_AVATAR_SIZE);
 }
 
 /**
@@ -108,6 +233,7 @@ export const SHARING_INTERFACE = {
   loadAll:                  'fn',   // () => Promise<Group[]>
   deleteGroup:              'fn',   // (groupId) => Promise<void> — creator-only, throws otherwise
   renameGroup:              'fn',   // (groupId, newName: string) => Promise<Group> — creator-only, throws otherwise
+  setGroupAvatar:           'fn',   // (groupId, dataUrl: string|null, opts?: { expectedAvatar?: string|null }) => Promise<Group> — creator-only, throws otherwise; null clears; dataUrl must satisfy isGroupAvatarDataUrl (the new-avatar cap; renderers accept the legacy ceiling — see the allowlist note above); opts.expectedAvatar makes the write conditional — if the refreshed group.json no longer holds that exact avatar, nothing is written and the group is returned as refreshed (the avatar migration's stale-write guard)
   deleteOwnedGroups:        'fn',   // () => Promise<void> — delete every group created by the user; throws on any failure (account-deletion flow)
   leaveJoinedGroups:        'fn',   // () => Promise<void> — leave every joined group (strict); throws on any failure (account-deletion flow)
 
@@ -165,6 +291,30 @@ export const SHARING_INTERFACE = {
   updateSharedHabit:        'fn',   // (groupId, sharedId, changes, opts?) => Promise<SharedItem>; opts.onStaged like addItem
   deleteSharedHabit:        'fn',   // (groupId, sharedId, opts?) => Promise<void>; opts.onStaged like addItem
   addSharedHabitCompletion:  'fn',  // (groupId, sharedId, completion, opts?) => Promise<SharedItem>; opts.onStaged like addItem
+
+  // ── Group messages (js/group-messages.js) ───────────────────
+  // A flat log in messages.json plus read cursors in extra_1.json, not
+  // a SHARING_ITEM_TYPES entry: no pointer row, no bucket. Gates are in
+  // the engine — 200 kept, 5,000 chars, 20 sends a minute per group,
+  // receipts always on — and gate failures reject with a string
+  // err.code ('message_empty' | 'message_too_long' |
+  // 'message_rate_limited' | 'message_forbidden' | 'message_not_found'
+  // | 'message_group_not_loaded') a view toasts by. Events, through
+  // onUpdate: 'messages-changed' { groupId, messages } and
+  // 'read-cursors-changed' { groupId, cursors }, local staging and
+  // remote polls alike.
+  getMessages:              'fn',   // (groupId) => GroupMessage[] — log order (sent_at, id), status annotated
+  sendMessage:              'fn',   // (groupId, text, opts?: { id?, onStaged? }) => Promise<GroupMessage>; opts.id idempotent (standing message returned, failed one retried); a failed upload rejects carrying messageId and the message stays in the log as failed
+  retryMessage:             'fn',   // (groupId, messageId) => Promise<GroupMessage> — same id and sent_at; a sent message is a no-op
+  editMessage:              'fn',   // (groupId, messageId, text, opts?: { onStaged? }) => Promise<GroupMessage> — author only; a failed upload rolls back
+  deleteMessage:            'fn',   // (groupId, messageId, opts?: { onStaged? }) => Promise<void> — author or group creator, hard delete, no tombstone; a failed upload restores
+  getReadCursors:           'fn',   // (groupId) => ReadCursor[] — published rows, mine authoritative
+  getMyReadCursor:          'fn',   // (groupId) => ReadCursor|null
+  getUnreadCount:           'fn',   // (groupId) => number — others' messages past my cursor
+  markMessagesRead:         'fn',   // (groupId, messageId?) => Promise<ReadCursor|null> — default the log's end; advance only, no advance no write; transport failure never throws
+  pollGroupMessages:        'fn',   // (groupId) => Promise<boolean> — one messages+cursors poll, downloads only a changed file
+  startMessagePolling:      'fn',   // (groupId) => void — the open conversation's 4s poll, one group at a time, immediate first tick
+  stopMessagePolling:       'fn',   // () => void
 
   // ── Sync ────────────────────────────────────────────────────
   poll:                     'fn',   // () => Promise<boolean>

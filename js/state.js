@@ -38,7 +38,7 @@ export const CALENDAR_PREFS_KEY = 'claw_cc_calendar_prefs';
 // Release gate: unfinished features render a "coming soon" message
 // instead of their UI. The underlying logic is untouched — flip a
 // flag to false to re-enable the feature's interface.
-export const COMING_SOON = { groups: true, agents: true };
+export const COMING_SOON = { agents: true };
 // Security note: credentials are never persisted — only URL and mode are stored.
 // Keys/secrets are held in memory (and cleared on disconnect).
 export const STAY_CONNECTED_KEY = 'claw_cc_stay_connected';
@@ -52,6 +52,9 @@ export const LIST_NOTE_MAX_LEN = 1000000;
 export const DEFAULT_CATEGORY_PALETTE = ['#3b82f6', '#ef4444', '#22c55e', '#eab308', '#8b5cf6', '#ec4899', '#f97316', '#14b8a6', '#6366f1', '#84cc16'];
 export const GENERAL_CATEGORY_COLOR = '#6c6f7e';
 export const SHARED_CATEGORY = '__shared__';
+// The Shared bucket's violet, wherever it is painted: its card in the
+// tabs, the row a list is created with, the routing picker's dot.
+export const SHARED_CATEGORY_COLOR = '#a78bfa';
 
 // Every tab's identity: key, element, icon, colour and label. One
 // source for the nav (main.js paints --tab-color/--tab-color-light

@@ -31,6 +31,52 @@ function deepEqual(a, b) {
   return true;
 }
 
+// Underscore italic: _text_ → <em>, Slack-style. The opening _ must
+// not follow a word character (letter/digit/underscore) nor precede
+// whitespace or another _; the closing _ must not follow whitespace
+// or _ nor precede a word character. So snake_case, file_names and
+// email addresses stay literal, and __ is never parsed (bold is **).
+const UNDERSCORE_EM_RE = /(?<![\p{L}\p{N}_])_(?![\s_])(.+?)(?<![\s_])_(?![\p{L}\p{N}_])/gu;
+
+/** Placeholder lift/restore shared by the markdown passes that must
+ *  keep regions (code, URLs) out of an emphasis pass: a lifted region
+ *  is swapped for a control-character placeholder — non-word,
+ *  non-space, so the emphasis boundary rules still read the prose
+ *  around it as continuous — and restored afterwards. `keep` picks
+ *  what is stored for a match; by default the match itself (a code
+ *  span in mdPlainText stores its contents instead: the delimiters
+ *  are gone for good). */
+function createLifter() {
+  const lifted = [];
+  return {
+    lift(text, re, keep) {
+      return text.replace(re, (...args) => {
+        lifted.push(keep ? keep(...args) : args[0]);
+        return `\u0001${lifted.length - 1}\u0002`;
+      });
+    },
+    restore(text) {
+      return text.replace(/\u0001(\d+)\u0002/g, (_, i) => lifted[Number(i)]);
+    },
+  };
+}
+
+/** renderMd's underscore pass. The regions underscores must never
+ *  touch are lifted out first and restored after: code blocks and
+ *  code spans (already HTML by this point), markdown-link
+ *  destinations and bare URLs — an underscore there is an address
+ *  character, not emphasis. */
+function underscoreItalic(html) {
+  const lifter = createLifter();
+  html = lifter.lift(html, /<pre[^>]*>[\s\S]*?<\/pre>/g);
+  html = lifter.lift(html, /<code[^>]*>[\s\S]*?<\/code>/g);
+  html = lifter.lift(html, /\]\((?:https?:\/\/|www\.|#)[^\s)]*\)/g);
+  html = lifter.lift(html, /https?:\/\/[^\s<&]+/g);
+  html = lifter.lift(html, /www\.[^\s<&]+/g);
+  html = html.replace(UNDERSCORE_EM_RE, '<em>$1</em>');
+  return lifter.restore(html);
+}
+
 /** Lightweight markdown renderer: escapes HTML first, then applies markdown formatting */
 function renderMd(text) {
   if (!text) return '';
@@ -43,6 +89,9 @@ function renderMd(text) {
   html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   // Italic (single * not preceded/followed by space only)
   html = html.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>');
+  // Underscore italic (_text_) — before the link passes, with code
+  // and URL regions lifted out (see underscoreItalic)
+  html = underscoreItalic(html);
   // Links [text](url) — supports https://, http://, and www. prefixes
   html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   html = html.replace(/\[([^\]]+)\]\((www\.[^\s)]+)\)/g, '<a href="https://$2" target="_blank" rel="noopener">$1</a>');
@@ -51,6 +100,11 @@ function renderMd(text) {
     if (!parseDeepLink('#' + ref)) return `[${text}](#${ref})`;
     return `<a href="#${ref}" class="deep-link" data-deep-link="${ref}">${text}</a>`;
   });
+  // The Tips view link [text](#groups/tips) — a view address, not
+  // an item deep link, so parseDeepLink does not know it; it rides
+  // the same anchor shape and main.js's deep-link click handler
+  // routes it to the Tips pane.
+  html = html.replace(/\[([^\]]+)\]\(#(groups\/tips)\)/g, '<a href="#$2" class="deep-link" data-deep-link="$2">$1</a>');
   // Bare URLs (not already in an <a> tag)
   html = html.replace(/(?<!href="|">)(https?:\/\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
   html = html.replace(/(?<!href="|"|\/)(www\.[^\s<&]+)/g, '<a href="https://$1" target="_blank" rel="noopener">$1</a>');
@@ -70,12 +124,28 @@ function renderMd(text) {
  */
 function mdPlainText(text) {
   if (!text) return '';
-  return String(text)
-    .replace(/```\w*\n?([\s\S]*?)```/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^\s)]+\)/g, '$1')
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '$1');
+  const lifter = createLifter();
+  let out = String(text);
+  // Code contents and bare URLs are literal text, not markup: lift
+  // them out before any emphasis pass runs — the same protection
+  // underscoreItalic gives the renderer, so the plain text matches
+  // what renderMd displays (`_my_var_` in a code span and a _foo_
+  // segment in a URL survive; stripping the delimiters first would
+  // expose them to the emphasis passes). Code stores its contents
+  // (the delimiters go); a URL stores itself. The lift wraps the
+  // whole conversion, so the ** and * passes gain the same
+  // protection: markers inside code are content, not emphasis.
+  // Links resolve before the bare-URL lift, so a link's address
+  // never reaches the emphasis passes at all.
+  out = lifter.lift(out, /```\w*\n?([\s\S]*?)```/g, (m, code) => code);
+  out = lifter.lift(out, /`([^`\n]+)`/g, (m, code) => code);
+  out = out.replace(/\[([^\]]+)\]\([^\s)]+\)/g, '$1');
+  out = lifter.lift(out, /https?:\/\/[^\s]+/g);
+  out = lifter.lift(out, /www\.[^\s]+/g);
+  out = out.replace(/\*\*(.+?)\*\*/g, '$1');
+  out = out.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '$1');
+  out = out.replace(UNDERSCORE_EM_RE, '$1');
+  return lifter.restore(out);
 }
 
 /** Parse pipe-delimited markdown tables within already-escaped HTML */
@@ -686,6 +756,27 @@ function isEditing() {
   return document.querySelector('.task-edit-input, .todo-edit-wrapper, [data-editing="true"]') !== null;
 }
 
+// Something a repaint would destroy is under the user's hands. What a
+// delayed or external refresh waits out (js/refresh-cooldown.js); the
+// user's own immediate one is its caller's call.
+//
+// In: an inline edit, a drag, an open row picker/popover/menu (renders
+// close the bucket picker outright and orphan the rest), and typed
+// text in an in-view box no renderer snapshots — Welcome's quick-adds,
+// Memory's draft and feedback boxes, a group invite.
+// Out, because a repaint cannot reach them: modals and the practice
+// overlay (body-level; a session's queue holds its own rows and a
+// rating writes by id), the static search inputs in index.html, and
+// the TODO/habit/list quick-adds their renderers snapshot with focus.
+// The privacy idle re-hide is deliberately not a caller: masking wins
+// over an edit.
+const HELD_TYPED_SELECTORS = '#welcomeView .todo-cat-input, #draftQuickInput, .fc-feedback-input, .sharing-invite-input, .groups-message-input, .groups-message-edit-input';
+function interactionInProgress() {
+  if (isEditing() || document.body.classList.contains('item-drag-active')) return true;
+  if (document.querySelector('#bucketPickerPopover, #priorityPickerPopover, #deadlinePickerPopover, #welcomePriorityPickerPopover, #sharePopover, #rowActionsMenu.open')) return true;
+  return [...document.querySelectorAll(HELD_TYPED_SELECTORS)].some(el => el.value?.trim());
+}
+
 // ── Balanced Grid Layout ──
 const _gridObservers = new WeakMap();
 function balanceGrid(gridEl, { min = 400, max = 700, gap = 14 } = {}) {
@@ -901,6 +992,34 @@ function swipeDirection(dx, dy, dtMs) {
   if (Math.abs(dx) <= Math.abs(dy) * SWIPE_MIN_RATIO) return null;
   return dx < 0 ? 'next' : 'prev';
 }
+// Scoped swipes: two surfaces own horizontal navigation themselves —
+// the calendar grid (previous / next period) and an announcements tip
+// card (previous / next tip). A swipe that STARTS on one of them
+// belongs to it; anything else falls through to tab switching. The
+// caller passes plain booleans describing the start target's
+// ancestors, so the decision stays testable without a DOM. The two
+// scopes are disjoint subtrees (calendar view vs groups view), so
+// the order below is a tie-break that never actually ties.
+function swipeScope({ calendar = false, tip = false } = {}) {
+  if (tip) return 'tip';
+  if (calendar) return 'calendar';
+  return 'tab';
+}
+// The calendar's scope is geometric, not just ancestral: #calendarGrid
+// flex-fills the whole height between the toolbar and the footer, so
+// under a short month most of its box is empty space below the
+// rendered cells — a swipe starting there belongs to the tabs. The
+// calendar module hands over the bounding box of what it actually
+// rendered (window.calendarContentRect); a start point inside that
+// box, or within SWIPE_CONTENT_MARGIN of it (a forgiving edge, not a
+// second surface), is the calendar's. A null rect — nothing rendered
+// — claims nothing.
+const SWIPE_CONTENT_MARGIN = 32;
+function swipeStartInRect(x, y, rect, margin = SWIPE_CONTENT_MARGIN) {
+  if (!rect) return false;
+  return x >= rect.left - margin && x <= rect.right + margin
+    && y >= rect.top - margin && y <= rect.bottom + margin;
+}
 // ── End pure swipe helpers ──
 
 /**
@@ -1082,8 +1201,8 @@ export {
   esc, escQ, deepEqual, renderMd, mdPlainText, showToast, formatRelativeDate, formatRelativeDay, formatSnoozeUntil,
   showConfirmAction, closeConfirmAction, executeConfirmAction, setConfirmActionProgress,
   updateFooterStats, renderFooterIdentity, truncateWithShowMore,
-  isEditing, balanceGrid, applySectionGrid, fetchAll,
-  isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, isDesktopLike, swipeDirection,
+  isEditing, interactionInProgress, balanceGrid, applySectionGrid, fetchAll,
+  isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, isDesktopLike, swipeDirection, swipeScope, swipeStartInRect, SWIPE_CONTENT_MARGIN,
   backfillCategoryColors, nextPaletteColor, onColorFor,
   parseDeepLink, copyItemLink, highlightItem, DEEP_LINK_TYPE_MAP,
   autoResizeTextarea,

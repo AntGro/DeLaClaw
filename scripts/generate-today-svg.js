@@ -303,6 +303,7 @@ function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, base
           size, weight: word.seg.bold ? 600 : baseWeight,
           fill: word.seg.link ? T.accent : fill,
           italic: word.seg.italic || undefined,
+          opacity: word.seg.dim ? 0.72 : undefined,
         }));
       }
       cx += word.w;
@@ -568,7 +569,9 @@ function collectStrip(data, ctx) {
 
   for (const b of data.birthdays) {
     for (const occ of CAL.birthdaysInRange(b.birthday, start, end)) {
-      push(occ.date, { type: 'birthday', id: b.id, title: b.masked ? '' : (b.name || ''), masked: !!b.masked, avatar: b.masked ? null : (b.avatar_url || null), catColor: PINK });
+      // The sub mirrors collectRangeEvents: the localised turning
+      // age (the replica is English: 'Turns {0}'), '' when masked.
+      push(occ.date, { type: 'birthday', id: b.id, title: b.masked ? '' : (b.name || ''), sub: b.masked ? '' : `Turns ${occ.turningAge}`, masked: !!b.masked, avatar: b.masked ? null : (b.avatar_url || null), catColor: PINK });
     }
   }
 
@@ -599,7 +602,7 @@ const G = {
   sectionPadX: 20, sectionPadBottom: 18,
   sectionHeaderH: 46, sectionHeaderNavH: 50, sectionHeaderMargin: 12,
   sectionCapH: 750,
-  quickAddMarginTop: 10, quickAddH: 32.3, selectW: 120, selectH: 31,
+  quickAddMarginTop: 10, quickAddH: 32.3, selectW: 120, selectH: 29,
   itemsGap: 2, catLabelH: 24,
   itemPadY: 8, itemContentX: 15, itemContentRight: 13,
   todoTextSize: 13.76, todoTextLine: 18.6, todoRowMinH: 49.4,
@@ -623,13 +626,13 @@ const G_PHONE = {
   containerPadX: 4, containerPadTop: 0, greetingH: 25, gridGap: 10,
   sectionHeaderH: 38, sectionHeaderNavH: 42, sectionPadX: 10,
   contentMargin: 10, bottomPad: 15, todoRowMinH: 44, habitRowMinH: 44,
-  mainPadY: 6,
+  mainPadY: 6, selectW: 96,
 };
 const G_DESKTOP = {
   containerPadX: 16, containerPadTop: 16, greetingH: 31, gridGap: 14,
   sectionHeaderH: 46, sectionHeaderNavH: 50, sectionPadX: 20,
   contentMargin: 12, bottomPad: 19, todoRowMinH: 49.4, habitRowMinH: 77.4,
-  mainPadY: 16,
+  mainPadY: 16, selectW: 120,
 };
 let PHONE = false;
 // The welcome container is capped at 1200 and centred, so only its x
@@ -1030,13 +1033,16 @@ function paintNavButton(out, x, y, w, on, painter) {
   out.push(pathEl(roundRectPath(x, y, w, 24, 8, 8, 8, 8), 'none', `stroke="rgba(${r},${g},${b},0.45)"`));
   painter(x, y, w);
 }
-function paintQuickAdd(out, x, y, w, kind, catName) {
+// The bucket picker's closed trigger (js/bucket-picker.js): 10px
+// bucket dot, name, Lucide chevron — measured 120x29, 96 wide phone.
+function paintQuickAdd(out, x, y, w, kind, cat) {
   const selectY = y + (G.quickAddH - G.selectH) / 2;
   out.push(pathEl(roundRectPath(x, selectY, G.selectW, G.selectH, 6, 6, 6, 6), T.surface, `stroke="${T.border}"`));
-  let label = catName;
-  while (label.length > 1 && textWidth(label, 13.12, 400) > 84) label = label.slice(0, -2) + '…';
-  out.push(textEl(x + 8, baseline(selectY, G.selectH, 13.12), label, { size: 13.12, fill: T.text }));
-  out.push(iconSvg('chevron-down', 12, LC['chevron-down'], x + G.selectW - 22, selectY + (G.selectH - 12) / 2));
+  let label = cat.name;
+  while (label.length > 1 && textWidth(label, 13.12, 400) > G.selectW - 54) label = label.slice(0, -2) + '…';
+  out.push(`<circle cx="${r1(x + 13)}" cy="${r1(selectY + G.selectH / 2)}" r="5" fill="${cat.color}"/>`);
+  out.push(textEl(x + 25, baseline(selectY, G.selectH, 13.12), label, { size: 13.12, fill: T.text }));
+  out.push(iconSvg('chevron-down', 14, T.muted, x + G.selectW - 22, selectY + (G.selectH - 14) / 2));
   const inputX = x + G.selectW + 6;
   const tailW = kind === 'todos' ? 6 + 32 + 6 + 32 + 6 + 30 : 6 + 30;
   const inputW = w - G.selectW - 6 - tailW;
@@ -1062,7 +1068,10 @@ function paintEmptyText(out, x, y, w, text) {
   out.push(textEl(x + w / 2, baseline(y, 26.3, 14.08), text, { size: 14.08, fill: T.muted, italic: true, anchor: 'middle' }));
 }
 // Stack of elements (labels + items) clipped to the items area, with
-// the scroll-edge shadow when the content overflows.
+// the scroll-edge shadow when the content overflows. The shadow runs
+// full-bleed since v2.34.6: the app's .welcome-items takes the
+// section's padding into itself, so the strip spans the section's
+// inner width (border to border) while the items stay inset.
 function paintItemsColumn(out, x, y, w, areaH, elements) {
   const total = 2 + elements.reduce((a, e) => a + e.h, 0) + 2 * (elements.length - 1);
   const clipId = 'wclip' + (++clipSeq);
@@ -1071,7 +1080,7 @@ function paintItemsColumn(out, x, y, w, areaH, elements) {
   let cy = y + 2;
   for (const e of elements) { e.paint(x, cy); cy += e.h + 2; }
   out.push('</g>');
-  if (total > areaH) out.push(rect(x, y + areaH - 14, w, 14, 'url(#wedge)'));
+  if (total > areaH) out.push(rect(x - G.sectionPadX, y + areaH - 14, w + 2 * G.sectionPadX, 14, 'url(#wedge)'));
   return total;
 }
 function itemsSectionHeight(groups, headerH) {
@@ -1081,12 +1090,12 @@ function itemsSectionHeight(groups, headerH) {
   const contentH = 2 + sum + 2 * (elements - 1);
   return Math.min(headerH + 42.3 + contentH + G.bottomPad, G.sectionCapH);
 }
-function paintItemsSection(out, x, y, w, color, icon, title, kind, groups, paintItem, emptyText, firstCatName, stretchH) {
+function paintItemsSection(out, x, y, w, color, icon, title, kind, groups, paintItem, emptyText, firstCat, stretchH) {
   const headerH = G.sectionHeaderH;
   const sectionH = Math.max(itemsSectionHeight(groups.map(g => ({ layouts: g.layouts })), headerH), stretchH || 0);
   paintSectionFrame(out, x, y, w, sectionH, color, headerH);
   paintSectionTitle(out, x, y, headerH, icon, title, color);
-  paintQuickAdd(out, x + G.sectionPadX + 1, y + headerH + G.quickAddMarginTop, w - 2 * (G.sectionPadX + 1), kind, firstCatName);
+  paintQuickAdd(out, x + G.sectionPadX + 1, y + headerH + G.quickAddMarginTop, w - 2 * (G.sectionPadX + 1), kind, firstCat);
   const itemsY = y + headerH + 42.3;
   const contentW = w - 2 * (G.sectionPadX + 1);
   if (!groups.length) { paintEmptyText(out, x + G.sectionPadX + 1, itemsY, contentW, emptyText); return sectionH; }
@@ -1098,9 +1107,9 @@ function paintItemsSection(out, x, y, w, color, icon, title, kind, groups, paint
   paintItemsColumn(out, x + G.sectionPadX + 1, itemsY, contentW, sectionH - headerH - 42.3 - G.bottomPad, elements);
   return sectionH;
 }
-function firstCatName(cats) {
+function firstCat(cats) {
   const node = cats.byPath.get(cats.bucketPaths[0]);
-  return node ? node.name : 'General';
+  return node || { name: 'General', color: GENERAL_COLOR };
 }
 
 // ── Calendar strip ──────────────────────────────────────────────────
@@ -1109,7 +1118,14 @@ function chipTitleSegs(e) {
   // The title alone: an event's time and continuation arrows are
   // their own flex items in the app (chipHTML), so the painter
   // places them beside the wrapped title rather than inside it.
-  if (e.type === 'birthday' || e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
+  // A birthday's turning age rides at the title's end as a dim
+  // segment (.cal-chip-age), so the wrap spends it before the name.
+  if (e.type === 'birthday') {
+    const segs = [{ text: e.title, bold: false, italic: false, link: false, code: false, dim: false }];
+    if (e.sub) segs.push({ text: e.sub, bold: false, italic: false, link: false, code: false, dim: true });
+    return segs;
+  }
+  if (e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
   return mdSegments(e.title);
 }
 function chipParts(e) {
@@ -1626,9 +1642,9 @@ function renderTodaySvg(rawData, opts = {}) {
   paintShortcuts(out, y, ctx);
   y += shortcutsZoneH + G.shortcutsMargin;
   if (phone) {
-    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), phoneStack.todoH);
+    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCat(ctx.todoCats), phoneStack.todoH);
     y += phoneStack.todoH + G.gridGap;
-    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), phoneStack.habitH);
+    paintItemsSection(out, CONTENT_X, y, G.contentW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCat(ctx.habitCats), phoneStack.habitH);
     y += phoneStack.habitH + G.gridGap;
     paintStripSection(out, CONTENT_X, y, G.contentW, sc);
     y += phoneStack.stripH + G.gridGap;
@@ -1638,8 +1654,8 @@ function renderTodaySvg(rawData, opts = {}) {
     y += phoneStack.bdH + G.gridGap;
     paintStatsSection(out, CONTENT_X, y, G.contentW, ctx);
   } else {
-    paintItemsSection(out, CONTENT_X, y, G.colW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCatName(ctx.todoCats), grid1H);
-    paintItemsSection(out, CONTENT_X + G.colW + G.gridGap, y, G.colW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCatName(ctx.habitCats), grid1H);
+    paintItemsSection(out, CONTENT_X, y, G.colW, tabBand('todos'), 'list-checks', S.focusTodos, 'todos', todoGroups, paintTodoItem, S.allClear, firstCat(ctx.todoCats), grid1H);
+    paintItemsSection(out, CONTENT_X + G.colW + G.gridGap, y, G.colW, tabBand('habits'), 'repeat', S.habitsDue, 'habits', habitGroups, paintHabitItem, S.noHabitsDue, firstCat(ctx.habitCats), grid1H);
     y += grid1H + G.gridGap;
     paintStripSection(out, CONTENT_X, y, G.contentW, sc);
     y += stripH + G.gridGap;

@@ -923,10 +923,14 @@ export function restoreInnerScrollPositions(gridEl, map) {
 // scroll; refreshScrollEdgeShadows re-applies them after a re-render
 // recreates the elements.
 
-// Hosts are the SCROLLABLE_LIST_SELECTOR containers only: a grid
-// container must never be a host — the ::before/::after strips
-// become grid items there and displace the real cells.
-const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR;
+// Hosts are flex-column scrollers only: a grid container must never
+// be one — the ::before/::after strips become grid items there and
+// displace the real cells (the Welcome calendar strip). The group
+// conversation log and the group sidebar list ride the same cue but
+// stay out of SCROLLABLE_LIST_SELECTOR: that selector also drives the
+// grid capture/restore of inner scroll positions, and the log keeps
+// its reader's place by its own logic (groups.js).
+const SCROLL_EDGE_SELECTOR = SCROLLABLE_LIST_SELECTOR + ', .groups-messages-log, .groups-list';
 
 // A shadow measurement is only valid for the size at which it was
 // taken: a bucket card's height transition (or a window resize, or a
@@ -1226,6 +1230,11 @@ export function inlineEditText(spanEl, originalText, { maxLength, saveFn, refres
     setTimeout(() => {
       if (finished) return;
       if (root.contains(document.activeElement)) return;
+      // The bucket picker lives on <body>, so its rows are outside the
+      // edit by construction: an open picker is the edit being used,
+      // not left. A pick or Escape puts focus back on the trigger, and
+      // a click that closed the picker first still cancels here.
+      if (document.getElementById('bucketPickerPopover')) return;
       // If focus moved to another interactive element in the same item (e.g.
       // last-done date picker), keep the inline edit open.
       if (containerEl && containerEl.contains(document.activeElement)) return;

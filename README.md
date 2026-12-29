@@ -33,13 +33,13 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 | **Calendar** | Month, week, day and year views bringing together TODOs, habits, birthdays and your own events, with per-type filters and a day panel for the selected date. Events are timed, spanning several days if needed (stored as instants with the IANA timezone they were entered in, rendered in the viewer's) or all-day over an inclusive date range, never converted, with file attachments (Google Drive) |
 | **Memory** | Spaced repetition (FSRS algorithm) with deck organization, text memorization, and PAO number grids with a per-deck letter code and reflex/scene/long-number training |
 | **Lists** | General-purpose checklists with file attachments (Google Drive) |
-| **Group** | [COMING] Gated early access, not generally live: sharing-group management (members, invites, shared-item counts) above a read-only index of the items a group holds, whose rows click through to each item's own tab |
+| **Group** | Each group under a one-line header (member and shared-item counts, shed by width) in four subviews — Items, a read-only index of what the group holds, rows clicking through to each item's own tab; Routing, your personal rules for where a member's TODOs, habits and list items land, by the bucket they were shared from, instead of Shared; Messages, a group conversation in bubbles in the group folder (newest 200 kept, read receipts always on, no push — it polls); Members, the roster and invites. Pinned first in the sidebar sits a built-in announcements group that is no one's Drive folder: release news and tips from the mascot, bundled with the app, read-only |
 
 ### Capabilities
 
 - **Google Drive storage**: data saved as per-table JSON files in a `DeLaClaw/` folder in your Drive
 - **Google Calendar sync**: optionally mirror habits, TODOs, birthdays, and events to a dedicated Google Calendar
-- **Privacy masking**: hide an item, bucket or section on screen — a fixed placeholder replaces the content outright, checkboxes and dates keep working. An eye reveals an item, or a bucket/section with its whole subtree; reveals accumulate within the session, are never persisted, and re-hide after 60 seconds without a new reveal or on tab switch. Memory is not covered. Shared items hide per member, so your choice never reaches the group ([docs](docs-site/privacy-masking.md))
+- **Privacy masking**: hide an item, bucket or section on screen — a fixed placeholder replaces the content outright, checkboxes and dates keep working. An eye reveals an item, or a bucket/section with its whole subtree; reveals accumulate within the session, are never persisted, and re-hide after 60 seconds without a new reveal or on tab switch. Memory is not covered, and neither are group messages — a conversation reads plainly or not at all. Shared items hide per member — the flag never reaches the group, though sharing does stamp the origin bucket's name, hidden or not, so receivers can route by it. An optional per-device, per-site biometric gate (Face ID / Touch ID / fingerprint via WebAuthn, ten-minute unlock window) can guard reveals — a gate against casual hands, not encryption ([docs](docs-site/privacy-masking.md))
 - **Nested sections**: TODOs, Habits, Lists and Memory decks organize buckets under nested sections
 - **Offline fallback**: when Drive is unreachable, the app boots read-only from an IndexedDB snapshot of the last synced data
 - **Backup and restore**: export your data (the personal tables, plus the joined-group list's metadata; shared item payloads stay in the group folders) as one JSON file, and restore from a file or pasted text
@@ -49,7 +49,7 @@ DeLaClaw is a single-page productivity dashboard that runs entirely in the brows
 - **PWA**: installable on mobile and desktop via service worker with network-first caching
 - **Dark and light themes** with automatic OS preference detection
 - **Internationalization**: English, French, Spanish
-- **Drag-and-drop** reordering across all list views
+- **Drag-and-drop** reordering across the item views
 - **Keyboard shortcuts** for common actions
 - **Zero frameworks**: vanilla JavaScript with ES modules, no build step
 
@@ -127,15 +127,22 @@ js/
   sections-pure.js      Nested-section tree logic for TODOs, Habits and Lists (pure)
   privacy-pure.js       On-screen privacy masking: inheritance and session reveals (pure)
   privacy.js            Privacy masking UI: placeholder, eye, three-state popover
-  groups.js             Sharing-group management tab
+  privacy-gate.js       Optional per-device biometric gate in front of reveals (WebAuthn)
+  privacy-gate-pure.js  The gate's pure decisions: window, record, UV flag (pure)
+  groups.js             Group tab: Items / Routing / Messages / Members
+  group-messages.js     Group conversation engine: flat log, gates, read receipts (transport-free)
+  announcements.js      The built-in announcements group: bundled announcements and tips, reader state
+  bucket-picker.js      Shared bucket picker: colour dots, masked paths, eyes
   sharing.js            Sharing factory (selects the adapter by backend)
   sharing-ui.js         Sharing and group UI
+  avatar-crop.js        Shared avatar crop picker (photo → JPEG data URL, 384×384 by default, 192×192 for group and birthday avatars)
   sharing-drive.js      Drive-backed sharing transport
   sharing-interface.js  Sharing adapter interface
   sharing-envelope.js   Invite-code envelope encoding
   sharing-file-reconcile.js  Sharing file reconciliation engine
   sharing-mutation-queue.js  Queued sharing mutations
   shared-pointers.js       Shared-pointer grace period and duplicate repair
+  shared-routing.js     Shared-item routing: origin stamp, personal rules, landing resolver
   agents-ui.js          Settings > Agents pane
   daily-visits.js       Daily-visit aggregate tracking (pure)
   drive-folders.js      Environment-aware Drive folder names
@@ -149,6 +156,7 @@ js/
   icons.js              Lucide icon rendering
   utils.js              Shared utilities
   item-utils.js         Drag-and-drop, inline editing
+  refresh-cooldown.js   The one refresh gate: trailing runs, external changes held during interactions
   backend-logos.js      Backend brand icons (SVG)
   hero.js               Landing page animations
   logo.js               Logo animation engine
@@ -162,7 +170,7 @@ sw.js                   Service worker (network-first + precache)
 
 The adapter pattern (`db.js`) means the app logic never touches the storage directly. Each adapter exposes the same `.from(table).select()/.insert()/.update()/.delete()` interface.
 
-Deleting a category deletes its items, but the mechanism differs by backend. Only the Local SQLite schema enforces foreign keys, with `ON DELETE CASCADE` on the category/deck keys; Drive and Demo have no FK enforcement, so the app deletes TODO, habit and list items, and PAO entries and stats, explicitly before their category, list or deck. Deck deletion still relies on that cascade for a deck's flashcards and texts, so on Drive and Demo those rows are not removed by the deck delete itself.
+Deleting a category deletes its items, explicitly, on every backend. Only the Local SQLite schema enforces foreign keys, with `ON DELETE CASCADE` on the category/deck keys — a backstop no delete relies on, since Drive and Demo have no FK enforcement at all. The app deletes TODO, habit and list items explicitly before their category or list, and a deck's contents explicitly before the deck: `deleteDeckContents` removes flashcards, texts with their progress, drafts targeting the deck, and PAO entries (PAO stats are the caller's checked first step). Shared-item deletion propagates to the group in the background from the category-delete pass, and a failure restores the local rows.
 
 See [docs-site/architecture.md](docs-site/architecture.md) for details.
 

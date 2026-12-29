@@ -33,11 +33,11 @@ Placement follows from that. A timed event occupies the days its interval overla
 
 A multi-day chip says so: the first day keeps its start time and gains a trailing arrow, a middle day has an arrow on each side and no time, the last day leads with an arrow and the end time, both times in the viewer's timezone. Full-day events get the arrows without the times. There is no recurrence and no reminders.
 
-Events take file attachments on the same mechanism as list items — see [Lists](lists.md#attachments) — and can be shared, item by item, including at creation. Group management is behind a release gate for now; see [Sharing](sharing.md).
+Events take file attachments on the same mechanism as list items — see [Lists](lists.md#attachments) — and can be shared, item by item, including at creation. See [Sharing](sharing.md).
 
 ## Birthdays
 
-A name, a date of birth, an optional note and an optional avatar photo, cropped in the browser. The occurrence is yearly, a 29 February birthday rolling to 1 March in non-leap years, and the day panel names the age being turned. Birthdays are not shared and take no attachments; the note is stored and shown in the edit modal, never on the grid or on Today.
+A name, a date of birth, an optional note and an optional avatar photo, cropped in the browser. The occurrence is yearly, a 29 February birthday rolling to 1 March in non-leap years, and the age being turned rides on the chip after the name — quieter than the name, and the first thing a narrow cell's clamp spends — as well as on the day panel row. Birthdays are not shared and take no attachments; the note is stored and shown in the edit modal, never on the grid or on Today.
 
 ## The day panel
 

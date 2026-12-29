@@ -12,7 +12,7 @@ DeLaClaw is a no-build, self-hosted personal dashboard. It runs entirely in the 
 - **Memory** — Spaced-repetition flashcards, [text and theatre revision](texts.md), and [PAO number grids](memory.md) with a per-deck letter code
 - **Lists** — Shareable lists for anything that doesn't fit elsewhere, with file attachments (Google Drive)
 - **Calendar** — [Month, week, day and year views](calendar.md) of TODOs, habits, birthdays and your own events (events with file attachments; birthday reminders with avatar photos)
-- **Sharing** — Share TODOs, habits, list items, and events item by item with groups via shared Drive folders. Group management is behind a release gate for now (a coming-soon placeholder, with early access for existing groups), so this is not generally live yet
+- **Sharing** — Share TODOs, habits, list items, and events item by item with groups via shared Drive folders, and talk in a group conversation kept in the same folder (newest 200 messages, read receipts always on, polling rather than push). Group management lives on the Group tab
 - **Privacy masking** — Hide an item, bucket or section on screen behind a fixed placeholder, revealed one at a time for the session only ([how it works, and its limits](privacy-masking.md))
 - **Google Calendar sync** — Optionally mirror habits, TODOs, birthdays, and events to a dedicated Google Calendar
 

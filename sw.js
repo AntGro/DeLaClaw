@@ -1,6 +1,6 @@
 // Service Worker for DeLaClaw (PWA)
 // CACHE_VERSION is updated by the pre-commit hook from VERSION file
-const CACHE_VERSION = 'dlc-2.32.341';
+const CACHE_VERSION = 'dlc-2.40.22';
 
 
 const PRECACHE_URLS = [
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/favicon.png',
+  'icons/clawderlos.svg',
   'js/adapters/demo.js',
   'js/adapters/offline-cache.js',
   'js/adapters/rest.js',
@@ -18,6 +19,7 @@ const PRECACHE_URLS = [
   'js/adapters/drive-backup-policy.js',
   'js/agents-ui.js',
   'js/attachments.js',
+  'js/avatar-crop.js',
   'js/backend-logos.js',
   'js/batch-import.js',
   'js/birthdays.js',
@@ -30,6 +32,7 @@ const PRECACHE_URLS = [
   'js/demo-chooser.js',
   'js/llm-services.js',
   'js/demo-data.js',
+  'js/demo-categories.js',
   'js/drive-folders.js',
   'js/daily-visits.js',
   'js/flashcards.js',
@@ -42,6 +45,8 @@ const PRECACHE_URLS = [
   'js/import-pure.js',
   'js/pending-next-due.js',
   'js/privacy.js',
+  'js/privacy-gate.js',
+  'js/privacy-gate-pure.js',
   'js/privacy-pure.js',
   'js/hero.js',
   'js/i18n.js',
@@ -49,16 +54,20 @@ const PRECACHE_URLS = [
   'js/item-utils.js',
   'js/lists.js',
   'js/groups.js',
+  'js/announcements.js',
   'js/logo.js',
   'js/main.js',
   'js/sharing.js',
   'js/sharing-drive.js',
   'js/sharing-envelope.js',
+  'js/group-messages.js',
   'js/sharing-file-reconcile.js',
   'js/sharing-interface.js',
   'js/sharing-mutation-queue.js',
   'js/shared-pointers.js',
+  'js/shared-routing.js',
   'js/sharing-ui.js',
+  'js/refresh-cooldown.js',
   'js/state.js',
   'js/todo-import.js',
   'js/todos.js',
@@ -66,6 +75,7 @@ const PRECACHE_URLS = [
   'js/version.js',
   'js/welcome.js',
   'js/bootstrap.js',
+  'js/bucket-picker.js',
   'js/sw-register.js',
   'icons/brand/claude.svg',
   'icons/brand/codex.svg',

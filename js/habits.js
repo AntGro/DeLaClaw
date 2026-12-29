@@ -1,14 +1,17 @@
 import { lucideIcon } from './icons.js';
-import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs } from './utils.js';
+import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST, SHARED_CATEGORY_COLOR } from './state.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress } from './utils.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, orderKeyOf, compareOrderKeys } from './sections-pure.js';
 import { initItemHoverDelay, initItemDragDrop, scrollToAndHighlight, inlineEditText, initNavBtnReorder, bulkSortOrder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
 import { pendingSharedNextDue as _pendingSharedNextDue } from './pending-next-due.js';
 import { sharedBadge, openSharePopover, renderShareGroupSelectRow } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
+import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
+import { mountBucketPicker, bucketNodeOption, bucketRootOption, closeBucketPicker } from './bucket-picker.js';
 import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 
 // ===================================================================
 // HABITS — DATA, CRUD & RENDERING
@@ -195,13 +198,13 @@ function getHabitCategoryColor(nameOrId) {
   if (byName) return byName.color || GENERAL_CATEGORY_COLOR;
   return GENERAL_CATEGORY_COLOR;
 }
-function openEditHabitCategoryModal(catId) {
+async function openEditHabitCategoryModal(catId) {
   const cat = _habitCatMap.get(catId);
   if (!cat) return;
   // Editing is explicit intent: the modal shows the real name, and
   // the reveal keeps the card behind it honest. No re-render — the
   // modal is about to cover the view.
-  revealPrivacy(privacyKey('habit_categories', catId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('habit_categories', catId), { rerender: false, masked: isMasked(habitNodePrivacyChain(catId)) })) return;
   const modal = document.getElementById('editHabitCategoryModal');
   modal.innerHTML = editHabitCategoryModalHTML();
   document.getElementById('editHabitCatOldName').value = catId; // store ID, not name
@@ -658,23 +661,23 @@ function getFrequencyFromPicker(container) {
 
 // getHabitCategories / saveHabitCategories / syncHabitCategoriesFromData — removed (now DB table-based via loadHabitCategories)
 
-let _lastRefreshHabits = 0;
-async function refreshHabits(force = false) {
-  if (!state.db.connected) return;
-  // Cooldown: skip if a refresh completed within 500ms (avoids double-fetch
-  // when explicit refresh + realtime-triggered refresh fire back-to-back).
-  // A privacy write passes force: the flag must land now, not whenever
-  // the next incidental refresh happens to fall outside the cooldown.
-  const now = Date.now();
-  if (!force && now - _lastRefreshHabits < 500) return;
+// Rate-limited through the one refresh gate (js/refresh-cooldown.js):
+// a request inside the cooldown, or behind a run in flight, is
+// delayed into a single trailing refresh, never skipped, and a
+// forced one (a row just written) reads now. loadHabits returns false
+// when it read nothing, so no cooldown starts over a failed load.
+const refreshHabits = createRefreshGate(loadHabits, { held: interactionInProgress });
+
+async function loadHabits() {
+  if (!state.db.connected) return false;
   await loadHabitCategories();
   let habits;
   try {
     habits = await fetchAll(() => state.db.from('habits').select('*').order('created_at', { ascending: true }));
   } catch (chErr) {
-    if (chErr.code === '42P01' || chErr.message?.includes('does not exist')) return;
+    if (chErr.code === '42P01' || chErr.message?.includes('does not exist')) return false;
     showToast(t('toast.failed_to_load'), 'error');
-    return;
+    return false;
   }
   state.allHabits = habits || [];
   // Normalize any legacy frequency_rule formats
@@ -806,8 +809,6 @@ async function refreshHabits(force = false) {
   // Automatic habits validate themselves: record any missed occurrences
   // and step next_due forward before anything renders.
   await rollAutoHabits();
-
-  _lastRefreshHabits = Date.now();
 
   // Categories already loaded via loadHabitCategories() above
   if (state.currentView === 'habits') {
@@ -1159,6 +1160,7 @@ function setHabitFilter(filter) {
 function renderHabits() {
   const grid = document.getElementById('habitCategoryGrid');
   if (!grid) return;
+  closeBucketPicker(); // a body-level picker must not outlive the repaint
 
   // A background sharing sync can re-render while the user is typing in a
   // quick-add box — keep the in-progress text (and focus) across the render.
@@ -1326,7 +1328,7 @@ function renderHabitNavButtons(categoryIdList) {
     const cat = _habitCatMap.get(catId);
     const isShared = cat?.name === SHARED_CATEGORY;
     const isSection = isSectionRow(cat);
-    const color = isShared ? '#a78bfa' : (cat?.color || GENERAL_CATEGORY_COLOR);
+    const color = isShared ? SHARED_CATEGORY_COLOR : (cat?.color || GENERAL_CATEGORY_COLOR);
     const shortname = cat?.shortname || '';
     const displayName = isShared ? t('sharing.shared') : (shortname || cat?.name || t('common.category_default'));
     const count = isSection
@@ -1419,7 +1421,7 @@ function renderHabitCategoryCard(catId) {
   const totalInCat = state.allHabits.filter(c => catIdForHabit(c) === catId).length;
   const overdueCount = state.allHabits.filter(c => catIdForHabit(c) === catId && habitDueStatus(c) === 'overdue').length;
 
-  const catColor = isSharedDeck ? '#a78bfa' : (cat?.color || GENERAL_CATEGORY_COLOR);
+  const catColor = isSharedDeck ? SHARED_CATEGORY_COLOR : (cat?.color || GENERAL_CATEGORY_COLOR);
   const statsText = `${totalInCat} habit${totalInCat !== 1 ? 's' : ''}` + (overdueCount > 0 ? ` · <span style="color:var(--red)">${overdueCount} ${t('habits.overdue').toLowerCase()}</span>` : '');
 
   const shareableHabits = state.allHabits.filter(h => catIdForHabit(h) === catId && !h.shared_id);
@@ -1586,11 +1588,11 @@ function formatHabitRelative(d, now = new Date()) {
 // HABIT CRUD
 // ===================================================================
 function addHabitModalHTML() {
-  return `<div class="modal"><h2>` + lucideIcon("repeat",20) + ` ${t('habits.add_habit')}</h2><label>${t('common.name')}</label><textarea id="newHabitName" placeholder="${t('habits.habit_placeholder')}" maxlength="1000" data-action="save-new-habit-on-enter" rows="1" style="resize:none;overflow:hidden;"></textarea><label>${t('habits.frequency_rule_label')}</label><div id="newHabitFreqPicker"></div><label>${t('common.category')}</label><select id="newHabitCategory"></select><div id="newHabitGroupRow" style="display:none"></div><label>${t('habits.last_done_optional')}</label><input type="date" id="newHabitLastDone"><label>${t('habits.end_date_optional')}</label><input type="date" id="newHabitEndDate"><label class="habit-draft-toggle"><input type="checkbox" id="newHabitDraft"><span>${t("habits.save_as_draft")} (${t("habits.draft_no_due")})</span></label><label class="habit-draft-toggle"><input type="checkbox" id="newHabitAuto"><span>${t("habits.auto_toggle")}</span></label><div class="modal-actions"><button class="modal-cancel" data-action="close-add-habit-modal">${t('common.cancel')}</button><button class="modal-save" data-action="save-new-habit">${t("common.create")}</button></div></div>`;
+  return `<div class="modal"><h2>` + lucideIcon("repeat",20) + ` ${t('habits.add_habit')}</h2><label>${t('common.name')}</label><textarea id="newHabitName" placeholder="${t('habits.habit_placeholder')}" maxlength="1000" data-action="save-new-habit-on-enter" rows="1" style="resize:none;overflow:hidden;"></textarea><label>${t('habits.frequency_rule_label')}</label><div id="newHabitFreqPicker"></div><label>${t('common.category')}</label><span id="newHabitCategoryField"></span><div id="newHabitGroupRow" style="display:none"></div><label>${t('habits.last_done_optional')}</label><input type="date" id="newHabitLastDone"><label>${t('habits.end_date_optional')}</label><input type="date" id="newHabitEndDate"><label class="habit-draft-toggle"><input type="checkbox" id="newHabitDraft"><span>${t("habits.save_as_draft")} (${t("habits.draft_no_due")})</span></label><label class="habit-draft-toggle"><input type="checkbox" id="newHabitAuto"><span>${t("habits.auto_toggle")}</span></label><div class="modal-actions"><button class="modal-cancel" data-action="close-add-habit-modal">${t('common.cancel')}</button><button class="modal-save" data-action="save-new-habit">${t("common.create")}</button></div></div>`;
 }
 
 function editHabitModalHTML() {
-  return `<div class="modal"><h2 id="editHabitTitle">` + lucideIcon("pencil",20) + ` ${t('habits.edit_habit')}</h2><input type="hidden" id="editHabitId"><label id="editHabitNameLabel">${t('common.name')}</label><textarea id="editHabitName" maxlength="1000" rows="1" style="resize:none;overflow:hidden;"></textarea><label id="editHabitFreqLabel">${t('habits.frequency_rule')}</label><div id="editHabitFreqPicker"></div><label id="editHabitCategoryLabel">${t('common.category')}</label><select id="editHabitCategory"></select><label id="editHabitLastDoneLabel">${t('habits.last_done_optional')}</label><input type="date" id="editHabitLastDone"><label id="editHabitEndDateLabel">${t('habits.end_date_optional')}</label><input type="date" id="editHabitEndDate"><label class="habit-draft-toggle"><input type="checkbox" id="editHabitAuto"><span>${t("habits.auto_toggle")}</span></label><div class="modal-actions"><button class="modal-cancel" data-action="close-edit-habit-modal" id="editHabitCancelBtn">${t('common.cancel')}</button><button class="modal-save" data-action="save-edit-habit" id="editHabitSaveBtn">${t('common.save')}</button></div></div>`;
+  return `<div class="modal"><h2 id="editHabitTitle">` + lucideIcon("pencil",20) + ` ${t('habits.edit_habit')}</h2><input type="hidden" id="editHabitId"><label id="editHabitNameLabel">${t('common.name')}</label><textarea id="editHabitName" maxlength="1000" rows="1" style="resize:none;overflow:hidden;"></textarea><label id="editHabitFreqLabel">${t('habits.frequency_rule')}</label><div id="editHabitFreqPicker"></div><label id="editHabitCategoryLabel">${t('common.category')}</label><span id="editHabitCategoryField"></span><label id="editHabitLastDoneLabel">${t('habits.last_done_optional')}</label><input type="date" id="editHabitLastDone"><label id="editHabitEndDateLabel">${t('habits.end_date_optional')}</label><input type="date" id="editHabitEndDate"><label class="habit-draft-toggle"><input type="checkbox" id="editHabitAuto"><span>${t("habits.auto_toggle")}</span></label><div class="modal-actions"><button class="modal-cancel" data-action="close-edit-habit-modal" id="editHabitCancelBtn">${t('common.cancel')}</button><button class="modal-save" data-action="save-edit-habit" id="editHabitSaveBtn">${t('common.save')}</button></div></div>`;
 }
 
 function habitSnoozeModalHTML() {
@@ -1606,25 +1608,31 @@ function addHabitCategoryModalHTML() {
 }
 
 function editHabitCategoryModalHTML() {
-  return `<div class="modal"><h2>` + lucideIcon("pencil",20) + ` ${t('habits.edit_category')}</h2><input type="hidden" id="editHabitCatOldName"><label>${t('habits.category_name')}</label><input type="text" id="editHabitCatName" maxlength="80" data-action="save-edit-habit-category-on-enter"><label>${t('common.section_parent')}</label><select id="editHabitCatParent"></select><div class="modal-row"><div class="modal-field"><label>${t('common.shortname')}</label><input type="text" id="editHabitCatShortname" maxlength="20" placeholder="${t('common.shortname_placeholder')}" data-action="save-edit-habit-category-on-enter"></div><div class="modal-field"><label>${t('common.color')}</label><input type="color" id="editHabitCatColor"></div></div><div class="modal-actions"><button class="modal-cancel" data-action="close-edit-habit-category-modal">${t('common.cancel')}</button><button class="modal-save" data-action="save-edit-habit-category">${t('common.save')}</button></div></div>`;
+  return `<div class="modal"><h2>` + lucideIcon("pencil",20) + ` ${t('habits.edit_category')}</h2><input type="hidden" id="editHabitCatOldName"><label>${t('habits.category_name')}</label><input type="text" id="editHabitCatName" maxlength="80" data-action="save-edit-habit-category-on-enter"><label>${t('common.section_parent')}</label><span id="editHabitCatParentField"></span><div class="modal-row"><div class="modal-field"><label>${t('common.shortname')}</label><input type="text" id="editHabitCatShortname" maxlength="20" placeholder="${t('common.shortname_placeholder')}" data-action="save-edit-habit-category-on-enter"></div><div class="modal-field"><label>${t('common.color')}</label><input type="color" id="editHabitCatColor"></div></div><div class="modal-actions"><button class="modal-cancel" data-action="close-edit-habit-category-modal">${t('common.cancel')}</button><button class="modal-save" data-action="save-edit-habit-category">${t('common.save')}</button></div></div>`;
 }
 
 /** Fill the edit modal's parent picker: Root + sections, excluding the
  *  row being edited and its descendants. */
 function populateHabitParentSelect(currentRow) {
-  const sel = document.getElementById('editHabitCatParent');
-  if (!sel) return;
-  const excluded = new Set();
-  if (currentRow) {
-    excluded.add(currentRow.id);
-    const node = _habitTree.byId.get(currentRow.id);
-    if (node) for (const d of descendantsOf(node)) excluded.add(d.id);
-  }
-  const sections = [..._habitTree.byId.values()]
-    .filter(n => n.kind === 'section' && !excluded.has(n.id) && !n.row.is_protected);
-  sel.innerHTML = `<option value="">${esc(t('common.section_root'))}</option>` + sections
-    .map(n => `<option value="${esc(n.id)}">${esc(privacyPathLabel('habit_categories', n, _habitTree.byId))}</option>`).join('');
-  sel.value = currentRow?.parent_id || '';
+  const field = document.getElementById('editHabitCatParentField');
+  if (!field) return;
+  mountBucketPicker(field, {
+    id: 'editHabitCatParent',
+    value: currentRow?.parent_id || '',
+    ariaLabel: t('common.section_parent'),
+    options: () => {
+      const excluded = new Set();
+      if (currentRow) {
+        excluded.add(currentRow.id);
+        const node = _habitTree.byId.get(currentRow.id);
+        if (node) for (const d of descendantsOf(node)) excluded.add(d.id);
+      }
+      return [bucketRootOption(), ...[..._habitTree.byId.values()]
+        .filter(n => n.kind === 'section' && !excluded.has(n.id) && !n.row.is_protected)
+        .map(n => bucketNodeOption('habit_categories', n, _habitTree.byId,
+          { color: n.row.color || SECTION_DEFAULT_COLOR }))];
+    },
+  });
 }
 
 function initHabitModals() {
@@ -1689,8 +1697,7 @@ function openAddHabitModal(opts = {}) {
   document.getElementById('newHabitDraft').checked = false;
   const newAutoEl = document.getElementById('newHabitAuto'); if (newAutoEl) newAutoEl.checked = false;
   buildFrequencyPicker(document.getElementById('newHabitFreqPicker'), '');
-  populateHabitCategorySelect('newHabitCategory');
-  document.getElementById('newHabitCategory').value = catId;
+  populateHabitCategorySelect('newHabitCategory', null, catId);
   // Group select, the shared modal component (events use it too);
   // hidden entirely until sharing is ready and a group exists.
   renderShareGroupSelectRow(document.getElementById('newHabitGroupRow'),
@@ -1723,19 +1730,30 @@ function shareHabitFromAdd(btn) {
   }, { showAssignees: false });
 }
 
-function populateHabitCategorySelect(selectId, currentCatId) {
-  const sel = document.getElementById(selectId);
-  // Buckets only (items can never sit in a section), in tree order,
-  // labelled by full path so same-named buckets stay distinguishable.
-  const bucketNodes = [..._habitTree.byId.values()]
+/** The bucket choices as picker rows (bucket-picker.js): buckets
+ *  only (items can never sit in a section), tree order, segment-masked
+ *  with their eyes. Shared joins last, in its violet, only for a habit
+ *  already sitting in it. Welcome's quick-add and the add/edit modals
+ *  ask here, so they cannot drift. */
+function habitBucketPickerOptions(currentCatId) {
+  const options = [..._habitTree.byId.values()]
     .filter(n => n.kind === 'bucket' && n.id !== _sharedHabitCatId)
-    .sort((a, b) => compareOrderKeys(orderKeyOf(a, _habitTree.byId), orderKeyOf(b, _habitTree.byId)));
-  // Include Shared only if the habit being edited is already in __shared__
-  const includeShared = currentCatId && currentCatId === _sharedHabitCatId;
-  sel.innerHTML = bucketNodes.map(n => {
-    const label = n.row.is_protected ? t('common.category_default') : getHabitCatPath(n.id);
-    return `<option value="${esc(n.id)}">${esc(label)}</option>`;
-  }).join('') + (includeShared ? `<option value="${esc(_sharedHabitCatId)}">${esc(t('sharing.shared'))}</option>` : '');
+    .sort((a, b) => compareOrderKeys(orderKeyOf(a, _habitTree.byId), orderKeyOf(b, _habitTree.byId)))
+    .map(n => bucketNodeOption('habit_categories', n, _habitTree.byId,
+      { color: n.row.color || GENERAL_CATEGORY_COLOR }));
+  const shared = currentCatId === _sharedHabitCatId ? _habitTree.byId.get(_sharedHabitCatId) : null;
+  if (shared) options.push(bucketNodeOption('habit_categories', shared, _habitTree.byId,
+    { color: SHARED_CATEGORY_COLOR }));
+  return options;
+}
+
+function populateHabitCategorySelect(selectId, currentCatId, value) {
+  mountBucketPicker(document.getElementById(selectId + 'Field'), {
+    id: selectId,
+    options: () => habitBucketPickerOptions(currentCatId),
+    value: value ?? currentCatId ?? '',
+    ariaLabel: t('common.category'),
+  });
 }
 
 async function addHabitFromInput(inputEl) {
@@ -1783,6 +1801,7 @@ async function saveNewHabit() {
       name,
       frequency_rule: freq,
       creator_category: catName,
+      origin: originStamp(catRow?.id || catId, catName),
       created_by: actor,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -1863,13 +1882,13 @@ async function saveNewHabit() {
   await refreshHabits();
 }
 
-function editHabitInline(habitId, itemEl, opts = {}) {
+async function editHabitInline(habitId, itemEl, opts = {}) {
   const habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
   // Editing — double-click here, the modal below — is explicit
   // intent, so the habit reveals first. No re-render: the editor is
   // about to replace this row's name in place.
-  revealPrivacy(privacyKey('habits', habitId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('habits', habitId), { rerender: false, masked: isMasked(habitPrivacyChain(habit)) })) return;
   const nameEl = opts.nameEl || (itemEl
     ? itemEl.querySelector('.habit-name')
     : document.querySelector(`.habit-item[data-habit-id="${habitId}"] .habit-name`));
@@ -1901,18 +1920,23 @@ function editHabitInline(habitId, itemEl, opts = {}) {
   const catLabel = document.createElement('label');
   catLabel.className = 'inline-edit-label';
   catLabel.textContent = t('common.category');
-  const catSelect = document.createElement('select');
-  catSelect.className = 'inline-edit-input';
-  const catRows = Array.from(_habitCatMap.values()).filter(c => c.name !== SHARED_CATEGORY).sort((a, b) => a.sort_order - b.sort_order);
-  catRows.forEach(c => {
-    const opt = document.createElement('option');
-    opt.value = c.id;
-    opt.textContent = c.is_protected ? t('common.category_default') : (isMasked(habitNodePrivacyChain(c.id)) ? PRIVACY_MASK : c.name);
-    if (c.id === catIdForHabit(habit)) opt.selected = true;
-    catSelect.appendChild(opt);
+  // The shared coloured picker over exactly the rows the select
+  // offered, in its order — every non-Shared row by sort_order,
+  // sections included, which is this editor's standing offer and not
+  // this sweep's to narrow. Paths now read segment-masked with eyes
+  // where the select could only dot the whole name.
+  const catField = document.createElement('span');
+  const catSelect = mountBucketPicker(catField, {
+    value: catIdForHabit(habit), ariaLabel: t('common.category'),
+    options: () => Array.from(_habitCatMap.values())
+      .filter(c => c.name !== SHARED_CATEGORY)
+      .sort((a, b) => a.sort_order - b.sort_order)
+      .map(c => _habitTree.byId.get(c.id)).filter(Boolean)
+      .map(n => bucketNodeOption('habit_categories', n, _habitTree.byId,
+        { color: n.row.color || GENERAL_CATEGORY_COLOR })),
   });
   catRow.appendChild(catLabel);
-  catRow.appendChild(catSelect);
+  catRow.appendChild(catField);
 
   // End date row — empty means no end date (clearing the input removes it)
   const endRow = document.createElement('div');
@@ -2057,10 +2081,10 @@ function editHabitInline(habitId, itemEl, opts = {}) {
   });
 }
 
-function openEditHabitModal(habitId) {
+async function openEditHabitModal(habitId) {
   const habit = state.allHabits.find(c => c.id === habitId);
   if (!habit) return;
-  revealPrivacy(privacyKey('habits', habitId), { rerender: false });
+  if (!await revealPrivacy(privacyKey('habits', habitId), { rerender: false, masked: isMasked(habitPrivacyChain(habit)) })) return;
   const modal = document.getElementById('editHabitModal');
   modal.innerHTML = editHabitModalHTML();
 
@@ -2070,7 +2094,6 @@ function openEditHabitModal(habitId) {
   setTimeout(() => autoResizeTextarea(editNameEl), 0);
   buildFrequencyPicker(document.getElementById('editHabitFreqPicker'), habit.frequency_rule);
   populateHabitCategorySelect('editHabitCategory', catIdForHabit(habit));
-  document.getElementById('editHabitCategory').value = catIdForHabit(habit);
   // Populate last done date
   const lastDone = getHabitLastDone(habitId);
   const lastDoneInput = document.getElementById('editHabitLastDone');
@@ -2608,7 +2631,7 @@ async function editHabitCompletion(compId) {
   // pretending to be hidden the moment one of them is on screen.
   const habit = state.allHabits.find(h => h.id === comp.habit_id);
   if (habit && isMasked(habitPrivacyChain(habit))) {
-    revealPrivacy(privacyKey('habits', habit.id), { rerender: false });
+    if (!await revealPrivacy(privacyKey('habits', habit.id), { rerender: false })) return;
     renderHabitHistoryList(habit.id, habit);
   }
   const d = new Date(comp.completed_at);
@@ -2970,7 +2993,7 @@ const habitAttachments = createAttachmentQueue({
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
 function habitAttachmentPending(id) { return habitAttachments.pendingFor(id); }
-window.attachToHabit = (id, el) => { revealPrivacy(privacyKey('habits', id), { rerender: false }); return habitAttachments.attach(id, el); };
+window.attachToHabit = async (id, el) => { const habit = state.allHabits.find(h => h.id === id); if (!await revealPrivacy(privacyKey('habits', id), { rerender: false, masked: habit ? isMasked(habitPrivacyChain(habit)) : true })) return; return habitAttachments.attach(id, el); };
 window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el);
 window.cancelHabitAttachment = (id, fileId, el) => habitAttachments.cancel(id, fileId, el);
 window.retryHabitAttachment = (id, fileId, el) => habitAttachments.retry(id, fileId, el);
@@ -3068,6 +3091,10 @@ async function _doSyncSharedHabits() {
     sharedHabits.filter(sh => !localBySharedId.has(sh.id)), state.sharing, 'habits',
     async () => { if (await syncSharedHabits()) await refreshHabits(); });
 
+  const routing = sharedHabits.some(sh => !localBySharedId.has(sh.id))
+    ? await createRoutingResolver({ db: state.db, sharing: state.sharing, type: 'habit', items: sharedHabits })
+    : null;
+
   // Create or repair pointers for shared habits
   for (const sh of sharedHabits) {
     const currentPointer = localBySharedId.get(sh.id);
@@ -3102,8 +3129,13 @@ async function _doSyncSharedHabits() {
     // Double-check DB to avoid races with local pointer creation.
     const { data: existing } = await state.db.from('habits').select('id').eq('shared_id', sh.id).limit(1);
     if (existing?.length) continue;
+    // A rule writes category and category_id together, as TODOs do.
+    const routed = routing?.targetFor(sh);
     const { error } = await state.db.from('habits').insert({
-      name: '', frequency_rule: '', category: SHARED_CATEGORY, category_id: _sharedHabitCatId, is_draft: 0,
+      name: '', frequency_rule: '', is_draft: 0,
+      ...(routed
+        ? { category: routed.row.name ?? '', category_id: routed.row.id, sort_order: routed.sort_order }
+        : { category: SHARED_CATEGORY, category_id: _sharedHabitCatId }),
       shared_id: sh.id, shared_group_id: sh.group_id,
     });
     if (error) { console.warn('syncSharedHabits: failed to create pointer', sh.id, error); continue; }
@@ -3171,7 +3203,7 @@ document.addEventListener('input', e => {
   }
 });
 
-export { refreshHabits, renderHabits, initHabitModals, editHabitInline, habitActionsHtml, habitAttachmentPending, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml };
+export { refreshHabits, renderHabits, initHabitModals, editHabitInline, habitActionsHtml, habitAttachmentPending, formatFrequency, formatHabitDue, habitDueStatus, getHabitLastDone, formatHabitRelative, getHabitCompletionCount, updateHabitNextDue, habitFinishedFor, initHabitHoverDelay, isStructuredRule, normalizeFrequencyRule, STRUCTURED_PREFIXES, syncSharedHabits, repairSharedHabitPointers, loadHabitCategories, getHabitCategories, getHabitCategoryColor, getHabitCatColor, catIdForHabit, getHabitCatDisplayName, getHabitCatPath, getHabitCatOrderKey, computeNextDue, isMyCreatedSharedHabit, habitPrivacyChain, habitNodePrivacyChain, habitFrequencyHtml, habitBucketPickerOptions };
 
 window.setHabitFilter = setHabitFilter;
 window.openAddHabitModal = openAddHabitModal;
@@ -3191,7 +3223,7 @@ async function shareExistingHabit(id, el) {
     try {
       const sharedId = crypto.randomUUID();
       const actor = await getSharedHabitCompletionActor(groupId);
-      const catRow = _habitCatMap.get(habit.category_id || _defaultHabitCatId);
+      const catRow = _habitCatMap.get(catIdForHabit(habit));
       // Build completions list from local records
       const localCompletions = (state.allHabitCompletions || [])
         .filter(c => c.habit_id === habit.id)
@@ -3219,6 +3251,7 @@ async function shareExistingHabit(id, el) {
         name: habit.name,
         frequency_rule: habit.frequency_rule,
         creator_category: catRow?.name ?? habit.category ?? '',
+        origin: originStamp(catRow?.id, catRow?.name ?? habit.category ?? ''),
         created_by: actor,
         created_at: habit.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -3281,7 +3314,7 @@ async function shareExistingHabit(id, el) {
       // 3. Stage locally: pointer in, personal habit + completions out.
       const { data: pointer, error: ptrErr } = await state.db.from('habits').insert({
         name: '', frequency_rule: '', category: catRow?.name ?? habit.category ?? '',
-        category_id: habit.category_id || _defaultHabitCatId, is_draft: 0,
+        category_id: catRow?.id || catIdForHabit(habit), is_draft: 0,
         shared_id: sharedId, shared_group_id: groupId, next_due: nextDue,
         end_date: habit.end_date || null, is_finished: sharedFinished ? 1 : 0,
         snoozed_until: habit.snoozed_until || null,
@@ -3338,7 +3371,7 @@ async function bulkShareHabitCategory(catId, el) {
           const staged = [];
           for (const habit of items) {
             const sharedId = crypto.randomUUID();
-            const catRow = _habitCatMap.get(habit.category_id || _defaultHabitCatId);
+            const catRow = _habitCatMap.get(catIdForHabit(habit));
             const localCompletions = (state.allHabitCompletions || [])
               .filter(c => c.habit_id === habit.id)
               .map(c => ({ id: crypto.randomUUID(), completed_at: c.completed_at, completed_by: actor }));
@@ -3355,6 +3388,7 @@ async function bulkShareHabitCategory(catId, el) {
               id: sharedId, item_type: 'habit',
               name: habit.name, frequency_rule: habit.frequency_rule,
               creator_category: catRow?.name ?? habit.category ?? '',
+              origin: originStamp(catRow?.id, catRow?.name ?? habit.category ?? ''),
               created_by: actor,
               created_at: habit.created_at || new Date().toISOString(),
               updated_at: new Date().toISOString(),
@@ -3389,7 +3423,7 @@ async function bulkShareHabitCategory(catId, el) {
             }
             const { data: pointer, error: ptrErr } = await state.db.from('habits').insert({
               name: '', frequency_rule: '', category: catRow?.name ?? habit.category ?? '',
-              category_id: habit.category_id || _defaultHabitCatId, is_draft: 0,
+              category_id: catRow?.id || catIdForHabit(habit), is_draft: 0,
               created_at: habit.created_at || new Date().toISOString(),
               shared_id: sharedId, shared_group_id: groupId, next_due: nextDue,
               end_date: habit.end_date || null, is_finished: sharedFinished ? 1 : 0,
@@ -3465,7 +3499,7 @@ async function unshareHabit(id, el) {
       const btn = el instanceof HTMLElement ? el : document.querySelector(`[data-action="unshare-habit"][data-id="${CSS.escape(id)}"]`);
       if (btn) { btn.disabled = true; btn.classList.add('is-pending'); }
       try {
-        const catRow = _habitCatMap.get(habit.category_id || _defaultHabitCatId);
+        const catRow = _habitCatMap.get(catIdForHabit(habit));
         // Snapshots for rollback: pointer row + its completions.
         const pointerRow = { ...habit };
         const pointerCompletions = (state.allHabitCompletions || [])
@@ -3475,7 +3509,7 @@ async function unshareHabit(id, el) {
           name: habit.name || '',
           frequency_rule: habit.frequency_rule || '',
           category: catRow?.name ?? habit.category ?? '',
-          category_id: habit.category_id || _defaultHabitCatId,
+          category_id: catRow?.id || catIdForHabit(habit),
           is_draft: 0,
           next_due: habit.next_due || null,
           end_date: habit.end_date || null,
@@ -3896,7 +3930,7 @@ window.openHabitImportModal = async function() {
         const now = new Date().toISOString();
         const sharedItem = {
           id: sharedId, item_type: 'habit', name: it.name,
-          frequency_rule: it.frequency_rule, creator_category: it.catName,
+          frequency_rule: it.frequency_rule, creator_category: it.catName, origin: originStamp(it.catId, it.catName),
           created_by: actor, created_at: now, updated_at: now,
           completions: [],
         };

@@ -20,6 +20,7 @@ import {
   normalizePrivacy, privacyKey, privacyChainForNode, isMasked,
   revealPrivacyKey, clearPrivacyReveals, hasPrivacyReveals,
 } from './privacy-pure.js';
+import { ensurePrivacyUnlocked, setPrivacyGateLockHandler } from './privacy-gate.js';
 
 export {
   normalizePrivacy, privacyKey, privacyEntry, privacyChainForNode,
@@ -70,13 +71,14 @@ export function privacyActionBtn(table, row, cls = '') {
 }
 
 /**
- * A bucket/section path with each masked segment replaced, for
- * category pickers: a visible bucket inside a hidden section reads
- * "•••••••• > Bucket", so the picker stays usable without naming
- * what the user hid. `labelFor` supplies a node's plain name.
+ * A bucket/section path with each masked segment replaced, segment by
+ * segment: a visible bucket inside a hidden section is
+ * ["••••••••", "Bucket"], so a picker can mute the ancestors ahead of
+ * the name without ever holding what the user hid. `labelFor` supplies
+ * a node's plain name.
  */
-export function privacyPathLabel(table, node, byId, labelFor = (n) => n.row.name ?? '') {
-  if (!node) return '';
+export function privacyPathSegments(table, node, byId, labelFor = (n) => n.row.name ?? '') {
+  if (!node) return [];
   const nodes = [];
   const seen = new Set();
   let cur = node;
@@ -85,9 +87,12 @@ export function privacyPathLabel(table, node, byId, labelFor = (n) => n.row.name
     nodes.unshift(cur);
     cur = cur.parentId && byId ? byId.get(cur.parentId) : null;
   }
-  return nodes
-    .map(n => isMasked(privacyChainForNode(table, n.id, byId)) ? PRIVACY_MASK : labelFor(n))
-    .join(' > ');
+  return nodes.map(n => isMasked(privacyChainForNode(table, n.id, byId)) ? PRIVACY_MASK : labelFor(n));
+}
+
+/** The same path as one label, for category pickers and headers. */
+export function privacyPathLabel(table, node, byId, labelFor) {
+  return privacyPathSegments(table, node, byId, labelFor).join(' > ');
 }
 
 /**
@@ -112,9 +117,10 @@ export function bucketDisplayName(row, { emptyIsGeneral = true } = {}) {
  * from privacyLabelEyeKey over the bucket's chain: the bucket's own
  * key when it's masked, the nearest masked ancestor's when only a
  * path segment is dots, and null when nothing in the path is hidden.
- * Either eye reveals a whole subtree for the session. Category
- * pickers don't use this label — an <option> can't hold a button, so
- * their masked segments stay dots until revealed elsewhere.
+ * Either eye reveals a whole subtree for the session. The bucket
+ * picker (bucket-picker.js) paints the same dot and eye in its rows,
+ * on every single bucket choice — none is a native <select> any more,
+ * whose <option> can't hold a button.
  */
 export function bucketLabelHtml(color, name, eyeKey) {
   return `<div class="welcome-todo-cat-label" style="--cat-color:${color}"><span class="welcome-todo-cat-dot"></span><span class="bucket-label-name">${esc(name)}</span>${eyeKey ? privacyEyeBtn(eyeKey) : ''}</div>`;
@@ -135,13 +141,35 @@ function armRevealTimer() {
   }, REVEAL_IDLE_MS);
 }
 
-/** Reveal one item/bucket/section for this session and repaint. */
-export function revealPrivacy(key, { rerender = true } = {}) {
-  if (!key) return;
+/**
+ * Reveal one item/bucket/section for this session and repaint — the
+ * one chokepoint every reveal path goes through: the eyes, editing
+ * (inline, modal, completion note), attaching a file. When the
+ * biometric gate is on and the thing is actually masked, the
+ * platform verifies the user first (privacy-gate.js); a refusal
+ * reveals nothing and resolves false, and callers that were about to
+ * show content (an editor prefilled with the real text) must stop.
+ * `masked` defaults true because an eye only exists on masked
+ * content; edit paths pass their chain's verdict, so editing
+ * something visible never prompts.
+ */
+export async function revealPrivacy(key, { rerender = true, masked = true } = {}) {
+  if (!key) return false;
+  if (masked && !await ensurePrivacyUnlocked()) return false;
   revealPrivacyKey(key);
   armRevealTimer();
   if (rerender) _hooks.rerenderCurrent?.();
+  return true;
 }
+
+// The gate re-locking clears every reveal and repaints, exactly like
+// the idle minute: forgotten without a repaint, the text would sit
+// in the DOM behind a locked gate.
+setPrivacyGateLockHandler(() => {
+  if (!hasPrivacyReveals()) return;
+  clearReveals();
+  _hooks.rerenderCurrent?.();
+});
 
 /**
  * Drop every reveal. main.js calls this on tab switch and re-renders
@@ -187,7 +215,7 @@ function openPrivacyPopover(btn) {
   pop.innerHTML = `<div class="privacy-popover-title">${esc(t('privacy.title'))}</div>` + options.map(o => `
     <button type="button" role="menuitemradio" aria-checked="${o.key === current}"
       class="priority-picker-option privacy-option${o.key === current ? ' active' : ''}"
-      data-action="privacy-set" data-privacy-table="${esc(table)}" data-privacy-id="${esc(id)}" data-privacy-value="${o.key}">
+      data-action="privacy-set" data-privacy-table="${esc(table)}" data-privacy-id="${esc(id)}" data-privacy-value="${o.key}" data-privacy-current="${current}">
       ${lucideIcon(o.icon, 15, 'currentColor')}
       <span class="privacy-option-text"><span>${esc(o.label)}</span><small>${esc(o.hint)}</small></span>
       ${o.key === current ? lucideIcon('check', 14) : ''}
@@ -207,8 +235,14 @@ function openPrivacyPopover(btn) {
 }
 
 async function setPrivacy(el) {
-  const { privacyTable: table, privacyId: id, privacyValue: value } = el?.dataset || {};
+  const { privacyTable: table, privacyId: id, privacyValue: value, privacyCurrent: current } = el?.dataset || {};
   if (!table || !id) return;
+  // Unmasking by setting is a reveal with a longer life: 'visible'
+  // always can show content, and dropping an explicit 'hidden' to
+  // inherit can too. Hiding, and changes that can only hide or keep,
+  // never prompt.
+  if ((value === 'visible' || (value === 'inherit' && current === 'hidden'))
+      && !await ensurePrivacyUnlocked()) { closePrivacyPopover(); return; }
   const key = privacyKey(table, id);
   if (_pendingPrivacy.has(key)) return; // one click → one write
   _pendingPrivacy.add(key);

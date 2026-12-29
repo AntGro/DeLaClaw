@@ -238,6 +238,12 @@ function paintGeneral(out, model) {
   out.push(iconSvg('moon', 16, iconColor('moon', T.muted), x + 14, y + 13));
   out.push(textEl(x + 42, baseline(y, G.toggleRowH, G.rowLabel), S(lang, 'menu.toggle_theme'), { size: G.rowLabel, weight: 550, fill: T.text }));
   paintToggle(out, x + G.contentW - 48, y + 11, data.dark);
+  y += G.toggleRowH + G.groupMb;
+  // Biometric gate group (off, as shipped; the pane scrolls, so the
+  // modal clip shows its top exactly as the app does).
+  y = groupLabel(out, x, y, S(lang, 'privacy.gate_title'));
+  y = hintBlock(out, x, y, S(lang, 'privacy.gate_hint'));
+  dataButtonRow(out, x, y, [{ icon: 'lock', label: S(lang, 'privacy.gate_enable') }]);
 }
 
 function driveGlyph(out, x, y) {

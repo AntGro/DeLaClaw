@@ -1,32 +1,20 @@
 import { lucideIcon } from './icons.js';
-import state, { COMING_SOON, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, ALL_TABS } from './state.js';
-import { esc, showToast, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, applySectionGrid, onColorFor } from './utils.js';
+import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, SHARED_CATEGORY_COLOR, ALL_TABS } from './state.js';
+import { esc, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, renderMd, applySectionGrid, onColorFor, interactionInProgress, autoResizeTextarea, isDesktopLike } from './utils.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 import { t, getLang } from './i18n.js';
 import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isHabitSnoozed, todoDueState, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
-import { sharingGroupCardHtml, visibleMembers } from './sharing-ui.js';
-import { buildSectionTree, orderKeyOf } from './sections-pure.js';
-import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, bucketDisplayName, bucketLabelHtml, privacyLabelEyeKey, PRIVACY_MASK } from './privacy.js';
+import { sharingGroupCardHtml, sharingGroupStatsHtml, visibleMembers, memberLabel, avatarDot, refreshItemView, groupAvatarImgHtml } from './sharing-ui.js';
+import { buildSectionTree, orderKeyOf, compareOrderKeys } from './sections-pure.js';
+import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacyMaskHtml, privacyEyeBtn, privacyPathLabel, privacyPathSegments, bucketDisplayName, bucketLabelHtml, privacyLabelEyeKey, PRIVACY_MASK } from './privacy.js';
 import { resolveSharedPointers } from './shared-pointers.js';
+import { ROUTING_TYPES, sharedItemOrigin, isOwnSharedItem, matchRoutingRule, ruleMatchesOrigin, validRoutingTarget, loadRoutingRules, saveRoutingRules, sortCursors } from './shared-routing.js';
+import { bucketPickerTriggerHtml, openBucketPicker, closeBucketPicker } from './bucket-picker.js';
+import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor } from './group-messages.js';
+import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
+import { updateScrollEdgeShadows } from './item-utils.js';
 
 // ── Pure groups helpers ──
-const GROUPS_ALPHA_PHRASE = 'alpha group';
-const GROUPS_UNLOCK_KEY = 'claw_cc_groups_unlocked';
-
-/** Early-access phrase check: the exact phrase, case-insensitive, trimmed. */
-function isGroupsAlphaPhrase(value) {
-  return typeof value === 'string' && value.trim().toLowerCase() === GROUPS_ALPHA_PHRASE;
-}
-
-/**
- * Whether the Group tab shows the real interface: always once the
- * release gate is off; while it is on, on devices that entered the
- * early-access phrase and for anyone who already belongs to a group.
- */
-function groupsGateOpen({ gateOn, unlocked, groupCount }) {
-  if (!gateOn) return true;
-  return !!unlocked || groupCount > 0;
-}
-
 // Shared-items index, in tab order. The four item types do not share a
 // shape: habits carry their fields top-level, while TODOs, events and
 // list items wrap theirs in `payload`. Normalising that difference
@@ -185,6 +173,57 @@ function groupSharedRowsByBucket(rows, bucketFor) {
   return groups;
 }
 
+
+/** The reader-local day a message belongs to, or null for a stamp no
+ *  clock can read. sent_at is absolute UTC; the separator is local,
+ *  so a message near midnight sits under the day its reader lived. */
+function messageDayKey(iso) {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return null;
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The tab chip's text: the count itself, capped so three digits
+ *  never stretch the chip — 99+ says "a lot" as honestly as 214. */
+function unreadBadgeText(total) {
+  return total > 99 ? '99+' : String(total || '');
+}
+
+/**
+ * Who has seen the latest message: roster members whose cursor reaches
+ * it, the author and the reader aside (one wrote it, the other is
+ * looking at it). A former member's cursor names nobody the roster
+ * still holds, so it speaks for no one. afterCursor is the engine's
+ * own log-order comparison, handed in so this stays pure.
+ */
+function seenByMemberIds(messages, cursors, myId, memberIds, afterCursor) {
+  const latest = (messages || [])[messages.length - 1];
+  if (!latest) return [];
+  const byMember = new Map((cursors || []).map(c => [c.member_id, c]));
+  return (memberIds || []).filter(id => id !== myId && id !== latest.author_id
+    && byMember.has(id) && !afterCursor(latest, byMember.get(id)));
+}
+
+/**
+ * Which messages open and close a run of bubbles. Consecutive words
+ * from one author on one reader-local day, no more than five minutes
+ * apart, read as one utterance: the avatar and name speak once, the
+ * bubbles sit closer, and only the run's end takes the squared corner
+ * that points at its author. A stamp no clock can read runs alone.
+ */
+function messageRunFlags(messages) {
+  const joins = (a, b) => !!a && !!b && a.author_id === b.author_id
+    && messageDayKey(a.sent_at) !== null
+    && messageDayKey(a.sent_at) === messageDayKey(b.sent_at)
+    && Date.parse(b.sent_at) - Date.parse(a.sent_at) >= 0
+    && Date.parse(b.sent_at) - Date.parse(a.sent_at) <= 5 * 60 * 1000;
+  return (messages || []).map((message, i) => ({
+    first: !joins(messages[i - 1], message),
+    last: !joins(message, messages[i + 1]),
+  }));
+}
+
 // ── End pure groups helpers ──
 
 // ===================================================================
@@ -198,7 +237,7 @@ function groupSharedRowsByBucket(rows, bucketFor) {
 // ===================================================================
 
 let selectedGroupId = null;
-let _subscribed = false;
+let _subscribedTo = null; // the adapter instance subscribed, not a flag: recovery swaps it
 let _addMenuOpen = false;
 
 // Dismiss the Add/Join menu on outside click or Escape.
@@ -224,9 +263,11 @@ const STRUCTURAL_EVENTS = new Set([
 const ITEM_EVENTS = new Set(['item-added', 'item-updated', 'item-deleted', 'items-changed']);
 
 function ensureSubscribed() {
-  if (_subscribed || !state.sharing || typeof state.sharing.onUpdate !== 'function') return;
-  _subscribed = true;
+  if (_subscribedTo === state.sharing || !state.sharing || typeof state.sharing.onUpdate !== 'function') return;
+  _subscribedTo = state.sharing;
   state.sharing.onUpdate((event, detail) => {
+    if (event === 'messages-changed') { _onMessagesChanged(detail?.groupId); return; }
+    if (event === 'read-cursors-changed') { _onReadCursorsChanged(detail?.groupId); return; }
     if (ITEM_EVENTS.has(event)) {
       if (state.currentView === 'groups') refreshSharedIndex();
       return;
@@ -236,7 +277,13 @@ function ensureSubscribed() {
     // via another device's poll ('group-discovered') must not steal selection.
     if (event === 'group-created' && detail?.group?.id) selectedGroupId = detail.group.id;
     if (event === 'group-deleted' && detail?.groupId === selectedGroupId) selectedGroupId = null;
-    if (state.currentView === 'groups') renderGroups();
+    // Creating, joining and inviting are this device's own actions and
+    // repaint now (an invite just sent should clear its box); every
+    // other structural event can arrive from a poll, so it is external
+    // — held while something typed is under the user's hands.
+    const own = ['group-created', 'group-joined', 'member-invited'].includes(event);
+    updateGroupUnreadCounts();
+    if (state.currentView === 'groups') renderGroups(false, { external: !own });
   });
 }
 
@@ -293,10 +340,10 @@ function _shortDay(dateStr) {
 // which is the one failure this feature can't have; with no copy at
 // all, the pane says it's loading rather than guessing.
 const INDEX_POINTER_TABLES = {
-  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at', bucketTable: 'todo_categories', bucketFk: 'category_id' },
-  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at', bucketTable: 'habit_categories', bucketFk: 'category_id' },
+  todo: { table: 'todos', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at,sort_order', bucketTable: 'todo_categories', bucketFk: 'category_id' },
+  habit: { table: 'habits', columns: 'id,shared_id,shared_group_id,category_id,category,privacy,updated_at,sort_order', bucketTable: 'habit_categories', bucketFk: 'category_id' },
   event: { table: 'events', columns: 'id,shared_id,shared_group_id,privacy,updated_at' },
-  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy,updated_at', bucketTable: 'lists', bucketFk: 'list_id' },
+  list_item: { table: 'list_items', columns: 'id,shared_id,shared_group_id,list_id,privacy,updated_at,sort_order', bucketTable: 'lists', bucketFk: 'list_id' },
 };
 let _indexPrivacy = null; // { pointers: Map<type, Map<groupId:sharedId, row>>, trees: Map<table, byId> }
 let _indexPrivacyLoad = null; // in-flight load, so overlapping renders share one
@@ -338,7 +385,10 @@ async function loadIndexPrivacy() {
         }
         pointers.set(type, byShared);
       });
-      _indexPrivacy = { pointers, trees };
+      // Raw rows ride along for the Routing pane's sort cursors:
+      // a routed item joins the bottom of a bucket that holds
+      // personal items too, not just pointers.
+      _indexPrivacy = { pointers, trees, rows: new Map(specs.map(([type], i) => [type, pointerRows[i] || []])) };
     } catch (e) {
       // Keep the last good copy: stale flags mask almost everything
       // the fresh ones would, and that's far better than none.
@@ -574,7 +624,7 @@ function refreshSharedIndex() {
   const selected = selectedGroupId ? groups.find(g => g.id === selectedGroupId) : null;
   if (!selected) return;
   const stats = layout.querySelector('.groups-detail .sharing-group-stats');
-  if (stats) stats.textContent = _groupMetaText(selected);
+  if (stats) stats.innerHTML = sharingGroupStatsHtml(selected);
   // Counts land at once; the pane waits for fresh pointers, because
   // the change that triggered this may be the pointer sync planting
   // a row in a hidden bucket. Only the pane's innerHTML moves, so an
@@ -644,16 +694,1448 @@ export async function groupsOpenSharedItem(groupId, itemType, sharedId, el) {
   }
 }
 
+// ── Routing ──
+// Where items other members share land here. The pane lists the
+// origins actually received — B never sees A's tree, only the buckets
+// items arrived from — grouped by member, then type, each origin with
+// the bucket of mine it goes to. The sharer is named here, unlike the
+// index: a rule is about a person, so hiding who would make the pane
+// unusable; the index invariant is untouched. A hidden origin bucket
+// reads by its real name, by decision — sharing an item from it shares
+// the name with the group. My own hidden target stays dots with its
+// eye, exactly as everywhere else.
+//
+// Item-level polls never repaint this pane (refreshSharedIndex touches
+// only the index and the counts), so an open target picker keeps its
+// DOM; the counts catch up on the next visit or rule change. The
+// picker is the shared bucket picker (bucket-picker.js): my buckets
+// in their own colours, Shared in its violet, a hidden bucket dots
+// with its eye. The origin side stays uncoloured — the stamp carries
+// a name and an id, never the sharer's colour, and inventing one
+// would paint a filing system nobody chose.
+
+let _groupSubview = 'items'; // 'items' | 'routing' | 'messages' | 'members'
+let _routing = null;         // { groupId, rules, myId }
+const _routingPending = new Set();
+
+async function loadRouting(group) {
+  const [rules, myId] = await Promise.all([
+    loadRoutingRules(state.db),
+    state.sharing.getCurrentMemberId(group.id).catch(() => null),
+  ]);
+  _routing = { groupId: group.id, rules, myId };
+  return _routing;
+}
+
+/** One received item's placement here: its pointer and the bucket row
+ *  it sits in, resolved exactly as the index resolves it. */
+function routingPlacement(group, type, item) {
+  const pointer = _indexPrivacy?.pointers.get(type)?.get(`${group.id}:${item.id}`) || null;
+  const bucketId = pointer ? indexRowLocal(group, { type, item }).bucket?.id : null;
+  const table = ROUTING_TYPES[type].bucketTable;
+  const row = bucketId ? _indexPrivacy.trees.get(table)?.get(bucketId)?.row : null;
+  return { pointer, bucket: row || null, inShared: !!pointer && (!row || row.name === SHARED_CATEGORY) };
+}
+
+/**
+ * The pane's model: member → type → origins received, each with its
+ * items and its rule, plus the type's catch-all. Pre-stamp items join
+ * the stamped origin of the same name when exactly one carries it, so
+ * a bucket does not appear twice for having a history. A rule whose
+ * origin has no items left (or whose member left) still appears —
+ * rules are never silently dropped. Items with no bucket recorded at
+ * all have no origin to name; only the catch-all can take them.
+ */
+function routingModel(group) {
+  const { rules, myId } = _routing;
+  const members = new Map();
+  const slot = (memberId, type) => {
+    if (!members.has(memberId)) members.set(memberId, new Map());
+    const byType = members.get(memberId);
+    if (!byType.has(type)) byType.set(type, { origins: new Map(), items: [] });
+    return byType.get(type);
+  };
+  for (const item of state.sharing.getItems(group.id)) {
+    const type = item.item_type;
+    if (!ROUTING_TYPES[type] || isOwnSharedItem(item, myId)) continue;
+    const origin = sharedItemOrigin(item);
+    if (!origin.member_id) continue;
+    const s = slot(origin.member_id, type);
+    s.items.push(item);
+    if (!origin.bucket_id && typeof origin.bucket_name !== 'string') continue;
+    const key = origin.bucket_id ? `id:${origin.bucket_id}` : `name:${origin.bucket_name}`;
+    if (!s.origins.has(key)) s.origins.set(key, { origin, items: [] });
+    s.origins.get(key).items.push(item);
+  }
+  const groupRules = rules.filter(r => r.group_id === group.id);
+  for (const [memberId, byType] of members) {
+    for (const [type, s] of byType) {
+      for (const [key, entry] of [...s.origins]) {
+        if (entry.origin.bucket_id) continue;
+        const stamped = [...s.origins.values()]
+          .filter(e => e.origin.bucket_id && e.origin.bucket_name === entry.origin.bucket_name);
+        if (stamped.length === 1) {
+          stamped[0].items.push(...entry.items);
+          s.origins.delete(key);
+        }
+      }
+    }
+  }
+  for (const rule of groupRules) {
+    if (rule.member_id === myId) continue;
+    const s = slot(rule.member_id, rule.type);
+    if (!rule.catch_all && ![...s.origins.values()].some(e => ruleMatchesOrigin(rule, e.origin))) {
+      s.origins.set(`rule:${rule.id}`, {
+        origin: { member_id: rule.member_id, bucket_id: rule.bucket_id || null, bucket_name: rule.bucket_name ?? null },
+        items: [],
+      });
+    }
+  }
+  for (const [memberId, byType] of members) {
+    for (const [type, s] of byType) {
+      const mine = groupRules.filter(r => r.member_id === memberId && r.type === type);
+      s.catchAll = mine.find(r => r.catch_all) || null;
+      for (const entry of s.origins.values()) {
+        entry.rule = mine.find(r => !r.catch_all && ruleMatchesOrigin(r, entry.origin)) || null;
+      }
+      s.origins = [...s.origins.values()].sort((a, b) =>
+        String(a.origin.bucket_name ?? '').localeCompare(String(b.origin.bucket_name ?? '')));
+    }
+  }
+  return members;
+}
+
+/** My buckets for one type, tree order: colour, path segment-masked
+ *  (whole and in pieces, so the picker can mute the ancestors), and
+ *  the eye of any dots in that path. */
+function routingBucketOptions(type) {
+  const table = ROUTING_TYPES[type].bucketTable;
+  const byId = _indexPrivacy?.trees.get(table);
+  if (!byId) return [];
+  const labelFor = n => bucketDisplayName(n.row, { emptyIsGeneral: table !== 'lists' });
+  return [...byId.values()]
+    .filter(n => n.kind === 'bucket' && n.row.name !== SHARED_CATEGORY)
+    .sort((a, b) => compareOrderKeys(orderKeyOf(a, byId), orderKeyOf(b, byId)))
+    .map(n => {
+      const segments = privacyPathSegments(table, n, byId, labelFor);
+      return {
+        id: n.id, row: n.row, segments, label: segments.join(' > '),
+        color: n.row.color || GENERAL_CATEGORY_COLOR,
+        eyeKey: privacyLabelEyeKey(privacyChainForNode(table, n.id, byId)),
+      };
+    });
+}
+
+function routingTargetHtml(type, rule, attrs) {
+  const options = routingBucketOptions(type);
+  const table = ROUTING_TYPES[type].bucketTable;
+  const byId = _indexPrivacy?.trees.get(table);
+  const targetRow = rule ? byId?.get(rule.target_id)?.row : null;
+  const broken = !!rule && !validRoutingTarget(targetRow);
+  // A hidden target says so under the picker, eye in hand: items
+  // routed there mask on arrival, and that must never read as items
+  // vanishing. Under, never beside — beside, the note's width pushed
+  // the trigger out of its column and stranded the arrow, so the row
+  // stopped matching its neighbours. The trigger already wears the
+  // dots, so the note does not repeat them. A broken target's note
+  // sits in the same place, for the same reason.
+  let hiddenNote = '';
+  if (rule && !broken) {
+    const node = byId.get(rule.target_id);
+    const chain = privacyChainForNode(table, node.id, byId);
+    if (isMasked(chain)) {
+      const eyeKey = privacyLabelEyeKey(chain);
+      hiddenNote = `<span class="groups-routing-note groups-routing-hidden">${esc(t('groups.routing_hidden_target'))}${eyeKey ? privacyEyeBtn(eyeKey) : ''}</span>`;
+    }
+  }
+  const target = rule && !broken ? options.find(o => o.id === rule.target_id) : null;
+  const label = broken ? t('groups.routing_missing_bucket') : target ? target.label : t('sharing.shared');
+  return `<span class="groups-routing-target">
+      ${bucketPickerTriggerHtml({
+        label,
+        color: target ? target.color : SHARED_CATEGORY_COLOR,
+        icon: broken ? 'alert-triangle' : null,
+        ariaLabel: `${t('groups.routing_goes_to')}: ${label}`,
+        attrs: `data-action="groups-routing-target" ${attrs}`,
+      })}
+      ${broken ? `<span class="groups-routing-note groups-routing-broken">${lucideIcon('alert-triangle', 13, 'currentColor')} ${esc(t('groups.routing_broken'))}</span>` : ''}
+      ${hiddenNote}
+    </span>`;
+}
+
+function routingCountHtml(group, type, items) {
+  const inShared = items.filter(item => routingPlacement(group, type, item).inShared).length;
+  if (!items.length) return '';
+  return `<span class="groups-routing-count">${esc(inShared
+    ? t('groups.routing_in_shared', inShared, items.length)
+    : items.length === 1 ? t('groups.routing_item_one') : t('groups.routing_items', items.length))}</span>`;
+}
+
+function routingHtml(group) {
+  if (!_indexPrivacy || _routing?.groupId !== group.id) return `<p class="setting-hint">${t('common.loading')}</p>`;
+  const members = routingModel(group);
+  if (!members.size) {
+    return `<div class="groups-shared-empty">
+        ${lucideIcon('git-branch', 22, 'var(--muted)')}
+        <p>${t('groups.routing_empty')}</p>
+      </div>`;
+  }
+  const roster = new Map((group.members || []).map(m => [m.member_id, m]));
+  const typeOrder = ['todo', 'habit', 'list_item'];
+  const cards = [...members.entries()].map(([memberId, byType]) => {
+    const member = roster.get(memberId);
+    const name = member ? memberLabel(member) : t('groups.routing_former_member');
+    const sections = typeOrder.filter(type => byType.has(type)).map(type => {
+      const s = byType.get(type);
+      const meta = SHARED_INDEX_SECTIONS[type];
+      const rows = s.origins.map(entry => {
+        const originName = entry.origin.bucket_name === ''
+          ? t('common.category_default')
+          : (entry.origin.bucket_name ?? t('groups.routing_unnamed_bucket'));
+        const attrs = `data-group-id="${esc(group.id)}" data-member-id="${esc(memberId)}" data-item-type="${type}" data-bucket-id="${esc(entry.origin.bucket_id || '')}" data-bucket-name="${esc(entry.origin.bucket_name ?? '')}" data-has-bucket-name="${typeof entry.origin.bucket_name === 'string' ? '1' : ''}"`;
+        return `<div class="groups-routing-row">
+            <span class="groups-routing-origin">${lucideIcon('folder', 14, 'currentColor')} <span class="groups-routing-origin-name">${esc(originName)}</span> ${routingCountHtml(group, type, entry.items)}</span>
+            <span class="groups-routing-arrow">${lucideIcon('arrow-right', 14, 'var(--muted)')}</span>
+            ${routingTargetHtml(type, entry.rule, attrs)}
+          </div>`;
+      }).join('');
+      // The catch-all takes what no origin rule does — other buckets,
+      // and old items with no bucket recorded.
+      const rest = s.items.filter(item => !s.origins.some(e => e.rule && e.items.includes(item)));
+      const catchAttrs = `data-group-id="${esc(group.id)}" data-member-id="${esc(memberId)}" data-item-type="${type}" data-catch-all="1"`;
+      return `<div class="groups-routing-type">
+          <h6 class="groups-routing-type-name">${lucideIcon(meta.icon, 14, 'currentColor')} ${t(meta.labelKey)}</h6>
+          ${rows}
+          <div class="groups-routing-row groups-routing-catchall">
+            <span class="groups-routing-origin">${lucideIcon('layers', 14, 'currentColor')} <span class="groups-routing-origin-name">${esc(t('groups.routing_anything_else'))}</span> ${routingCountHtml(group, type, rest)}</span>
+            <span class="groups-routing-arrow">${lucideIcon('arrow-right', 14, 'var(--muted)')}</span>
+            ${routingTargetHtml(type, s.catchAll, catchAttrs)}
+          </div>
+        </div>`;
+    }).join('');
+    return `<section class="groups-routing-card">
+        <h5 class="groups-routing-member">${member ? avatarDot(member, 22) : lucideIcon('users', 16, 'currentColor')} <span>${esc(name)}</span></h5>
+        ${sections}
+      </section>`;
+  }).join('');
+  return `<p class="setting-hint groups-routing-hint">${t('groups.routing_hint')}</p>${cards}`;
+}
+
+function paintRouting(group) {
+  closeBucketPicker(); // the pane it anchored to is about to be replaced
+  const pane = document.querySelector('#groupsView .groups-routing');
+  if (pane && pane.dataset.groupId === group.id) pane.innerHTML = routingHtml(group);
+}
+
+/** One routing row, resolved from its trigger: the rule standing on it
+ *  and the rules that would stand beside a new one. The picker and the
+ *  apply both ask here, so the row opened is the row written. */
+function routingRow(el) {
+  const groupId = el?.dataset.groupId;
+  const group = state.sharing?.getAllGroups().find(g => g.id === groupId);
+  if (!group || _routing?.groupId !== groupId) return null;
+  const { memberId, itemType: type } = el.dataset;
+  const catchAll = el.dataset.catchAll === '1';
+  const key = `${groupId}:${memberId}:${type}:${catchAll ? '*' : el.dataset.bucketId || el.dataset.bucketName}`;
+  const sameRule = r => r.group_id === groupId && r.member_id === memberId && r.type === type
+    && (catchAll ? r.catch_all : !r.catch_all && ruleMatchesOrigin(r, {
+      bucket_id: el.dataset.bucketId || null,
+      bucket_name: el.dataset.hasBucketName ? el.dataset.bucketName : null,
+    }));
+  return {
+    group, groupId, memberId, type, catchAll, key,
+    others: _routing.rules.filter(r => !sameRule(r)),
+    existing: _routing.rules.find(sameRule),
+  };
+}
+
+/**
+ * The target trigger tapped: Shared in its violet above the divider,
+ * then my buckets for the type in tree order and their own colours.
+ * A broken rule checks no row — its bucket is not there to check — so
+ * picking Shared still removes it. Re-picking the standing bucket
+ * retries the rule's moves instead of doing nothing: an item can sit
+ * in Shared under a standing rule — it landed before the rule synced
+ * to this device, say — and normal sync never re-routes an existing
+ * pointer, so without this the only retry was removing the rule and
+ * making it again. Shared with no rule standing stays the no-op.
+ */
+export function groupsRoutingTarget(el) {
+  const row = routingRow(el);
+  if (!row || _routingPending.has(row.key)) return;
+  const { type, existing } = row;
+  const byId = _indexPrivacy?.trees.get(ROUTING_TYPES[type].bucketTable);
+  const selectedValue = !existing ? ''
+    : validRoutingTarget(byId?.get(existing.target_id)?.row) ? existing.target_id : null;
+  openBucketPicker(el, {
+    selectedValue,
+    // A function, so an eye reveal inside the picker repaints fresh names.
+    options: () => [
+      { value: '', name: t('sharing.shared'), color: SHARED_CATEGORY_COLOR, separate: true },
+      ...routingBucketOptions(type).map(o => ({
+        value: o.id,
+        name: o.segments[o.segments.length - 1] || '',
+        path: o.segments.slice(0, -1).join(' > '),
+        color: o.color,
+        eyeKey: o.eyeKey,
+      })),
+    ],
+    onPick: (value) => { if (value !== selectedValue || value) applyRoutingTarget(el, value, value === selectedValue); },
+  });
+}
+
+/**
+ * A target picked. Shared removes the rule and moves nothing. A real
+ * bucket asks before moving what is already here — the counts are the
+ * point, since a pre-stamp TODO may carry an editor's bucket — with
+ * the dispatched sweep as an explicit extra: where an item was put by
+ * hand is recorded nowhere, so that sweep takes hand-placed and
+ * settled items too, and says so. Nothing to move, no modal. A retry
+ * — the standing bucket picked again — runs this same path for the
+ * rule already standing, so the counts, the sweep offer and the
+ * pending guard are the fresh apply's own, never a second copy.
+ */
+async function applyRoutingTarget(el, value, retry = false) {
+  const row = routingRow(el);
+  if (!row) return;
+  const { group, groupId, memberId, type, catchAll, key, others, existing } = row;
+  if (_routingPending.has(key)) return;
+  // Only a valid standing bucket can be re-picked; anything else the
+  // picker hands over is a change, broken rule and Shared included.
+  retry = retry && !!existing && existing.target_id === value;
+
+  const commit = async (rule, moves) => {
+    if (_routingPending.has(key)) return;
+    _routingPending.add(key);
+    el.disabled = true;
+    try {
+      // A retry writes pointers only, never the rules blob: the blob
+      // merges newer-wins whole, so rewriting it unchanged — from a
+      // copy loaded when this pane opened — could clobber another
+      // device's concurrent rule edit with a newer stamp on older
+      // rules. The standing rule needs no save to keep standing.
+      if (!retry) {
+        const rules = rule ? [...others, rule] : others;
+        await saveRoutingRules(state.db, rules);
+        _routing.rules = rules;
+      }
+      if (moves?.length) {
+        const spec = ROUTING_TYPES[type];
+        const cursors = sortCursors(_indexPrivacy?.rows.get(type) || [], spec.fk);
+        const target = _indexPrivacy.trees.get(spec.bucketTable).get(rule.target_id).row;
+        let failed = 0;
+        for (const { pointer } of moves) {
+          const patch = { [spec.fk]: target.id, sort_order: cursors.next(target.id) };
+          if (spec.nameField) patch[spec.nameField] = target.name ?? '';
+          const { error } = await state.db.from(spec.pointerTable).update(patch).eq('id', pointer.id);
+          if (error) { failed++; console.warn('routing move:', error); }
+        }
+        if (failed) showToast(t('groups.routing_move_failed', failed), 'error');
+        await loadIndexPrivacy();
+        // The pointers moved, but nothing else knows: the shared sync
+        // sees no planted or dropped pointer and no content change, so
+        // it would report nothing, and the item's tab renders from its
+        // cache on a switch — the items would still sit in Shared there
+        // until an incidental refresh. Re-read the affected type alone,
+        // as the sync does for a type it reports. A refresh that fails
+        // is not a failed rule: the writes above already landed.
+        if (failed < moves.length) {
+          await refreshItemView(type).catch(e => console.warn('routing refresh:', e));
+        }
+      }
+    } catch (e) {
+      console.warn('groupsRoutingTarget:', e);
+      showToast(t('groups.routing_save_failed'), 'error');
+      await loadRouting(group).catch(() => {});
+    } finally {
+      _routingPending.delete(key);
+      paintRouting(group);
+    }
+  };
+
+  if (!value) {
+    if (existing) await commit(null, []);
+    return;
+  }
+  // A retry governs by the rule as it stands, not one rebuilt from the
+  // row's dataset — a name-only rule whose origin has since arrived
+  // stamped must claim exactly what it claims at landing.
+  const rule = retry ? existing : {
+    id: existing?.id || crypto.randomUUID(),
+    group_id: groupId, type, member_id: memberId,
+    bucket_id: catchAll ? null : (el.dataset.bucketId || null),
+    bucket_name: catchAll || !el.dataset.hasBucketName ? null : el.dataset.bucketName,
+    ...(catchAll ? { catch_all: true } : {}),
+    target_id: value,
+  };
+  // What the rule governs, judged by the matcher itself against the
+  // rules that will stand beside it — a catch-all never claims an
+  // item a specific origin already takes.
+  const governed = state.sharing.getItems(groupId)
+    .filter(item => item.item_type === type
+      && matchRoutingRule([...others, rule], { groupId, type, item, myMemberId: _routing.myId })?.id === rule.id)
+    .map(item => ({ item, ...routingPlacement(group, type, item) }))
+    .filter(p => p.pointer && p.bucket?.id !== rule.target_id);
+  const inShared = governed.filter(p => p.inShared);
+  const dispatched = governed.filter(p => !p.inShared);
+  // Outstanding, for a retry, is still in Shared and nothing else. An
+  // item placed elsewhere was put there — by hand, or by a sweep
+  // declined at apply time — and a rule only chooses the landing, so
+  // dispatched items alone never prompt: the sweep rides along as the
+  // explicit extra only when Shared stragglers open the modal. Quiet
+  // means quiet, too — no modal, no save, no repaint owed.
+  if (retry && !inShared.length) return;
+  if (!inShared.length && !dispatched.length) { await commit(rule, []); return; }
+  const targetLabel = routingBucketOptions(type).find(o => o.id === rule.target_id)?.label || '';
+  showConfirmAction(
+    t('groups.routing_apply_title'),
+    inShared.length
+      ? (inShared.length === 1 ? t('groups.routing_apply_shared_one', targetLabel) : t('groups.routing_apply_shared', inShared.length, targetLabel))
+      : t('groups.routing_apply_future', targetLabel),
+    async (sweep) => { await commit(rule, sweep ? governed : inShared); },
+    null,
+    {
+      variant: 'neutral',
+      btnText: t('groups.routing_apply_btn'),
+      iconSvg: lucideIcon('git-branch', 28),
+      btnIconSvg: lucideIcon('check', 15, 'currentColor'),
+      ...(dispatched.length ? {
+        toggleLabel: dispatched.length === 1 ? t('groups.routing_apply_dispatched_one') : t('groups.routing_apply_dispatched', dispatched.length),
+        toggleChecked: false,
+      } : {}),
+      onCancel: () => paintRouting(group),
+    },
+  );
+}
+
+// ── Conversation ──
+// The one viewport-filling pane: the log scrolls inside its own card
+// and the composer sits in flow below it, so no scroll position can
+// put the composer over a word of the log — a sticky bar in page flow
+// always covers the strip passing under it, reserved padding or not.
+// The log alone repaints on a poll — the composer
+// sits outside it, so a draft, its focus and its caret are never in
+// a repaint's reach — and an open inline edit holds even the log's
+// repaint until it closes, the way the refresh gate holds a typed
+// invite. Messages are unmaskable by decision: a conversation the
+// user opened is what they came to read, and nothing outside this
+// pane (Welcome, toasts, the title) ever carries a word of it, only
+// counts.
+
+const _messageDrafts = new Map();   // groupId -> unsent text, this session
+const _sendPending = new Set();     // groupIds whose send has not staged yet
+const _messagePending = new Set();  // message ids with a retry/edit/delete in flight
+let _conversationMe = null;         // { groupId, member } — resolved with the pane
+let _editingMessage = null;         // { groupId, messageId, text }
+let _logRefreshHeld = false;
+let _pollingGroupId = null;
+let _renderedMessageIds = new Set();
+let _newMessageCount = 0;
+let _logScrollRestore = null; // { groupId, top, stick } — taken before a whole-tab repaint replaces the log
+
+function _conversationGroup() {
+  return selectedGroupId && state.sharing
+    ? state.sharing.getAllGroups().find(g => g.id === selectedGroupId) || null
+    : null;
+}
+function _conversationOpen(groupId) {
+  return state.currentView === 'groups' && _groupSubview === 'messages'
+    && selectedGroupId === groupId
+    && !!document.querySelector(`#groupsView .groups-conversation[data-group-id="${CSS.escape(groupId)}"]`);
+}
+function _myMember(group) {
+  return _conversationMe?.groupId === group.id ? _conversationMe.member : null;
+}
+function _canWrite(group) {
+  const me = _myMember(group);
+  return !state.readOnlyMode && !!me && (!me.status || me.status === 'joined');
+}
+function _messagesLog() {
+  return document.querySelector('#groupsView .groups-messages-log');
+}
+// Near the end of the log itself, the only thing that scrolls here.
+function _nearLogBottom(log = _messagesLog()) {
+  return !log || log.scrollHeight - (log.scrollTop + log.clientHeight) < 180;
+}
+// The latest message on screen is read, wherever the log's bottom
+// sits — a long latest bubble can be plainly in view while its end,
+// the seen-by line and the log's padding run past the near-bottom
+// threshold. On screen means inside the log's own box and the window,
+// never merely laid out somewhere in the scrolled-away history.
+function _latestMessageVisible() {
+  const log = _messagesLog();
+  const rows = document.querySelectorAll('#groupsView .groups-message');
+  const last = rows[rows.length - 1];
+  if (!log || !last) return false;
+  const r = last.getBoundingClientRect();
+  const box = log.getBoundingClientRect();
+  return r.top < Math.min(box.bottom, window.innerHeight) && r.bottom > Math.max(box.top, 0);
+}
+function _scrollConversationToBottom() {
+  const log = _messagesLog();
+  if (log) log.scrollTop = log.scrollHeight;
+}
+// A whole-tab repaint builds a fresh log at its top; the reader's
+// place is taken before the old one goes and given back in
+// syncGroupConversation, stuck to the end if that is where they were.
+function _captureLogScroll() {
+  const log = _messagesLog();
+  const conv = document.querySelector('#groupsView .groups-conversation');
+  _logScrollRestore = log && conv
+    ? { groupId: conv.dataset.groupId, top: log.scrollTop, stick: _nearLogBottom(log) }
+    : null;
+}
+
+function _messageDayLabel(dayKey) {
+  const today = _todayStr();
+  if (dayKey === today) return t('common.today');
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+  if (dayKey === toDateStr(yesterday.getFullYear(), yesterday.getMonth(), yesterday.getDate())) {
+    return t('common.yesterday');
+  }
+  const date = parseLocalDate(dayKey);
+  return date.toLocaleDateString(getLang(), {
+    weekday: 'long', day: 'numeric', month: 'long',
+    ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+  });
+}
+
+// Who could be named under the latest message, and who has been:
+// the roster aside from its author and the reader. One computation
+// for the line and the modal it opens, so they can never disagree.
+function _seenData(group, messages) {
+  const me = _myMember(group);
+  const roster = visibleMembers(group);
+  const latest = messages[messages.length - 1];
+  if (!latest) return { seen: [], unseen: [] };
+  const ids = new Set(seenByMemberIds(messages, state.sharing.getReadCursors(group.id),
+    me?.member_id || null, roster.map(m => m.member_id), messageAfterCursor));
+  const eligible = roster.filter(m => m.member_id !== latest.author_id && m.member_id !== me?.member_id);
+  return {
+    seen: eligible.filter(m => ids.has(m.member_id)),
+    unseen: eligible.filter(m => !ids.has(m.member_id)),
+  };
+}
+
+const SEEN_NAMES_MAX = 3;    // names past this become a count
+const SEEN_AVATARS_MAX = 5;  // the stack never grows with the group
+
+function _seenByHtml(group, messages) {
+  const { seen, unseen } = _seenData(group, messages);
+  if (!seen.length) return '';
+  // Three readers are people; twelve are a number. The line is one
+  // quiet button either way — the full list, not-seen included, is a
+  // tap away, and fifty members lay out exactly as five do.
+  const label = seen.length <= SEEN_NAMES_MAX
+    ? t('groups.messages_seen_by', seen.map(m => memberLabel(m)).join(', '))
+    : t('groups.messages_seen_count', seen.length, seen.length + unseen.length);
+  return `<button type="button" class="groups-message-seen-btn" data-action="groups-message-seen" data-group-id="${esc(group.id)}"><span class="groups-message-seen-avatars">${seen.slice(0, SEEN_AVATARS_MAX).map(m => avatarDot(m, 18)).join('')}</span> ${esc(label)}</button>`;
+}
+
+export function groupsMessageSeen(groupId) {
+  const group = state.sharing?.getAllGroups().find(g => g.id === groupId);
+  if (!group) return;
+  const { seen, unseen } = _seenData(group, state.sharing.getMessages(groupId));
+  document.getElementById('groupsSeenModal')?.remove();
+  const section = (title, members) => members.length ? `<h3 class="groups-seen-heading">${esc(title)}</h3>
+      <div class="sharing-members">${members.map(m => `<div class="sharing-member">${avatarDot(m, 24)}<span class="sharing-member-email">${esc(memberLabel(m))}</span></div>`).join('')}</div>` : '';
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay visible';
+  overlay.id = 'groupsSeenModal';
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+  overlay.innerHTML = `<div class="modal groups-seen-modal">
+    <h2>${lucideIcon('eye', 20)} ${t('groups.messages_seen_title')}</h2>
+    <div class="groups-seen-scroll">
+      ${section(t('groups.messages_seen_section', seen.length), seen)}
+      ${section(t('groups.messages_not_seen_section', unseen.length), unseen)}
+    </div>
+    <div class="modal-actions">
+      <button class="modal-save" data-action="close-modal" data-modal-id="groupsSeenModal">${t('common.close')}</button>
+    </div>
+  </div>`;
+  document.getElementById('app').appendChild(overlay);
+}
+
+function _messageHtml(group, message, run = { first: true, last: true }) {
+  const me = _myMember(group);
+  const mine = !!me && message.author_id === me.member_id;
+  const member = visibleMembers(group).find(m => m.member_id === message.author_id);
+  // The roster name while they are a member, the send-time snapshot
+  // after they leave — their words stay theirs either way.
+  const name = member ? memberLabel(member) : (message.author_name || t('groups.routing_former_member'));
+  const avatar = member ? avatarDot(member, 28)
+    : `<span class="groups-message-former-avatar">${avatarDot({ member_id: message.author_id, display_name: name }, 28)}</span>`;
+  const time = new Date(message.sent_at).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' });
+  const canWrite = _canWrite(group);
+  const isCreator = !!me && (me.role === 'creator' || me.role === 'owner');
+  const editing = _editingMessage?.groupId === group.id && _editingMessage.messageId === message.id;
+  const actions = canWrite && !editing && (mine || isCreator) ? `<span class="groups-message-actions">
+      ${mine && message.status !== 'failed' ? `<button type="button" class="groups-message-action" data-action="groups-message-edit" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">${lucideIcon('pencil', 14, 'currentColor')}</button>` : ''}
+      <button type="button" class="groups-message-action" data-action="groups-message-delete" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14, 'currentColor')}</button>
+    </span>` : '';
+  const body = editing ? `<div class="groups-message-editor">
+      <textarea class="groups-message-edit-input" data-action="groups-message-edit-input" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" rows="2">${esc(_editingMessage.text)}</textarea>
+      <span class="groups-message-editor-btns">
+        <button type="button" class="btn" data-action="groups-message-edit-cancel">${t('common.cancel')}</button>
+        <button type="button" class="btn groups-message-save" data-action="groups-message-edit-save" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}">${t('common.save')}</button>
+      </span>
+    </div>`
+    : `<div class="groups-message-text">${renderMd(message.text)}</div>`;
+  const status = message.status === 'sending'
+    ? `<span class="groups-message-state">${lucideIcon('clock', 12, 'currentColor')} ${t('groups.messages_sending')}</span>`
+    : message.status === 'failed' ? `<span class="groups-message-state is-failed">${lucideIcon('alert-triangle', 12, 'currentColor')} ${t('groups.messages_failed')}
+        <button type="button" class="groups-message-retry" data-action="groups-message-retry" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}">${lucideIcon('rotate-ccw', 12, 'currentColor')} ${t('groups.messages_retry')}</button></span>`
+    : '';
+  // Own words need no byline — the side they sit on is the byline.
+  // Everyone else is named once per run, above their first bubble,
+  // in plain text colour: a name is not a link.
+  const byline = !mine && run.first ? `<div class="groups-message-meta">
+        <span class="groups-message-author">${esc(name)}</span>
+        ${member ? '' : `<span class="groups-message-former">${t('groups.routing_former_member')}</span>`}
+      </div>` : '';
+  return `<article class="groups-message${mine ? ' is-mine' : ''}${run.first ? ' is-run-first' : ''}${run.last ? ' is-run-last' : ''}${message.status === 'failed' ? ' is-failed' : ''}" data-message-id="${esc(message.id)}">
+    ${mine ? '' : run.first ? avatar : '<span class="groups-message-avatar-spacer" aria-hidden="true"></span>'}
+    <div class="groups-message-main">
+      ${byline}
+      <div class="groups-message-bubble">
+        ${body}
+        <div class="groups-message-foot">
+          <time class="groups-message-time" datetime="${esc(message.sent_at)}">${esc(time)}</time>
+          ${message.edited_at ? `<span class="groups-message-edited">(${t('groups.messages_edited')})</span>` : ''}
+          ${status}
+          ${actions}
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function _messagesLogHtml(group) {
+  const messages = state.sharing.getMessages(group.id);
+  _renderedMessageIds = new Set(messages.map(m => m.id));
+  if (!messages.length) {
+    return `<div class="page-empty-state groups-messages-empty">
+        <div class="empty-icon">${lucideIcon('message-square', 48, 'var(--muted)')}</div>
+        <h3>${t('groups.messages_empty_title')}</h3>
+        <p>${t('groups.messages_empty_hint')}</p>
+      </div>`;
+  }
+  let day = null;
+  const runs = messageRunFlags(messages);
+  const parts = [`<p class="groups-messages-kept">${t('groups.messages_kept_note', MESSAGE_LIMIT)}</p>`];
+  messages.forEach((message, i) => {
+    const key = messageDayKey(message.sent_at);
+    if (key && key !== day) {
+      day = key;
+      parts.push(`<div class="groups-messages-day"><span>${esc(_messageDayLabel(key))}</span></div>`);
+    }
+    parts.push(_messageHtml(group, message, runs[i]));
+  });
+  // Receipts speak once, under the latest message — a seen-by under
+  // every line would turn the log into a ledger.
+  parts.push(`<div class="groups-message-seen">${_seenByHtml(group, messages)}</div>`);
+  return parts.join('');
+}
+
+function _composerHtml(group) {
+  const draft = _messageDrafts.get(group.id) || '';
+  const me = _myMember(group);
+  const note = state.readOnlyMode ? t('groups.messages_read_only')
+    : me && me.status && me.status !== 'joined' ? t('groups.messages_not_joined') : '';
+  const disabled = _canWrite(group) ? '' : ' disabled';
+  return `<div class="groups-composer-wrap">
+    <button type="button" class="groups-messages-new" data-action="groups-messages-jump" hidden></button>
+    ${note ? `<p class="groups-composer-note">${lucideIcon('eye', 13, 'currentColor')} ${esc(note)}</p>` : ''}
+    <div class="groups-composer">
+      <textarea class="groups-message-input" data-action="groups-message-composer" data-group-id="${esc(group.id)}" rows="1" placeholder="${esc(t('groups.messages_placeholder'))}" aria-label="${esc(t('groups.messages_placeholder'))}"${disabled}>${esc(draft)}</textarea>
+      <button type="button" class="btn groups-message-send" data-action="groups-message-send" data-group-id="${esc(group.id)}" aria-label="${esc(t('groups.messages_send'))}" title="${esc(t('groups.messages_send'))}"${disabled || !draft.trim() ? ' disabled' : ''}>${lucideIcon('send', 16, 'currentColor')}</button>
+    </div>
+    <div class="char-counter groups-message-counter" hidden></div>
+  </div>`;
+}
+
+// ===================================================================
+// ANNOUNCEMENTS — the built-in DeLaClaw group (js/announcements.js).
+// Pinned first in the sidebar in every mode, demo included: it is
+// bundled content, not a sharing group, so selecting it never touches
+// the sharing adapter or a group file. Two subviews of its own —
+// Announcements and Tips — and no Items, Routing or Members. The
+// conversation pane borrows the messaging UI whole, minus the
+// composer: there is no send path here at all.
+// ===================================================================
+
+/** The Tips subview's own URL: the Groups view's hash plus the
+ *  subview, the way #settings/<pane> addresses a Settings pane.
+ *  A view link, not an item deep link — parseDeepLink does not
+ *  know it; main.js's hash plumbing (the gate, the startup
+ *  restore, hashchange, the markdown-link click handler) routes
+ *  it here. welcome-1 links to it. */
+export const ANNOUNCE_TIPS_HASH = '#groups/tips';
+
+let _announceSubview = 'announcements'; // 'announcements' | 'tips'
+let _tipOrder = null;           // tip ids in this visit's display order
+let _tipIndex = 0;
+const _tipPending = new Set();  // tip ids whose seen toggle is saving
+
+/** The reader state session: announcements.js owns the caching
+ *  rule (a failed load is never cached, and nothing is written
+ *  while the state is unavailable, so a transient Drive error can
+ *  never overwrite the stored blob); this view supplies where it
+ *  loads from and saves to. It loads from the personal settings
+ *  blob, which Drive syncs like any personal table — demo has no
+ *  personal Drive to sync, so it reads its localStorage fallback
+ *  instead — and it saves nowhere in read-only mode. A failed
+ *  save propagates: the reader reverts the change it was
+ *  persisting and the callers below surface the standard error
+ *  toast, so what the view shows is what Drive holds. */
+const _announceReader = createAnnounceReader({
+  load: async () => (state.demoMode
+    ? loadAnnounceStateLocal(localStorage)
+    : await loadAnnounceState(state.db)),
+  save: async (value) => {
+    if (state.readOnlyMode) return;
+    if (state.demoMode) saveAnnounceStateLocal(localStorage, value);
+    else await saveAnnounceState(state.db, value);
+  },
+});
+
+function ensureAnnounceState() { return _announceReader.ensure(); }
+
+/** Unread announcements: everything past the stored cursor — the
+ *  whole log until the state has loaded and said otherwise. */
+export function announceUnread() {
+  const loaded = _announceReader.get();
+  return loaded ? unreadAnnounceCount(loaded.last_read_id) : unreadAnnounceCount(null);
+}
+
+function announceListItemHtml(selected) {
+  const unread = announceUnread();
+  return `<button class="groups-list-item groups-list-item-announce${selected ? ' selected' : ''}" data-action="groups-select" data-group-id="${esc(ANNOUNCE_GROUP_ID)}" aria-current="${selected ? 'true' : 'false'}">
+    <span class="groups-list-item-icon">${mascotAvatarHtml(22)}</span>
+    <span class="groups-list-item-text">
+      <span class="groups-list-item-name">${esc(t('groups.announce_name'))}</span>
+      <span class="groups-list-item-meta">${esc(t('groups.announce_meta'))}</span>
+    </span>
+    <span class="groups-list-item-unread" aria-label="${esc(unread === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', unread))}"${unread ? '' : ' hidden'}>${unread || ''}</span>
+  </button>`;
+}
+
+function _announceMessageHtml(message, run = { first: true, last: true }) {
+  const time = new Date(message.sent_at).toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' });
+  const byline = run.first ? `<div class="groups-message-meta">
+        <span class="groups-message-author">${esc(MASCOT_NAME)}</span>
+      </div>` : '';
+  return `<article class="groups-message${run.first ? ' is-run-first' : ''}${run.last ? ' is-run-last' : ''}">
+    ${run.first ? mascotAvatarHtml(28) : '<span class="groups-message-avatar-spacer" aria-hidden="true"></span>'}
+    <div class="groups-message-main">
+      ${byline}
+      <div class="groups-message-bubble">
+        <div class="groups-message-text">${renderMd(message.text)}</div>
+        <div class="groups-message-foot">
+          <time class="groups-message-time" datetime="${esc(message.sent_at)}">${esc(time)}</time>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function announceLogHtml() {
+  const messages = announceMessages(getLang());
+  if (!messages.length) return '';
+  let day = null;
+  const runs = messageRunFlags(messages);
+  const parts = [];
+  messages.forEach((message, i) => {
+    const key = messageDayKey(message.sent_at);
+    if (key && key !== day) {
+      day = key;
+      parts.push(`<div class="groups-messages-day"><span>${esc(_messageDayLabel(key))}</span></div>`);
+    }
+    parts.push(_announceMessageHtml(message, runs[i]));
+  });
+  return parts.join('');
+}
+
+function announceConversationHtml() {
+  return `<section class="groups-conversation groups-announce-conversation">
+    <div class="groups-messages-log scroll-edge-host">${announceLogHtml()}</div>
+    <p class="groups-composer-note groups-announce-note">${lucideIcon('lock', 13, 'currentColor')} ${esc(t('groups.announce_read_only'))}</p>
+  </section>`;
+}
+
+function announceSubviewHtml() {
+  const tabs = [
+    ['announcements', 'megaphone', 'groups.announce_subview'],
+    ['tips', 'lightbulb', 'groups.subview_tips'],
+  ];
+  return `<div class="page-filters groups-subviews" role="tablist">${tabs.map(([key, icon, label]) =>
+    `<button type="button" class="filter-btn${_announceSubview === key ? ' active' : ''}" role="tab" aria-selected="${_announceSubview === key}" data-action="groups-announce-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
+}
+
+function _tipLabels() {
+  return {
+    work: esc(t('groups.tip_scene_work')), home: esc(t('groups.tip_scene_home')),
+    personal: esc(t('groups.tip_scene_personal')), projects: esc(t('groups.tip_scene_projects')),
+    hint: esc(t('groups.tip_scene_drag_hint')),
+    visit: esc(t('groups.tip_scene_visit')), today: esc(t('groups.tip_scene_today')),
+    becomes: esc(t('groups.tip_scene_becomes')),
+    // The miniature page speaks with the app's own strings: the tab
+    // names, the TODOs toolbar and card stats, one item per bucket.
+    tabs: ['nav.today', 'nav.todos', 'nav.habits', 'nav.flashcards', 'nav.lists', 'nav.calendar', 'nav.groups'].map(k => esc(t(k))),
+    pending: esc(t('todos.pending')), sort: esc(t('todos.sort_manual')),
+    addTodo: esc(t('todos.add_todo_placeholder')),
+    pendingWord: esc(t('todos.pending').toLowerCase()), doneWord: esc(t('todos.done').toLowerCase()),
+    doneLabel: esc(t('todos.done')),
+    itemWork: esc(t('groups.tip_scene_item_work')), itemProjects: esc(t('groups.tip_scene_item_projects')),
+    itemHome: esc(t('groups.tip_scene_item_home')), itemPersonal: esc(t('groups.tip_scene_item_personal')),
+    // The birthday scene's Calendar speaks with the app's own
+    // strings too: the toolbar and modal words through t(), the
+    // month and weekday names through Intl — the same known-Monday
+    // trick calendar.js uses for its weekday header — and the
+    // birthday's date formatted the way a date field shows it.
+    // The names are data, not UI text: the same in every language.
+    monthLabel: esc(_capMonth(new Intl.DateTimeFormat(getLang(), { month: 'long', year: 'numeric' }).format(new Date(2027, 2, 1)))),
+    monthName: esc(_capMonth(new Intl.DateTimeFormat(getLang(), { month: 'long' }).format(new Date(2027, 2, 1)))),
+    yearLabel: '2027',
+    dow: Array.from({ length: 7 }, (_, i) => esc(new Intl.DateTimeFormat(getLang(), { weekday: 'short' }).format(new Date(2026, 9, 5 + i)))),
+    todayBtn: esc(t('calendar.today')),
+    addBirthday: esc(t('birthdays.add_birthday')), addEvent: esc(t('events.add_event')),
+    nameLabel: esc(t('common.name')), bdayLabel: esc(t('birthdays.birthday_label')),
+    noteLabel: esc(t('birthdays.note_label')),
+    addBtn: esc(t('common.add')), cancelBtn: esc(t('common.cancel')),
+    bdayName: 'Emma', bdayExisting: 'Léa',
+    bdayDate: esc(new Intl.DateTimeFormat(getLang(), { day: 'numeric', month: 'numeric', year: 'numeric' }).format(new Date(1990, 2, 14))),
+    // Emma's landed chip carries her turning age, as the app's
+    // chips do: born 14 Mar 1990, the scene's month is Mar 2027.
+    bdayTurns: esc(t('calendar.turns', 37)),
+    calEvent: esc(t('groups.tip_scene_cal_event')), calTime: '12:30',
+  };
+}
+
+/** Intl month names come back lowercase in French and Spanish
+ *  ("mars 2027"); the Calendar's label capitalises them, as
+ *  calendar.js's day title does. */
+function _capMonth(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+/** This visit's tip order: unseen first when the pane opens, then
+ *  frozen — ticking a tip seen must not reshuffle the deck under the
+ *  reader's finger. Recomputed on the next opening. */
+function _currentTips() {
+  const byId = new Map(TIPS.map(tip => [tip.id, tip]));
+  if (!_tipOrder) _tipOrder = orderedTips(_announceReader.get()?.seen_tips || []).map(tip => tip.id);
+  return _tipOrder.map(id => byId.get(id)).filter(Boolean);
+}
+
+function tipCardHtml() {
+  const tips = _currentTips();
+  if (!tips.length) return '';
+  _tipIndex = Math.max(0, Math.min(_tipIndex, tips.length - 1));
+  return _tipCardHtmlAt(_tipIndex);
+}
+
+/** One tip's card, rendered for the given index without touching
+ *  _tipIndex — the slide transition needs the outgoing and incoming
+ *  cards side by side, each with its own nav state. */
+function _tipCardHtmlAt(index) {
+  const tips = _currentTips();
+  const tip = tips[index];
+  if (!tip) return '';
+  const seen = new Set(_announceReader.get()?.seen_tips || []);
+  const unseen = unseenTipCount(seen);
+  const labels = _tipLabels();
+  const isSeen = seen.has(tip.id);
+  return `<div class="groups-tip-card">
+    <div class="groups-tip-scene">${tipSceneSvg(tip.scene, 'desktop', labels)}${tipSceneSvg(tip.scene, 'phone', labels)}</div>
+    <div class="groups-tip-head">
+      <h3 class="groups-tip-title">${esc(localized(tip.title, getLang()))}</h3>
+      ${unseen ? `<span class="groups-tip-new">${esc(unseen === 1 ? t('groups.tip_new_one') : t('groups.tip_new', unseen))}</span>` : ''}
+    </div>
+    <p class="groups-tip-text">${esc(localized(tip.text, getLang()))}</p>
+    <label class="groups-tip-seen">
+      <input type="checkbox" data-action="groups-tip-seen" data-tip-id="${esc(tip.id)}"${isSeen ? ' checked' : ''}${state.readOnlyMode ? ' disabled' : ''}>
+      <span>${esc(t('groups.tip_seen_label'))}</span>
+    </label>
+    <div class="groups-tip-nav">
+      <button type="button" class="btn groups-tip-step" data-action="groups-tip-step" data-dir="-1" aria-label="${esc(t('groups.tip_prev'))}" title="${esc(t('groups.tip_prev'))}"${index === 0 ? ' disabled' : ''}>${lucideIcon('chevron-left', 16, 'currentColor')}</button>
+      <span class="groups-tip-dots">${tips.map((tp, i) => `<button type="button" class="groups-tip-dot${i === index ? ' active' : ''}${seen.has(tp.id) ? ' seen' : ''}" data-action="groups-tip-goto" data-index="${i}" aria-label="${esc(t('groups.tip_position', i + 1, tips.length))}"></button>`).join('')}</span>
+      <span class="groups-tip-position">${esc(t('groups.tip_position', index + 1, tips.length))}</span>
+      <button type="button" class="btn groups-tip-step" data-action="groups-tip-step" data-dir="1" aria-label="${esc(t('groups.tip_next'))}" title="${esc(t('groups.tip_next'))}"${index === tips.length - 1 ? ' disabled' : ''}>${lucideIcon('chevron-right', 16, 'currentColor')}</button>
+    </div>
+  </div>`;
+}
+
+function tipsHtml() {
+  return `<div class="groups-tips">${tipCardHtml()}</div>`;
+}
+
+function announceDetailHtml() {
+  const header = `<div class="sharing-group-card sharing-group-card-header"><div class="sharing-group-header">
+      <div class="sharing-group-info">
+        <h4 title="${esc(t('groups.announce_name'))}"><span class="sharing-group-name">${esc(t('groups.announce_name'))}</span></h4>
+        <span class="sharing-group-stats"><span class="sharing-group-count-members">${esc(t('groups.announce_meta'))}</span></span>
+      </div>
+      <div class="sharing-group-actions">${mascotAvatarHtml(26)}</div>
+    </div></div>`;
+  return `<div class="groups-detail-head"><button class="btn groups-back-btn" data-action="groups-back" title="${esc(t('groups.back_to_groups'))}" aria-label="${esc(t('groups.back_to_groups'))}">${lucideIcon('chevron-left', 18, 'currentColor')}</button>
+       ${header}</div>
+       ${announceSubviewHtml()}
+       ${_announceSubview === 'tips' ? tipsHtml() : announceConversationHtml()}`;
+}
+
+/** Opening the announcements pane reads it, like opening a real
+ *  conversation: the cursor advances past everything in it. The
+ *  pane itself lands at the TOP of the log — announcements are a
+ *  reading pane, newest last, read from the top down, where a real
+ *  conversation end-anchors (the CSS half of the split is the
+ *  .groups-announce-conversation rule in style.css). The layout
+ *  class is shared with the real conversation — the pane fills the
+ *  viewport the same way. */
+function syncAnnouncePane() {
+  if (selectedGroupId !== ANNOUNCE_GROUP_ID) return;
+  const conv = document.querySelector('#groupsView .groups-announce-conversation');
+  const open = _announceSubview === 'announcements' && !!conv && state.currentView === 'groups';
+  document.body.classList.toggle('groups-conversation-open', open);
+  if (!open) return;
+  const log = conv.querySelector('.groups-messages-log');
+  if (log) {
+    log.scrollTop = 0;
+    updateScrollEdgeShadows(log);
+  }
+  markAnnouncementsRead();
+}
+
+function markAnnouncementsRead() {
+  if (state.readOnlyMode || !_announceReader.get()) return;
+  // The counts settle after the save does: on success they clear,
+  // on failure the reader has reverted the cursor, so they show
+  // the announcement unread again — and the toast says why.
+  _announceReader.markRead()
+    .catch(() => showToast(t('toast.update_failed'), 'error'))
+    .then(() => updateGroupUnreadCounts());
+}
+
+/** Switch the announcements group's own subview. View state only. */
+export function groupsAnnounceSubview(subview) {
+  if (!['announcements', 'tips'].includes(subview) || subview === _announceSubview) return;
+  _announceSubview = subview;
+  if (subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
+  if (selectedGroupId === ANNOUNCE_GROUP_ID) selectGroup(ANNOUNCE_GROUP_ID);
+  // The Tips subview owns a URL: keep it current as the reader
+  // moves between the two subviews, the way switchSettingsPane
+  // syncs #settings/<pane>. Only the two group hashes are ever
+  // rewritten — any other hash (an item deep link, #setup) is
+  // left exactly as it stands.
+  if (selectedGroupId === ANNOUNCE_GROUP_ID
+    && (location.hash === ANNOUNCE_TIPS_HASH || location.hash === '#groups')) {
+    const want = subview === 'tips' ? ANNOUNCE_TIPS_HASH : '#groups';
+    if (location.hash !== want) history.replaceState(null, '', want);
+  }
+}
+
+/** Land on the Tips subview — the #groups/tips deep link's
+ *  destination (main.js routes the hash here once the app has
+ *  booted). The subview is named at selection time: the standing
+ *  unread flip would otherwise pull a fresh reader with unread
+ *  announcements back to the Announcements pane. Landing on Tips
+ *  does not mark the announcements read — the cursor advances
+ *  only when the Announcements pane itself opens. */
+export function openAnnounceTips() {
+  selectGroup(ANNOUNCE_GROUP_ID, { subview: 'tips' });
+}
+
+export function groupsTipStep(dir) {
+  const tips = _currentTips();
+  const next = Math.max(0, Math.min(_tipIndex + (Number(dir) || 0), tips.length - 1));
+  if (next === _tipIndex) return;
+  _slideToTip(next);
+}
+
+export function groupsTipGoto(index) {
+  const tips = _currentTips();
+  const next = Math.max(0, Math.min(Number(index) || 0, tips.length - 1));
+  if (next === _tipIndex) return;
+  _slideToTip(next);
+}
+
+// ── Tip slide transition ────────────────────────────────────────
+// Stepping used to swap the card's innerHTML in one frame — a flash
+// cut. Now the outgoing and incoming cards ride a track across the
+// clipped wrap (translateX, with the wrap's height cross-animated
+// between the two cards' heights), then the wrap settles back to
+// the plain single-card render at the new index. Buttons, dots and
+// the scoped swipe all land here, so every path feels the same.
+// _tipIndex moves first — state leads, visuals follow — and a step
+// requested mid-slide settles the running one instantly before
+// starting its own. Under prefers-reduced-motion, or without the
+// Web Animations API, the swap stays the instant repaint it was.
+let _tipSlide = null;
+
+function _tipReducedMotion() {
+  return typeof window !== 'undefined' && !!window.matchMedia
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function _settleTipSlide() {
+  if (!_tipSlide) return;
+  const slide = _tipSlide;
+  _tipSlide = null;
+  for (const anim of [slide.trackAnim, slide.heightAnim]) {
+    if (anim) { try { anim.cancel(); } catch { /* already gone */ } }
+  }
+  _repaintTipCard();
+}
+
+function _slideToTip(next) {
+  const wrap = document.querySelector('#groupsView .groups-tips');
+  if (!wrap || next === _tipIndex) return;
+  _settleTipSlide();
+  const prev = _tipIndex;
+  _tipIndex = next;
+  if (_tipReducedMotion() || typeof wrap.animate !== 'function') { _repaintTipCard(); return; }
+  const forward = next > prev;
+  const fromHtml = _tipCardHtmlAt(prev);
+  const toHtml = _tipCardHtmlAt(next);
+  wrap.innerHTML = `<div class="groups-tip-track">${forward ? fromHtml + toHtml : toHtml + fromHtml}</div>`;
+  wrap.classList.add('is-sliding');
+  const track = wrap.firstElementChild;
+  const fromCard = forward ? track.children[0] : track.children[1];
+  const toCard = forward ? track.children[1] : track.children[0];
+  const fromH = fromCard.offsetHeight, toH = toCard.offsetHeight;
+  const timing = { duration: 300, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'forwards' };
+  const trackAnim = track.animate(
+    [{ transform: forward ? 'translateX(0)' : 'translateX(-100%)' },
+     { transform: forward ? 'translateX(-100%)' : 'translateX(0)' }],
+    timing);
+  const heightAnim = fromH === toH ? null
+    : wrap.animate([{ height: `${fromH}px` }, { height: `${toH}px` }], timing);
+  _tipSlide = { trackAnim, heightAnim };
+  trackAnim.onfinish = () => {
+    if (_tipSlide && _tipSlide.trackAnim === trackAnim) _settleTipSlide();
+  };
+}
+
+function _repaintTipCard() {
+  const wrap = document.querySelector('#groupsView .groups-tips');
+  if (!wrap) return;
+  // A repaint supersedes any running slide: cancel it where it
+  // stands rather than letting its finish repaint over this one.
+  if (_tipSlide) {
+    const slide = _tipSlide;
+    _tipSlide = null;
+    for (const anim of [slide.trackAnim, slide.heightAnim]) {
+      if (anim) { try { anim.cancel(); } catch { /* already gone */ } }
+    }
+  }
+  wrap.classList.remove('is-sliding');
+  wrap.style.height = '';
+  wrap.innerHTML = tipCardHtml();
+}
+
+/** The seen tick is a state write: guarded per tip until it settles,
+ *  and the card repaints from the stored state, never from the
+ *  checkbox's own say-so. A failed save reverts the tick in the
+ *  reader, so the repaint shows the unticked truth and the toast
+ *  says the save failed. */
+export async function groupsTipSeenToggle(el) {
+  const tipId = el?.dataset.tipId;
+  if (!tipId || !_announceReader.get() || _tipPending.has(tipId)) { if (el) el.checked = _announceReader.get()?.seen_tips.includes(tipId) || false; return; }
+  _tipPending.add(tipId);
+  el.disabled = true;
+  try { await _announceReader.setTipSeen(tipId, el.checked); }
+  catch { showToast(t('toast.update_failed'), 'error'); }
+  finally { _tipPending.delete(tipId); _repaintTipCard(); }
+}
+
+function conversationHtml(group) {
+  // scroll-edge-host in the markup, not left to the first measurement:
+  // the strips' flex gaps are part of the log's height, and adding them
+  // after the arrival scroll-to-end would leave the reader a few pixels
+  // short of it, wearing a bottom shadow at the very bottom. The group
+  // list in paintGroups wears it for the same reason.
+  return `<section class="groups-conversation" data-group-id="${esc(group.id)}">
+    <div class="groups-messages-log scroll-edge-host">${_messagesLogHtml(group)}</div>
+    ${_composerHtml(group)}
+  </section>`;
+}
+
+/** The count speaks everywhere a count belongs and nowhere a word
+ *  would: the group row, a round chip on the Group tab's top right
+ *  (the label itself stays the word — a "(n)" suffix stretched the
+ *  tab and vanished when the tabs collapsed to icons), and the
+ *  document title. No Welcome line, no toast, no preview. */
+export function updateGroupUnreadCounts() {
+  // The built-in announcements group counts like any group — its
+  // cursor is the reader's own state, loaded with the pane.
+  let total = announceUnread();
+  const announcePill = document.querySelector(`#groupsView .groups-list-item[data-group-id="${CSS.escape(ANNOUNCE_GROUP_ID)}"] .groups-list-item-unread`);
+  if (announcePill) {
+    announcePill.textContent = total || '';
+    announcePill.hidden = !total;
+    announcePill.setAttribute('aria-label', total === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', total));
+  }
+  if (state.sharing?.getAllGroups) {
+    for (const group of state.sharing.getAllGroups()) {
+      const count = state.sharing.getUnreadCount?.(group.id) || 0;
+      total += count;
+      const pill = document.querySelector(`#groupsView .groups-list-item[data-group-id="${CSS.escape(group.id)}"] .groups-list-item-unread`);
+      if (pill) {
+        pill.textContent = count || '';
+        pill.hidden = !count;
+        pill.setAttribute('aria-label', count === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', count));
+      }
+    }
+  }
+  const tab = document.querySelector('#tabGroups');
+  const badge = tab?.querySelector('.tab-badge');
+  if (badge) {
+    const num = badge.querySelector('.tab-badge-num');
+    if (num) num.textContent = unreadBadgeText(total); else badge.textContent = unreadBadgeText(total);
+    badge.hidden = !total;
+    const spoken = total === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', total);
+    badge.setAttribute('aria-label', total ? spoken : '');
+    if (total) tab.setAttribute('aria-label', `${t('nav.groups')}, ${spoken}`);
+    else tab.removeAttribute('aria-label');
+  }
+  document.title = total ? `(${total}) DeLaClaw` : 'DeLaClaw';
+}
+
+function _updateNewPill() {
+  const pill = document.querySelector('#groupsView .groups-messages-new');
+  if (!pill) return;
+  pill.hidden = !_newMessageCount;
+  pill.innerHTML = _newMessageCount
+    ? `${lucideIcon('chevron-down', 14, 'currentColor')} ${t(_newMessageCount === 1 ? 'groups.messages_new_one' : 'groups.messages_new', _newMessageCount)}`
+    : '';
+}
+
+function _markConversationRead(groupId) {
+  if (state.readOnlyMode) return; // a cursor this boot cannot publish would only pretend
+  state.sharing.markMessagesRead(groupId)
+    .then(() => updateGroupUnreadCounts())
+    .catch(e => console.warn('markMessagesRead:', e));
+}
+
+/** Repaint the log alone, then settle scroll and receipts by where
+ *  the reader stood before it moved: near the bottom stays with the
+ *  conversation and reads it, up in the history stays put and gets
+ *  the new-messages pill instead of a yank. */
+function _refreshMessagesLog(groupId, { forceBottom = false } = {}) {
+  const group = _conversationGroup();
+  const log = document.querySelector('#groupsView .groups-messages-log');
+  if (!group || group.id !== groupId || !log) return;
+  const wasNearBottom = _nearLogBottom(log);
+  const keepTop = log.scrollTop;
+  const before = _renderedMessageIds;
+  const me = _myMember(group);
+  const arrived = state.sharing.getMessages(groupId).filter(m => !before.has(m.id));
+  const ownArrival = arrived.some(m => m.author_id === me?.member_id);
+  log.innerHTML = _messagesLogHtml(group);
+  if (forceBottom || wasNearBottom || ownArrival) {
+    _newMessageCount = 0;
+    _scrollConversationToBottom();
+    _markConversationRead(groupId);
+  } else {
+    // Up in the history the reader keeps the exact place: replacing
+    // the log's insides must not let the scroller clamp or drift.
+    log.scrollTop = keepTop;
+    if (_latestMessageVisible()) {
+      _newMessageCount = 0;
+      _markConversationRead(groupId);
+    } else {
+      _newMessageCount += arrived.filter(m => m.author_id !== me?.member_id).length;
+    }
+  }
+  _updateNewPill();
+  updateGroupUnreadCounts();
+  // The repaint changed the content, not necessarily the card's size
+  // or the scroll position, so neither the observer nor a scroll
+  // event is owed: re-measure the edge shadows here.
+  updateScrollEdgeShadows(log);
+}
+
+function _onMessagesChanged(groupId) {
+  updateGroupUnreadCounts();
+  if (!_conversationOpen(groupId)) return;
+  if (_editingMessage?.groupId === groupId) {
+    // The edit under the user's hands wins: the log waits, the pill
+    // counts what arrived meanwhile, and closing the edit replays it.
+    _logRefreshHeld = true;
+    const me = _myMember(_conversationGroup());
+    _newMessageCount = state.sharing.getMessages(groupId)
+      .filter(m => !_renderedMessageIds.has(m.id) && m.author_id !== me?.member_id).length;
+    _updateNewPill();
+    return;
+  }
+  _refreshMessagesLog(groupId);
+}
+
+function _onReadCursorsChanged(groupId) {
+  updateGroupUnreadCounts();
+  if (!_conversationOpen(groupId) || _editingMessage?.groupId === groupId) return;
+  const group = _conversationGroup();
+  const seen = document.querySelector('#groupsView .groups-message-seen');
+  if (group && seen) { seen.innerHTML = _seenByHtml(group, state.sharing.getMessages(groupId)); updateScrollEdgeShadows(_messagesLog()); }
+}
+
+function _stopConversationPolling() {
+  if (_pollingGroupId) state.sharing?.stopMessagePolling?.();
+  _pollingGroupId = null;
+}
+
+/** Polling follows the open conversation and nothing else: leaving
+ *  the subview, the group or the tab stops the 4s poll (the 15s group
+ *  poll still carries counts), and arriving starts it, lands at the
+ *  log's end and reads the conversation whole — a fresh joiner's
+ *  retained 200 included, by decision. */
+export function syncGroupConversation() {
+  const group = _groupSubview === 'messages' ? _conversationGroup() : null;
+  const open = !!group && state.currentView === 'groups'
+    && !!document.querySelector(`#groupsView .groups-conversation[data-group-id="${CSS.escape(group.id)}"]`);
+  // The layout class lives and dies with the pane: it fills the
+  // viewport and hides the site footer, so it must never outlive the
+  // conversation onto another tab whose DOM still holds it.
+  document.body.classList.toggle('groups-conversation-open', open);
+  if (!open) { _logScrollRestore = null; _stopConversationPolling(); return; }
+  const input = document.querySelector('#groupsView .groups-message-input');
+  if (input) { autoResizeTextarea(input, 140); _updateComposerMeta(input); }
+  if (_pollingGroupId === group.id) {
+    // A repaint, not an arrival: the fresh log starts at its top, so
+    // the reader gets their captured place (or the end they were
+    // stuck to) and the standing pill back, never a yank.
+    if (_logScrollRestore?.groupId === group.id) {
+      if (_logScrollRestore.stick) _scrollConversationToBottom();
+      else if (_messagesLog()) _messagesLog().scrollTop = _logScrollRestore.top;
+      _logScrollRestore = null;
+    }
+    _updateNewPill();
+    updateScrollEdgeShadows(_messagesLog());
+    return;
+  }
+  _logScrollRestore = null;
+  _stopConversationPolling();
+  _pollingGroupId = group.id;
+  _newMessageCount = 0;
+  _updateNewPill();
+  _scrollConversationToBottom();
+  state.sharing.startMessagePolling(group.id);
+  _markConversationRead(group.id);
+  updateGroupUnreadCounts();
+  updateScrollEdgeShadows(_messagesLog());
+}
+
+// Scrolling back to the end is reading it: the pill goes, the cursor
+// advances. No advance, no write — the engine decides. Capture,
+// because an element's scroll does not bubble; only the log's own
+// scroll (and the page's, on a window too short for the shell) counts,
+// never a bucket's or the sidebar's.
+document.addEventListener('scroll', e => {
+  if (e.target !== document && !e.target?.classList?.contains('groups-messages-log')) return;
+  if (!_pollingGroupId || state.currentView !== 'groups' || !(_nearLogBottom() || _latestMessageVisible())) return;
+  if (!_newMessageCount && !(state.sharing?.getUnreadCount?.(_pollingGroupId) > 0)) return;
+  _newMessageCount = 0;
+  _updateNewPill();
+  _markConversationRead(_pollingGroupId);
+}, { passive: true, capture: true });
+
+function _messageErrorToast(err) {
+  const code = err?.code;
+  if (code === 'message_empty') showToast(t('groups.messages_error_empty'), 'error');
+  else if (code === 'message_too_long') showToast(t('groups.messages_error_too_long', err.limit || MESSAGE_MAX_CHARS), 'error');
+  else if (code === 'message_rate_limited') showToast(t('groups.messages_error_rate_limited', Math.max(1, Math.ceil((err.retryAfterMs || 0) / 1000))), 'error');
+  else if (code === 'message_forbidden') showToast(t('groups.messages_error_forbidden'), 'error');
+  else if (code === 'message_not_found') showToast(t('groups.messages_error_not_found'), 'error');
+  else showToast(t('groups.messages_error_failed'), 'error');
+}
+
+function _updateComposerMeta(input) {
+  const wrap = input.closest('.groups-composer-wrap');
+  if (!wrap) return;
+  const len = input.value.trim().length;
+  const counter = wrap.querySelector('.groups-message-counter');
+  // A count only when it is news: near the limit, not under every line.
+  counter.hidden = len < MESSAGE_MAX_CHARS * 0.9;
+  counter.textContent = `${len} / ${MESSAGE_MAX_CHARS}`;
+  counter.className = 'char-counter groups-message-counter' + (len > MESSAGE_MAX_CHARS ? ' danger' : len >= MESSAGE_MAX_CHARS * 0.9 ? ' warn' : '');
+  const send = wrap.querySelector('.groups-message-send');
+  if (send) send.disabled = input.disabled || !len || _sendPending.has(input.dataset.groupId);
+}
+
+export function groupsMessageComposerInput(el) {
+  _messageDrafts.set(el.dataset.groupId, el.value);
+  // A growing draft takes its height from the log; a reader stuck to
+  // the end stays stuck, one up in the history keeps their place.
+  const stick = _nearLogBottom();
+  autoResizeTextarea(el, 140);
+  _updateComposerMeta(el);
+  if (stick) _scrollConversationToBottom();
+  updateScrollEdgeShadows(_messagesLog());
+}
+
+/** Enter sends where Shift+Enter is a real chord; on a phone Enter is
+ *  the newline it looks like and the send button sends. */
+export function groupsMessageComposerKeydown(e, el) {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !isDesktopLike()) return;
+  e.preventDefault();
+  groupsMessageSend(el.dataset.groupId);
+}
+
+/**
+ * Send the draft. The guard holds only until the message stages — a
+ * double Enter cannot send twice, and the next line need not wait out
+ * the upload. The id is minted here, so even a re-entry the guard
+ * somehow missed returns the standing message, never a copy. A gate
+ * refusal keeps the draft; a failed upload leaves the message in the
+ * log, marked, with its retry.
+ */
+export async function groupsMessageSend(groupId) {
+  const input = document.querySelector(`#groupsView .groups-message-input[data-group-id="${CSS.escape(groupId)}"]`);
+  const text = input?.value ?? _messageDrafts.get(groupId) ?? '';
+  if (!text.trim() || _sendPending.has(groupId)) return;
+  _sendPending.add(groupId);
+  if (input) _updateComposerMeta(input);
+  const release = () => { _sendPending.delete(groupId); if (input?.isConnected) _updateComposerMeta(input); };
+  try {
+    await state.sharing.sendMessage(groupId, text, {
+      id: crypto.randomUUID(),
+      onStaged: () => {
+        if (_messageDrafts.get(groupId) === text) _messageDrafts.delete(groupId);
+        if (input?.isConnected && input.value === text) {
+          input.value = '';
+          autoResizeTextarea(input, 140);
+        }
+        release();
+        input?.focus();
+      },
+    });
+  } catch (err) {
+    release();
+    _messageErrorToast(err);
+  }
+}
+
+export async function groupsMessageRetry(groupId, messageId, el) {
+  if (_messagePending.has(messageId)) return;
+  _messagePending.add(messageId);
+  if (el) el.disabled = true;
+  try { await state.sharing.retryMessage(groupId, messageId); }
+  catch (err) { _messageErrorToast(err); }
+  finally { _messagePending.delete(messageId); if (_conversationOpen(groupId)) _refreshMessagesLog(groupId); }
+}
+
+export function groupsMessageEdit(groupId, messageId) {
+  const message = state.sharing.getMessages(groupId).find(m => m.id === messageId);
+  if (!message) return;
+  _editingMessage = { groupId, messageId, text: message.text };
+  _refreshMessagesLog(groupId);
+  const input = document.querySelector('#groupsView .groups-message-edit-input');
+  if (input) { autoResizeTextarea(input, 180); input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+}
+
+export function groupsMessageEditInput(el) {
+  if (_editingMessage) _editingMessage.text = el.value;
+  autoResizeTextarea(el, 180);
+  updateScrollEdgeShadows(_messagesLog());
+}
+
+function _closeMessageEdit(groupId) {
+  _editingMessage = null;
+  _logRefreshHeld = false;
+  _newMessageCount = 0; // the replay recounts what arrived, once
+  if (_conversationOpen(groupId)) _refreshMessagesLog(groupId);
+}
+
+export async function groupsMessageEditSave(groupId, messageId, el) {
+  if (_messagePending.has(messageId) || !_editingMessage) return;
+  _messagePending.add(messageId);
+  if (el) el.disabled = true;
+  try {
+    await state.sharing.editMessage(groupId, messageId, _editingMessage.text);
+    _closeMessageEdit(groupId);
+  } catch (err) {
+    _messageErrorToast(err); // the editor stays open, words intact
+    if (el) el.disabled = false;
+  } finally { _messagePending.delete(messageId); }
+}
+
+export function groupsMessageEditCancel() {
+  if (_editingMessage) _closeMessageEdit(_editingMessage.groupId);
+}
+
+export function groupsMessageDelete(groupId, messageId) {
+  if (_messagePending.has(messageId)) return;
+  showConfirmAction(t('groups.messages_delete_title'), t('groups.messages_delete_confirm'), async () => {
+    if (_messagePending.has(messageId)) return;
+    _messagePending.add(messageId);
+    try {
+      await state.sharing.deleteMessage(groupId, messageId);
+      if (_editingMessage?.messageId === messageId) _editingMessage = null;
+    } catch (err) { _messageErrorToast(err); }
+    finally {
+      _messagePending.delete(messageId);
+      if (_conversationOpen(groupId) && !_editingMessage) _refreshMessagesLog(groupId);
+    }
+  }, null, { btnText: t('common.delete'), keepOpen: true });
+}
+
+export function groupsMessagesJump() {
+  if (_editingMessage) _closeMessageEdit(_editingMessage.groupId);
+  _newMessageCount = 0;
+  _updateNewPill();
+  _scrollConversationToBottom();
+  if (_pollingGroupId) _markConversationRead(_pollingGroupId);
+}
+
+/** Switch the detail subview. View state only, so read-only may. */
+export function groupsSubview(subview) {
+  if (!['items', 'routing', 'messages', 'members'].includes(subview) || subview === _groupSubview) return;
+  _stopConversationPolling(); // arriving again is an arrival: scroll, read, poll
+  _groupSubview = subview;
+  if (selectedGroupId) selectGroup(selectedGroupId);
+  else renderGroups();
+}
+
+function groupSubviewHtml() {
+  const tabs = [
+    ['items', 'list', 'groups.subview_items'],
+    ['routing', 'git-branch', 'groups.subview_routing'],
+    ['messages', 'message-square', 'groups.subview_messages'],
+    ['members', 'users', 'groups.subview_members'],
+  ];
+  return `<div class="page-filters groups-subviews" role="tablist">${tabs.map(([key, icon, label]) =>
+    `<button type="button" class="filter-btn${_groupSubview === key ? ' active' : ''}" role="tab" aria-selected="${_groupSubview === key}" data-action="groups-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
+}
+
 /** Detail pane HTML for the selected group (or the empty state). */
 async function detailPaneHtml(selected) {
   const groups = state.sharing.getAllGroups();
   // This was already async for the management card, so the pointer
   // load rides along and the index never paints before its flags.
-  if (selected) await loadIndexPrivacy();
+  if (selected && _groupSubview !== 'messages') await loadIndexPrivacy();
+  if (selected && _groupSubview === 'routing') await loadRouting(selected);
+  if (selected && _groupSubview === 'messages') {
+    // Async on Drive, synchronous on the stubs — await, never .catch.
+    let member = null;
+    try { member = await state.sharing.getCurrentMember(selected.id); } catch { member = null; }
+    _conversationMe = { groupId: selected.id, member };
+  }
+  // Slim header, then one subview: what the group holds, where its
+  // arrivals land, or who is in it. The management card used to sit
+  // above the index whether or not anyone came to manage anything.
+  const subview = !selected ? ''
+    : _groupSubview === 'routing'
+      ? `<div class="groups-routing" data-group-id="${esc(selected.id)}">${routingHtml(selected)}</div>`
+      : _groupSubview === 'messages'
+        ? conversationHtml(selected)
+        : _groupSubview === 'members'
+          ? await sharingGroupCardHtml(selected, { part: 'members' })
+          : `<div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`;
   return selected
-    ? `<button class="btn groups-back-btn" data-action="groups-back">${lucideIcon('chevron-left', 16)} ${t('groups.back_to_groups')}</button>
-       ${await sharingGroupCardHtml(selected)}
-       <div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`
+    ? `<div class="groups-detail-head"><button class="btn groups-back-btn" data-action="groups-back" title="${esc(t('groups.back_to_groups'))}" aria-label="${esc(t('groups.back_to_groups'))}">${lucideIcon('chevron-left', 18, 'currentColor')}</button>
+       ${await sharingGroupCardHtml(selected, { part: 'header' })}</div>
+       ${groupSubviewHtml()}
+       ${subview}`
     : `<div class="page-empty-state">
         <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
         <h3>${t('sharing.groups')}</h3>
@@ -669,7 +2151,50 @@ async function detailPaneHtml(selected) {
  * destroy the DOM and skip the transition; on wide screens the class is
  * inert so the in-place update is visually identical to a re-render.
  */
-export function selectGroup(groupId) {
+export function selectGroup(groupId, opts = {}) {
+  closeBucketPicker();
+  _stopConversationPolling();
+  // The built-in announcements group is not the adapter's to know:
+  // it renders from bundled content and the reader's own state, in
+  // every mode, and no group file is ever loaded for it.
+  if (groupId === ANNOUNCE_GROUP_ID) {
+    // A caller may name the subview (the Tips deep link does);
+    // a plain selection keeps the standing rule — a row wearing
+    // an unread count lands in Announcements.
+    if (opts.subview === 'tips' || opts.subview === 'announcements') {
+      _announceSubview = opts.subview;
+      if (opts.subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
+    } else if (announceUnread() > 0) _announceSubview = 'announcements';
+    selectedGroupId = groupId;
+    const layout = document.querySelector('#groupsView .groups-layout');
+    if (!layout) { renderGroups(); return; }
+    ensureAnnounceState().then(() => {
+      if (selectedGroupId !== ANNOUNCE_GROUP_ID) return; // superseded by a newer tap
+      const detail = layout.querySelector('.groups-detail');
+      if (detail) detail.innerHTML = announceDetailHtml();
+      layout.querySelectorAll('.groups-list-item').forEach(el => {
+        const on = el.dataset.groupId === ANNOUNCE_GROUP_ID;
+        el.classList.toggle('selected', on);
+        el.setAttribute('aria-current', on ? 'true' : 'false');
+      });
+      layout.classList.add('groups-detail-active');
+      if (window.matchMedia('(max-width: 900px)').matches && _announceSubview !== 'announcements') window.scrollTo(0, 0);
+      syncAnnouncePane();
+      updateGroupUnreadCounts();
+    });
+    return;
+  }
+  // Demo paints its groups through paintGroups alone (its sidebar
+  // holds no real groups), so a selection there is a repaint, not the
+  // in-place update below.
+  if (localStorage.getItem('claw_cc_active_mode') === 'demo') {
+    selectedGroupId = groupId || null;
+    renderGroups();
+    return;
+  }
+  // A row wearing an unread count is a row asking to be read: it lands
+  // in the conversation. Any other selection keeps the standing subview.
+  if (groupId && state.sharing?.getUnreadCount?.(groupId) > 0) _groupSubview = 'messages';
   selectedGroupId = groupId || null;
   const layout = document.querySelector('#groupsView .groups-layout');
   if (!layout || !state.sharing) { renderGroups(); return; }
@@ -690,6 +2215,14 @@ export function selectGroup(groupId) {
       el.setAttribute('aria-current', on ? 'true' : 'false');
     });
     layout.classList.toggle('groups-detail-active', !!mySelection);
+    // In the slider the detail replaces the list, so it starts at
+    // its top: carrying a long list's scroll over would land deep
+    // inside the group with the back button far above. Wide screens
+    // keep both panes, and their scroll, untouched; back needs no
+    // reset, since its button is only reachable from the top.
+    if (mySelection && window.matchMedia('(max-width: 900px)').matches && _groupSubview !== 'messages') window.scrollTo(0, 0);
+    syncGroupConversation();
+    updateGroupUnreadCounts();
   }).catch(e => { console.error('selectGroup:', e); renderGroups(); });
 }
 
@@ -718,101 +2251,142 @@ function addMenuHtml() {
 }
 
 function groupListItemHtml(group, selected) {
+  const unread = state.sharing.getUnreadCount?.(group.id) || 0;
   return `<button class="groups-list-item${selected ? ' selected' : ''}" data-action="groups-select" data-group-id="${esc(group.id)}" aria-current="${selected ? 'true' : 'false'}">
-    <span class="groups-list-item-icon">${lucideIcon('users', 16)}</span>
+    <span class="groups-list-item-icon">${groupAvatarImgHtml(group, 22) || lucideIcon('users', 16)}</span>
     <span class="groups-list-item-text">
       <span class="groups-list-item-name">${esc(group.name)}</span>
       <span class="groups-list-item-meta">${esc(_groupMetaText(group))}</span>
     </span>
+    <span class="groups-list-item-unread" aria-label="${esc(unread === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', unread))}"${unread ? '' : ' hidden'}>${unread || ''}</span>
   </button>`;
 }
 
 /** Render the Group tab. */
-export async function renderGroups() {
+// No cooldown: the gate holds a structural poll's whole-tab repaint
+// while an invite is typed (or any other interaction
+// runs) and replays it after; the user's own renders run now, and one
+// behind a render in flight queues one successor instead of racing it.
+export const renderGroups = createRefreshGate(paintGroups, { cooldownMs: 0, held: interactionInProgress });
+
+async function paintGroups() {
+  closeBucketPicker(); // a repaint must not leave a stale picker on <body>
   const container = document.getElementById('groupsView');
   if (!container) return;
+  if (!state.sharing) _stopConversationPolling();
 
-  // Release gate: group management rolls out gradually. While the gate
-  // is on, the tab shows a coming-soon placeholder with an early-access
-  // phrase box — entering the phrase unlocks the real interface on this
-  // device (persisted), and anyone who already belongs to a group gets
-  // in automatically. Sharing logic and existing groups are untouched;
-  // only this interface is gated.
-  const groupCount = state.sharing?.getAllGroups?.().length || 0;
-  const unlocked = localStorage.getItem(GROUPS_UNLOCK_KEY) === '1';
-  if (!groupsGateOpen({ gateOn: COMING_SOON.groups, unlocked, groupCount })) {
-    container.innerHTML = `<div class="page-empty-state">
-      <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
-      <h3>${t('coming_soon.groups_title')}</h3>
-      <p>${t('coming_soon.groups_hint')}</p>
-      <div class="groups-unlock">
-        <label for="groupsUnlockInput">${t('coming_soon.groups_unlock_label')}</label>
-        <input id="groupsUnlockInput" class="page-search groups-unlock-input" type="text" data-action="groups-alpha-phrase" placeholder="${t('coming_soon.groups_unlock_placeholder')}" autocomplete="off" spellcheck="false">
-      </div>
-    </div>`;
-    return;
-  }
-
+  await ensureAnnounceState();
   const activeMode = localStorage.getItem('claw_cc_active_mode');
+  const announceSelected = selectedGroupId === ANNOUNCE_GROUP_ID;
 
-  // Demo mode — group management is not available in the demo.
+  // The announcements group exists in every mode — bundled content
+  // and the reader's own state, nothing to load from Drive — so the
+  // sidebar and its detail render around whatever the mode does with
+  // real groups: in demo (or without a sharing adapter) it is the
+  // only row, and the standing empty states keep the detail pane
+  // when it is not selected.
+  const paintShell = (sidebarListHtml, detailHtml, { actions = '' } = {}) => {
+    container.innerHTML = `<div class="groups-layout${announceSelected ? ' groups-detail-active' : ''}">
+      <aside class="groups-sidebar" aria-label="${t('sharing.groups')}">
+        ${actions}
+        <div class="groups-list scroll-edge-host">${sidebarListHtml}</div>
+      </aside>
+      <section class="groups-detail">${detailHtml}</section>
+    </div>`;
+    syncAnnouncePane();
+    updateGroupUnreadCounts();
+    updateScrollEdgeShadows(container.querySelector('.groups-list'));
+  };
+
+  // Demo mode — group management is not available in the demo. The
+  // hint rides in the sidebar, under the one row the demo has: on a
+  // phone the detail pane is off-canvas until a group is picked, so
+  // a hint living there would never be seen.
   if (activeMode === 'demo') {
-    container.innerHTML = `<div class="page-empty-state">
+    paintShell(announceListItemHtml(announceSelected) + `<p class="setting-hint groups-demo-hint">${esc(t('sharing.demo_hint'))}</p>`,
+      announceSelected ? announceDetailHtml() : `<div class="page-empty-state">
       <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
       <h3>${t('sharing.demo_title')}</h3>
       <p>${t('sharing.demo_hint')}</p>
-    </div>`;
+    </div>`);
     return;
   }
 
   if (!state.sharing) {
-    container.innerHTML = activeMode === 'googledrive' && !state.sharingInitFailed
-      ? `<p class="setting-hint">${t('common.loading')}</p>`
-      : `<p class="setting-hint">${t('sharing.no_drive')}</p>`;
+    paintShell(announceListItemHtml(announceSelected), announceSelected ? announceDetailHtml()
+      : activeMode === 'googledrive' && !state.sharingInitFailed
+        ? `<p class="setting-hint">${t('common.loading')}</p>`
+        : `<p class="setting-hint">${t('sharing.no_drive')}</p>`);
     return;
   }
 
   ensureSubscribed();
 
   const groups = state.sharing.getAllGroups();
-  if (selectedGroupId && !groups.some(g => g.id === selectedGroupId)) selectedGroupId = null;
-  const selected = selectedGroupId ? groups.find(g => g.id === selectedGroupId) : null;
+  if (selectedGroupId && !announceSelected && !groups.some(g => g.id === selectedGroupId)) selectedGroupId = null;
+  const selected = selectedGroupId && !announceSelected ? groups.find(g => g.id === selectedGroupId) : null;
 
   // Groups whose files failed to load transiently this session — listed
   // disabled with a chip instead of being silently dropped.
   const skippedGroups = state.sharing.getSkippedGroups?.() || [];
 
-  const listHtml = groups.length === 0 && skippedGroups.length === 0
-    ? `<p class="setting-hint">${t('sharing.no_groups_hint')}</p>`
-    : groups.map(g => groupListItemHtml(g, g.id === selectedGroupId)).join('')
-      + skippedGroups.map(skippedGroupItemHtml).join('');
+  const listHtml = announceListItemHtml(announceSelected)
+    + (groups.length === 0 && skippedGroups.length === 0
+      ? `<p class="setting-hint">${t('sharing.no_groups_hint')}</p>`
+      : groups.map(g => groupListItemHtml(g, g.id === selectedGroupId)).join('')
+        + skippedGroups.map(skippedGroupItemHtml).join(''));
 
-  const detailHtml = await detailPaneHtml(selected);
+  const detailHtml = announceSelected ? announceDetailHtml() : await detailPaneHtml(selected);
 
-  container.innerHTML = `<div class="groups-layout${selected ? ' groups-detail-active' : ''}">
+  _captureLogScroll();
+  container.innerHTML = `<div class="groups-layout${selected || announceSelected ? ' groups-detail-active' : ''}">
     <aside class="groups-sidebar" aria-label="${t('sharing.groups')}">
       <div class="groups-sidebar-actions">
         ${addMenuHtml()}
       </div>
-      <div class="groups-list">${listHtml}</div>
+      <div class="groups-list scroll-edge-host">${listHtml}</div>
     </aside>
     <section class="groups-detail">${detailHtml}</section>
   </div>`;
   const pane = container.querySelector('.groups-shared-index');
   if (pane) applySectionGrid(pane);
-}
-
-/** Early-access phrase box: a match persists the unlock on this device and re-renders into the real interface. Exposed for data-action delegation. */
-export function groupsAlphaPhrase(el) {
-  if (!isGroupsAlphaPhrase(el?.value)) return;
-  localStorage.setItem(GROUPS_UNLOCK_KEY, '1');
-  renderGroups();
+  syncGroupConversation();
+  syncAnnouncePane();
+  updateGroupUnreadCounts();
+  updateScrollEdgeShadows(container.querySelector('.groups-list'));
 }
 
 window.selectGroup = selectGroup;
 window.groupsAddMenu = groupsAddMenu;
 window.groupsAddChoice = groupsAddChoice;
-window.groupsAlphaPhrase = groupsAlphaPhrase;
 window.renderGroups = renderGroups;
 window.groupsOpenSharedItem = groupsOpenSharedItem;
+window.groupsSubview = groupsSubview;
+window.groupsRoutingTarget = groupsRoutingTarget;
+window.groupsMessageSend = groupsMessageSend;
+window.groupsMessageRetry = groupsMessageRetry;
+window.groupsMessageEdit = groupsMessageEdit;
+window.groupsMessageEditInput = groupsMessageEditInput;
+window.groupsMessageEditSave = groupsMessageEditSave;
+window.groupsMessageEditCancel = groupsMessageEditCancel;
+window.groupsMessageDelete = groupsMessageDelete;
+window.groupsMessagesJump = groupsMessagesJump;
+window.groupsMessageSeen = groupsMessageSeen;
+window.groupsMessageComposerInput = groupsMessageComposerInput;
+window.groupsMessageComposerKeydown = groupsMessageComposerKeydown;
+window.groupsAnnounceSubview = groupsAnnounceSubview;
+window.groupsTipStep = groupsTipStep;
+window.groupsTipGoto = groupsTipGoto;
+window.groupsTipSeenToggle = groupsTipSeenToggle;
+
+/** Subscribe once sharing exists, before the tab is ever opened: the
+ *  unread count on the tab and in the title must not wait for a visit. */
+export function initGroupConversation() {
+  ensureSubscribed();
+  updateGroupUnreadCounts();
+  // The announcements cursor rides along: the tab chip must include
+  // it before the Group tab is ever opened, so its state loads here
+  // too and the counts repaint when it lands.
+  ensureAnnounceState().then(() => updateGroupUnreadCounts()).catch(() => {});
+}
 export { rerenderSharedIndex, refreshSharedIndex };

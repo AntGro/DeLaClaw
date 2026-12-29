@@ -18,6 +18,7 @@ enforced at the backend boundary.
 | Habit add/edit (name) | 1000 |
 | Habit inline edit (name) | 1000 |
 | Habit completion note edit | 500 |
+| Group message (send, edit) | 5000 |
 
 The TODO quick-add shows a live character counter (warning past
 70%, danger past 90%) but relies on the input cap alone.
@@ -41,7 +42,15 @@ The TODO quick-add shows a live character counter (warning past
 | PAO training, typed digits | 6 digits per field — one scene. Not a `maxlength`: the field is cleaned on input, so separators are stripped first and a seventh digit simply does not land |
 
 The sharing group name limit is enforced at the backend boundary as well as
-in the input field, so it holds even if the input cap is bypassed.
+in the input field, so it holds even if the input cap is bypassed. A group
+message's 5,000 characters are the same kind of rule: the messaging engine
+refuses a longer send or edit whatever the composer allowed, trimmed and
+text only, and a counter appears in the composer only near the limit. That
+is manners inside the app, not a boundary around the data — the conversation
+is a file every member can write in Drive, so a member editing it directly
+is bound by none of this. Two neighbouring limits are not lengths: 20 sends
+a minute per group, and the newest 200 messages kept, older ones pruned.
+See [Sharing](sharing.md#messages-the-group-conversation).
 
 ## No limit
 

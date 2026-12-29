@@ -90,6 +90,8 @@ On login, all data is fetched sequentially — sharing first, then `refreshTodos
 
 There is no virtual DOM, no reactivity system, and no framework state management. Each module owns its render function and re-renders its view in full when data changes.
 
+Re-renders are funnelled through one refresh gate, `createRefreshGate()` in `js/refresh-cooldown.js`: a refresh is delayed, never skipped. TODOs, Habits and Lists refresh behind a 500 ms cooldown; Memory, events, birthdays, Welcome, Groups and the Calendar resize repaint have none. A request that lands inside a cooldown or behind a run in flight becomes exactly one trailing refresh at a fixed end — later requests join it rather than stacking — serialised so a slower, staler fetch cannot paint last, and absorbed if a forced run covers it. Refreshes caused from outside the tab (a Drive or sharing poll, realtime, a flush-merge repair, a stale-tab or auth-recovery refetch, a resize) are marked `external`: while the user is mid-interaction — inline edit, drag, an open row picker, popover or menu, or text typed somewhere no renderer snapshots — an external refresh is held and replays, coalesced, when the interaction ends. The user's own refreshes and forced runs are never held. Before this gate, an external change arriving during an inline edit was dropped by an `isEditing()` return in the change handler: the data landed, the screen never showed it until some unrelated refresh.
+
 ## Database schema
 
 The canonical table list lives in `server/schema.sql` (SQLite base schema), with one exception named in the table below: `groups` exists only as a Drive file. CODEMAP (`.agents/CODEMAP.json`) indexes which modules use which table; this table is the shape, not the usage.
@@ -116,13 +118,13 @@ The canonical table list lives in `server/schema.sql` (SQLite base schema), with
 | `daily_visits` | Visit statistics (active days, streaks), one aggregate row | -- |
 | `gcal_sync` | Google Calendar sync ledger: the bare set of live (`item_type`, `item_id`) pairs, the Google event id being derived from the item id. Drive-only in practice — the SQLite copy stays empty | -- |
 | `agent_grants` | Delegated-agent tokens, hashed at rest (`token_hash` unique, scope, expiry, revocation). The Agents pane is behind a coming-soon gate and no connection method validates a token yet — see [ADR 0004](adrs/0004-delegated-agent-access-hashed-tokens.md) | -- |
-| `groups` | **Not in `server/schema.sql`** — the Drive adapter's file-backed table, with no Local equivalent. One row per group the user created (id, kind, name) or joined (plus the folder and file ids, their own member id and the join time), in plain fields. Nothing in it is encrypted, and no token is stored: the invite code that carries a folder id between people is a base64url envelope (`sharing-envelope.js`), explicitly obfuscation rather than encryption, with Drive folder permissions doing the access control | -- |
+| `groups` | **Not in `server/schema.sql`** — the Drive adapter's file-backed table, with no Local equivalent. One row per group the user created (id, kind, name) or joined (plus the folder and file ids, their own member id and the join time), in plain fields; both kinds also carry the group avatar mirrored from `group.json`, so the sidebar can render the photo without opening the folder. Nothing in it is encrypted, and no token is stored: the invite code that carries a folder id between people is a base64url envelope (`sharing-envelope.js`), explicitly obfuscation rather than encryption, with Drive folder permissions doing the access control | -- |
 
-Removed in v2.32.190: `projects`, `tasks` and `prompts` no longer hold data — the migration moved their contents into Lists and emptied them. They stay in `server/schema.sql` and `DRIVE_TABLES` only so the migration can flush them, and are dropped once every account has migrated.
+Removed in v2.32.190: `projects`, `tasks` and `prompts` no longer hold data — the migration moved their contents into Lists and emptied them. They remain in `server/schema.sql` and `DRIVE_TABLES` as storage-only legacy tables — present, not used; no module queries them.
 
 ### Category integrity
 
-Each category/deck table has one protected default row (`name=''`, `is_protected=1`). Per-table triggers prevent DELETE and UPDATE on protected rows in Local SQLite: `trg_protect_todo_categories`, `trg_protect_habit_categories` and `trg_protect_flashcard_decks`, each with an `_upd` variant. There is no single `protect_category_row()` function — SQLite has no such shared trigger body — and the other backends have no trigger at all, so the app's own guards are what hold the invariant there. Item foreign keys (`category_id` / `deck_id`) use **CASCADE** on delete — deleting a user-created category deletes all its items. App-level sharing cleanup runs before CASCADE to propagate shared-item deletion to group members.
+Each category/deck table has two protected rows (`is_protected=1`): the default (`name=''`) and the shared bucket (`name='__shared__'`). Per-table triggers prevent DELETE and UPDATE on protected rows in Local SQLite: `trg_protect_todo_categories`, `trg_protect_habit_categories` and `trg_protect_flashcard_decks`, each with an `_upd` variant. There is no single `protect_category_row()` function — SQLite has no such shared trigger body — and the other backends have no trigger at all, so the app's own guards are what hold the invariant there. Item foreign keys (`category_id` / `deck_id`) are **CASCADE** in the Local schema only — a backstop, never the mechanism: Drive and Demo enforce no FKs. Deleting a user-created category deletes its items explicitly, one by one (so calendar sync fires per item), then the category row; a deck's contents go the same way via `deleteDeckContents`. Shared-item deletion propagates to group members from that explicit pass, in the background, with the local rows restored if it fails.
 
 ### Nested sections
 
@@ -204,8 +206,12 @@ js/
   sharing-file-reconcile.js  Sharing file reconciliation engine
   sharing-mutation-queue.js  Queued sharing mutations
   shared-pointers.js       Shared-pointer grace period and duplicate repair
-  sharing-ui.js            Sharing UI: Group tab, share popovers, completion modal
-  groups.js                Sharing-group management tab (behind the coming-soon gate)
+  shared-routing.js        Shared-item routing: origin stamp, personal rules, landing resolver
+  sharing-ui.js            Share popovers, badges, join flow, completion modal
+  groups.js                Group tab: Items / Routing / Messages / Members
+  group-messages.js        Group conversation engine: flat log, gates, read receipts (transport-free)
+  announcements.js         The built-in announcements group: bundled announcements and tips, reader state
+  bucket-picker.js         Shared bucket picker: colour dots, masked paths, eyes
   agents-ui.js             Settings > Agents pane
   delegation.js            All click/change/input/keydown handling: 4 document-level listeners routing data-action (classic script, no imports)
   welcome.js               Today dashboard
@@ -223,9 +229,13 @@ js/
   lists.js                 Checklists
   sections-pure.js         Nested-section tree logic for TODOs, Habits, Memory and Lists (pure)
   attachments.js           Attachment records, chips and upload queues (Drive transport in adapters/drive.js)
+  avatar-crop.js           The one avatar crop pipeline (group + birthday photos), JPEG downscaler and dimension reader
   llm-services.js          External LLM chats the import flows link to, and their shared button markup
   privacy-pure.js          On-screen privacy masking: inheritance and session reveals (pure)
   privacy.js               Privacy masking UI: placeholder, eye, three-state popover
+  privacy-gate.js          Optional per-device biometric gate in front of reveals (WebAuthn)
+  privacy-gate-pure.js     The gate's pure decisions: window, record, UV flag (pure)
+  refresh-cooldown.js      The one refresh gate: trailing runs, external changes held during interactions
   daily-visits.js          Daily-visit single-row aggregate (pure)
   drive-folders.js         Environment-aware Drive folder names
   import-pure.js           Batch-import parsing helpers (pure)

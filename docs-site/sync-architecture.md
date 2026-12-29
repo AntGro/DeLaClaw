@@ -287,7 +287,7 @@ sequenceDiagram
     end
 
     par Per found owned folder
-        App->>OWN: "Find group.json + todos/habits/lists/events.json in parallel"
+        App->>OWN: "Find group.json + todos/habits/lists/events.json<br/>+ messages.json + extra_1.json in parallel"
         rect rgb(253, 237, 236)
         opt The file listing itself fails
             OWN-->>App: "Error"
@@ -297,16 +297,16 @@ sequenceDiagram
         alt group.json missing on an owned folder (files deleted on Drive)
             App->>App: "Skipped chip with the stored name —<br/>the user's own group is never silently dropped"
         else group.json found
-            App->>OWN: "Download group.json + todos/habits/lists/events.json in parallel"
+            App->>OWN: "Download group.json + todos/habits/lists/events.json<br/>+ messages.json + extra_1.json in parallel"
             rect rgb(253, 237, 236)
-            opt Any required file (group.json, todos/habits/lists/events.json) fails to download
+            opt Any required file (group.json, item files, messages.json, extra_1.json) fails to download
                 OWN-->>App: "Error for that file"
                 App->>App: "Group skipped this cycle — never partially loaded<br/>(a half-loaded group could show items as missing, and the user might recreate them,<br/>then the real file loads and there are duplicates)<br/>Shown with a 'skipped' chip in the Group tab sidebar<br/>Retried on the next page load — the 15s poll does not re-attempt it<br/>Other groups are unaffected"
             end
             end
         end
     and Per joined pointer
-        App->>JOIN: "Download group.json + todos/habits/lists/events.json via saved file IDs"
+        App->>JOIN: "Download group.json + todos/habits/lists/events.json<br/>+ messages.json + extra_1.json via saved file IDs"
         rect rgb(253, 237, 236)
         opt Download fails with definite access loss<br/>(404, or 403 with a known access-loss reason)
             App->>App: "Group purged: pointer dropped from memory,<br/>all local item pointers deleted outright (no dialog),<br/>groups-row delete staged"
@@ -354,13 +354,23 @@ sequenceDiagram
     App->>JOIN: "Poll every 15s (per-group files)"
     App->>App: "Poll: a changed group.json name updates<br/>the local groups row too (creator rename)"
     App->>Page: "On sharing-changed → re-render sharing UI"
-    App->>App: "sharing-changed → syncShared*<br/>repair duplicates, defer own items inside<br/>the shared_at grace period, create missing pointers"
+    App->>App: "sharing-changed → syncShared*<br/>repair duplicates, defer own items inside<br/>the shared_at grace period, create missing pointers<br/>(routing rule, else __shared__)"
     App->>CAL: "Pointer inserts dirty the tables → on flush<br/>syncTable resolves dates through the payload →<br/>dated shared items get events titled<br/>[TODO][category][group] / [Habit][category][group]"
     App->>CAL: "On later sharing-changed: diff payload fields + group name vs fingerprint → markCalDirty on real change<br/>drive syncTable directly (no local row is written, so no flush would consume the dirty marks)<br/>events created, patched or deleted (a creator rename re-titles via the group-name field)"
 
     Note over App,JOIN: "a joined group's folder becoming unreachable (404, or 403<br/>with a known access-loss reason) purges the group: pointers deleted<br/>outright, no dialog, info toast — at startup and in the 15s poll.<br/>Throttled or unknown-reason 403s never purge."
 
 ```
+### Group messages
+
+A group's conversation is two more files in the group folder — `messages.json`, the flat log, and `extra_1.json`, one read cursor per member — and deliberately not a shared item type: no pointer row is planted, no `sharing-changed` is broadcast for it, and no pointer sync ever reads a message. The engine (`js/group-messages.js`) is transport-free; the Drive adapter hosts it, the demo stub settles locally, and the read-only cache answers from the offline snapshot.
+
+Writes take the item files' path, not a second one. A dirty conversation file is downloaded as Drive holds it, reconciled, then uploaded whole (`reconcileAndUploadGroupFile`), with merges of its own: the log by message id, intent-aware, pruned to the newest 200 after every reconcile; the cursors per member by furthest position, monotonic, so a stale device never unreads another's reading. Debounces differ — 400 milliseconds for messages, the ordinary 2 seconds for cursors — and `forceSave` on tab hide or disconnect flushes both, best effort, as it does the item files. A transient pre-flush download failure defers the flush rather than writing blind, so a send stays `sending`; an upload that fails leaves it `failed` in the log with its create intent retained, for a retry under the same id or the next landed flush. Send state is local to the tab and never persisted into the shared file. Receipts never throw: the personal cursor in settings is authoritative, and a published cursor that fails to travel rides the next flush.
+
+Reads are polling, there being no server to push from. The 15-second group poll carries both files, metadata first and changed files only, skipping a file whose flush is in flight; an open conversation additionally polls its one group every 4 seconds, single-flight with an immediate first tick, and leaving the subview, the group or the tab stops it. Changes emit `messages-changed` / `read-cursors-changed` through the adapter's update channel — local staging and remote alike — repainting the log alone and the unread counts, never the tab. The offline snapshot takes landed messages and cursors beside the item files, so a cold-start read-only session reads the conversation as last synced and refuses every messaging mutation, marking read included.
+
+The caveats are the group files' caveats. No ETag, so flushes whose download-to-upload intervals overlap end last-upload-wins for the file; `sent_at` and `updated_at` are client clocks, deciding log order, the prune and which edit wins. `group.json` stays off the pre-flush reconcile path, for the roster reasons in [Sharing](sharing.md) — the two single-field creator edits (rename, group photo) refresh before writing instead (ADR 0005's 2026-12-29 amendment).
+
 ## Write Path (User Edits an Item)
 
 ```mermaid
@@ -546,9 +556,9 @@ The sync bar reflects the current state of Drive persistence:
 
 - **Tab close / visibility hidden** → `forceSave()` fires with `keepalive: true` (skipped if payload > 64 KB)
 - **Flush failure** → table stays in `dirtyTables`, `scheduleSave` retries automatically
-- **No optimistic locking** → the adapter contains `If-Match`/412 handling, but Google Drive returns no ETag on these requests, so no precondition is sent and that path is dead. Flushes are unconditional whole-table writes. The intent reconciliation that code was written for (`createdIds`/`deletedIds`: a row absent remotely is a remote deletion unless this tab created it and hasn't uploaded it yet; present on both sides → newer `updated_at` wins) runs on the poll instead, for tables that are not dirty. Two devices dirty on the same table inside one poll window therefore end last-flush-wins for the whole table — a real, accepted window, not a solved problem
+- **No optimistic locking** → the adapter contains `If-Match`/412 handling, but Google Drive returns no ETag on these requests, so no precondition is sent and that path is dead. Flushes are unconditional whole-table writes. The intent reconciliation that code was written for (`createdIds`/`deletedIds`: a row absent remotely is a remote deletion unless this tab created it and hasn't uploaded it yet; present on both sides → newer `updated_at` wins) runs on the poll instead, for tables that are not dirty. Two devices dirty on the same table inside one poll window therefore end last-flush-wins for the whole table — a real, accepted window, not a solved problem. Shared group item files are the exception: their flush downloads and reconciles before writing, which shrinks their window to the download-to-upload interval (see [Sharing](sharing.md)) — multi-user files earned the extra request, same-account tables have not
 - **Poll reconciles, doesn't overwrite** → a downloaded table is reconciled against the in-memory store with the same intent engine, so a deletion on another device propagates instead of being resurrected by a stale local copy
 - **Duplicate shared pointers converge to one personal pointer per group item** → a group item and its personal pointer travel in different files. New items carry `shared_at`; the creator's other tabs/devices wait one minute and retry before planting a recovery pointer. Pointer sync, personal polls repair duplicates for TODOs, habits, list items and events, preferring personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted
 - **Poll skips dirty tables** → prevents overwriting local edits that haven't flushed yet
-- **`isEditing()` guard** → external changes don't refresh UI while user is inline-editing
+- **Refresh gate holds external changes during interactions** → an external change (poll, realtime, flush-merge repair, stale-tab or auth-recovery refetch) never repaints under the user's hands: `createRefreshGate()` in `js/refresh-cooldown.js` holds it while an interaction is in progress (inline edit, drag, open picker/popover/menu, unsnapshotted typed text) and replays it, coalesced, when the interaction ends. The user's own and forced refreshes are never held. This replaced an `isEditing()` return in the change handler, which dropped the repaint outright — the data landed and the screen waited for an unrelated refresh
 - **Calendar sync disabled** → `syncTable` returns early if `prefs.enabled` is false; `_onTableFlushed` still fires but sync is a no-op

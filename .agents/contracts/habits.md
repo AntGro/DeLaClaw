@@ -30,6 +30,7 @@ User jobs:
 - **Header actions:** sections keep add-category + edit and buckets share-all + edit, with extras behind the shared kebab in todos.md; hover/focus on desktop and visible controls on touch.
 
 ## Interaction Guards
+- **Refresh gate:** `refreshHabits` is `js/refresh-cooldown.js` over `loadHabits`, never a local timestamp — a request inside the 500ms cooldown or behind a run in flight is delayed into exactly one trailing refresh (fixed end, later requests join it), a trailing or external one (poll, realtime, stale-tab) waits out an interaction (edit, drag, picker, unsnapshotted typed text) and replays coalesced, forced reads now and absorbs it, and a load that read nothing (`false`) starts no cooldown. Skipping lost the change that prompted the request. AGENTS 1.2 carries the class rule
 - **Pending set:** module-level `_pendingHabitDones` in `js/habits.js` (not on `window`)
   - allow concurrent DONE on different habits
   - block same habit double DONE → prevents duplicate `habit_completions`
@@ -100,7 +101,7 @@ User jobs:
 
 ### Categories
 - Category CRUD: create (with name, shortname, color), edit (rename, recolor), delete
-- **Category FK**: `category_id` FK → `habit_categories(id)`, CASCADE on delete. Deleting a category deletes all its habits + completions. App-level sharing cleanup runs first — shared items are removed from their group's shared files before CASCADE fires
+- **Category FK**: `category_id` FK → `habit_categories(id)`, CASCADE in the Local schema only, as a backstop. Deleting a category deletes all its habits + completions explicitly, item by item; shared-item deletion propagates to the group in the background from that pass
 - **Explicit item deletion before category delete**: items are deleted individually before the category row so that calendar dirty tracking (`markDirty`) fires for each item. Drive/Demo have no FK enforcement, so CASCADE alone would not trigger per-item sync
 - Protected default row (`name=''`, `is_protected=1`) cannot be deleted
 - Category nav order persisted via `sort_order`, reorderable by long-press drag

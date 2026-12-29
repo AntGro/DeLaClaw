@@ -19,7 +19,11 @@ import {
 } from './sharing-file-reconcile.js';
 import { t } from './i18n.js';
 import { createMutationQueue } from './sharing-mutation-queue.js';
-import { SHARING_FILE_KEYS, SHARING_ITEM_TYPES } from './sharing-interface.js';
+import { SHARING_FILE_KEYS, SHARING_ITEM_TYPES, isGroupAvatarDataUrl, groupAvatarNeedsDownscale } from './sharing-interface.js';
+import {
+  createGroupMessaging, ensureMessageState, sanitizeMessages, sanitizeCursors,
+  pruneMessages, MESSAGE_FILES, CURSORS_FILE,
+} from './group-messages.js';
 //
 // See sharing-interface.js for the abstract contract this implements.
 //
@@ -80,10 +84,12 @@ const MAX_RETRIES      = 2;
 const ITEM_TYPES       = SHARING_FILE_KEYS; // one enumeration, in sharing-interface.js
 const EXTRA_COUNT      = 10;
 const EXTRA_FILES      = Array.from({ length: EXTRA_COUNT }, (_, i) => `extra_${i + 1}`);
-// Named placeholder files for future features (group messages, games).
-// Created empty at group creation, exactly like the extra_* files, and part
-// of the required set so every member's grant covers them from day one —
-// no sync logic reads or writes them yet.
+// Named files beyond the item types. Created empty at group creation,
+// exactly like the extra_* files, and part of the required set so every
+// member's grant covers them from day one. messages.json is the group
+// conversation now (js/group-messages.js, with extra_1.json claimed for
+// its read cursors); games.json is still a placeholder no sync logic
+// reads or writes.
 const RESERVED_FILES   = ['messages', 'games'];
 // The complete file set a group folder must contain. Joining is gated on ALL of
 // these: the pending → 'joined' flip only happens when the joiner has access to
@@ -163,7 +169,7 @@ async function driveListChildren(token, folderId, mime) {
 async function driveFindFile(token, folderId, fileName) {
   const q = `name='${fileName}' and '${folderId}' in parents and trashed=false`;
   const res = await driveGet(token,
-    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,size,modifiedTime)&pageSize=1`);
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,size,modifiedTime,md5Checksum)&pageSize=1`);
   const { files } = await res.json();
   return files?.[0] ?? null;
 }
@@ -240,8 +246,8 @@ async function driveUpload(token, folderId, fileId, fileName, data, etag) {
   ].join('\r\n');
 
   const url = fileId
-    ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart&fields=id,modifiedTime`
-    : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime`;
+    ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart&fields=id,modifiedTime,md5Checksum`
+    : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime,md5Checksum`;
   const headers = {
     'Authorization': `Bearer ${token}`,
     'Content-Type': `multipart/related; boundary=${boundary}`,
@@ -255,13 +261,55 @@ async function driveUpload(token, folderId, fileId, fileName, data, etag) {
   const result = await res.json();
   // Exact stored byte length of the uploaded payload
   const size = new TextEncoder().encode(json).length;
-  return { id: result.id, etag: res.headers.get('ETag'), modifiedTime: result.modifiedTime, size };
+  return { id: result.id, etag: res.headers.get('ETag'), modifiedTime: result.modifiedTime, size, md5Checksum: result.md5Checksum };
 }
 
 async function driveFileMeta(token, fileId) {
   const res = await driveGet(token,
-    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=modifiedTime,size`);
+    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=modifiedTime,size,md5Checksum`);
   return res.json();
+}
+
+/**
+ * Download a file together with the version it was seen at. The metadata
+ * is read BEFORE the content, never after: a write landing between the
+ * two then leaves the recorded modifiedTime older than the content, so
+ * the next poll downloads once more — the reverse order could record a
+ * version newer than the content held and skip that change for good.
+ */
+async function driveDownloadWithMeta(token, fileId) {
+  const meta = await driveFileMeta(token, fileId);
+  const { data, etag } = await driveDownload(token, fileId);
+  return { data, etag, modifiedTime: meta.modifiedTime, size: Number(meta.size || 0), md5Checksum: meta.md5Checksum };
+}
+
+/**
+ * Record a downloaded file version as seen. Called after every successful
+ * poll download, changed content or not: stamping only on a change left an
+ * identical rewrite (or, for a joined group loaded without versions, every
+ * file) newer than the record for ever, so the 15s poll redownloaded it on
+ * every tick.
+ */
+function recordSeenVersion(meta, etag, fileMeta) {
+  meta.etag = etag;
+  meta.modifiedTime = fileMeta.modifiedTime;
+  meta.size = Number(fileMeta.size || 0);
+  meta.md5Checksum = fileMeta.md5Checksum;
+}
+
+/**
+ * Whether Drive holds content this tab has not seen. The checksum
+ * decides when both sides have one, never the timestamp alone: two
+ * members flushing one file inside the same modifiedTime tick — two
+ * read cursors landing together is the ordinary case — leave the
+ * second write at a time a strict `>` has already recorded, so a
+ * timestamp-only poll skips it for good and the tabs diverge in
+ * silence (the live seen-by that named one reader of two, Dec 2026).
+ * modifiedTime stays the fallback for a version with no checksum.
+ */
+function driveFileChanged(fileMeta, meta) {
+  if (fileMeta?.md5Checksum && meta?.md5Checksum) return fileMeta.md5Checksum !== meta.md5Checksum;
+  return (fileMeta?.modifiedTime || '') > (meta?.modifiedTime || '');
 }
 
 /** Move a file or folder to Drive trash (recoverable for ~30 days). */
@@ -437,7 +485,7 @@ async function migrateItemsJson(tok, folderId, entry) {
             if (existing) { meta.fileId = existing.id; meta.size = Number(existing.size || 0); }
           }
           const r = await driveUpload(tok, folderId, meta.fileId, fileName, entry.typeData[type]);
-          entry.typeMeta[type] = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size };
+          entry.typeMeta[type] = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum };
         }
       }
     }
@@ -468,11 +516,15 @@ async function migrateItemsJson(tok, folderId, entry) {
  * @param {(folderId: string) => Promise<Array|null>} [capabilities.openJoinPicker]
  * @param {Object} [db] — db proxy (js/db.js). Group rows live in the
  *   groups personal table; the adapter reads/writes them through db so
- *   persistence, ETag handling and cross-device polling come from the Drive
- *   adapter instead of bespoke file code.
+ *   persistence and cross-device polling come from the Drive adapter
+ *   instead of bespoke file code.
  */
 export function createDriveSharing(getToken, personalFolderId, capabilities = {}, db = null, opts = {}) {
   const onSyncActivity = opts.onSyncActivity;
+  // Optional DOM-backed image shrinker for the legacy group-avatar
+  // migration (injected by sharing.js; absent in tests/offline use —
+  // the migration then simply never runs).
+  const downscaleGroupAvatar = opts.downscaleGroupAvatar;
   let _user   = null;            // { email, name, photo }
   let _rootId  = null;           // DeLaClaw-Shared folder id (own)
   const _groups = new Map();     // groupId → GroupEntry
@@ -638,6 +690,14 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         created_by: normalizeMemberRef(item.created_by) || entry.group.created_by || null,
       }));
     }
+    // The conversation as loaded: sanitized, in log order, pruned to
+    // the retained limit (nothing is pending at load, so nothing is
+    // protected). author_id is left exactly as written — the member
+    // rewrite above is for item ownership, and a former member's
+    // messages must never become the creator's.
+    ensureMessageState(entry);
+    entry.messages = pruneMessages(sanitizeMessages(entry.messages));
+    entry.readCursors = sanitizeCursors(entry.readCursors);
     // In-memory sync intents (createdIds/deletedIds) start empty on every
     // load: they only track mutations made by this tab since the load.
     // memberIntents covers the group.json roster; typeIntents covers item files.
@@ -668,7 +728,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     if (snap.created) intents.createdIds.add(id); else intents.createdIds.delete(id);
     if (snap.deleted) intents.deletedIds.add(id); else intents.deletedIds.delete(id);
   }
-  /** Remove a staged item from the current array by id (a 412 retry may have replaced the array). */
+  /** Remove a staged item from the current array by id (the array may have been replaced since staging). */
   function removeStagedById(entry, key, id) {
     const arr = entry.typeData[key] || [];
     const ix = arr.findIndex(i => i.id === id);
@@ -692,15 +752,26 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     return entry.memberIntents;
   }
 
-  async function getCurrentMemberInternal(groupId) {
+  // My member id, once derived: the email hash is the same in every
+  // group, and the synchronous messaging reads (unread counts, my
+  // cursor) need it without an await.
+  let _selfMemberId = null;
+  async function selfMemberId() {
+    if (_selfMemberId) return _selfMemberId;
     const user = await ensureUser();
+    if (!user?.email) return null;
+    _selfMemberId = await memberIdFromEmail(user.email);
+    return _selfMemberId;
+  }
+
+  async function getCurrentMemberInternal(groupId) {
     const entry = _groups.get(groupId);
     if (!entry) return null;
     if (!entry.group?.members?.length) return null;
-    if (!user?.email) return null;
     // Member IDs are deterministic per email, so the current user is found by
     // direct ID match — no email hash or hint fallbacks needed.
-    const selfId = await memberIdFromEmail(user.email);
+    const selfId = await selfMemberId();
+    if (!selfId) return null;
     return entry.group.members.find(m => m.member_id === selfId) || null;
   }
 
@@ -720,6 +791,54 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     if (!e) return false;
     const me = await getCurrentMemberInternal(groupId);
     return !!me && (me.role === 'creator' || me.member_id === e.group.created_by);
+  }
+
+  // Avatar values this session has already attempted to migrate, per
+  // group: a value that cannot be shrunk (undecodable here, or still
+  // over the cap after re-encoding) is attempted once per session per
+  // value, never once per load or poll. A different value — a fresh
+  // legacy avatar arriving — earns a fresh attempt.
+  const _avatarMigrationAttempts = new Map();
+
+  /** Creator-side migration of a legacy group avatar. An avatar stored
+   *  under the old limits (384×384, up to 150K chars) is downscaled to
+   *  the current ones (192×192, ≤40K chars) and saved back through the
+   *  ordinary setter — refresh-before-write included — when this
+   *  client loads the group, or when a poll brings the oversized value
+   *  into memory (never on an unchanged poll tick). Best-effort
+   *  throughout, and never throws: only the creator's client writes
+   *  (a member's client renders the legacy avatar as-is and attempts
+   *  nothing), and any failure — no downscaler wired, an undecodable
+   *  image, a re-encode still over the cap, a failed upload — leaves
+   *  the legacy avatar working and surfaces no error. Once migrated,
+   *  the stored value satisfies the limits, so the size check itself
+   *  retires the migration for that avatar. */
+  async function maybeMigrateGroupAvatar(groupId) {
+    try {
+      const e = _groups.get(groupId);
+      if (!e) return;
+      const avatar = e.group?.avatar;
+      if (!groupAvatarNeedsDownscale(avatar)) return;
+      if (_avatarMigrationAttempts.get(groupId) === avatar) return;
+      _avatarMigrationAttempts.set(groupId, avatar);
+      if (typeof downscaleGroupAvatar !== 'function') return;
+      if (!(await isCreatorOf(groupId))) return;
+      const smaller = await downscaleGroupAvatar(avatar);
+      // Still over the cap (pathological noise) or unencodable: keep
+      // the legacy avatar rather than dropping or looping on it.
+      if (!smaller || !isGroupAvatarDataUrl(smaller)) return;
+      // Conditional on the value read above: if the avatar changed
+      // while the shrink ran (the creator set a new one from another
+      // tab), the setter's refresh sees a different standing value
+      // and writes nothing — the newer avatar wins, and if it is
+      // itself oversized it becomes its own migration candidate on
+      // the next load/poll trigger. The attempts entry above names
+      // the value that was shrunk, never the one that replaced it,
+      // so the abort cannot retire the newer value's own attempt.
+      await sharing.setGroupAvatar(groupId, smaller, { expectedAvatar: avatar });
+    } catch (err) {
+      console.warn(`sharing: group avatar downscale for ${groupId} skipped:`, err);
+    }
   }
 
   // groupIds with a leave-revocation sweep currently in flight (poll re-entry guard).
@@ -896,6 +1015,26 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     }
   }
 
+  /** Update the stored avatar of a groups-table row (created or joined kind). */
+  async function _updateGroupRowAvatar(groupId, avatar) {
+    if (db) {
+      const updatedAt = new Date().toISOString();
+      let { error } = await db.from('groups')
+        .update({ avatar, updated_at: updatedAt }).eq('id', groupId);
+      if (error) {
+        // The Drive write already succeeded, so group.json stays authoritative.
+        // The local row is derived persistence — retry once before warning.
+        ({ error } = await db.from('groups')
+          .update({ avatar, updated_at: updatedAt }).eq('id', groupId));
+      }
+      if (error) console.warn('sharing: failed to update group avatar in groups table:', error.message);
+      else await refreshGroupRows();
+    } else {
+      const row = _groupRows.find(r => r.id === groupId);
+      if (row) row.avatar = avatar;
+    }
+  }
+
   /** Load a joined group using explicit file IDs (no search queries needed).
    *  Returns the entry; publishes it to _groups unless opts.cache === false
    *  (the join path holds the entry locally and publishes it only once the
@@ -903,17 +1042,20 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
   async function loadGroupWithIds(folderId, groupId, fileIds, opts = {}) {
     const tok = await token();
 
-    // Download group.json + all type files in parallel. A failed download
-    // aborts the whole group load — groups are never partially loaded (see
-    // loadGroup). loadAll() isolates the failure per folder; the group is
-    // retried on the next page load.
+    // Download group.json + all type files in parallel, each with the
+    // version it was seen at (metadata first — see driveDownloadWithMeta):
+    // a joined file loaded without a modifiedTime reads as newer than the
+    // record on every poll. A failed download aborts the whole group
+    // load — groups are never partially loaded (see loadGroup). loadAll()
+    // isolates the failure per folder; the group is retried on the next
+    // page load.
     const downloads = [
       fileIds.group
-        ? driveDownload(tok, fileIds.group).catch(err => { throw downloadError(`group.json for joined group ${groupId}`, err); })
+        ? driveDownloadWithMeta(tok, fileIds.group).catch(err => { throw downloadError(`group.json for joined group ${groupId}`, err); })
         : Promise.resolve(null),
-      ...ITEM_TYPES.map(type =>
+      ...[...ITEM_TYPES, ...MESSAGE_FILES].map(type =>
         fileIds[type]
-          ? driveDownload(tok, fileIds[type]).catch(err => { throw downloadError(`${type}.json for joined group ${groupId}`, err); })
+          ? driveDownloadWithMeta(tok, fileIds[type]).catch(err => { throw downloadError(`${type}.json for joined group ${groupId}`, err); })
           : Promise.resolve(null)
       ),
     ];
@@ -923,26 +1065,41 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     let gMeta = {};
     if (gResult) {
       group = gResult.data;
-      gMeta = { fileId: fileIds.group, etag: gResult.etag };
+      gMeta = { fileId: fileIds.group, etag: gResult.etag, modifiedTime: gResult.modifiedTime, size: gResult.size, md5Checksum: gResult.md5Checksum };
     }
 
     const typeData = {};
     const typeMeta = {};
-    for (let i = 0; i < ITEM_TYPES.length; i++) {
-      const type = ITEM_TYPES[i];
+    const loaded = {};
+    const fileKeys = [...ITEM_TYPES, ...MESSAGE_FILES];
+    for (let i = 0; i < fileKeys.length; i++) {
+      const type = fileKeys[i];
       const r = typeResults[i];
       if (r) {
-        typeData[type] = Array.isArray(r.data) ? r.data : [];
-        typeMeta[type] = { fileId: fileIds[type], etag: r.etag };
+        loaded[type] = Array.isArray(r.data) ? r.data : [];
+        typeMeta[type] = { fileId: fileIds[type], etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum };
       } else {
         // File absent (not failed — a failed download throws above).
-        typeData[type] = [];
+        // A row written before the messaging files were read names
+        // them all the same — they were always in the required set —
+        // so absence here is a partial record, and the flush's file
+        // search is what heals it.
+        loaded[type] = [];
         typeMeta[type] = {};
       }
+      if (ITEM_TYPES.includes(type)) typeData[type] = loaded[type];
     }
-    const entry = await normalizeEntry({ folderId, group, typeData, typeMeta, gMeta, joinedViaLink: true });
+    const entry = await normalizeEntry({
+      folderId, group, typeData, typeMeta, gMeta, joinedViaLink: true,
+      messages: loaded.messages, readCursors: loaded.extra_1,
+    });
     entry.owned = false; // joined group: files live on the creator's Drive, excluded from storage figure
-    if (opts.cache !== false) _groups.set(groupId, entry);
+    if (opts.cache !== false) {
+      _groups.set(groupId, entry);
+      // A legacy oversized avatar on a group this user created is
+      // downscaled and saved back here (creator-gated, best-effort).
+      await maybeMigrateGroupAvatar(groupId);
+    }
     return entry;
   }
 
@@ -962,9 +1119,10 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     // Find all core files in parallel. A throw here means the listing itself
     // failed ("couldn't look properly") — the caller isolates it per folder and
     // must NOT treat the group as incomplete.
+    const fileKeys = [...ITEM_TYPES, ...MESSAGE_FILES];
     const [gFile, ...typeFiles] = await Promise.all([
       driveFindFile(tok, folderId, 'group.json'),
-      ...ITEM_TYPES.map(type => driveFindFile(tok, folderId, `${type}.json`)),
+      ...fileKeys.map(type => driveFindFile(tok, folderId, `${type}.json`)),
     ]);
 
     // The created row is only written after group.json lands, so its absence
@@ -984,11 +1142,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     downloads.push(gFile
       ? driveDownload(tok, gFile.id).then(r => ({ ...r, file: gFile }))
       : Promise.resolve(null));
-    for (let i = 0; i < ITEM_TYPES.length; i++) {
+    for (let i = 0; i < fileKeys.length; i++) {
       const file = typeFiles[i];
       downloads.push(file
         ? driveDownload(tok, file.id).then(r => ({ ...r, file }))
-            .catch(err => { throw downloadError(`${ITEM_TYPES[i]}.json for group ${groupId}`, err); })
+            .catch(err => { throw downloadError(`${fileKeys[i]}.json for group ${groupId}`, err); })
         : Promise.resolve(null));
     }
     const [gResult, ...typeResults] = await Promise.all(downloads);
@@ -997,25 +1155,30 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     let gMeta = {};
     if (gResult) {
       group = gResult.data;
-      gMeta = { fileId: gFile.id, etag: gResult.etag, modifiedTime: gFile.modifiedTime, size: Number(gFile.size || 0) };
+      gMeta = { fileId: gFile.id, etag: gResult.etag, modifiedTime: gFile.modifiedTime, size: Number(gFile.size || 0), md5Checksum: gFile.md5Checksum };
     }
 
     const typeData = {};
     const typeMeta = {};
-    for (let i = 0; i < ITEM_TYPES.length; i++) {
-      const type = ITEM_TYPES[i];
+    const loaded = {};
+    for (let i = 0; i < fileKeys.length; i++) {
+      const type = fileKeys[i];
       const r = typeResults[i];
       if (r) {
-        typeData[type] = Array.isArray(r.data) ? r.data : [];
-        typeMeta[type] = { fileId: r.file.id, etag: r.etag, modifiedTime: r.file.modifiedTime, size: Number(r.file.size || 0) };
+        loaded[type] = Array.isArray(r.data) ? r.data : [];
+        typeMeta[type] = { fileId: r.file.id, etag: r.etag, modifiedTime: r.file.modifiedTime, size: Number(r.file.size || 0), md5Checksum: r.file.md5Checksum };
       } else {
         // File absent (not failed — a failed download throws above).
-        typeData[type] = [];
+        loaded[type] = [];
         typeMeta[type] = {};
       }
+      if (ITEM_TYPES.includes(type)) typeData[type] = loaded[type];
     }
 
-    const entry = await normalizeEntry({ folderId, group, typeData, typeMeta, gMeta });
+    const entry = await normalizeEntry({
+      folderId, group, typeData, typeMeta, gMeta,
+      messages: loaded.messages, readCursors: loaded.extra_1,
+    });
     entry.owned = owned; // owned=true only for the user's own groups: their files live on the user's own Drive
     _groups.set(groupId, entry);
 
@@ -1027,10 +1190,53 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     // Migrate legacy items.json if present
     await migrateItemsJson(tok, folderId, entry);
 
+    // A legacy oversized avatar on a group this user created is
+    // downscaled and saved back here (creator-gated, best-effort,
+    // never fails the load).
+    await maybeMigrateGroupAvatar(groupId);
+
     return entry;
   }
 
-  /** Persist group.json with ETag conflict handling. */
+  /** Refresh the in-memory group from Drive ahead of a whole-group edit
+   *  that owns exactly one field (renameGroup, setGroupAvatar): download
+   *  the group.json now on Drive and adopt it wholesale — Object.assign,
+   *  the poll's adoption shape — so the saveGroup that follows cannot
+   *  overwrite a roster change another member flushed since this tab's
+   *  last poll. Deliberately NOT a merge: mergeMemberLists is never
+   *  involved (see saveGroup on why a merge could resurrect a removed
+   *  member); the caller re-applies only its own field onto the adopted
+   *  copy, and reads its restore value from that copy. The collision
+   *  window that remains is the download-to-upload interval, the same
+   *  residual the item files live with. A failed download aborts the
+   *  edit — these writes are never made blind. With no fileId known
+   *  there is nothing to download yet: saveGroup resolves the file
+   *  itself, so the refresh is skipped. */
+  async function refreshGroupForWholeEdit(e, groupId) {
+    if (!e.gMeta?.fileId) return;
+    const tok = await token();
+    const { data, etag } = await driveDownload(tok, e.gMeta.fileId);
+    if (!data || typeof data !== 'object') {
+      throw new Error(`Group ${groupId}: group.json download returned no group`);
+    }
+    Object.assign(e.group, await normalizeGroup(data, groupId));
+    if (etag) e.gMeta.etag = etag;
+  }
+
+  /** Persist group.json: an unconditional whole-file write. Drive returns
+   *  no ETag on these requests, so no If-Match precondition is ever sent and
+   *  the 412 branch below never fires — it is kept, not protection. A roster
+   *  change another member flushed inside this poll window can be
+   *  overwritten; the poll reconciles what is actually on Drive. (The two
+   *  creator edits that own a single field — rename and avatar — narrow
+   *  their own window at the caller: refreshGroupForWholeEdit above.)
+   *  Deliberately NOT on the pre-flush download path below: roster rows
+   *  carry no updated_at, a display-name edit, a leave flip and a rename
+   *  record no intent a merge could protect, mergeMemberLists keeps a local
+   *  row absent remotely (a removed member would be resurrected), and a
+   *  fresh join first seen mid-save would skip the poll's announcements and
+   *  attachment sweep. Roster writes are immediate user actions, never a
+   *  debounced dirty flush; making them safe is its own design. */
   async function saveGroup(groupId, retries = 0) {
     const e = _groups.get(groupId);
     if (!e) return;
@@ -1042,7 +1248,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       if (gFile) {
         const { data, etag } = await driveDownload(tok, gFile.id);
         const remoteGroup = await normalizeGroup(data || {}, groupId);
-        e.gMeta = { fileId: gFile.id, etag, modifiedTime: gFile.modifiedTime, size: Number(gFile.size || 0) };
+        e.gMeta = { fileId: gFile.id, etag, modifiedTime: gFile.modifiedTime, size: Number(gFile.size || 0), md5Checksum: gFile.md5Checksum };
         e.group.members = mergeMemberLists(e.group.members, remoteGroup.members || [], memberIntentsFor(e));
       }
     }
@@ -1055,7 +1261,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
     try {
       const r = await driveUpload(tok, e.folderId, e.gMeta.fileId, 'group.json', e.group, e.gMeta.etag);
-      e.gMeta = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size };
+      e.gMeta = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum };
       acknowledgeIntents(memberIntents, capturedMemberIntents);
     } catch (err) {
       if (err.code === 412 && retries < MAX_RETRIES) {
@@ -1069,6 +1275,102 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     }
   }
 
+  // ── Pre-flush download + reconcile ──
+  // Drive returns no ETag, so an upload can never be made conditional: two
+  // members flushing one file inside a 15s poll window used to end
+  // last-flush-wins for the whole file, unrelated rows included. The fix is
+  // to read before writing — download the file as it stands, reconcile it
+  // against memory, upload the result. The collision window shrinks from
+  // the poll interval to the download-to-upload interval (about a second):
+  // two flushes whose intervals overlap still end last-upload-wins, because
+  // nothing on Drive can refuse the second write. One download per dirty
+  // flush, never a meta check first — a modifiedTime comparison would trust
+  // the same timestamp the poll can already miss on, and save nothing when
+  // the file did change.
+  //
+  // This is the one cycle every debounced group file writes through. A file
+  // is a spec, so the next one supplies its own merge and inherits the
+  // failure policy, the version stamping and the dead-412 retry instead of
+  // restating them:
+  //   { folderId, fileName, meta,          meta is mutated in place
+  //     remoteUsable(data),                optional shape check on the download
+  //     readLocal(),                       current in-memory content
+  //     merge(local, remote),              the file's reconciliation
+  //     install(merged, localBefore),      put it in memory, notify views
+  //     capture(payload), acknowledge(c) } optional per-upload intent bookkeeping
+  // Group messages are the second caller: messages.json merges by id
+  // (reconcileItems, then log order and the prune) and the cursor file
+  // merges per member — neither has a transport of its own.
+  //
+  // Download failure, by kind:
+  //   - definite access loss: throw. The file is gone or revoked, a blind
+  //     PATCH can only fail too, and the poll owns the purge.
+  //   - transient (offline, 5xx, throttled or unknown-reason 403): never
+  //     upload blind on the debounced path — that is the overwrite this
+  //     exists to prevent. The error is tagged retrySharedFlush and the
+  //     flush keeps the file dirty, its waiters and their staging, and
+  //     re-arms; no rollback, no toast for a blip, the next attempt
+  //     downloads whatever landed meanwhile. Like the personal tables'
+  //     debounced retry, this has no cap: the sync bar shows pending for
+  //     exactly as long as it is true.
+  //   - a download whose shape remoteUsable rejects is retryable the same
+  //     way and is never reconciled against (an item file read as [] would
+  //     drop every row without a create intent) nor overwritten.
+  //   - bestEffort (forceSave: tab hide/close, disconnect) uploads blind
+  //     on a transient failure only. A retry may never come — destroy
+  //     clears the timers — so certain loss of the staged work is traded
+  //     against the possible loss of a concurrent write, in the rare case
+  //     where the download failed but the upload works (offline, both
+  //     fail). Access loss and an unusable remote still throw.
+  async function reconcileAndUploadGroupFile(tok, spec, { bestEffort = false, retries = 0 } = {}) {
+    const { folderId, fileName, meta } = spec;
+    if (meta.fileId) {
+      let downloaded = null;
+      try {
+        const r = await driveDownload(tok, meta.fileId);
+        if (spec.remoteUsable && !spec.remoteUsable(r.data)) {
+          throw Object.assign(
+            new Error(`sharing: ${fileName} on Drive has an unusable shape, refusing to reconcile against or overwrite it`),
+            { unusableRemote: true });
+        }
+        downloaded = r;
+      } catch (err) {
+        if (isDefiniteAccessLoss(err)) throw err;
+        if (!bestEffort || err.unusableRemote) { err.retrySharedFlush = true; throw err; }
+        console.warn(`sharing: pre-flush download of ${fileName} failed, force-saving blind:`, err);
+      }
+      if (downloaded) {
+        meta.etag = downloaded.etag;
+        // Local is read after the download, so a mutation staged while it
+        // was in flight reconciles too instead of being installed over.
+        // No await between here and the upload call: driveUpload serializes
+        // the payload synchronously, so what was merged is what is sent.
+        const local = spec.readLocal();
+        spec.install(spec.merge(local, downloaded.data), local);
+      }
+    }
+    // No fileId: the file does not exist on Drive yet, so there is nothing
+    // to reconcile against and the upload creates it.
+    const payload = spec.readLocal();
+    const captured = spec.capture ? spec.capture(payload) : null;
+    try {
+      const r = await driveUpload(tok, folderId, meta.fileId, fileName, payload, meta.etag);
+      // The upload's own version, so the poll never redownloads this write.
+      // A failed upload stamps nothing: the seen version stays old, the next
+      // poll downloads the remote again and heals any rolled-back staging.
+      Object.assign(meta, { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum });
+      if (spec.acknowledge) spec.acknowledge(captured);
+      return r;
+    } catch (err) {
+      // Dead today (Drive sends no ETag, so no precondition is sent), kept
+      // for a backend that has one: download again and re-reconcile.
+      if (err.code === 412 && retries < MAX_RETRIES) {
+        return reconcileAndUploadGroupFile(tok, spec, { bestEffort, retries: retries + 1 });
+      }
+      throw err;
+    }
+  }
+
   // ── Debounced shared-item flush ──
   // Mirrors the personal-table write path (js/adapters/drive.js): mutations
   // stage in memory immediately and mark the (group, type) dirty; a single
@@ -1076,6 +1378,10 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
   // gets a promise that settles with the flush covering its staging — the
   // failure/rollback contract is unchanged, only the timing coalesces.
   const SHARED_FLUSH_DEBOUNCE_MS = 2000;
+  // A conversation is read live: sends coalesce a burst of typing, not
+  // two seconds of it. The cursor file keeps the ordinary debounce —
+  // a receipt a second late is still a receipt.
+  const MESSAGE_FLUSH_DEBOUNCE_MS = 400;
   const _sharedDirty = new Set();       // "groupId:type" with unflushed staged changes
   const _sharedFlushTimers = new Map(); // key -> timeout id
   function hasPendingUploads() {
@@ -1085,7 +1391,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
   function notifySyncActivity(active, error) {
     if (typeof onSyncActivity === 'function') onSyncActivity(active, error);
   }
-  const _sharedFlushing = new Set();    // key with an upload in flight
+  const _sharedFlushing = new Map();    // key -> the flush in flight (never rejects)
   const _sharedWaiters = new Map();     // key -> [{ resolve, reject }] for the next flush
 
   const _sharedFlushKey = (groupId, type) => `${groupId}:${type}`;
@@ -1097,15 +1403,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       _sharedFlushTimers.delete(key);
       notifySyncActivity();
       _runSharedFlush(groupId, type);
-    }, SHARED_FLUSH_DEBOUNCE_MS));
+    }, type === 'messages' ? MESSAGE_FLUSH_DEBOUNCE_MS : SHARED_FLUSH_DEBOUNCE_MS));
     notifySyncActivity();
   }
 
   /**
    * Schedule the debounced upload for (groupId, type). The returned promise
    * resolves when a flush covering this call's staging succeeds, and rejects
-   * when that flush fails (after the internal 412 retries) — the caller's
-   * rollback path then runs exactly as with an immediate upload.
+   * when that flush fails — the caller's rollback path then runs exactly as
+   * with an immediate upload.
    */
   function scheduleSharedFlush(groupId, type) {
     const key = _sharedFlushKey(groupId, type);
@@ -1118,31 +1424,66 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
   }
 
   /**
-   * Run one debounced flush generation: upload the current state, then settle
-   * exactly the waiters attached before the upload started. Mutations staged
-   * while the upload is in flight belong to the next generation — the payload
-   * was captured without them, so they get a fresh timer afterwards.
+   * Run one debounced flush generation, or join the one in flight. A
+   * best-effort caller (forceSave) that meets a flush already running waits
+   * it out and flushes again if anything is still waiting — the in-flight
+   * attempt was the debounced one, which defers on a failed pre-flush
+   * download, and tab close is exactly when deferring loses the work.
    */
-  async function _runSharedFlush(groupId, type) {
+  async function _runSharedFlush(groupId, type, { bestEffort = false } = {}) {
     const key = _sharedFlushKey(groupId, type);
-    if (_sharedFlushing.has(key)) { _armSharedFlush(groupId, type); return; }
+    const inFlight = _sharedFlushing.get(key);
+    if (inFlight) {
+      await inFlight;
+      if (!(_sharedWaiters.get(key) || []).length) return;
+      if (bestEffort) return _runSharedFlush(groupId, type, { bestEffort });
+      _armSharedFlush(groupId, type);
+      return;
+    }
+    if (!(_sharedWaiters.get(key) || []).length) return;
+    const run = _flushSharedGeneration(groupId, type, bestEffort);
+    _sharedFlushing.set(key, run);
+    return run;
+  }
+
+  /**
+   * One flush generation: download, reconcile and upload the current state,
+   * then settle exactly the waiters attached before it started. Mutations
+   * staged while it is in flight belong to the next generation and get a
+   * fresh timer afterwards, even when the reconcile happened to carry them
+   * — their promise settles with a flush that set out to cover them.
+   */
+  async function _flushSharedGeneration(groupId, type, bestEffort) {
+    const key = _sharedFlushKey(groupId, type);
     const waiters = _sharedWaiters.get(key) || [];
     _sharedWaiters.delete(key);
-    if (!waiters.length) return;
-    _sharedFlushing.add(key);
     notifySyncActivity(true);
     try {
-      await saveTypedItems(groupId, type);
-      _sharedDirty.delete(key);
+      // One generation machinery, two file families: the item files
+      // and the conversation's (messages + read cursors).
+      if (MESSAGE_FILES.includes(type)) await saveMessageFile(groupId, type, { bestEffort });
+      else await saveTypedItems(groupId, type, { bestEffort });
       for (const w of waiters) w.resolve();
     } catch (err) {
-      // Fail fast, like an immediate upload: each caller runs its rollback,
-      // which re-stages whatever still needs uploading (or nothing, if the
-      // rollback restored the pre-staging state). Clearing dirty here means a
-      // failed flush can never wedge the poll skip below.
-      _sharedDirty.delete(key);
-      for (const w of waiters) w.reject(err);
+      if (err?.retrySharedFlush) {
+        // The pre-flush download failed transiently and nothing was
+        // written. Keep the staging, the dirty mark and the waiters (ahead
+        // of anything staged meanwhile) and let the timer below retry:
+        // rolling back here would lose the mutation to a network blip the
+        // upload itself never met.
+        console.warn(`sharing: flush of ${type} for ${groupId} deferred, will retry:`, err);
+        _sharedWaiters.set(key, [...waiters, ...(_sharedWaiters.get(key) || [])]);
+      } else {
+        // Fail fast, like an immediate upload: each caller runs its
+        // rollback, which re-stages whatever still needs uploading (or
+        // nothing, if the rollback restored the pre-staging state).
+        for (const w of waiters) w.reject(err);
+      }
     } finally {
+      // Dirty means "waiters are still unflushed", decided here rather than
+      // per branch: clearing it on a success that a mid-flight mutation
+      // joined would hand a still-dirty type to the poll.
+      if (!(_sharedWaiters.get(key) || []).length) _sharedDirty.delete(key);
       _sharedFlushing.delete(key);
       notifySyncActivity(false);
     }
@@ -1163,53 +1504,160 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     return false;
   }
 
-  /** Persist a per-type items file with ETag conflict handling. */
-  async function saveTypedItems(groupId, type, retries = 0) {
+  /** Persist a per-type items file through the pre-flush download above:
+   *  the file as Drive holds it is reconciled intent-aware against memory
+   *  (reconcileItems — a pending create is retained, a pending delete
+   *  suppresses the stale remote copy, a remote append is accepted, a row
+   *  on both sides goes to the newer updated_at, and a remote deletion
+   *  beats a pending edit, edits carrying no intent of their own) and the
+   *  result is uploaded whole. Still no optimistic locking — Drive returns
+   *  no ETag — so overlapping download-to-upload intervals end
+   *  last-upload-wins; a whole poll window no longer does. */
+  async function saveTypedItems(groupId, type, { bestEffort = false } = {}) {
     const e = _groups.get(groupId);
     if (!e) return;
     const tok = await token();
     const fileName = `${type}.json`;
-    const meta = e.typeMeta[type] || {};
+    if (!e.typeMeta[type]) e.typeMeta[type] = {};
+    const meta = e.typeMeta[type];
 
-    // If we don't have a fileId, search for existing file to avoid duplicates
+    // If we don't have a fileId, search for existing file to avoid
+    // duplicates. A file found this way goes through the same download and
+    // reconcile as a known one — its download failure is no longer swallowed
+    // into a blind overwrite.
     if (!meta.fileId) {
       const existing = await driveFindFile(tok, e.folderId, fileName);
-      if (existing) {
-        // Found existing file — download, reconcile (intent-aware), then update
-        try {
-          const { data, etag } = await driveDownload(tok, existing.id);
-          const remoteItems = Array.isArray(data) ? data : [];
-          e.typeData[type] = reconcileItems(e.typeData[type] || [], remoteItems, intentStateFor(e, type));
-          meta.fileId = existing.id;
-          meta.etag = etag;
-        } catch (err) {
-          meta.fileId = existing.id;
-        }
-        e.typeMeta[type] = meta;
-      }
+      if (existing) meta.fileId = existing.id;
     }
 
-    // Capture exactly which intents this upload represents. Only a success
-    // acknowledges them — and only the ones still current at that point, so
-    // an id created/deleted while this request is in flight stays pending.
     const intents = intentStateFor(e, type);
-    const payload = e.typeData[type] || [];
-    const captured = captureIntents(intents, payload);
-
-    try {
-      const r = await driveUpload(tok, e.folderId, meta.fileId, fileName, payload, meta.etag);
-      e.typeMeta[type] = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size };
-      acknowledgeIntents(intents, captured);
-    } catch (err) {
-      if (err.code === 412 && retries < MAX_RETRIES) {
-        const { data, etag } = await driveDownload(tok, e.typeMeta[type].fileId);
-        e.typeData[type] = reconcileItems(e.typeData[type] || [], Array.isArray(data) ? data : [], intentStateFor(e, type));
-        e.typeMeta[type].etag = etag;
-        return saveTypedItems(groupId, type, retries + 1);
-      }
-      throw err;
-    }
+    await reconcileAndUploadGroupFile(tok, {
+      folderId: e.folderId,
+      fileName,
+      meta,
+      remoteUsable: Array.isArray,
+      readLocal: () => e.typeData[type] || [],
+      merge: (local, remote) => reconcileItems(local, remote, intents),
+      install: (merged, before) => {
+        e.typeData[type] = merged;
+        // Remote changes first seen here are announced exactly as the poll
+        // announces them, and at install time rather than after the upload:
+        // the upload stamps its own version as seen, so the poll would never
+        // download this content again, and a failed upload must not leave
+        // memory holding changes no view was told about. items-changed
+        // repaints through the external refresh gate, held under an edit or
+        // a drag. The reconcile itself marks nothing dirty, so this cannot
+        // arm another flush of its own.
+        if (_itemsChangedDrive(before, merged)) {
+          emit('items-changed', { groupId, type, items: merged });
+        }
+      },
+      // Capture exactly which intents this upload represents. Only a success
+      // acknowledges them — and only the ones still current at that point, so
+      // an id created/deleted while this request is in flight stays pending.
+      capture: payload => captureIntents(intents, payload),
+      acknowledge: captured => acknowledgeIntents(intents, captured),
+    }, { bestEffort });
   }
+
+  /** Persist one conversation file through the same pre-flush download
+   *  as the item files: the engine (js/group-messages.js) supplies the
+   *  file's merge — messages by id then log order and the prune, cursors
+   *  per member by max — and this adds only the transport. */
+  async function saveMessageFile(groupId, fileKey, { bestEffort = false } = {}) {
+    const e = _groups.get(groupId);
+    if (!e) return;
+    const tok = await token();
+    const fileName = `${fileKey}.json`;
+    if (!e.typeMeta[fileKey]) e.typeMeta[fileKey] = {};
+    const meta = e.typeMeta[fileKey];
+    if (!meta.fileId) {
+      const existing = await driveFindFile(tok, e.folderId, fileName);
+      if (existing) meta.fileId = existing.id;
+    }
+    await reconcileAndUploadGroupFile(tok, {
+      folderId: e.folderId,
+      fileName,
+      meta,
+      ..._messaging.fileSpec(groupId, fileKey),
+    }, { bestEffort });
+  }
+
+  /** One conversation file at a poll: metadata first, a download only
+   *  for a version this tab has not seen, the engine's merge installed
+   *  and announced. A dirty or flushing file is its flush's to own, as
+   *  with the item files; a file with no id yet waits for a flush to
+   *  find or create it. Errors are the caller's to log — definite
+   *  access loss is the group.json poll's purge to make, not this
+   *  file's. */
+  async function _pollMessageFile(tok, groupId, fileKey) {
+    const e = _groups.get(groupId);
+    if (!e) return false;
+    const fkey = _sharedFlushKey(groupId, fileKey);
+    if (_sharedDirty.has(fkey) || _sharedFlushing.has(fkey)) return false;
+    const meta = e.typeMeta[fileKey];
+    if (!meta?.fileId) return false;
+    const fileMeta = await driveFileMeta(tok, meta.fileId);
+    if (!driveFileChanged(fileMeta, meta)) return false;
+    const { data, etag } = await driveDownload(tok, meta.fileId);
+    const changed = _messaging.installRemote(groupId, fileKey, data);
+    // Seen either way, once applied — the item files' rule.
+    recordSeenVersion(e.typeMeta[fileKey], etag, fileMeta);
+    // Cursors converge. Two receipts whose download-to-upload intervals
+    // overlapped end last-upload-wins, and the loser would never write
+    // again — no advance, no write — so their reading stayed lost while
+    // this tab held it in memory. The merge is monotonic per member, so
+    // a merged file Drive does not hold is simply republished; the
+    // flush reconciles again before writing, and once Drive holds the
+    // merge this stays quiet.
+    if (fileKey === CURSORS_FILE
+      && JSON.stringify(e.readCursors) !== JSON.stringify(sanitizeCursors(data))) {
+      scheduleSharedFlush(groupId, fileKey)
+        .catch(err => console.warn(`sharing: cursor republish ${groupId}:`, err));
+    }
+    return changed;
+  }
+
+  async function _pollMessageFiles(groupId, tok) {
+    const t = tok || await token();
+    let changed = false;
+    for (const fileKey of MESSAGE_FILES) {
+      try { changed = (await _pollMessageFile(t, groupId, fileKey)) || changed; }
+      catch (err) { console.warn(`sharing poll ${fileKey} ${groupId}:`, err); }
+    }
+    return changed;
+  }
+
+  // ── Group messages ──
+  // The engine in js/group-messages.js, hosted here: entries in _groups,
+  // identity from the roster, dirty files through the debounced flush
+  // above, my personal read cursor in settings — one key per group, so
+  // two devices reading different groups never clobber each other the
+  // way one whole-blob key would. The published cursor row is the copy
+  // other members see; the personal one is authoritative for my unread
+  // count, and whichever read further wins.
+  const _messaging = createGroupMessaging({
+    entry: (groupId) => _groups.get(groupId) || null,
+    me: (groupId) => getCurrentMemberInternal(groupId),
+    myId: () => _selfMemberId,
+    flush: (groupId, fileKey) => scheduleSharedFlush(groupId, fileKey),
+    emit,
+    pollGroup: (groupId) => _pollMessageFiles(groupId),
+    loadPersonalCursor: async (groupId) => {
+      if (!db) return null;
+      const { data, error } = await db.from('settings').select('value')
+        .eq('key', `group_read_cursor_${groupId}`);
+      if (error) throw error;
+      try { return JSON.parse(data?.[0]?.value || 'null'); } catch { return null; }
+    },
+    savePersonalCursor: async (groupId, cursor) => {
+      if (!db) return;
+      const { error } = await db.from('settings').upsert(
+        { key: `group_read_cursor_${groupId}`, value: JSON.stringify(cursor), updated_at: new Date().toISOString() },
+        { onConflict: 'key' });
+      if (error) throw error;
+    },
+  });
 
   // ── Public interface ──
 
@@ -1302,12 +1750,13 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         for (let i = 0; i < allFiles.length; i++) {
           const { key } = allFiles[i];
           const r = results[i];
-          if (ITEM_TYPES.includes(key)) {
-            typeMeta[key] = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size };
-            typeData[key] = [];
+          if (ITEM_TYPES.includes(key) || MESSAGE_FILES.includes(key)) {
+            typeMeta[key] = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum };
+            if (ITEM_TYPES.includes(key)) typeData[key] = [];
           } else {
-            // Placeholder files (extra_*, messages, games) are unused for
-            // now, but their bytes count toward the owned-group storage total.
+            // The remaining placeholders (extra_2..10, games) are unused
+            // for now, but their bytes count toward the owned-group
+            // storage total.
             typeMeta[key] = { fileId: r.id, size: r.size };
           }
         }
@@ -1321,7 +1770,9 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
           typeData,
           typeMeta,
           typeIntents,
-          gMeta: { fileId: gRes.id, etag: gRes.etag, modifiedTime: gRes.modifiedTime, size: gRes.size },
+          gMeta: { fileId: gRes.id, etag: gRes.etag, modifiedTime: gRes.modifiedTime, size: gRes.size, md5Checksum: gRes.md5Checksum },
+          messages: [],
+          readCursors: [],
           owned: true,
         };
         // Record the created group in the groups table (kind 'created') BEFORE
@@ -1469,6 +1920,16 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         }
       }
 
+      // Messaging identity and my personal read cursors, best-effort:
+      // the synchronous unread reads need both, and a failure here
+      // costs an unread count until the next load, never the load.
+      try {
+        await selfMemberId();
+        await _messaging.prime([..._groups.keys()]);
+      } catch (err) {
+        console.warn('sharing: messaging prime failed:', err);
+      }
+
       _loaded = true;
       return this.getAllGroups();
     },
@@ -1605,7 +2066,10 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     /**
      * Rename a group. Creator-only — throws otherwise.
      * The Drive folder is id-based (DeLaClaw-Shared-{groupId}), so only
-     * group.json and the local groups row change.
+     * group.json and the local groups row change. The group is
+     * refreshed from Drive first (refreshGroupForWholeEdit) and only
+     * the name is re-applied onto the adopted copy, so a roster change
+     * flushed since this tab's last poll survives the rename.
      */
     async renameGroup(groupId, newName) {
       const e = _groups.get(groupId);
@@ -1614,11 +2078,12 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       const name = String(newName ?? '').trim();
       if (!name) throw new Error('Group name cannot be empty');
       if (name.length > 60) throw new Error('Group name must be 60 characters or fewer');
+      await refreshGroupForWholeEdit(e, groupId);
       if (name === e.group.name) return e.group; // no-op
 
       // Stage the new name before the upload (saveGroup serializes e.group);
-      // a failed upload restores the previous name, so no half-renamed
-      // state survives locally.
+      // a failed upload restores the previous name — read from the
+      // refreshed copy above — so no half-renamed state survives locally.
       const prevName = e.group.name;
       e.group.name = name;
       try {
@@ -1633,6 +2098,54 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       // includes the group name) marks every pointer in this group dirty and
       // drives the calendar sync directly — a rename writes no local row, so
       // no Drive flush would consume the dirty marks.
+      emit('group-changed', { groupId, group: e.group });
+      return e.group;
+    },
+
+    /**
+     * Set or clear the group's avatar. Creator-only — throws otherwise.
+     * The photo travels inline in group.json as a data URL (the field
+     * the crop pipeline produces, allowlisted in sharing-interface.js:
+     * group.json is remote content for every member, so nothing else —
+     * no external URL, no SVG, nothing oversized — is ever staged);
+     * null clears it. A NEW value must satisfy the current limits
+     * (192×192, ≤40K chars — isGroupAvatarDataUrl's default cap); a
+     * larger stored value is a legacy avatar, which renders as-is and
+     * is migrated down by the creator's client on load
+     * (maybeMigrateGroupAvatar), never accepted here. The group is refreshed from Drive first
+     * (refreshGroupForWholeEdit) and only the avatar is re-applied
+     * onto the adopted copy, so a roster change flushed since this
+     * tab's last poll survives the set. A failed upload restores the
+     * previous value — read from the refreshed copy — so no half-set
+     * avatar survives locally.
+     *
+     * opts.expectedAvatar makes the write conditional (the avatar
+     * migration passes the legacy value it downscaled): if the
+     * refreshed copy no longer holds that exact value — the creator
+     * set a new avatar from another tab while the caller worked —
+     * the newer avatar wins: nothing is written, nothing is thrown,
+     * and the group is returned as refreshed, so the caller can tell
+     * from group.avatar ≠ dataUrl that its write did not land.
+     */
+    async setGroupAvatar(groupId, dataUrl, opts = {}) {
+      const e = _groups.get(groupId);
+      if (!e) throw new Error(`Group ${groupId} not loaded`);
+      await assertCreator(groupId);
+      if (dataUrl !== null && !isGroupAvatarDataUrl(dataUrl)) {
+        throw new Error('Group avatar must be a JPEG data URL within the size limit');
+      }
+      await refreshGroupForWholeEdit(e, groupId);
+      const prevAvatar = e.group.avatar ?? null;
+      if (opts.expectedAvatar !== undefined && prevAvatar !== opts.expectedAvatar) return e.group; // avatar changed since the caller's read: keep the newer one
+      if (dataUrl === prevAvatar) return e.group; // no-op
+      e.group.avatar = dataUrl;
+      try {
+        await saveGroup(groupId);
+      } catch (err) {
+        e.group.avatar = prevAvatar;
+        throw err;
+      }
+      await _updateGroupRowAvatar(groupId, dataUrl);
       emit('group-changed', { groupId, group: e.group });
       return e.group;
     },
@@ -1904,7 +2417,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
     // ─── Items ───
 
-    async addItem(groupId, { id: presetId, item_type, payload, assignees = [], onStaged } = {}) {
+    async addItem(groupId, { id: presetId, item_type, payload, assignees = [], origin, onStaged } = {}) {
       const e = _groups.get(groupId);
       if (!e) throw new Error(`Group ${groupId} not loaded`);
 
@@ -1919,6 +2432,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         done_by: [],
         done_at: null,
         created_by: member_id,
+        // Immutable routing origin (js/shared-routing.js): top-level,
+        // never in the payload edits replace wholesale, and the member
+        // half stamped here — the adapter is the one place that knows
+        // it authoritatively. Events carry no bucket and pass none.
+        ...(origin ? { origin: { member_id, bucket_id: origin.bucket_id || null, bucket_name: typeof origin.bucket_name === 'string' ? origin.bucket_name : '' } } : {}),
         created_at: new Date().toISOString(),
         shared_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -1964,7 +2482,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       if (typeof onStaged === 'function') onStaged(item);
       const entry = _mutationQueue.enqueue(mkey, {
         restore: () => {
-          // A 412 retry may have replaced the array — restore into the current holder.
+          // The array may have been replaced since staging — restore into the current holder.
           const cur = (e.typeData[key] || []).find(i => i.id === itemId);
           if (cur) {
             for (const k of Object.keys(cur)) if (!(k in prev)) delete cur[k];
@@ -2044,6 +2562,13 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       if (!e) throw new Error(`Group ${groupId} not loaded`);
       // The habit may be old; shared_at is when it entered the group.
       habitData.shared_at = new Date().toISOString();
+      // Complete the routing origin the share site started, with the
+      // member id only the adapter can state — a habit whose actor
+      // never resolved (created_by '') still routes by its stamp.
+      if (habitData.origin && !habitData.origin.member_id) {
+        const member_id = await currentMemberId(groupId).catch(() => null);
+        if (member_id) habitData.origin = { ...habitData.origin, member_id };
+      }
       if (!e.typeData.habits) e.typeData.habits = [];
       e.typeData.habits.push(habitData);
       const intents = intentStateFor(e, 'habits');
@@ -2238,6 +2763,24 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       return out;
     },
 
+    // ─── Group messages ───
+    // The engine's surface, whole (js/group-messages.js; the interface
+    // documents each call). Views talk to state.sharing, never to the
+    // engine directly.
+
+    getMessages: (groupId) => _messaging.getMessages(groupId),
+    sendMessage: (groupId, text, opts) => _messaging.sendMessage(groupId, text, opts),
+    retryMessage: (groupId, messageId) => _messaging.retryMessage(groupId, messageId),
+    editMessage: (groupId, messageId, text, opts) => _messaging.editMessage(groupId, messageId, text, opts),
+    deleteMessage: (groupId, messageId, opts) => _messaging.deleteMessage(groupId, messageId, opts),
+    getReadCursors: (groupId) => _messaging.getReadCursors(groupId),
+    getMyReadCursor: (groupId) => _messaging.getMyReadCursor(groupId),
+    getUnreadCount: (groupId) => _messaging.getUnreadCount(groupId),
+    markMessagesRead: (groupId, messageId) => _messaging.markMessagesRead(groupId, messageId),
+    pollGroupMessages: (groupId) => _messaging.pollGroupMessages(groupId),
+    startMessagePolling: (groupId) => _messaging.startMessagePolling(groupId),
+    stopMessagePolling: () => _messaging.stopMessagePolling(),
+
     // ─── Polling ───
 
     startPolling() {
@@ -2254,10 +2797,19 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       // Flush only what is actually dirty. group.json mutations (join, leave,
       // rename) save immediately via saveGroup — never debounced — so there
       // is nothing to flush for them here. Re-uploading clean files would
-      // make Disconnect take ~10s+ with zero pending changes.
-      for (const [groupId, e] of _groups) {
-        if (e.joinedViaLink) continue; // can't write to someone else's group.json as non-owner
-        for (const type of ITEM_TYPES) {
+      // make Disconnect take ~10s+ with zero pending changes. Joined groups
+      // flush like owned ones: only dirty item files are written, members
+      // hold writer access to them, and the debounced flush already writes
+      // them — skipping them here lost exactly the mutation staged inside
+      // the debounce window before a tab hide or close.
+      // Best-effort, unlike the debounced flush: the pre-flush download and
+      // reconcile still run, but a transient download failure uploads blind
+      // rather than deferring to a retry that tab close or disconnect would
+      // clear (see reconcileAndUploadGroupFile). Sharing uploads carry no
+      // keepalive, so beforeunload remains unreliable either way; the
+      // tab-hide flush is the one that usually lands.
+      for (const [groupId] of _groups) {
+        for (const type of [...ITEM_TYPES, ...MESSAGE_FILES]) {
           const key = _sharedFlushKey(groupId, type);
           // Cancel any pending debounce and flush dirty types now; the
           // flush settles the waiters attached to it.
@@ -2266,7 +2818,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
             _sharedFlushTimers.delete(key);
           }
           if (_sharedDirty.has(key) || (_sharedWaiters.get(key) || []).length) {
-            await _runSharedFlush(groupId, type);
+            // An upload failure is settled inside the flush (its waiters
+            // reject, nothing throws); this guard is for anything
+            // unexpected around it, so one bad group or type can never
+            // skip the groups still to flush.
+            try {
+              await _runSharedFlush(groupId, type, { bestEffort: true });
+            } catch (err) {
+              console.warn(`sharing: force-save flush failed for ${groupId} ${type}:`, err);
+            }
           }
         }
       }
@@ -2336,6 +2896,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
                   // 'group-discovered', not 'group-created': the Group tab
                   // auto-selects on 'group-created', which must stay reserved for
                   // a group created on this device.
+                  await _messaging.prime([row.id]).catch(() => {});
                   emit('group-discovered', { group: _groups.get(row.id).group });
                 }
               } catch (err) {
@@ -2350,7 +2911,8 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
             for (const type of ITEM_TYPES) {
               // Skip types with unflushed local changes or an upload in flight —
               // same rule as the personal tables (js/adapters/drive.js): the
-              // debounced flush owns the upload until it settles.
+              // debounced flush owns the file until it settles, and its own
+              // pre-flush download is what reconciles the remote meanwhile.
               const fkey = _sharedFlushKey(groupId, type);
               if (_sharedDirty.has(fkey) || _sharedFlushing.has(fkey)) continue;
               const meta = e.typeMeta[type];
@@ -2363,7 +2925,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
                   if (file) {
                     const { data, etag } = await driveDownload(tok, file.id);
                     e.typeData[type] = reconcileItems(e.typeData[type] || [], Array.isArray(data) ? data : [], intentStateFor(e, type));
-                    e.typeMeta[type] = { fileId: file.id, etag, modifiedTime: file.modifiedTime, size: Number(file.size || 0) };
+                    e.typeMeta[type] = { fileId: file.id, etag, modifiedTime: file.modifiedTime, size: Number(file.size || 0), md5Checksum: file.md5Checksum };
                     changed = true;
                   }
                 } catch (err) { console.warn(`sharing poll discover ${type} ${groupId}:`, err); }
@@ -2371,14 +2933,17 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
               }
               try {
                 const fileMeta = await driveFileMeta(tok, meta.fileId);
-                if (fileMeta.modifiedTime > (meta.modifiedTime || '')) {
+                if (driveFileChanged(fileMeta, meta)) {
                   const { data, etag } = await driveDownload(tok, meta.fileId);
                   const remote = Array.isArray(data) ? data : [];
-                  if (_itemsChangedDrive(e.typeData[type] || [], remote)) {
+                  const itemsChanged = _itemsChangedDrive(e.typeData[type] || [], remote);
+                  if (itemsChanged) {
                     e.typeData[type] = reconcileItems(e.typeData[type] || [], remote, intentStateFor(e, type));
-                    e.typeMeta[type].etag = etag;
-                    e.typeMeta[type].modifiedTime = fileMeta.modifiedTime;
-                    e.typeMeta[type].size = Number(fileMeta.size || 0);
+                  }
+                  // Seen either way: an identical rewrite is downloaded
+                  // once, not on every tick (see recordSeenVersion).
+                  recordSeenVersion(e.typeMeta[type], etag, fileMeta);
+                  if (itemsChanged) {
                     changed = true;
                     emit('items-changed', { groupId, type, items: e.typeData[type] });
                   }
@@ -2386,11 +2951,18 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
               } catch (err) { console.warn(`sharing poll ${type} ${groupId}:`, err); }
             }
 
+            // The conversation, on the same tick and the same rules as
+            // the item files — metadata first, changed files only. An
+            // open conversation polls its own group faster (4s, the
+            // engine's timer); this is what keeps unread counts honest
+            // for every other group.
+            if (await _pollMessageFiles(groupId, tok)) changed = true;
+
             // Poll group.json (membership changes)
             if (e.gMeta.fileId) {
               try {
                 const meta = await driveFileMeta(tok, e.gMeta.fileId);
-                if (meta.modifiedTime > (e.gMeta.modifiedTime || '')) {
+                if (driveFileChanged(meta, e.gMeta)) {
                   const { data, etag } = await driveDownload(tok, e.gMeta.fileId);
                   const normalizedGroup = data ? await normalizeGroup(data, groupId) : null;
                   if (normalizedGroup && !deepEqual(normalizedGroup, e.group)) {
@@ -2411,12 +2983,17 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
                     // the local groups row so name lookups stay correct even when
                     // the Drive folder is unreachable.
                     const nameChanged = normalizedGroup.name && normalizedGroup.name !== e.group.name;
+                    // The same for a creator-side avatar change (set or cleared).
+                    const avatarChanged = (normalizedGroup.avatar ?? null) !== (e.group.avatar ?? null);
                     Object.assign(e.group, normalizedGroup);
                     e.group.members = members;
                     if (nameChanged) await _updateGroupRowName(groupId, normalizedGroup.name);
-                    e.gMeta.etag = etag;
-                    e.gMeta.modifiedTime = meta.modifiedTime;
-                    e.gMeta.size = Number(meta.size || 0);
+                    if (avatarChanged) await _updateGroupRowAvatar(groupId, normalizedGroup.avatar ?? null);
+                    // A legacy oversized avatar arriving into memory is
+                    // the creator-side migration's second trigger (the
+                    // first is load): gated on the value having changed,
+                    // so an unchanged poll tick never re-checks it.
+                    if (avatarChanged) maybeMigrateGroupAvatar(groupId);
                     changed = true;
                     emit('group-changed', { groupId, group: e.group });
                     for (const m of freshJoins) emit('member-joined', { groupId, group: e.group, member: m });
@@ -2425,6 +3002,10 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
                     // must not wait on Drive grants.
                     if (freshJoins.length) this.sweepAttachmentGrants(groupId).catch(err => console.warn(`sharing: attachment grant sweep failed for ${groupId}:`, err));
                   }
+                  // Seen either way, and only once the change above has
+                  // been applied — a throw before here leaves the version
+                  // unrecorded, so the next poll retries it.
+                  recordSeenVersion(e.gMeta, etag, meta);
                 }
               } catch (err) {
                 // Group files unreachable. A definite access loss (member removed
@@ -2585,9 +3166,9 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         // code finds the still-pending row), whereas a flipped group.json
         // with no pointer row is unrecoverable.
         // member_id identifies this client's own membership row. The row id is
-        // the group id: the Drive adapter's 412 merge is keyed on id with
-        // newer updated_at winning, which preserves the old union-by-folderId
-        // conflict behavior across devices.
+        // the group id: the Drive adapter's poll reconciliation is keyed on id
+        // with newer updated_at winning, which preserves the old
+        // union-by-folderId conflict behavior across devices.
         const now = new Date().toISOString();
         // name is stored in the pointer so the deleted/skipped notices can name
         // the group even when its Drive folder is unreachable (no group.json).
@@ -2748,6 +3329,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
     destroy() {
       this.stopPolling();
+      _messaging.stopMessagePolling();
       for (const t of _sharedFlushTimers.values()) clearTimeout(t);
       _sharedFlushTimers.clear();
       _sharedDirty.clear();
@@ -2756,6 +3338,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       _groups.clear();
       _groupRows = [];
       _user = null;
+      _selfMemberId = null;
       _rootId = null;
       _listeners = [];
     },

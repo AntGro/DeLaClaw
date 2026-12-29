@@ -199,42 +199,13 @@ input[type="text"]:focus, input[type="date"]:focus, select:focus {
   padding-top: 8px;
 }
 
-/* Privacy masking — the app's .privacy-mask / .privacy-eye-btn
-   (style.css), so a hidden habit looks the same in both places. The
-   mask is a fixed placeholder, never the name blurred. */
+/* Privacy masking — the app's .privacy-mask (style.css), so a hidden
+   habit looks the same in both places. The mask is a fixed
+   placeholder, never the name blurred, and there is no eye: the
+   popup never reveals. */
 .privacy-mask {
   letter-spacing: 2px;
   opacity: 0.65;
   user-select: none;
   -webkit-user-select: none;
 }
-
-.privacy-eye-btn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: inherit;
-  opacity: 0.75;
-  padding: 2px 5px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  font-family: inherit;
-}
-
-.privacy-eye-btn:hover {
-  opacity: 1;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-
-.privacy-eye-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* The name normally takes the row's slack, which would strand the eye
-   over by Done. A masked name keeps its own width instead, and the eye
-   pushes the badge and Done back to the right edge. */
-.habit-name.privacy-mask { flex: none; }
-.habit-row .privacy-eye-btn { margin-right: auto; }

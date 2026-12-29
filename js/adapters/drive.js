@@ -6,8 +6,10 @@
 // At runtime: all reads/writes hit the in-memory store (instant).
 // On mutation: debounced write-back per table (~2s after last change).
 //
-// Concurrency: uses Drive ETags for optimistic locking. On conflict
-// (412 Precondition Failed), re-reads the table and reconciles with
+// Concurrency: no optimistic locking. Drive returns no ETag on these
+// requests, so no If-Match precondition is ever sent and the 412 handling
+// in the code never fires; uploads are unconditional whole-table writes.
+// Reconciliation is intent-aware and runs on the poll, against the
 // in-memory sync intents (createdIds/deletedIds — js/sharing-file-reconcile.js):
 // a row absent remotely is a remote deletion unless this tab created it and
 // hasn't uploaded it yet. Key-value tables (settings, prompts) keep their
@@ -316,8 +318,10 @@ async function downloadFile(token, fileId) {
   return { data, etag };
 }
 
-/** Upload/update a file with optional ETag for optimistic locking.
- *  Returns { id, etag } on success, throws on 412 (conflict). */
+/** Upload/update a file, with an optional ETag precondition parameter.
+ *  Returns { id, etag } on success, throws on 412 (conflict). No caller
+ *  can supply a real ETag — Drive returns none — so uploads are in
+ *  practice unconditional and the 412 path never fires. */
 async function uploadFile(token, folderId, fileId, fileName, data, ifMatchEtag, keepalive = false) {
   const json = JSON.stringify(data, null, 2);
   const metadata = { name: fileName, mimeType: 'application/json' };

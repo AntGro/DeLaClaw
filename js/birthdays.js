@@ -1,16 +1,22 @@
 import { lucideIcon } from './icons.js';
 import state from './state.js';
-import { esc, showToast, showConfirmAction, fetchAll } from './utils.js';
+import { esc, showToast, showConfirmAction, fetchAll, interactionInProgress } from './utils.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 import { t, getLang } from './i18n.js';
 import { toDateStr, parseLocalDate, nextBirthdayOccurrence } from './calendar-pure.js';
-import { privacyActionBtn, privacyChainForItem, isChainHidden, privacyKey, revealPrivacy } from './privacy.js';
+import { privacyActionBtn, privacyChainForItem, isChainHidden, isMasked, privacyKey, revealPrivacy } from './privacy.js';
+import { pickAvatarImage, downscaleAvatarDataUrl, BIRTHDAY_AVATAR_SIZE, birthdayAvatarNeedsDownscale } from './avatar-crop.js';
 
 // ===================================================================
 // BIRTHDAYS — DATA & CRUD (no page: birthdays surface on the Calendar page)
 // ===================================================================
 
 
-async function refreshBirthdays() {
+// No cooldown: the gate holds an external reload (Calendar grid, open
+// day panel, Welcome) until the interaction ends, then replays it once.
+const refreshBirthdays = createRefreshGate(loadBirthdays, { cooldownMs: 0, held: interactionInProgress });
+
+async function loadBirthdays() {
   if (!state.db.connected) return;
   let data;
   try {
@@ -30,6 +36,71 @@ async function refreshBirthdays() {
   // Mirror refreshEvents' events-changed: lets an open day panel refresh
   // on views where the grid isn't re-rendered (Welcome).
   document.dispatchEvent(new CustomEvent('birthdays-changed'));
+  // Stored-avatar migration: kicked off after the load has painted,
+  // never awaited — the decode must not block rendering (see below).
+  void maybeMigrateBirthdayAvatars();
+}
+
+// Downscale results by avatar value, for the session: the shrink of
+// a given photo runs once, however many rows carry it, and every row
+// carrying it reuses the settled result (each row still writes itself
+// back, conditionally — see maybeMigrateBirthdayAvatars). A value
+// that cannot be shrunk (undecodable here, or still oversized after
+// re-encoding) settles as null: attempted once per session per value,
+// never once per load, never in a loop. A different value — a fresh
+// legacy photo — earns a fresh shrink.
+const _birthdayAvatarShrinks = new Map();
+
+function shrinkBirthdayAvatar(avatar) {
+  let pending = _birthdayAvatarShrinks.get(avatar);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const smaller = await downscaleAvatarDataUrl(avatar, BIRTHDAY_AVATAR_SIZE);
+        return smaller && !birthdayAvatarNeedsDownscale(smaller) ? smaller : null;
+      } catch { return null; }
+    })();
+    _birthdayAvatarShrinks.set(avatar, pending);
+  }
+  return pending;
+}
+
+/** Migration of a legacy birthday avatar. A photo stored under the
+ *  old limits (a 384×384 frame, possibly tens of KB of data URL) is
+ *  downscaled to the current ones (BIRTHDAY_AVATAR_SIZE) and saved
+ *  back through the ordinary row update when birthdays load.
+ *  Birthdays are the user's own rows — no sharing, no creator gate.
+ *  Best-effort throughout, and never throws: any failure — an
+ *  undecodable image, a re-encode still oversized, a failed write —
+ *  leaves the stored photo working and surfaces no error. Once
+ *  migrated, the stored value satisfies the limits, so the size
+ *  check itself retires the migration for that photo.
+ *
+ *  The write-back never overwrites a photo that changed since the
+ *  read: the shrink is async, so the row is re-read live immediately
+ *  before the write (a refresh may have replaced state.allBirthdays
+ *  wholesale while it ran, and a re-crop lands on the live row), and
+ *  the update itself is conditional on the row still holding the
+ *  exact value that was shrunk — a change from another tab landing
+ *  between the check and the write wins the same way. A conditional
+ *  update matching no row is that race lost, not an error, and the
+ *  in-memory row is mutated only when the write actually landed. */
+async function maybeMigrateBirthdayAvatars() {
+  for (const b of state.allBirthdays || []) {
+    const avatar = b.avatar_url;
+    if (!birthdayAvatarNeedsDownscale(avatar)) continue;
+    const smaller = await shrinkBirthdayAvatar(avatar);
+    if (!smaller) continue;
+    try {
+      const live = (state.allBirthdays || []).find(r => r.id === b.id);
+      if (!live || live.avatar_url !== avatar) continue; // changed since the read: the newer photo wins
+      const { data, error } = await state.db.from('birthdays')
+        .update({ avatar_url: smaller }).eq('id', b.id).eq('avatar_url', avatar).select();
+      if (error) continue;
+      if (Array.isArray(data) && data.length === 0) continue; // changed elsewhere between check and write: keep theirs
+      live.avatar_url = smaller;
+    } catch { /* best-effort: the stored photo keeps working as-is */ }
+  }
 }
 
 // ===================================================================
@@ -147,110 +218,19 @@ function initBirthdayModals() {
 let newBirthdayAvatarDataUrl = null;
 
 function pickNewBirthdayAvatar() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
-  input.addEventListener('change', () => {
-    const file = input.files[0];
-    if (!file) return;
-    showCropModalForNew(file);
-  });
-  input.click();
-}
-
-function showCropModalForNew(file) {
-  // Re-use the existing crop modal but wire save to the add-modal preview
-  let overlay = document.getElementById('avatarCropOverlay');
-  if (overlay) overlay.remove();
-  overlay = document.createElement('div');
-  overlay.id = 'avatarCropOverlay';
-  overlay.className = 'modal-overlay visible';
-  overlay.innerHTML = `<div class="modal avatar-crop-modal">
-    <h2>${t('birthdays.crop_photo')}</h2>
-    <div class="avatar-crop-container">
-      <img class="avatar-crop-img" id="avatarCropImgNew" alt="Avatar preview">
-      <div class="avatar-crop-ring"></div>
-    </div>
-    <div class="modal-actions">
-      <button class="modal-cancel" id="avatarCropCancelNew">${t('common.cancel')}</button>
-      <button class="modal-save" id="avatarCropSaveNew">${lucideIcon('check', 14)} ${t('common.save')}</button>
-    </div>
-  </div>`;
-  document.getElementById('app').appendChild(overlay);
-
-  const img = document.getElementById('avatarCropImgNew');
-  const container = overlay.querySelector('.avatar-crop-container');
-  const reader = new FileReader();
-  reader.onload = () => {
-    img.src = reader.result;
-    img.onload = () => {
-      // Center the image
-      const cw = container.clientWidth, ch = container.clientHeight;
-      const iw = img.naturalWidth, ih = img.naturalHeight;
-      const scale = Math.max(cw / iw, ch / ih);
-      img.style.width = (iw * scale) + 'px';
-      img.style.height = (ih * scale) + 'px';
-      img.style.left = ((cw - iw * scale) / 2) + 'px';
-      img.style.top = ((ch - ih * scale) / 2) + 'px';
-
-      // Drag
-      let dragging = false, startX, startY, origLeft, origTop;
-      container.onpointerdown = (e) => {
-        dragging = true; startX = e.clientX; startY = e.clientY;
-        origLeft = parseFloat(img.style.left); origTop = parseFloat(img.style.top);
-        container.setPointerCapture(e.pointerId);
-      };
-      container.onpointermove = (e) => {
-        if (!dragging) return;
-        img.style.left = (origLeft + e.clientX - startX) + 'px';
-        img.style.top = (origTop + e.clientY - startY) + 'px';
-      };
-      container.onpointerup = () => { dragging = false; };
-
-      // Zoom
-      container.onwheel = (e) => {
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.08 : 0.92;
-        const w = parseFloat(img.style.width), h = parseFloat(img.style.height);
-        const l = parseFloat(img.style.left), t_ = parseFloat(img.style.top);
-        const cx = cw / 2, cy = ch / 2;
-        img.style.width = (w * factor) + 'px';
-        img.style.height = (h * factor) + 'px';
-        img.style.left = (cx - (cx - l) * factor) + 'px';
-        img.style.top = (cy - (cy - t_) * factor) + 'px';
-      };
-    };
-  };
-  reader.readAsDataURL(file);
-
-  document.getElementById('avatarCropCancelNew').addEventListener('click', () => overlay.remove());
-  document.getElementById("avatarCropSaveNew").addEventListener("click", () => {
-    try {
-      const size = 384;
-      const canvas = document.createElement('canvas');
-      canvas.width = size; canvas.height = size;
-      const ctx = canvas.getContext('2d');
-      const cw = container.clientWidth, ch = container.clientHeight;
-      const ringR = cw * 0.42;
-      const cx = cw / 2, cy = ch / 2;
-      const imgW = parseFloat(img.style.width), imgH = parseFloat(img.style.height);
-      const imgL = parseFloat(img.style.left), imgT = parseFloat(img.style.top);
-      const srcX = (cx - ringR - imgL) / imgW * img.naturalWidth;
-      const srcY = (cy - ringR - imgT) / imgH * img.naturalHeight;
-      const srcS = (ringR * 2) / imgW * img.naturalWidth;
-      ctx.drawImage(img, srcX, srcY, srcS, srcS, 0, 0, size, size);
-      newBirthdayAvatarDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  pickAvatarImage({
+    title: t('birthdays.crop_photo'),
+    size: BIRTHDAY_AVATAR_SIZE,
+    onSave: (dataUrl) => {
+      newBirthdayAvatarDataUrl = dataUrl;
       // Show preview (DOM API — no innerHTML with URL)
       const preview = document.getElementById('newBirthdayAvatarPreview');
       const previewImg = document.createElement('img');
-      previewImg.src = newBirthdayAvatarDataUrl;
+      previewImg.src = dataUrl;
       previewImg.alt = 'avatar';
       preview.replaceChildren(previewImg);
       document.getElementById('newBirthdayPhotoActions').style.display = '';
-      overlay.remove();
-    } catch (err) {
-      showToast('Crop failed: ' + err.message, 'error');
-    }
+    },
   });
 }
 
@@ -302,13 +282,13 @@ async function saveNewBirthday() {
   await refreshBirthdays();
 }
 
-function openEditBirthdayModal(id) {
+async function openEditBirthdayModal(id) {
   const b = state.allBirthdays.find(x => x.id === id);
   if (!b) return;
   // Editing reveals for the session (the avatar preview hangs off
   // this modal too); no re-render, so the calendar behind stays
   // masked until something else repaints it.
-  revealPrivacy(privacyKey('birthdays', b.id), { rerender: false });
+  if (!await revealPrivacy(privacyKey('birthdays', b.id), { rerender: false, masked: isMasked(privacyChainForItem({ table: 'birthdays', row: b })) })) return;
   const modal = document.getElementById('editBirthdayModal');
   modal.innerHTML = editBirthdayModalHTML();
   modal.style.setProperty('--cat-color', 'var(--pink)');
@@ -399,9 +379,6 @@ async function deleteBirthday(id) {
 // AVATAR — Upload / View / Delete
 // ===================================================================
 
-const AVATAR_MAX_SIZE = 384; // px — 4× display resolution
-const AVATAR_QUALITY = 0.7; // JPEG quality
-
 function handleAvatarClick(id) {
   const b = state.allBirthdays.find(x => x.id === id);
   if (!b) return;
@@ -409,162 +386,38 @@ function handleAvatarClick(id) {
 }
 
 function pickAvatarFile(id) {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
-  input.addEventListener('change', () => {
-    const file = input.files[0];
-    if (!file) return;
-    showCropModal(file, id);
-  });
-  input.click();
-}
-
-function showCropModal(file, id) {
-  let overlay = document.getElementById('avatarCropOverlay');
-  if (overlay) overlay.remove();
-  overlay = document.createElement('div');
-  overlay.id = 'avatarCropOverlay';
-  overlay.className = 'modal-overlay';
-  overlay.innerHTML = `<div class="modal avatar-crop-modal">
-    <h2>${t('birthdays.crop_photo')}</h2>
-    <div class="avatar-crop-container">
-      <img class="avatar-crop-img" id="avatarCropImg" alt="Avatar preview">
-      <div class="avatar-crop-ring"></div>
-    </div>
-    <div class="modal-actions">
-      <button class="modal-cancel" id="avatarCropCancel">${t('common.cancel')}</button>
-      <button class="modal-save" id="avatarCropSave">${lucideIcon('check', 14)} ${t('common.save')}</button>
-    </div>
-  </div>`;
-  document.getElementById('app').appendChild(overlay);
-  overlay.style.display = 'flex';
-
-  const img = document.getElementById('avatarCropImg');
-  const container = overlay.querySelector('.avatar-crop-container');
-  let scale = 1, tx = 0, ty = 0, dragging = false, lastX, lastY;
-  let pinchDist0 = null, scale0 = 1;
-
-  img.onload = () => {
-    const cw = container.clientWidth, ch = container.clientHeight;
-    const aspect = img.naturalWidth / img.naturalHeight;
-    let iw, ih;
-    if (aspect > 1) { ih = ch; iw = ch * aspect; } else { iw = cw; ih = cw / aspect; }
-    scale = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
-    tx = (cw - img.naturalWidth * scale) / 2;
-    ty = (ch - img.naturalHeight * scale) / 2;
-    applyTransform();
-  };
-  img.src = URL.createObjectURL(file);
-
-  function applyTransform() { img.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`; }
-
-  function clampPosition() {
-    const cw = container.clientWidth, ch = container.clientHeight;
-    const sw = img.naturalWidth * scale, sh = img.naturalHeight * scale;
-    tx = Math.min(0, Math.max(cw - sw, tx));
-    ty = Math.min(0, Math.max(ch - sh, ty));
-  }
-
-  function clampScale() {
-    const cw = container.clientWidth, ch = container.clientHeight;
-    const minScale = Math.max(cw / img.naturalWidth, ch / img.naturalHeight);
-    if (scale < minScale) scale = minScale;
-    if (scale > minScale * 5) scale = minScale * 5;
-  }
-
-  // Mouse drag
-  container.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; e.preventDefault(); });
-  window.addEventListener('mousemove', e => { if (!dragging) return; tx += e.clientX - lastX; ty += e.clientY - lastY; lastX = e.clientX; lastY = e.clientY; clampPosition(); applyTransform(); });
-  window.addEventListener('mouseup', () => { dragging = false; });
-  container.addEventListener('wheel', e => {
-    e.preventDefault();
-    const rect = container.getBoundingClientRect();
-    const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-    const oldScale = scale;
-    scale *= e.deltaY < 0 ? 1.1 : 0.9;
-    clampScale();
-    tx = cx - (cx - tx) * (scale / oldScale);
-    ty = cy - (cy - ty) * (scale / oldScale);
-    clampPosition(); applyTransform();
-  }, { passive: false });
-
-  // Touch drag + pinch
-  container.addEventListener('touchstart', e => {
-    if (e.touches.length === 1) { dragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY; }
-    if (e.touches.length === 2) { dragging = false; pinchDist0 = Math.hypot(e.touches[1].clientX - e.touches[0].clientX, e.touches[1].clientY - e.touches[0].clientY); scale0 = scale; }
-    e.preventDefault();
-  }, { passive: false });
-  container.addEventListener('touchmove', e => {
-    if (e.touches.length === 1 && dragging) {
-      tx += e.touches[0].clientX - lastX; ty += e.touches[0].clientY - lastY;
-      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
-      clampPosition(); applyTransform();
-    }
-    if (e.touches.length === 2 && pinchDist0) {
-      const dist = Math.hypot(e.touches[1].clientX - e.touches[0].clientX, e.touches[1].clientY - e.touches[0].clientY);
-      const rect = container.getBoundingClientRect();
-      const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
-      const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
-      const oldScale = scale;
-      scale = scale0 * (dist / pinchDist0);
-      clampScale();
-      tx = cx - (cx - tx) * (scale / oldScale);
-      ty = cy - (cy - ty) * (scale / oldScale);
-      clampPosition(); applyTransform();
-    }
-    e.preventDefault();
-  }, { passive: false });
-  container.addEventListener('touchend', e => { if (e.touches.length < 2) pinchDist0 = null; if (e.touches.length === 0) dragging = false; });
-
-  document.getElementById('avatarCropCancel').addEventListener('click', () => overlay.remove());
-  document.getElementById('avatarCropSave').addEventListener('click', async function() {
-    const btn = this;
-    if (btn.disabled) return;
-    btn.disabled = true;
-    btn.classList.add('is-pending');
-    try {
-      const cw = container.clientWidth;
-      const canvas = document.createElement('canvas');
-      canvas.width = AVATAR_MAX_SIZE; canvas.height = AVATAR_MAX_SIZE;
-      const ctx = canvas.getContext('2d');
-      // Map the visible square back to source image coordinates
-      const sx = -tx / scale;
-      const sy = -ty / scale;
-      const sSize = cw / scale;
-      ctx.drawImage(img, sx, sy, sSize, sSize, 0, 0, AVATAR_MAX_SIZE, AVATAR_MAX_SIZE);
-      const dataUrl = canvas.toDataURL('image/jpeg', AVATAR_QUALITY);
-      const { error } = await state.db.from('birthdays').update({ avatar_url: dataUrl }).eq('id', id);
-      if (error) { showToast(t('toast.failed_to_save'), 'error'); return; }
-      const b = state.allBirthdays.find(x => x.id === id);
-      if (b) b.avatar_url = dataUrl;
-      overlay.remove();
-      setEditBirthdayAvatarPreview(dataUrl);
-      // Update the preview overlay if still open
-      const previewOverlay = document.getElementById('avatarPreviewOverlay');
-      if (previewOverlay) {
-        const frame = previewOverlay.querySelector('.avatar-preview-frame');
-        if (frame) frame.innerHTML = `<img src="${esc(dataUrl)}" alt="" class="avatar-preview-img">`;
-        // Show remove button if it wasn't there (was placeholder before)
-        const actions = previewOverlay.querySelector('.avatar-preview-actions');
-        if (actions && !actions.querySelector('.avatar-remove-btn')) {
-          actions.insertAdjacentHTML('beforeend',
-            `<button class="avatar-action-btn avatar-remove-btn" data-action="remove-avatar" data-id="${esc(id)}" title="${t('birthdays.remove_photo')}">${lucideIcon('trash-2', 18)}</button>`);
+  pickAvatarImage({
+    title: t('birthdays.crop_photo'),
+    size: BIRTHDAY_AVATAR_SIZE,
+    onSave: async (dataUrl) => {
+      try {
+        const { error } = await state.db.from('birthdays').update({ avatar_url: dataUrl }).eq('id', id);
+        if (error) throw new Error(t('toast.failed_to_save'));
+        const b = state.allBirthdays.find(x => x.id === id);
+        if (b) b.avatar_url = dataUrl;
+        setEditBirthdayAvatarPreview(dataUrl);
+        // Update the preview overlay if still open
+        const previewOverlay = document.getElementById('avatarPreviewOverlay');
+        if (previewOverlay) {
+          const frame = previewOverlay.querySelector('.avatar-preview-frame');
+          if (frame) frame.innerHTML = `<img src="${esc(dataUrl)}" alt="" class="avatar-preview-img">`;
+          // Show remove button if it wasn't there (was placeholder before)
+          const actions = previewOverlay.querySelector('.avatar-preview-actions');
+          if (actions && !actions.querySelector('.avatar-remove-btn')) {
+            actions.insertAdjacentHTML('beforeend',
+              `<button class="avatar-action-btn avatar-remove-btn" data-action="remove-avatar" data-id="${esc(id)}" title="${t('birthdays.remove_photo')}">${lucideIcon('trash-2', 18)}</button>`);
+          }
         }
+        if (window.renderCalendar) window.renderCalendar();
+        showToast(t('birthdays.photo_updated'), 'success');
+      } catch (e) {
+        // The crop helper toasts the message and keeps the crop open
+        // for a retry — the failed-save behaviour this flow had.
+        throw new Error(t('toast.failed_to_save'));
       }
-      if (window.renderCalendar) window.renderCalendar();
-      showToast(t('birthdays.photo_updated'), 'success');
-    } catch (e) {
-      showToast(t('toast.failed_to_save'), 'error');
-    } finally {
-      btn.disabled = false;
-      btn.classList.remove('is-pending');
-    }
+    },
   });
-
-  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
 }
-
 
 function showAvatarPreview(id, url, name) {
   let overlay = document.getElementById('avatarPreviewOverlay');

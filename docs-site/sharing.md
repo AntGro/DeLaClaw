@@ -1,14 +1,14 @@
 # Sharing
 
-DeLaClaw lets you share TODOs, habits, list items, and events with other people through sharing groups. This page explains the architecture, data flow, and security model.
+DeLaClaw lets you share TODOs, habits, list items, and events with other people through sharing groups, and talk to each group in a conversation kept in the group's own folder. This page explains the architecture, data flow, and security model.
 
-This page describes the sharing implementation — built from the 14 design decisions made on 2026-09-07 (recorded in the "DeLaClaw design decisions" space, "Drive sharing" tab). Group management is in gated early access (`COMING_SOON.groups`): the Group tab shows a coming-soon placeholder with an early-access phrase box, and anyone who already belongs to a group gets in automatically. Groups therefore do exist, if few, and the file formats below are not free to break at will. Nothing here should be read as generally live.
+This page describes the sharing implementation — built from the 14 design decisions made on 2026-09-07 (recorded in the "DeLaClaw design decisions" space, "Drive sharing" tab). Groups exist in the wild, so the file formats below are not free to break at will.
 
 ## Overview
 
 Sharing is **decentralized**: there is no central DeLaClaw server. One user (the **creator**) hosts the shared data in a folder on their own Google Drive, and other users (**members**) connect to it via invite codes. The creator's folder is the single source of truth for all group data.
 
-Groups are managed from the **Group** tab: the sidebar lists your groups with an Add / Join Group button, and selecting a group shows its members, invite field, shared-item count, and delete/leave controls. Below that card, a read-only index lists everything the group holds, one card per type in tab order (TODOs, habits, calendar events, list items), each wearing its tab's colour band and tinted body as Welcome's buckets do, laid out in the same adaptive grid as the other tabs — as many columns as the width honestly holds, one on a phone. Inside each type, items sit under the categories they live in on your side, in your own tree's order — flat colour-dot path headers, the same grouping Welcome uses for focus TODOs, General and Shared included — with settled items dimmed last in their category. Rows look like the items they are, and a pill appears only when a date matters — due, next due, or an event's span — since open, done and checked already read from the row itself. The index doesn't name who shared an item. Events have no bucket and stay one flat list, and an item whose pointer hasn't synced yet waits in a trailing “Not synced yet” group rather than pretending to be in General. Rows don't edit anything: clicking one takes you to the item in its own tab and highlights it there, because those surfaces already own editing. The index updates on its own as items sync, without disturbing an invite you're typing. Group management is rolling out gradually: while the release gate is on, the Group tab shows a coming-soon placeholder with an early-access phrase box — entering the phrase unlocks the management UI on that device, and anyone who already belongs to a group gets in automatically. The sharing logic and any existing groups are unaffected.
+Groups are managed from the **Group** tab: the sidebar lists your groups with an Add / Join Group button, and selecting a group shows one line of header — back, its name (truncating, full name in the sidebar row), member and shared-item counts shed by width (shared items first, then the word members; the sidebar row keeps the full sentence), and the actions that belong to you (the Drive folder, invite code and rename for the creator, leave for everyone else) — over four subviews. **Items** is a read-only index of what the group holds; **[Routing](#routing-where-arrivals-land)** is where each member's arrivals land; **[Messages](#messages-the-group-conversation)** is the group's conversation; **Members** holds the roster, the invite field, and, for the creator, delete. Items is the landing view, with one exception: picking a group row that is wearing an unread count lands in Messages, since that count is presumably why you came. In Items, the index lists everything the group holds, one card per type in tab order (TODOs, habits, calendar events, list items), each wearing its tab's colour band and tinted body as Welcome's buckets do, laid out in the same adaptive grid as the other tabs — as many columns as the width honestly holds, one on a phone. Inside each type, items sit under the categories they live in on your side, in your own tree's order — flat colour-dot path headers, the same grouping Welcome uses for focus TODOs, General and Shared included — with settled items dimmed last in their category. Rows look like the items they are, and a pill appears only when a date matters — due, next due, or an event's span — since open, done and checked already read from the row itself. The index doesn't name who shared an item. Routing does, deliberately: a rule is about a person. Events have no bucket and stay one flat list, and an item whose pointer hasn't synced yet waits in a trailing “Not synced yet” group rather than pretending to be in General. Rows don't edit anything: clicking one takes you to the item in its own tab and highlights it there, because those surfaces already own editing. The index updates on its own as items sync: an item poll never rebuilds the tab — so it can't wipe an invite you're typing — and never repaints Routing.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'primaryColor': '#ffffff', 'primaryBorderColor': '#cbd5e1', 'primaryTextColor': '#0f172a', 'lineColor': '#334155'}}}%%
@@ -24,7 +24,8 @@ flowchart TB
             direction TB
             GJ["group.json<br/>members, creator, name"]
             ITEMS["todos/habits/lists/events.json<br/>item files (plain JSON arrays)"]
-            EXTRA["extra_1..10.json · messages.json · games.json<br/>future placeholders"]
+            MSG["messages.json · extra_1.json<br/>the conversation and its read cursors"]
+            EXTRA["extra_2..10.json · games.json<br/>future placeholders"]
         end
         PA -->|"direct file read/write"| SHARED
         PB -->|"shared folder read/write"| SHARED
@@ -41,11 +42,13 @@ You can also choose a group while creating a calendar event. When sharing is rea
 
 **Local pointer** — when a shared item is displayed on a member's device, a minimal row exists in their local database (e.g. a `todos` row with `shared_id` + `shared_group_id` but empty `text`). The real content comes from the creator's item files at sync time.
 
-**Shared category (`__shared__`)** — items received from others always land in a protected `__shared__` category/list on the receiver's side. Items you share yourself stay in their current category.
+**Shared category (`__shared__`)** — items received from others land in a protected `__shared__` category/list on the receiver's side, unless a [routing rule](#routing-where-arrivals-land) sends them to one of the receiver's own buckets. Items you share yourself stay in their current category.
 
 **Nested sections** — TODO, Habit and List categories can be organised into nested sections, but sections themselves are never shared, and neither are buckets: sharing is per item. A bulk action can share a bucket's current items in one go, but the bucket does not become shared, items added later are not shared automatically, and each member files received items in their own tree. The section structure stays local to each member.
 
 **Snooze** — snoozing a shared TODO or habit applies group-wide: every member sees it snoozed until the chosen date, and it wakes for everyone on that date.
+
+**Conversation** — one flat message log per group, `messages.json`, with one read cursor per member in `extra_1.json`. A message is deliberately not a shared item: no pointer row, no bucket, no placement, no routing — every member reads the log whole. See [Messages](#messages-the-group-conversation).
 
 **Sync intents** — each group entry keeps, per item file, two in-memory sets: locally created IDs not yet acknowledged by a successful upload (`createdIds`) and locally deleted IDs not yet acknowledged (`deletedIds`). Reconciliation consults them: a local item missing remotely is retained only with a pending create intent (otherwise it was deleted remotely and is dropped); a remote item missing locally is suppressed only with a pending delete intent (otherwise it is a remote creation and is accepted). Items present on both sides resolve by newer `updated_at`. Each upload captures the exact intents its payload represents and clears only those on success — an ID created while an upload is in flight stays pending, and failed uploads retain their intents. The logic lives in the backend-agnostic `sharing-file-reconcile.js`, shared by all file-based adapters; nothing is written to Drive, so there is nothing to prune.
 
@@ -67,7 +70,7 @@ The adapter is validated at init time against the interface contract — a missi
 
 ## Drive ↔ Drive
 
-The Google Drive sharing adapter is the only sharing path. Drive sharing has no server: the shared state is a folder in the **creator's** Google Drive, and every member reads and writes the same files through the Drive API. The joiner's own Drive only ever holds pointers (the `groups` personal table) with the shared folders' file IDs, plus one name-only record per group the joiner created themselves. Access control is the Drive folder permission (writer, on the whole folder) plus a matching pending invite in `group.json`. There is no allowlist and no server to consult one.
+The Google Drive sharing adapter is the only sharing path. Drive sharing has no server: the shared state is a folder in the **creator's** Google Drive, and every member reads and writes the same files through the Drive API. The joiner's own Drive only ever holds pointers (the `groups` personal table) with the shared folders' file IDs, plus one record per group the user created themselves (id and name — the group photo is mirrored onto the row once one is set). Access control is the Drive folder permission (writer, on the whole folder) plus a matching pending invite in `group.json`. There is no allowlist and no server to consult one.
 
 ### Storage layout
 
@@ -87,15 +90,19 @@ flowchart LR
 
 _Folder names shown for production (`delaclaw.com`); dev and preview builds use `DeLaClawDev/`, `DeLaClawDev-Shared/`, etc. — see "Drive folder naming" in [Backends](backends.md)._
 
-- `group.json` — members (hashed IDs + pseudos), creator, name
+- `group.json` — members (hashed IDs + pseudos), creator, name, and the optional group photo the creator can set (a small JPEG stored inline as a data URL — 192×192, at most 40,000 characters — shown in the Group tab; only that exact data-URL shape is honoured — an external URL or any other value is ignored. Photos stored under the earlier 384×384 size, up to the previous 150,000-character ceiling, are still shown; the creator's app quietly shrinks them to the current size when it loads the group)
 - `todos.json` / `habits.json` / `lists.json` / `events.json` — item files: plain JSON arrays of item objects
-- `extra_1..10.json` — empty placeholders, pre-authorize future item types (avoids sending every member back through the Drive Picker)
-- `messages.json` / `games.json` — empty named placeholders, reserved for future features (group messages, games); no sync logic yet
+- `messages.json` — the group conversation: a plain JSON array, the newest 200 messages kept
+- `extra_1.json` — the conversation's read cursors, one monotonic row per member; the first placeholder, claimed for receipts
+- `extra_2..10.json` — empty placeholders, pre-authorize future features (avoids sending every member back through the Drive Picker)
+- `games.json` — an empty named placeholder, reserved for a future feature; no sync logic yet
+
+Both conversation files existed empty in every group folder from creation, inside the required join set, so every member's grant already covered them and messaging needed no migration and no trip back through the Picker. That is what the placeholders were for.
 
 - **Invite code**: `DLC1.<base64url({v:1, b:'googledrive', f:<folderId>})>` — one group-level code, no per-member tokens.
 - **Access control**: Drive folder permission (writer on the whole folder, so every member can read, change and delete every item and reach the files directly in Drive) plus a pending invite matched by member ID; `group.json` holds the member list. Drive's permission list names every member's email to every other member, whatever `group.json` hashes. No RPC layer, no token hashing.
 - **Member identity**: the member ID is the SHA-256 hash of the member's *normalized* email (never the raw email) — stable per user across invites. Normalization lowercases, and for Gmail only (`gmail.com`/`googlemail.com`) strips dots and `+tags`, mirroring Google's semantics; other providers treat dots as significant, so they are left untouched.
-- **Sync**: every member polls every 15 s, keyed on each file's `modifiedTime`. There is **no optimistic locking**: the upload code carries `If-Match`/412 handling, but Drive returns no ETag, so no precondition is sent and uploads are unconditional whole-file writes. Reconciliation is the poll's job and is intent-aware (`reconcileItems` in `sharing-file-reconcile.js`) — pending local creates are retained, pending local deletes suppress stale remote copies, and only deletions acknowledged by a successful upload propagate. Two members writing the same item file inside one poll window still end last-flush-wins for that file; the 15-second poll narrows the window, it does not close it. The member roster poll is likewise intent-aware (`reconcileMembers`): rows this tab created but hasn't flushed yet are kept, everything else takes the remote version. Item-file downloads skip types with unflushed staged changes or an upload in flight — their own intents protect the staged work on later polls; the flush itself reconciles nothing, it overwrites.
+- **Sync**: every member polls every 15 s, keyed on each file's content checksum (`md5Checksum`) when Drive gives one, its `modifiedTime` only as fallback — two writes inside one `modifiedTime` tick would otherwise hide the second for good. There is **no optimistic locking**: the upload code carries `If-Match`/412 handling, but Drive returns no ETag, so no precondition is sent and uploads are unconditional whole-file writes. Reconciliation is intent-aware (`reconcileItems` in `sharing-file-reconcile.js`) — pending local creates are retained, pending local deletes suppress stale remote copies, a remote append is accepted, a row on both sides goes to the newer `updated_at`, a remote deletion beats a pending edit, and only deletions acknowledged by a successful upload propagate. It runs on the poll, and again **before every dirty item-file upload**: the flush downloads the file as Drive holds it, reconciles it against memory and uploads the result, so a member who wrote inside the same poll window keeps their rows. The collision window is the download-to-upload interval — about a second, where a whole 15-second poll window used to be — and two flushes whose intervals overlap still end last-upload-wins, nothing on Drive being able to refuse the second write. Only a dirty file pays the download, one per flush. A transient download failure never uploads blind on the debounced path: the file stays dirty with its staged work and retries, uncapped, like the personal tables. Hiding or closing the tab is the one best-effort path — it still downloads and reconciles, but uploads blind if that download fails transiently, a retry there being exactly what would never come. Remote changes first seen by a flush repaint through the same external refresh gate as a poll's. `group.json` is deliberately not on this path: roster rows carry no `updated_at`, some roster edits record no intent a merge could protect, and the roster merge would resurrect a removed member — roster writes are immediate actions, and a roster change flushed inside a poll window can still be overwritten, the poll reconciling what is actually on Drive. Two creator edits narrow their own window instead: a rename and a group-photo change each download the standing `group.json` first, adopt it wholesale (no merge) and re-apply only their field, so their exposure is the same download-to-upload interval as the item files'; every other roster write keeps the poll-window exposure. The member roster poll is intent-aware (`reconcileMembers`): rows this tab created but hasn't flushed yet are kept, everything else takes the remote version. Item-file polls skip types with unflushed staged changes or an upload in flight, the flush's own download being what reconciles the remote meanwhile. A downloaded version is recorded as seen whether its content changed or not, a joined group records each file's version at load, and a flush stamps its own upload's version, so an unchanged file is never redownloaded tick after tick and the poll never redownloads your own write. Hiding or closing the tab flushes dirty item files immediately, joined groups included, rather than waiting out the 2-second debounce. The two conversation files write through the same download-reconcile-upload cycle with merges of their own — the log by message id, the cursors per member by furthest position — on a 400-millisecond debounce for messages and the ordinary 2 seconds for cursors, and in that same tab-hide flush.
 - **Drive scopes**: `drive.file` only — the full `drive` scope is never requested. A joiner who already holds the folder permission may be able to list the folder directly; otherwise they grant access file by file through the Google Picker, which is why every placeholder file is created up front.
 
 ### Local pointers and per-member buckets
@@ -103,11 +110,26 @@ _Folder names shown for production (`delaclaw.com`); dev and preview builds use 
 Shared items do **not** force the same buckets on every member. Each member's personal database holds a **pointer row** per shared item (`shared_id` + `shared_group_id`, with empty `text`/`name`); the live content is overlaid from the group's item files at render time.
 
 - Items **you** share stay in your current category with a shared badge.
-- Items **received** from others always land in the protected `__shared__` category — and like any other row, the pointer can then be moved into one of your own categories.
+- Items **received** from others land in the protected `__shared__` category, or in the bucket a routing rule names — and like any other row, the pointer can then be moved wherever you like.
 - Ordering (`sort_order`) is per-member and never synced.
 - [Privacy masking](privacy-masking.md) rides on the pointer the same way: the `privacy` flag is a personal-row column, so hiding a shared item masks it on your own devices only. The group file never changes, other members can't tell the flag exists, and the Group tab index reads your pointer before it paints a row.
 - A group item and its personal pointer travel in different files, so another tab or device can see one before the other. New group items carry `shared_at`: for one minute, a client that created the item but has not seen its pointer yet waits and retries instead of planting a second pointer in `__shared__`. Repair is the convergence rule behind the grace period — at startup, after sharing changes, and after personal-table polls, duplicate pointers for one group + `shared_id` collapse to one, preferring a personal placement over `__shared__`, then latest `updated_at`, then row id. Only extra personal rows are deleted; the group item is untouched.
 - When a shared item disappears remotely, the next sync deletes the local pointer; when a whole group becomes unreachable (member removed, or the group deleted), the pointers are purged and a toast says access was lost — no dialog, no unlink choice.
+
+### Routing: where arrivals land
+
+Sharing stamps an immutable origin on the item — who shared it and the bucket it lived in at that moment, frozen: later moves and renames on the sharer's side change nothing, and a hidden bucket's name travels like any other. Events are excluded — they have no bucket, so there is nothing to route by and nothing to route to. For TODOs, habits and list items, a group's **Routing** subview lets you say where each member's items land, by the bucket they were shared from ("Romain's *Courses* TODOs go to my *Shopping*"), with an "anything else" catch-all per member and type. Rules are per group, and the pane lists only origins that have actually arrived, plus your standing rules — never a member's tree, which you have no business seeing; the catch-all is what covers a bucket you have not seen yet. A sharer renaming their bucket keeps its id, so a rule made from the stamp still catches later arrivals under the frozen name.
+
+A rule only chooses the arrival bucket, at the bottom of it; the item is an ordinary pointer afterwards and nothing re-routes it, and your own items never route. Setting a rule that governs items already here shows the counts first: what is still in Shared moves to the target as part of applying it — that part is not optional, though Cancel saves nothing at all, rule included — and a separate, unchecked sweep offers everything already placed elsewhere too, hand-placed and finished included, since where you put something by hand is recorded nowhere. With nothing to move, there is no dialog: the rule simply stands for future arrivals. Picking Shared removes the rule and moves nothing back. If items a standing rule governs are still in Shared — they landed on this device before the rule synced here, say, and sync never re-routes a pointer that already exists — picking the rule's target again re-runs the same dialog: the Shared stragglers move, with the same optional sweep of everything placed elsewhere. With nothing left in Shared, re-picking does nothing; items you placed elsewhere by hand are not outstanding, and no dialog nags you about them.
+
+Rules are personal — one settings entry, synced with your own data and in your backups, never in the group. That entry syncs as one blob, newer-wins whole: two devices editing rules at once do not merge rule by rule. On another device a rule governs arrivals once your settings have synced there, and the pane shows it on your next visit; polls never repaint Routing under your hands. A rule whose target bucket is deleted or turned into a section stays standing, shown broken, and its items land in Shared until you pick another — a broken specific rule does not fall through to the catch-all, since silently landing somewhere else would hide the break.
+
+Who an item came from is the stamp's answer wherever a stamp exists — for the group creator too. That matters when a member leaves or is removed: their items are handed to the creator (`created_by` is rewritten on removal, and a load maps a creator no longer on the roster to the group creator), which is what lets the creator keep managing them, unsharing included, but it is not history. Routing ignores that rewrite, so a former member whose stamped items remain keeps their own card in Routing — labelled “Former member”, since their name left with the roster, and one card per former member — with their origins, counts, catch-all and any standing rules, and the creator can rule those items like anyone else's. The pointer grace period reads the same identity: an item you originated waits for your pointer even if `created_by` was rewritten away, and a former member's arrival waits for nothing.
+
+Items shared before the origin stamp route as far as the old fields allow, and no further. Where sharing always wrote a bucket name, that name is the fallback; an item with no bucket name at all can only be taken by the catch-all. Names conflate: two same-named buckets on the sharer's side read as one origin, and a very old TODO may carry an editor's bucket rather than the sharer's — which is why applying a rule shows counts first. For who shared it, the old fields name only `created_by`, so a pre-stamp item whose sharer left or was removed follows the rewrite above: it reads as the creator's own for the creator, and as the creator's for everyone else. The original sharer was overwritten and cannot be recovered.
+
+Routing is also the one place a hidden origin name reads plainly, beside who shared it and how much arrived — the rule cannot be made otherwise. The target picker paints your buckets as your tabs do — colour dot, tree path, Shared in its violet — because a rule is easier to read in the colours you filed under; the origin side stays plain, since the stamp carries a name, not the sharer's colour. Your own hidden target is another matter: it stays dots with its eye in the picker, and items routed into it mask on arrival. That is the bucket doing its job, not the items vanishing.
+
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'primaryColor': '#ffffff', 'primaryBorderColor': '#cbd5e1', 'primaryTextColor': '#0f172a', 'lineColor': '#334155'}}}%%
@@ -118,6 +140,35 @@ flowchart LR
     SF --> PA
     SF --> PB
 ```
+
+### Messages: the group conversation
+
+Each group has one conversation, in the **Messages** subview: bubbles oldest first, with day separators — your words on the right, everyone else on the left under their group pseudo, consecutive messages from one author within five minutes reading as one run — local times, in the one viewport-filling pane: the log scrolls inside its card — a shadow at an edge, as on the buckets, means the conversation continues that way, and none at all when it fits — and the composer sits in flow below it, so it never covers a word, the site footer yielding its strip while the conversation is open. Text only — no threads, no reactions, no attachments; the app's own markdown renders, and a member's words are escaped like every other thing a member can write. Enter sends on a desktop-like pointer (Shift+Enter for a newline) and is a newline on a phone. It is not a messaging service: there is no DeLaClaw server, so there is no push, no notification and no delivery beyond the polls below. A message reaches a member when their app next asks Drive.
+
+**What is kept.** The newest **200 messages**, and the pane says so quietly. Older ones are pruned after every reconcile, by the same arithmetic on every client — log order is `(sent_at, id)` for display and prune alike — so a stale copy re-prunes rather than resurrecting anything, and there is no archive to ask for. A message still waiting for its first successful upload is protected from the prune, so the file can hold a row or two over 200 until the flush after it lands. A message is 5,000 characters at most, trimmed, and 20 sends a minute per group; the gates live in the messaging engine (`group-messages.js`), not in the view, and a refusal keeps your draft and says why, the rate limit with its wait. Those are manners inside the app, not security: the log is a file every member holds writer access to, and a member editing it in Drive directly is bound by none of them.
+
+**Editing and deleting.** You can edit your own messages — the message keeps its place and its send time and gains an edited marker — and nobody else's, the creator included. A message can be deleted hard, no tombstone, by its author or by the group creator, which is the whole of moderation. A failed edit or delete flush rolls back like an item mutation. A send is the exception: it appears at once, and if its upload fails it stays in the log marked failed, with a retry — the same id and send time, so a retry can never double-post — and the next landed flush of the file carries it even if you never tap retry. Sending, failed and sent are this tab's local state, never written into the shared file; an unlanded send lives in that tab, so closing it before any flush lands loses the message, the tab-hide flush being best effort as it is for items.
+
+**Read receipts are always on.** There is no opt-out and no setting. Opening a conversation reads it whole and publishes your cursor — one monotonic row per member in `extra_1.json`, merged by furthest position, so no device can unread what another read. Your own cursor also lives in your personal settings, one entry per group, and is the authority; the published row is the copy members see, whichever read further wins, and a receipt whose transport fails simply rides the next flush. The pane speaks receipts once: seen-by under the latest message alone, roster members only, never the author or yourself. Up to three readers are named; past that the line is a capped avatar stack and a count ("Seen by 31 of 49"), and tapping it opens the full list, who has not seen it included, so fifty members lay out as five do. Arrivals while you are at the end stick and read; arrivals while you are up in the history keep your place behind an "N new" pill, and scrolling back to the end is what reads them. With no cursor yet the retained log is unread — your own messages never are.
+
+**Unread is counts only.** A pill on the group row, a count on the Group tab and in the document title — never Welcome, never a toast, never a word of preview outside the pane. Messages cannot be [masked](privacy-masking.md): no personal row carries a flag, the conversation reads no privacy state, and the biometric gate guards nothing here. Counts are what keeps the words off other screens; opening the pane shows them.
+
+**Polling, and the honest latency.** The ordinary 15-second group poll carries both files, metadata first, downloading only what changed — changed by content checksum when Drive gives one, never by timestamp alone, since two writes inside one modifiedTime tick would otherwise hide the second for good. A cursor merge Drive does not hold is republished, so receipts overwritten in an overlapping flush converge on the next poll. While a conversation is open it polls every 4 seconds instead — that one group, single-flight, an immediate first tick, stopped the moment you leave the subview, the group or the tab. So a message typically appears within a few seconds for someone looking at it and within 15 for someone with the app open elsewhere, and not at all for someone with the app closed. A poll repaints the log alone: the composer sits outside it, a per-group draft survives switching subview or tab, and an open inline edit holds even the log repaint until it closes.
+
+**Concurrency and clocks.** Both files flush through the pre-flush download described under Storage layout, so a message another member flushed inside your poll window survives your write; two flushes whose download-to-upload intervals overlap — about a second — still end last-upload-wins for the whole file, Drive being unable to refuse the second write, and the intents reconcile on the next poll what is actually there. Times are the sender's clock: `sent_at` is absolute UTC as that device believed it, rendered in the reader's local time, and it decides log order and the 200 prune. A device with a badly wrong clock can file its messages out of order, or old enough to be pruned on arrival; edits resolve by newer `updated_at`, client clocks again. Nothing here has a server clock to appeal to.
+
+**Authorship is a label, not proof.** A message carries an immutable `author_id` — never `created_by`, which removal rewrites — and a snapshot of the author's pseudo at send time. While the author is a member the roster name shows; after they leave or are removed, their messages stay, under the snapshot, marked former. But every member can write the file, in the app or in Drive, so a determined member can forge, rewrite or erase anyone's words outside the app's gates. The group is the trust boundary, exactly as it is for shared items.
+
+**Who sees what, and when it ends.** A new joiner sees the retained 200 — there is no "from when you joined". A pending invitee already holds the Drive grant, so they can read the folder, conversation included, in Drive before joining; the app refuses their writes until the join names them. Leaving or being removed keeps your messages in the group and loses you the folder, subject to the same not-instant revocation as everything else in it. Deleting the group trashes the folder and the history with it, and the delete and leave confirms say so. The conversation is in the offline snapshot, landed messages and cursors, and renders read-only there with the composer disabled; it is not in a backup, which carries your pointers and your personal read cursors but no group file. Plain text throughout, in the creator's Drive: no encryption, end-to-end or otherwise — see [Privacy](privacy.md).
+
+### The built-in announcements group
+
+One row in the Group tab's sidebar is not a group at all: **DeLaClaw announcements** sits pinned first, in every mode, and belongs to no one's Drive. It has no folder, no members, no items and no routing — it is bundled content rendered by the app, so selecting it loads nothing, and it cannot be deleted, left or shared into. It exists so the mascot can speak to every user of the app: release news, and occasionally a link to a poll hosted on Google Forms, which opens in the browser under Google's own terms.
+
+It has two subviews of its own. **Announcements** borrows the conversation pane whole — bubbles, day separators, the mascot's byline — with one difference: there is no composer and no way to write, only a line saying so. Announcements are data inside the app (`js/announcements.js`), each with a stable id, the release's date and its text in the app's three languages; a new one ships with a release, never with a network fetch. **Tips** is a one-at-a-time pager of short how-tos, each with an illustrated simulator drawn for the device's width — unseen tips first, the order otherwise standing — and an "I've seen this tip" tick per tip. The Tips view has its own URL, `#groups/tips` — the Groups view's hash plus the subview, in the shape of the Settings panes' hashes: a cold-pasted link survives the login gate and lands on the Tips pane once the app has booted, and the first announcement links to it. Landing there does not mark the announcements read; the cursor advances only when the Announcements pane itself opens.
+
+The only state is the reader's: which announcement they have read up to, and which tips they have ticked. It lives in one personal settings entry (`announcements_state`), so it syncs through the reader's own Drive like their other settings and follows them across devices; demo mode, which has no personal Drive, keeps it in local storage instead. Unread announcements count on the group row, the Group tab's chip and the document title exactly as a group's unread messages do, and opening the pane reads them, as opening a conversation does. Nothing about the reading is reported anywhere — there is no DeLaClaw server to report it to.
+
 
 ### Lifecycle
 
@@ -159,7 +210,7 @@ sequenceDiagram
         CA->>CP: error toast, create modal unlocked
     end
     end
-    CA->>CD: upsert groups row<br/>(kind 'created', id + name only)<br/>own groups are discovered from these rows
+    CA->>CD: upsert groups row<br/>(kind 'created', id + name — the group photo<br/>is mirrored onto the row once one is set)<br/>own groups are discovered from these rows
     rect rgb(253, 237, 236)
     opt Groups-row upsert fails
         CA->>CA: throw — folder trashed (best effort)<br/>never registered in memory, never shown<br/>creation is all-or-nothing
@@ -308,7 +359,7 @@ sequenceDiagram
         end
     end
     end
-    MA->>SF: addItem / addSharedHabit → stamp shared_at<br/>+ markCreated(id) intent + stage item in memory<br/>(onStaged hook fires) → debounced flush<br/>(2s per group+type, unconditional whole-file write)
+    MA->>SF: addItem / addSharedHabit → stamp shared_at<br/>+ origin (TODO / habit / list item, events have no bucket)<br/>+ markCreated(id) intent + stage item in memory<br/>(onStaged hook fires) → debounced flush<br/>(2s per group+type, download + reconcile first,<br/>then an unconditional whole-file write)
     Note over MA,SF: intent cleared only after<br/>a successful upload —<br/>an id created mid-upload stays pending
     rect rgb(253, 237, 236)
     opt staging throws or upload fails
@@ -328,13 +379,13 @@ sequenceDiagram
     end
     end
     SF-->>OA: changed → re-download + merge
-    OA->>OD: syncShared*: repair duplicate pointers first<br/>new shared_id → create pointer in __shared__
+    OA->>OD: syncShared*: repair duplicate pointers first<br/>new shared_id → create pointer (routing rule, else __shared__)
     OA->>OA: refresh → item appears with shared badge
     Note over MA,MD: Another tab or device of the creator may see<br/>the group item before the personal pointer. Within<br/>one minute of shared_at it waits and retries instead<br/>of planting __shared__. Later repair still collapses<br/>any duplicate pointers to one personal row.
     Note over OA: dated item → calendar event<br/>titled [TODO][category][group]
 ```
 
-The optimistic render above is the TODO add-row flow. Since v2.9.0 the same pattern applies to every shared mutation — share-existing, bulk share, rename, mark done, delete, unshare, habit edits and completions, list item edit/toggle: the view refreshes on in-memory staging via the `onStaged` hook, the debounced flush (2s per group+type) settles it in the background, and a failed upload rolls the local state back with an error toast.
+The optimistic render above is the TODO add-row flow. Since v2.9.0 the same pattern applies to every shared mutation — share-existing, bulk share, rename, mark done, delete, unshare, habit edits and completions, list item edit/toggle: the view refreshes on in-memory staging via the `onStaged` hook, the debounced flush (2s per group+type, downloading and reconciling the file before it writes) settles it in the background, a failed upload rolls the local state back with an error toast, and a failed pre-flush download simply defers the flush with the staging intact.
 
 #### Modify an item (rename, mark done, habit completion)
 
@@ -367,8 +418,14 @@ sequenceDiagram
         MA->>MA: throw — nothing staged,<br/>error toast
     end
     end
-    MA->>SF: upload in background — serialized per item<br/>by the in-memory mutation queue<br/>(unconditional whole-file write — Drive returns no ETag)
-    Note over MA,SF: no precondition to fail: a concurrent flush<br/>to the same file inside this poll window<br/>is overwritten, not merged
+    MA->>SF: debounced flush — download the file as it stands<br/>reconcile intent-aware against memory<br/>(remote appends and other rows survive)
+    MA->>SF: upload the result in background — serialized per item<br/>by the in-memory mutation queue<br/>(unconditional whole-file write — Drive returns no ETag)
+    Note over MA,SF: no precondition to fail, so flushes whose<br/>download-to-upload intervals overlap still end<br/>last-upload-wins — about a second, not a poll window
+    rect rgb(253, 237, 236)
+    opt pre-flush download fails (transient)
+        MA->>MA: nothing written, file stays dirty<br/>staging and waiters kept, retry re-armed<br/>(tab hide or close uploads blind instead)
+    end
+    end
     rect rgb(253, 237, 236)
     opt upload fails
         SF-->>MA: throw
@@ -418,7 +475,7 @@ sequenceDiagram
         MA->>MA: error toast — shared delete<br/>never attempted
     end
     end
-    MA->>SF: deleteItem — splice from in-memory items<br/>+ markDeleted(id) intent (onStaged fires) →<br/>upload in background, direct write<br/>(not via the mutation queue, unconditional write)
+    MA->>SF: deleteItem — splice from in-memory items<br/>+ markDeleted(id) intent (onStaged fires) →<br/>debounced flush, download + reconcile first<br/>(not via the mutation queue, unconditional write)
     rect rgb(253, 237, 236)
     opt staging throws or upload fails
         SF-->>MA: throw
@@ -448,7 +505,7 @@ sequenceDiagram
 
 #### Member unjoins
 
-`leaveGroup` is removed — `unjoinGroup` is the only leave path. Leaving flips the member row to `status: 'left'` (kept, not deleted) so the creator's next poll can revoke the Drive permission — only the folder owner can revoke it — before clearing the row. `status: 'left'` rows are never displayed — which means **the member list can understate who has access**: the leaver disappears from it while still holding the Drive writer permission. If the creator never opens the app again, that permission lingers indefinitely; if the `'left'` write itself failed, the creator never sees the marker at all and only the load-time permission audit can catch the orphan grant. Attachment file grants are not affected: they are per-file grants in each uploader's Drive, not folder grants, so the leaver keeps reader access to files they were granted, and their own files stay shared with the group. If the local groups-row delete never reaches Drive, the next load repairs it: a joined group whose own member row is already `'left'` in `group.json` is dropped without surfacing it, and the row delete is retried.
+`leaveGroup` is removed — `unjoinGroup` is the only leave path. Leaving flips the member row to `status: 'left'` (kept, not deleted) so the creator's next poll can revoke the Drive permission — only the folder owner can revoke it — before clearing the row. `status: 'left'` rows are never displayed — which means **the member list can understate who has access**: the leaver disappears from it while still holding the Drive writer permission. If the creator never opens the app again, that permission lingers indefinitely; if the `'left'` write itself failed, the creator never sees the marker at all and only the load-time permission audit can catch the orphan grant. Attachment file grants are not affected: they are per-file grants in each uploader's Drive, not folder grants, so the leaver keeps reader access to files they were granted, and their own files stay shared with the group. Your messages stay in the group under your send-time pseudo, marked former, and the leave confirm says the conversation goes on without you; keep-copies copies items, never messages. If the local groups-row delete never reaches Drive, the next load repairs it: a joined group whose own member row is already `'left'` in `group.json` is dropped without surfacing it, and the row delete is retried.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'actorBkg': '#ffffff', 'actorBorder': '#cbd5e1', 'actorTextColor': '#0f172a', 'actorLineColor': '#cbd5e1', 'signalColor': '#334155', 'signalTextColor': '#1e293b', 'noteBkgColor': '#fffbeb', 'noteBorderColor': '#f59e0b', 'noteTextColor': '#78350f', 'labelBoxBkgColor': '#0f172a', 'labelBoxBorderColor': '#0f172a', 'labelTextColor': '#ffffff'}}}%%
@@ -517,6 +574,9 @@ sequenceDiagram
 ```
 
 #### Creator removes a member
+
+Removal reassigns the member's items to the creator, but not their words: messages carry an immutable `author_id`, so the conversation keeps them under the send-time pseudo, marked former, and their read cursor simply stops moving. The creator can delete any of them afterwards, as they can any message.
+
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'actorBkg': '#ffffff', 'actorBorder': '#cbd5e1', 'actorTextColor': '#0f172a', 'actorLineColor': '#cbd5e1', 'signalColor': '#334155', 'signalTextColor': '#1e293b', 'noteBkgColor': '#fffbeb', 'noteBorderColor': '#f59e0b', 'noteTextColor': '#78350f', 'labelBoxBkgColor': '#0f172a', 'labelBoxBorderColor': '#0f172a', 'labelTextColor': '#ffffff'}}}%%
@@ -597,7 +657,7 @@ sequenceDiagram
 
 #### Creator deletes a group
 
-Deletion revokes every member's folder permission and trashes the subfolder immediately (recoverable from Drive trash). No deletion marker is written — members take the access-loss path of "Member loses access" below. Attachment file grants survive the deletion too — they are per-file grants in each uploader's Drive, not folder grants. Calendar events follow through the debounced table flush: kept items' events are re-titled (personal, no `[Group]`), deleted pointers' events are removed.
+Deletion revokes every member's folder permission and trashes the subfolder immediately (recoverable from Drive trash). No deletion marker is written — members take the access-loss path of "Member loses access" below. Attachment file grants survive the deletion too — they are per-file grants in each uploader's Drive, not folder grants. Calendar events follow through the debounced table flush: kept items' events are re-titled (personal, no `[Group]`), deleted pointers' events are removed. The conversation is in the trashed folder, so deleting the group deletes the history for everyone — the confirm names it — and no backup anywhere holds a copy; only Drive's trash, for as long as Google keeps it, could give it back, and the app has no path that restores a group from there.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'actorBkg': '#ffffff', 'actorBorder': '#cbd5e1', 'actorTextColor': '#0f172a', 'actorLineColor': '#cbd5e1', 'signalColor': '#334155', 'signalTextColor': '#1e293b', 'noteBkgColor': '#fffbeb', 'noteBorderColor': '#f59e0b', 'noteTextColor': '#78350f', 'labelBoxBkgColor': '#0f172a', 'labelBoxBorderColor': '#0f172a', 'labelTextColor': '#ffffff'}}}%%
@@ -651,7 +711,7 @@ sequenceDiagram
 
 #### Creator renames a group
 
-Rename is creator-only. The Drive folder is id-based (`DeLaClaw-Shared-{id}`), so only `group.json` and the local `groups` rows change. Members pick the new name up on the next 15-second poll; calendar event titles (`[Type][Category][Group]`) are re-written through the calendar fingerprint, which includes the group name.
+Rename is creator-only. The Drive folder is id-based (`DeLaClaw-Shared-{id}`), so only `group.json` and the local `groups` rows change. Before writing, the rename re-downloads `group.json` and applies the new name to that copy — adopted wholesale, never merged — so a roster change another member flushed since the last poll is not overwritten; if the download fails the rename aborts rather than writing blind. Setting the group photo follows the same refresh-then-write shape. New photos are cropped to 192×192 (at most 40,000 characters inline); a photo stored at the earlier 384×384 size is downscaled and re-saved by the creator's app when it next loads the group, and keeps displaying for everyone in the meantime. Members pick the new name up on the next 15-second poll; calendar event titles (`[Type][Category][Group]`) are re-written through the calendar fingerprint, which includes the group name.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'background': '#fbfaf8', 'actorBkg': '#ffffff', 'actorBorder': '#cbd5e1', 'actorTextColor': '#0f172a', 'actorLineColor': '#cbd5e1', 'signalColor': '#334155', 'signalTextColor': '#1e293b', 'noteBkgColor': '#fffbeb', 'noteBorderColor': '#f59e0b', 'noteTextColor': '#78350f', 'labelBoxBkgColor': '#0f172a', 'labelBoxBorderColor': '#0f172a', 'labelTextColor': '#ffffff'}}}%%
@@ -672,7 +732,15 @@ sequenceDiagram
 
     CP->>CA: inline edit → renameGroup(id, new name)
     CA->>CA: verify caller is the creator (else throw)
-    Note over CA: same name → no-op<br/>empty name → throw
+    Note over CA: empty name → throw
+    CA->>SF: download group.json (refresh before writing)
+    CA->>CA: adopt the downloaded group wholesale —<br/>a roster change flushed since<br/>the last poll survives the rename
+    rect rgb(253, 237, 236)
+    opt download fails
+        CA->>CP: error toast, edit cancelled — never write blind
+    end
+    end
+    Note over CA: same name as the refreshed group → no-op
     CA->>CA: capture previous name,<br/>stage new name in memory<br/>(upload serializes e.group)
     CA->>SF: upload group.json (new name, unconditional write)
     rect rgb(253, 237, 236)
@@ -759,19 +827,19 @@ If a member deletes their Google account outside DeLaClaw, their Drive permissio
 
 ### Design decisions (decided 2026-09-07)
 
-The flows above surfaced 14 design questions, all decided on 2026-09-07 and recorded in the **DeLaClaw design decisions** space ("Drive sharing" tab). That was decided under a greenfield assumption — sharing unexposed, no groups in the wild — which no longer holds: groups exist behind the early-access gate, so formats are not free to break. Twelve more were decided with the attachments work in November 2026 (items 15–26).
+The flows above surfaced 14 design questions, all decided on 2026-09-07 and recorded in the **DeLaClaw design decisions** space ("Drive sharing" tab). That was decided under a greenfield assumption — sharing unexposed, no groups in the wild — which no longer holds: groups exist, so formats are not free to break. Twelve more were decided with the attachments work in November 2026 (items 15–26), and six with group messaging on 2026-12-27 (items 27–32).
 
 1. **Join notification** — the creator's poll shows a toast when a pending invitee flips to joined.
 2. **Deletion sync intents** — each group entry keeps per-item-file in-memory `createdIds`/`deletedIds` intent sets; reconciliation retains pending creates, drops remotely-deleted items, and suppresses remotely-stale copies of pending deletes. Each upload acknowledges only the intents its payload represented, so an ID created mid-upload stays pending. The logic is backend-agnostic (`sharing-file-reconcile.js`), shared by all file-based adapters.
 3. **leave vs unjoin** — `leaveGroup` removed; `unjoinGroup` is the only leave path. Leaving flips the member row to `status: 'left'`; the creator's poll revokes the leaver's Drive permission (owner-only) and clears the row, so leaving actually removes folder access. `left` rows are never displayed.
 4. **Member IDs** — opaque hashes, never raw emails; members pick a pseudo, the hash stays immutable.
 5. **Join admission** — joining requires a matching pending invite (by member ID, the hash of the joiner's email); Drive access alone is not enough.
-6. **Removed members' items** — reassigned to the creator (`created_by` rewrite), no ghost creator IDs.
+6. **Removed members' items** — reassigned to the creator (`created_by` rewrite), no ghost creator IDs, so the creator keeps managing them. The routing origin stamp is the exception: it is immutable and not rewritten, and routing — the matcher, the own-item skip, the Routing pane, its counts and sweep, and the pointer grace period — reads the stamp's member wherever one exists, never `created_by` beside it. A former member whose stamped items remain therefore keeps a “Former member” card in Routing, the creator's included; a pre-stamp item's sharer was overwritten by the rewrite and cannot be recovered. Leaving lands in the same place: no rewrite is written, but a load maps a creator no longer on the roster to the group creator.
 7. **Creator-only enforcement** — `inviteUser`/`removeUser` throw unless the caller is the creator; the invite/remove UI is hidden from non-creators.
 8. **Account deletion** — superseded 2026-09-29: the wipe now runs in gated order — created groups deleted (for all members), joined groups left, synced calendar deleted, personal Drive folder permanently deleted; any step failing aborts the flow and the connection stays intact. (Was: joined groups left alone, created groups left in place, calendar deleted, personal folder trashed.)
 9. **Externally deleted accounts** — no detection; ghost rows linger until the creator removes them.
-10. **Placeholder exhaustion** — decided as `extra_N.json` raised from 10 to 12; the code never followed: `EXTRA_COUNT` is 10, so a group folder holds `extra_1..10.json`. Behaviour at exhaustion deferred.
-11. **Received-item placement** — always `__shared__`.
+10. **Placeholder exhaustion** — decided as `extra_N.json` raised from 10 to 12; the code never followed: `EXTRA_COUNT` is 10, so a group folder holds `extra_1..10.json`, of which `extra_1.json` is now the conversation's read cursors (item 27). Behaviour at exhaustion deferred.
+11. **Received-item placement** — `__shared__`, unless the receiver's routing rules name a bucket of their own.
 12. **Access loss** — a joined group whose folder becomes unreachable (member removed, or the group deleted) is purged: pointers deleted outright, no dialog; a toast says access was lost.
 13. **No removal notice file** — removal is detected as definite access loss on the next poll (404, or 403 with a known access-loss reason). Throttled or unknown-reason 403s never purge.
 14. **Group deletion** — permissions revoked and the folder trashed immediately; no deletion marker, no grace period; members purge on access loss.
@@ -788,6 +856,14 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 25. **Revoke and sweep toast read `member_id`, not `id`** (v2.32.141, from the 006c30f commit review, 2026-11-21) — the revoke built its member set from `m.id`, but rosters carry `member_id`, so unsharing revoked nothing and the sweep toast never named anyone; both now go through pure helpers tested with real rosters.
 26. **Failed shares roll back their grants** (v2.32.142, from the 006c30f commit review, 2026-11-21) — a grant failure mid-share, a failed payload upload or pointer insert, a failed record save, and a cancel mid-share all revoke the grants already issued, and only for the members newly granted in that operation; a failed revoke is logged, never thrown.
 
+27. **A message is not a shared item** (2026-12-27) — `messages.json` plus `extra_1.json` for read cursors, deliberately not a `SHARING_ITEM_TYPES` entry: no pointer, bucket, placement or routing, every member reads the log whole. Both files were already in the required join set, so no migration. The engine is transport-free (`group-messages.js`) and both files flush through the pre-flush download with merges of their own — log by id, cursors by furthest position, never the item merge, whose absence means deletion.
+28. **200 kept, 5,000 characters, 20 a minute** (2026-12-27) — the newest 200, pruned deterministically after every reconcile with pending sends protected; gates in the engine, not a view, and manners rather than security, the file being member-writable. Own-message edits only, hard delete by author or creator, no tombstones. A failed send stays visible with its intent, unlike a failed edit or delete, which rolls back.
+29. **Receipts always on** (2026-12-27) — no opt-out: one monotonic cursor per member published to the group, the personal settings cursor authoritative, seen-by under the latest message alone. Opening a conversation reads it whole.
+30. **Authorship survives membership** (2026-12-27) — immutable `author_id`, never `created_by`, plus a send-time pseudo snapshot, marked former after leaving or removal. A label, not proof: any member can write the file outside the app.
+31. **Counts only, no push, unmaskable** (2026-12-27) — unread is a number on the group row, the tab and the title, never a toast, Welcome or a preview; 4-second polling while the pane is open, 15 otherwise, and nothing when the app is closed. No personal row means no privacy flag.
+32. **The conversation belongs to the group** (2026-12-27) — a joiner sees the retained 200, a pending invitee can already read the folder in Drive, leaving keeps your messages and loses you the folder, deleting the group takes the history with it. In the offline snapshot read-only; in no backup.
+33. **The announcements group is not a group** (2026-12-28) — a synthetic row pinned first in the sidebar, bundled content in `announcements.js`, never an adapter group: no folder, no poll, no routing, no index entry. Announcements ship with releases (no fetch), the pane has no write path, and the reader state (read cursor, seen tips) is one personal settings blob — the reader's own Drive, never a group file, never reported anywhere. Polls ride out as Google Forms links in the announcement text.
+
 
 ## Module structure
 
@@ -800,6 +876,10 @@ The flows above surfaced 14 design questions, all decided on 2026-09-07 and reco
 | `sharing-file-reconcile.js` | Intent-aware item-file reconciliation |
 | `sharing-mutation-queue.js` | Per-item queued update mutations |
 | `shared-pointers.js` | Creator grace period and duplicate personal-pointer repair |
+| `shared-routing.js` | Shared-item routing: origin stamp, personal rules, landing resolver |
+| `group-messages.js` | The conversation engine: log, gates, receipts, outbox — transport-free; Drive hosts it, demo settles locally, the cache reads the snapshot |
+| `groups.js` | The Group tab: sidebar, Items / Routing / Messages / Members |
+| `announcements.js` | The built-in announcements group: bundled announcements and tips, reader state — deliberately outside the sharing adapter |
 | `sharing.js` | Factory that picks adapter by backend mode |
 
 ## Related

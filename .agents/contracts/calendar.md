@@ -172,6 +172,55 @@ contracts, plus calendar-sync.md for the Google Calendar mirror.
   Habits, TODOs, Birthdays sections, per-category subsections for
   habits and TODOs.
 
+## Scoped swipe navigation (v2.40.0–v2.40.3)
+
+- One global touch handler in main.js owns every horizontal swipe;
+  the pure decision helpers live in utils.js (`swipeDirection`,
+  `swipeScope`, `swipeStartInRect`). A qualifying swipe is single-
+  finger, more than 60px horizontal, more than 1.5× horizontal over
+  vertical, under 500ms; anything else is a scroll or a tap. No
+  swipe starts from an editable field, the header, an open modal,
+  popover or menu, the chunk panel or the practice overlay, or
+  while a drag runs; the gesture's trailing click is swallowed so
+  it cannot activate whatever lands under the finger.
+- Scope is decided once, from where the swipe STARTED, and exactly
+  one action runs — a scoped surface consumes the gesture, the tab
+  never also switches:
+  - **Calendar**: the start point is inside `#calendarGrid` AND
+    within the rendered content rect (`window.calendarContentRect()`,
+    captured in the touchstart frame, so a scroll or rotation
+    mid-gesture cannot re-measure the screen) grown by a 32px
+    margin (`SWIPE_CONTENT_MARGIN`). The grid box alone does not
+    scope: `#calendarGrid` flex-fills the height, so its empty tail
+    below a short month is tab territory, and the toolbar above
+    the grid is outside the grid entirely. A null rect (nothing
+    rendered) claims nothing; a missing rect provider (a
+    mixed-version cache) falls back to the grid box alone.
+  - **Tip card**: a start on `.groups-tip-card` steps the
+    announcements tip pager (`groupsTipStep`), clamped at both
+    ends — no wrap.
+  - Anything else switches tabs through the visible-tab order,
+    wrapping around.
+- A scoped calendar swipe steps by the current granularity through
+  `calendarNavAnimated` (`calendarNav` when the animated entry
+  point is absent); button and keyboard navigation keep the
+  instant `calendarNav`.
+- The animations belong to the gesture: a swipe-initiated period
+  change slides the old and new periods on a track (300ms), the
+  track's height cross-animating only where the grid's height is
+  content-driven — a flex-filled grid slides its painted content
+  inside an unmoving box; a swipe-initiated tab switch slides the
+  incoming view in from the swipe's side (44px offset + fade,
+  280ms). The same actions from buttons, the tab bar or the
+  keyboard stay instant. The tip card's slide (300ms, height
+  cross-animated) is the exception: buttons, dots and the swipe
+  all land in the one `_slideToTip`. A navigation requested
+  mid-slide settles the running one instantly first; any other
+  calendar repaint cancels a period slide where it stands.
+- Under `prefers-reduced-motion` — or without the Web Animations
+  API — every one of these changes is the instant change it was
+  before.
+
 ## Calendar search (v2.32.42)
 
 - The toggle is the shared `.search-wrapper` (same UX as the other

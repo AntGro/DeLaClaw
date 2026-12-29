@@ -754,7 +754,7 @@ function paintTodosToolbar(out, ty, roots) {
     const sx = 6 + pw + 4;
     const sw = 10 + 14 + 4 + textWidth(S.snoozed, 13.12, 500);
     out.push(iconSvg('moon', 14, LC['moon'], sx + 5, fy + (fh - 14) / 2));
-    out.push(textEl(sx + 5 + 14 + 4, baseline(fy, fh, 13.12), S.snoozed, { size: 13.12, weight: 500, fill: T.muted }));
+    out.push(textEl(sx + 5 + 14 + 4, baseline(fy, fh, 13.12), S.snoozed, { size: 13.12, weight: 500, fill: T.filterText }));
     const selX = sx + sw + 4, selW = 10 + textWidth(S.manualOrder, 13.12, 500) + 28;
     out.push(textEl(selX + 10, baseline(fy, fh, 13.12), S.manualOrder, { size: 13.12, weight: 500, fill: T.muted }));
     caretDown(out, selX + selW - 14, fy + fh / 2, T.muted);
@@ -789,7 +789,7 @@ function paintTodosToolbar(out, ty, roots) {
   const sx = 16 + pw + 4;
   const sw = 10 + 14 + 4 + textWidth(S.snoozed, 13.12, 500);
   out.push(iconSvg('moon', 14, LC['moon'], sx + 5, fy + (G.filterH - 14) / 2));
-  out.push(textEl(sx + 5 + 14 + 4, baseline(fy, G.filterH, 13.12), S.snoozed, { size: 13.12, weight: 500, fill: T.muted }));
+  out.push(textEl(sx + 5 + 14 + 4, baseline(fy, G.filterH, 13.12), S.snoozed, { size: 13.12, weight: 500, fill: T.filterText }));
   // Sort select (native <select> at rest: label + chevron).
   const selX = sx + sw + 4, selW = 127;
   out.push(textEl(selX + 10, baseline(fy, G.filterH, 13.12), S.manualOrder, { size: 13.12, weight: 500, fill: T.muted }));

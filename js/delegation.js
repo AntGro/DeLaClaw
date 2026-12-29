@@ -53,7 +53,7 @@
     'navigate-to-todo-section': 1, 'navigate-to-habit-section': 1, 'navigate-to-list-section': 1,
     'toggle-section-chips': 1, 'open-actions-menu': 1,
     'navigate-to-flash-deck': 1, 'navigate-to-flash-section': 1, 'open-habit-history': 1,
-    'copy-item-link': 1,
+    'copy-item-link': 1, 'export-list-json-copy': 1, 'export-list-json-download': 1,
     'show-todo-general-card': 1, 'calendar-prev': 1, 'calendar-next': 1, 'calendar-today': 1,
     'welcome-cal-nav': 1, 'welcome-cal-today': 1,
     'toggle-calendar-filter': 1, 'open-welcome-birthday': 1, 'set-calendar-view': 1,
@@ -61,7 +61,8 @@
     'open-calendar-day': 1, 'calendar-day-nav': 1, 'toggle-calendar-add': 1, 'navigate-to-list': 1,
     'sharing-copy-code': 1, 'sharing-copy-link': 1, 'sharing-copy-member-code': 1,
     'sharing-copy-member-link': 1, 'sharing-copy-code-value': 1, 'sharing-copy-link-value': 1,
-    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'welcome-open-habit-history': 1,
+    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'groups-subview': 1, 'groups-messages-jump': 1, 'groups-message-seen': 1, 'welcome-open-habit-history': 1,
+    'groups-announce-subview': 1, 'groups-tip-step': 1, 'groups-tip-goto': 1,
     'scroll-to-welcome-bucket': 1, 'go-to-practice': 1, 'go-to-revise': 1,
     'expand-meta': 1, 'privacy-reveal': 1, 'collapse-meta': 1, 'dismiss-schema-banner': 1,
     'end-practice': 1, 'end-text-practice': 1, 'overlay-close-settings': 1,
@@ -227,7 +228,6 @@
       case 'delete-flash-section-move-up': callWindow('deleteFlashSectionMoveUp', []); break;
       case 'delete-flash-section-subtree': callWindow('deleteFlashSectionSubtree', []); break;
       case 'quick-add-draft': callWindow('quickAddDraft', []); break;
-      case 'update-proposed-deck': callWindow('updateProposedDeck', [getId(el), el.value||el.dataset.deck]); break;
       case 'accept-proposal': callWindow('acceptProposal', [getId(el)]); break;
       case 'edit-proposal': callWindow('editProposal', [getId(el)]); break;
       case 'toggle-feedback-input': callWindow('toggleFeedbackInput', [getId(el)]); break;
@@ -384,6 +384,8 @@
       case 'delete-list-section': callWindow('deleteListSection', [el.dataset.listId||el.dataset.id||getId(el)]); break;
       case 'open-edit-list': callWindow('openEditListModal', [getId(el)]); break;
       case 'delete-list': callWindow('deleteList', [getId(el)]); break;
+      case 'export-list-json-copy': callWindow('exportListJsonCopy', [getId(el)]); break;
+      case 'export-list-json-download': callWindow('exportListJsonDownload', [getId(el)]); break;
       case 'quick-add-list-item': callWindow('quickAddListItem', [el.dataset.listId||getId(el)]); break;
       case 'toggle-list-item-check': callWindow('toggleListItemCheck', [getId(el), el]); break;
       case 'edit-list-item-inline': callWindow('editListItemInlineFull', [getId(el)]); break;
@@ -438,6 +440,20 @@
       case 'groups-add-menu': callWindow('groupsAddMenu', []); break;
       case 'groups-add-choice': callWindow('groupsAddChoice', [el.dataset.choice]); break;
       case 'groups-open-shared-item': callWindow('groupsOpenSharedItem', [el.dataset.groupId, el.dataset.itemType, el.dataset.sharedId, el]); break;
+      case 'groups-subview': callWindow('groupsSubview', [el.dataset.subview]); break;
+      case 'groups-announce-subview': callWindow('groupsAnnounceSubview', [el.dataset.subview]); break;
+      case 'groups-tip-step': callWindow('groupsTipStep', [el.dataset.dir]); break;
+      case 'groups-tip-goto': callWindow('groupsTipGoto', [el.dataset.index]); break;
+      case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
+      case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
+      case 'groups-message-retry': callWindow('groupsMessageRetry', [el.dataset.groupId, el.dataset.messageId, el]); break;
+      case 'groups-message-edit': callWindow('groupsMessageEdit', [el.dataset.groupId, el.dataset.messageId]); break;
+      case 'groups-message-edit-save': callWindow('groupsMessageEditSave', [el.dataset.groupId, el.dataset.messageId, el]); break;
+      case 'groups-message-edit-cancel': callWindow('groupsMessageEditCancel', []); break;
+      case 'groups-message-delete': callWindow('groupsMessageDelete', [el.dataset.groupId, el.dataset.messageId]); break;
+      case 'groups-messages-jump': callWindow('groupsMessagesJump', []); break;
+      case 'groups-message-seen': callWindow('groupsMessageSeen', [el.dataset.groupId]); break;
+      case 'open-bucket-picker': callWindow('openBucketPickerField', [el]); break;
       case 'welcome-set-priority': e.stopPropagation(); callWindow('welcomeSetPriority', [el.dataset.todoId||getId(el), el.dataset.priority]); break;
       case 'welcome-open-priority-picker': callWindow('welcomeOpenPriorityPicker', [el.dataset.todoId||getId(el), e, el]); break;
       case 'welcome-toggle-todo': { var wDone = el.dataset.done === 'true'; callWindow('welcomeToggleTodo', [el.dataset.todoId||getId(el), wDone, el]); } break;
@@ -461,6 +477,9 @@
       case 'toggle-cal-sync-birthdays': callWindow('toggleCalSyncSub', ['birthdays']); break;
       case 'toggle-cal-sync-events': callWindow('toggleCalSyncSub', ['events']); break;
       case 'resync-cal-sync': callWindow('resyncCalSync', []); break;
+      case 'privacy-gate-enable': callWindow('privacyGateEnable', [el]); break;
+      case 'privacy-gate-disable': callWindow('privacyGateDisable', [el]); break;
+      case 'privacy-gate-remove': callWindow('privacyGateRemove', [el]); break;
       default: {
         var camel = action.replace(/-([a-z])/g, function(_,c){ return c.toUpperCase(); });
         if (window[camel] && typeof window[camel] === 'function') {
@@ -483,12 +502,11 @@
       case 'sort-flashcards': callWindow('renderFlashcards', []); break;
       case 'sort-lists': callWindow('renderLists', []); break;
       case 'handle-model-change': callWindow('handleModelChange', []); break;
-      case 'update-next-sibling-category': { var nxt = el.nextElementSibling; if (nxt && nxt.dataset) nxt.dataset.category = el.value; } break;
       case 'pick-calendar-day': callWindow('pickCalendarDay', [el.value]); break;
+      case 'groups-tip-seen': callWindow('groupsTipSeenToggle', [el]); break;
       case 'jump-to-calendar-day': callWindow('jumpToCalendarDay', [el.value]); break;
       case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix, el]); break;
       case 'birthday-field': callWindow('updateBirthdaySummary', [el.dataset.prefix]); break;
-      case 'update-proposed-deck': callWindow('updateProposedDeck', [el.dataset.id||el.dataset.todoId, el.value]); break;
       case 'pao-import-file': callWindow('paoImportFileChosen', [el]); break;
       default: break;
     }
@@ -529,9 +547,6 @@
       }, 150);
       return;
     }
-    // The Group tab's early-access phrase box is local UI state, not an
-    // edit flow — it must also work in read-only mode.
-    if (action === 'groups-alpha-phrase') { callWindow('groupsAlphaPhrase', [el]); return; }
     // PAO digit fields cap and clean themselves per keystroke or paste;
     // training runs read-only, so this must too.
     if (action === 'pao-decode-input' || action === 'pao-recall-input') { callWindow('paoDigitsChanged', [el, e]); return; }
@@ -543,6 +558,8 @@
       case 'event-field': callWindow('updateEventSummary', [el.dataset.prefix, el]); break;
       case 'birthday-field': callWindow('updateBirthdaySummary', [el.dataset.prefix]); break;
       case 'add-todo-to-category': if (window.updateTodoCharCounter) window.updateTodoCharCounter(el); break;
+      case 'groups-message-composer': callWindow('groupsMessageComposerInput', [el]); break;
+      case 'groups-message-edit-input': callWindow('groupsMessageEditInput', [el]); break;
       default: break;
     }
   }
@@ -561,6 +578,7 @@
       if (action.slice(-9) === '-on-enter' || ['add-todo-to-category', 'add-habit-from-input', 'handle-draft-input', 'quick-add-input', 'quick-add-list-item'].indexOf(action) !== -1) notifyReadOnly();
       return;
     }
+    if (action === 'groups-message-composer') { callWindow('groupsMessageComposerKeydown', [e, el]); return; }
     if (e.key === 'Enter' && !e.shiftKey) {
       switch (action) {
         case 'save-edit-category-on-enter': e.preventDefault(); callWindow('saveEditCategory', []); break;

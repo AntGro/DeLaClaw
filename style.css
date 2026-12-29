@@ -22,6 +22,14 @@
   --blue: #3b82f6;
   --purple: #a78bfa;
   --dropdown-bg: rgb(25,28,36);
+  /* Modal form fields sit on the modal's tinted body, where --bg and
+     --border wash out (measured 1.0–1.2:1 against the tinted body in
+     both themes), so fields carry their own solid background and a
+     text-derived border that delineates them (~3:1 in both themes).
+     --field-border mixes --text, so one declaration serves both
+     themes; only the solid background is theme-specific. */
+  --field-bg: rgb(17,19,24);
+  --field-border: color-mix(in srgb, var(--text) 45%, transparent);
   --settings-bg: rgb(17,19,24);
   --settings-sidebar-bg: rgb(20,23,30);
   --settings-control-bg: rgb(25,28,36);
@@ -36,6 +44,14 @@
   /* One card cap for every capped, internally scrolling card: bucket
      cards, Welcome sections, calendar week days. */
   --card-max-height: min(100vh, max(750px, 50vh));
+  /* Space a view must leave above its own top padding for the app
+     header. Zero while the header is sticky (it takes flow space);
+     the phone block below fixes the header and sets this to its
+     height, and every view's top padding reads it — a view with
+     padding of its own adds the variable instead of restating a
+     shorthand, which is how the Group tab once lost the clearance
+     to a later same-specificity rule and slid under the navigator. */
+  --fixed-header-clearance: 0px;
 }
 /* Light theme overrides */
 [data-theme="light"] {
@@ -55,6 +71,7 @@
   --role-c4: oklch(0.52 0.16 25);
   --role-c5: oklch(0.55 0.15 95);
   --dropdown-bg: rgb(245,245,247);
+  --field-bg: rgb(255,255,255);
   --settings-bg: rgb(255,255,255);
   --settings-sidebar-bg: rgb(247,247,249);
   --settings-control-bg: rgb(241,242,245);
@@ -636,7 +653,7 @@ input,select,button{font-family:inherit;}
 /* No height cap of its own: the card's max-height governs, and the list
    scrolls only once the card reaches it. A separate list cap clipped
    items inside a card that still had room to grow. */
-.task-list{padding:10px 16px 4px;flex:1;min-height:0;overflow-y:auto;transition:box-shadow 0.2s ease;display:flex;flex-direction:column;gap:4px;--edge-pad-top:10px;--edge-pad-bottom:4px;}
+.task-list{padding:10px 16px 4px;flex:1;min-height:0;overflow-y:auto;transition:box-shadow 0.2s ease;display:flex;flex-direction:column;gap:4px;--edge-pad-top:10px;--edge-pad-bottom:4px;--edge-pad-x:16px;}
 
 /* Scroll-edge shadows (v2.32.185, overlay form v2.32.208): a gradient
    strip at the edge of a scrollable list signals more content in that
@@ -646,10 +663,22 @@ input,select,button{font-family:inherit;}
    wherever a row covers the edge. Sticky positioning constrains the
    strips to the scroller's content box, so a container with vertical
    padding sets --edge-pad-top/--edge-pad-bottom to translate its
-   strips flush with the padding-box edges. The classes are set by
+   strips flush with the padding-box edges. --edge-pad-x does the
+   same across: negative margins take back the horizontal padding
+   so the shadow runs edge to edge instead of stopping where the
+   items do. It defaults to 0; the conversation log declared it first
+   (v2.34.5) and every host followed (v2.34.6) — a padded scroller
+   declares its own horizontal padding, and a scroller inset by its
+   parent's padding (Welcome items, the group sidebar list, week
+   chips) takes that padding into itself the same way, negative
+   margins widening it to the card's edges while its own padding
+   keeps the items in place. The padding box is the limit a strip
+   can reach — overflow clips there, which is also what keeps a
+   full-bleed strip inside a rounded card's corners and short of a
+   classic scrollbar. The classes are set by
    updateScrollEdgeShadows() in item-utils.js — one delegated scroll
    listener plus a re-apply after each re-render. */
-.scroll-edge-host::before,.scroll-edge-host::after{content:'';position:sticky;z-index:6;display:block;flex:none;height:14px;pointer-events:none;opacity:0;transition:opacity 0.2s ease;}
+.scroll-edge-host::before,.scroll-edge-host::after{content:'';position:sticky;z-index:6;display:block;flex:none;height:14px;margin-left:calc(-1 * var(--edge-pad-x,0px));margin-right:calc(-1 * var(--edge-pad-x,0px));pointer-events:none;opacity:0;transition:opacity 0.2s ease;}
 .scroll-edge-host::before{top:0;margin-bottom:-14px;transform:translateY(calc(-1 * var(--edge-pad-top,0px)));background:linear-gradient(to bottom,rgba(0,0,0,0.30),rgba(0,0,0,0));}
 .scroll-edge-host::after{bottom:0;margin-top:-14px;transform:translateY(var(--edge-pad-bottom,0px));background:linear-gradient(to top,rgba(0,0,0,0.30),rgba(0,0,0,0));}
 .scroll-edge-host.scrollable--more-above::before{opacity:1;}
@@ -756,10 +785,10 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
 #calendarDayOverlay.cal-day-behind{z-index:150;}
 #calendarDayOverlay.cal-day-behind .modal{filter:blur(4px);}
 #confirmActionModal{z-index:9900;}
-.modal{background:var(--dropdown-bg);border:1px solid var(--border);border-radius:16px;padding:28px;max-width:440px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4),0 0 60px rgba(100,108,255,0.05);max-height:85vh;overflow-y:auto;animation:modalSlideIn 0.25s ease-out;}
+.modal{background:var(--dropdown-bg);border:1px solid var(--border);border-radius:var(--modal-radius,16px);padding:28px;--modal-pad-x:28px;--modal-pad-top:28px;--modal-radius:16px;max-width:440px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4),0 0 60px rgba(100,108,255,0.05);max-height:85vh;overflow-y:auto;animation:modalSlideIn 0.25s ease-out;}
 /* Category-colored modal: solid header, tinted body */
 .modal-overlay[style*="--cat-color"] .modal{background:color-mix(in srgb, var(--cat-color) 6%, var(--dropdown-bg));border-color:color-mix(in srgb, var(--cat-color) 20%, var(--border));}
-.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff);margin:-28px -28px 16px -28px;padding:20px 28px;border-radius:16px 16px 0 0;}
+.modal-overlay[style*="--cat-color"] .modal h2{background:var(--cat-color);color:var(--cat-on-color,#fff);margin:calc(-1 * var(--modal-pad-top,28px)) calc(-1 * var(--modal-pad-x,28px)) 16px;padding:20px var(--modal-pad-x,28px);border-radius:var(--modal-radius,16px) var(--modal-radius,16px) 0 0;}
 .modal-overlay[style*="--cat-color"] .modal h2 svg.lucide-icon{stroke:currentColor;}
 
 /* ===== WIDE MODAL VARIANT (for text-heavy content) ===== */
@@ -778,20 +807,20 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
 
 
 .modal h2{font-size:1rem;font-weight:600;margin-bottom:16px;display:flex;align-items:center;gap:8px;}
-.modal label{display:block;font-size:0.78rem;color:var(--muted);margin-bottom:4px;margin-top:10px;}
-.modal input{width:100%;padding:9px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;transition:border-color 0.2s,box-shadow 0.2s;}
+.modal label{display:block;font-size:0.78rem;font-weight:600;color:var(--text);margin-bottom:4px;margin-top:10px;}
+.modal input{width:100%;padding:9px 12px;background:var(--field-bg);border:1px solid var(--field-border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;transition:border-color 0.2s,box-shadow 0.2s;}
 .modal input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(100,108,255,0.1);}
-.modal textarea:not(.task-edit-input){width:100%;padding:9px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.86rem;font-family:inherit;resize:vertical;outline:none;line-height:1.5;min-height:80px;transition:border-color 0.2s,box-shadow 0.2s;}
+.modal textarea:not(.task-edit-input){width:100%;padding:9px 12px;background:var(--field-bg);border:1px solid var(--field-border);border-radius:8px;color:var(--text);font-size:0.86rem;font-family:inherit;resize:vertical;outline:none;line-height:1.5;min-height:80px;transition:border-color 0.2s,box-shadow 0.2s;}
 .modal textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(100,108,255,0.1);}
-.modal select{width:100%;padding:9px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;cursor:pointer;transition:border-color 0.2s,box-shadow 0.2s;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:12px;padding-right:32px;}
+.modal select{width:100%;padding:9px 12px;background:var(--field-bg);border:1px solid var(--field-border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;cursor:pointer;transition:border-color 0.2s,box-shadow 0.2s;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:12px;padding-right:32px;}
 .modal select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(100,108,255,0.1);}
 .modal input[type="color"]{width:100%;height:40px;padding:4px;border-radius:8px;cursor:pointer;}
-.modal input[type="date"],.modal input[type="datetime-local"]{font-family:inherit;}
+.modal input[type="date"],.modal input[type="time"],.modal input[type="datetime-local"]{font-family:inherit;width:100%;min-width:0;max-width:100%;box-sizing:border-box;}
 .modal-hint{font-size:0.82rem;color:var(--muted);margin-bottom:12px;line-height:1.4;}
 .modal-row{display:flex;gap:12px;margin-top:2px;}
 .modal-field{flex:1;min-width:0;}
 .modal-field label{display:block;margin-bottom:4px;}
-.modal-field input[type="color"]{width:100%;height:38px;padding:2px;border-radius:6px;border:1px solid var(--border);background:var(--bg);cursor:pointer;}
+.modal-field input[type="color"]{width:100%;height:38px;padding:2px;border-radius:6px;border:1px solid var(--field-border);background:var(--field-bg);cursor:pointer;}
 .modal-actions{display:flex;gap:8px;margin-top:18px;justify-content:flex-end;}
 .modal-actions button{padding:8px 18px;border-radius:7px;font-size:0.86rem;font-weight:600;cursor:pointer;border:none;transition:all 0.2s ease;}
 .modal-actions .modal-cancel{background:var(--surface2);color:var(--text);border:1px solid var(--border);}
@@ -990,9 +1019,14 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .gate-box .logo{}
   .gate-box h1{font-size:1.05rem;}
 
-  /* Header — fixed on mobile for reliable anchoring */
+  /* Header — fixed on mobile for reliable anchoring. It measures
+     43px tall, so the clearance is 44px; banners offset #app and
+     the header together, so the clearance never includes them.
+     Views with no top padding of their own take it bare; the Group
+     view adds it to its own rhythm in its rules further down. */
+  :root{--fixed-header-clearance:44px;}
   .app-header{padding:4px 6px;gap:4px;position:fixed;top:0;left:0;right:0;}
-  #welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView,#groupsView{padding-top:44px;}
+  #welcomeView,#todosView,#habitsView,#calendarView,#flashcardsView,#listsView{padding-top:var(--fixed-header-clearance);}
   .app-header h1{font-size:1.05rem;gap:5px;}
   .app-header h1::after{height:18px;}
   .app-title-text{display:none;}
@@ -1015,7 +1049,7 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .project-info strong{font-size:0.88rem;}
 
   /* Task list */
-  .task-list{padding:10px 12px 4px;}
+  .task-list{padding:10px 12px 4px;--edge-pad-x:12px;}
 
   /* Add task area */
   .add-task{padding:6px 12px 10px;gap:4px;}
@@ -1069,8 +1103,14 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
   .search-wrapper.expanded{flex:1;}
 
   /* Modals — near full-width on phones */
-  .modal{width:95%;padding:20px 16px;border-radius:12px;max-height:90vh;}
+  .modal{width:95%;padding:20px 16px;border-radius:12px;max-height:90vh;--modal-pad-x:16px;--modal-pad-top:20px;--modal-radius:12px;}
   .modal h2{font-size:0.95rem;}
+  /* Action rows wrap instead of overflowing: a five-button row
+     (delete + share + privacy + cancel + save) is wider than a
+     phone's content box, and justify-content:flex-end pushes the
+     excess past the LEFT edge — clipped in Chromium, a horizontal
+     scroll range in WebKit. Wrapping keeps every button reachable. */
+  .modal-actions{flex-wrap:wrap;}
   .modal input{padding:8px 10px;}
   .modal textarea{padding:8px 10px;}
   .modal select{padding:8px 10px;padding-right:30px;}
@@ -1102,6 +1142,15 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
 .view-switcher::-webkit-scrollbar{display:none;}
 .view-tab{padding:8px 14px;border-radius:8px 8px 0 0;border:none;background:transparent;color:var(--text);cursor:pointer;font-size:0.85rem;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;transition:color 0.15s ease,background 0.15s ease;font-family:inherit;white-space:nowrap;line-height:1.4;flex:1 1 auto;text-align:center;min-width:34px;overflow:hidden;position:relative;}
 .view-tab .tab-label{display:inline;overflow:hidden;text-overflow:clip;vertical-align:middle;}
+/* A count chip on a tab's top right — inside the tab box, since the
+   tab clips its overflow; any tab may wear one, only Group does.
+   Small and quiet: a slight gradient inside the accent family, a
+   touch of transparency (95% → 88%) deepening as it goes, so white
+   keeps ≥3.9:1 in dark and ≥4.9:1 in light over active and inactive
+   tab backgrounds alike. */
+.view-tab .tab-badge{position:absolute;top:2px;right:2px;z-index:1;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:linear-gradient(135deg,color-mix(in srgb,color-mix(in srgb,var(--accent) 94%,#000) 95%,transparent),color-mix(in srgb,color-mix(in srgb,var(--accent) 86%,#000) 88%,transparent));color:#fff;font-size:.68rem;font-weight:700;line-height:1;letter-spacing:0;text-transform:none;}
+.view-tab .tab-badge[hidden]{display:none;}
+.view-tab .tab-badge-num{display:block;line-height:1;transform:translateY(1px);}
 .view-tab:hover{background:color-mix(in srgb,currentColor 7%,transparent);}
 .view-tab.active{font-weight:700;background:color-mix(in srgb,currentColor 8%,transparent);box-shadow:none;}
 .view-tab.active::after{content:'';position:absolute;bottom:0;left:20%;right:20%;height:2.5px;background:currentColor;border-radius:2px 2px 0 0;}
@@ -1112,7 +1161,12 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
 [data-theme="light"] .view-tab{color:var(--tab-color-light,var(--tab-color,var(--text)));}
 
 /* ===== TODOS VIEW ===== */
-.filter-btn{padding:5px 5px;border-radius:20px;border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:0.82rem;font-weight:500;transition:color 0.15s ease,background 0.15s ease;font-family:inherit;line-height:1.4;}
+/* Inactive labels derive from --text, not --muted: --muted measured
+   3.6:1 against the tinted body behind these rows (both themes),
+   below the 4.5:1 small-text floor at this size; the 78% text mix
+   measures 7.3:1+ in light, 8.9:1+ in dark. --muted stays for
+   metadata (counts, hints). */
+.filter-btn{padding:5px 5px;border-radius:20px;border:none;background:transparent;color:color-mix(in srgb,var(--text) 78%,transparent);cursor:pointer;font-size:0.82rem;font-weight:500;transition:color 0.15s ease,background 0.15s ease;font-family:inherit;line-height:1.4;}
 .filter-btn svg{vertical-align:middle;}
 .filter-btn:hover{color:var(--text);background:color-mix(in srgb,var(--border) 30%,transparent);}
 .filter-btn.active{color:var(--accent);font-weight:600;background:var(--accent-dim);}
@@ -1214,7 +1268,7 @@ html.touch .section-header-actions,html.touch .project-card-header .project-head
 .welcome-quick-add .todo-add-priority-btn:hover,.welcome-quick-add .todo-add-deadline-btn:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));}
 
 /* Todo list inside category card */
-.todo-cat-list{padding:0 8px 10px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:0;overflow-y:auto;--edge-pad-top:0px;--edge-pad-bottom:10px;}
+.todo-cat-list{padding:0 8px 10px;display:flex;flex-direction:column;gap:3px;flex:1;min-height:0;overflow-y:auto;--edge-pad-top:0px;--edge-pad-bottom:10px;--edge-pad-x:8px;}
 .todo-cat-header + .todo-cat-list{padding-top:10px;}
 .todo-cat-list .empty-msg{font-size:0.82rem;color:var(--muted);padding:8px;text-align:center;font-style:italic;}
 
@@ -1306,6 +1360,43 @@ button.privacy-option{width:100%;background:none;border:none;font:inherit;text-a
 .privacy-option-text{display:flex;flex-direction:column;gap:1px;flex:1;min-width:0;}
 .privacy-option-text small{font-size:0.72rem;font-weight:400;color:var(--muted);white-space:normal;}
 
+/* Bucket picker (js/bucket-picker.js) — the priority popover's
+   language on the menus' opaque ground (a long list over the rows it
+   covers must not let them ghost through), each row wearing its
+   bucket's dot and, hovered or chosen, a tint of that same colour.
+   The trigger is the box the native select was, dot and chevron
+   included. */
+.bucket-picker{overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--dropdown-bg);}
+.bucket-picker-row{display:flex;align-items:center;}
+.bucket-picker-separate{border-bottom:1px solid var(--border);padding-bottom:4px;margin-bottom:4px;}
+button.bucket-picker-option{flex:1;min-width:0;background:none;border:none;font:inherit;text-align:left;}
+.bucket-picker-option:hover{background:color-mix(in srgb,var(--cat-color) 11%,transparent);}
+.bucket-picker-option.active{background:color-mix(in srgb,var(--cat-color) 17%,transparent);}
+.bucket-picker-option:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
+.bucket-picker-dot{width:10px;height:10px;}
+.bucket-picker-text{display:flex;flex:1;min-width:0;white-space:nowrap;overflow:hidden;}
+.bucket-picker-path{color:var(--muted);font-weight:400;overflow:hidden;text-overflow:ellipsis;flex:0 4 auto;min-width:0;margin-right:5px;}
+.bucket-picker-name{overflow:hidden;text-overflow:ellipsis;flex:0 0 auto;max-width:70%;}
+.bucket-picker-trigger{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:.85rem;font-family:inherit;cursor:pointer;min-width:170px;max-width:240px;}
+.bucket-picker-trigger:hover{border-color:color-mix(in srgb,var(--border) 40%,var(--muted));}
+.bucket-picker-trigger:disabled{opacity:.6;cursor:default;}
+.bucket-picker-trigger-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;}
+.bucket-picker-trigger .lucide-icon{flex-shrink:0;}
+html.touch .bucket-picker-option{padding:10px 12px;}
+html.touch .bucket-picker-trigger{padding:9px 10px;}
+/* The form field (mountBucketPicker): trigger + hidden input, sized
+   by the surface the select sat in — full width in a modal or an
+   inline-edit row, its own cap on Welcome (below). */
+.bucket-picker-field{display:inline-flex;min-width:0;}
+.bucket-picker-field .bucket-picker-trigger{min-width:0;}
+.modal .bucket-picker-field,.inline-edit-row .bucket-picker-field,.import-config-label .bucket-picker-field{display:flex;width:100%;flex:1;}
+.modal .bucket-picker-field .bucket-picker-trigger,.inline-edit-row .bucket-picker-field .bucket-picker-trigger,.import-config-label .bucket-picker-field .bucket-picker-trigger{flex:1;width:100%;max-width:none;}
+.modal .bucket-picker-field .bucket-picker-trigger{padding:9px 12px;font-size:0.86rem;background:var(--field-bg);border-color:var(--field-border);}
+.inline-edit-row .bucket-picker-field .bucket-picker-trigger{padding:4px 8px;border-radius:5px;font-size:0.8rem;}
+.bucket-picker-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:-1px;}
+.fc-proposal-deck .bucket-picker-field{flex:1;min-width:0;max-width:280px;}
+.fc-proposal-deck .bucket-picker-trigger{flex:1;width:100%;max-width:none;padding:4px 8px;font-size:0.82rem;border-radius:6px;}
+
 /* Stat colors for flagged */
 .stat-value.orange{color:var(--orange, #f97316);}
 .stat-value.amber{color:var(--yellow);}
@@ -1321,7 +1412,7 @@ button.privacy-option{width:100%;background:none;border:none;font:inherit;text-a
 .snooze-options button{padding:7px 14px;border-radius:7px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer;font-size:0.82rem;font-weight:500;transition:all 0.2s ease;font-family:inherit;}
 .snooze-options button:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px);}
 .snooze-options button:disabled,.snooze-modal .modal-save:disabled{opacity:0.5;pointer-events:none;cursor:wait;}
-.snooze-modal input[type="datetime-local"],.snooze-modal input[type="date"]{padding:9px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;font-family:inherit;transition:border-color 0.2s,box-shadow 0.2s;}
+.snooze-modal input[type="datetime-local"],.snooze-modal input[type="date"]{padding:9px 12px;background:var(--field-bg);border:1px solid var(--field-border);border-radius:8px;color:var(--text);font-size:0.86rem;outline:none;font-family:inherit;transition:border-color 0.2s,box-shadow 0.2s;}
 .snooze-modal input[type="date"].snooze-date-input{display:block;width:230px;max-width:100%;min-height:42px;margin-top:4px;}
 .snooze-modal input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(100,108,255,0.1);}
 
@@ -1368,6 +1459,11 @@ h2 .lucide-icon{vertical-align:middle;margin-right:6px;position:relative;top:-1p
 .view-switcher.icon-only .view-tab .tab-label{display:none;}
 .view-switcher.icon-only .view-tab{padding:8px 10px;min-width:0;}
 .view-switcher.icon-only .view-tab .lucide-icon{margin-right:0;}
+/* In icon-only mode the badge shrinks a step, so it sits on the
+   tab's corner without swallowing the icon it annotates. The
+   numeral's optical shift scales down with the font. */
+.view-switcher.icon-only .view-tab .tab-badge{top:1px;right:1px;min-width:14px;height:14px;padding:0 4px;font-size:.54rem;}
+.view-switcher.icon-only .view-tab .tab-badge-num{transform:translateY(1.25px);}
 
 .todo-due .lucide-icon,.todo-snoozed .lucide-icon,.habit-due .lucide-icon,.habit-history-date .lucide-icon{vertical-align:middle;margin-right:3px;position:relative;top:-1px;}
 .db-stat .lucide-icon{vertical-align:middle;margin-right:3px;}
@@ -1673,7 +1769,6 @@ button.pao-reflex-card:focus-visible{outline:2px solid var(--accent);outline-off
 .fc-feedback-submit { border:none; background:var(--fc-due); color:#fff; padding:6px 14px; border-radius:6px; font-size:0.78rem; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap; align-self:flex-start; }
 .fc-feedback-submit:hover { background:#d97706; }
 .fc-proposal-deck { margin:6px 0 4px 0; font-size:0.82rem; color:var(--muted); display:flex; align-items:center; gap:6px; }
-.fc-proposal-deck select { font-size:0.82rem; padding:2px 8px; border-radius:6px; border:1px solid var(--border); background:var(--bg); color:var(--text); }
 
 /* ═══════ Text Revision ═══════ */
 .tr-text-item .todo-row { flex-wrap:wrap; }
@@ -1986,7 +2081,12 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
 .welcome-section-header svg{flex-shrink:0;}
 
-.welcome-items{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;transition:box-shadow 0.2s ease;}
+/* The section's 20px horizontal padding moves into the scroller
+   (negative margins widen it to the card's edges, its own padding
+   keeps the items where they were) so the scroll-edge strips can run
+   full-bleed like the buckets'; the phone section padding (10px) is
+   restated in its media block below. */
+.welcome-items{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;transition:box-shadow 0.2s ease;margin-left:-20px;margin-right:-20px;padding-left:20px;padding-right:20px;--edge-pad-x:20px;}
 .welcome-item{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:6px;cursor:pointer;transition:background 0.15s;}
 .welcome-item:hover{background:var(--accent-dim);}
 .welcome-item-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
@@ -2011,8 +2111,8 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .welcome-quick-add input:focus{outline:none;border-color:var(--accent);}
 .welcome-quick-add button{padding:4px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);cursor:pointer;font-size:0.88rem;font-weight:600;font-family:inherit;transition:background 0.15s;flex-shrink:0;}
 .welcome-quick-add button:hover{background:color-mix(in srgb,var(--accent) 10%,var(--surface));}
-.welcome-quick-cat-select{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);font-size:0.82rem;font-family:inherit;cursor:pointer;max-width:120px;min-width:0;text-overflow:ellipsis;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:12px;padding-right:32px;}
-.welcome-quick-cat-select:focus{outline:none;border-color:var(--accent);}
+.welcome-quick-cat-select{max-width:120px;min-width:0;flex:0 1 120px;}
+.welcome-quick-cat-select .bucket-picker-trigger{flex:1;width:100%;max-width:none;padding:6px 8px;border-radius:6px;background:var(--surface);font-size:0.82rem;font-weight:400;}
 
 /* Flashcard summary */
 .welcome-flash-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
@@ -2048,12 +2148,13 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   .welcome-grid{grid-template-columns:1fr;}
   .welcome-stats-grid{grid-template-columns:repeat(2,1fr);}
   .welcome-section{padding:14px 10px;overflow:hidden;}
+  .welcome-items{margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px;--edge-pad-x:10px;}
   /* The quick-add row wraps when its hypothetical total (select cap +
      input floor + 3 buttons + gaps) exceeds the row: flex line
      collection uses those sizes, so shrinking afterwards cannot save
      the + button. At 360px the row is 316px wide, so the cap + floor
      must leave room for the 98px of buttons and 24px of gaps. */
-  .welcome-quick-cat-select{max-width:96px;}
+  .welcome-quick-cat-select{max-width:96px;flex-basis:96px;}
   .welcome-quick-add input{min-width:80px;}
   .welcome-section[style*="--cat-color"] > .welcome-section-header{margin:-14px -10px 10px;padding:10px 10px 8px;}
   #welcome-bucket-todos > .welcome-section-header,#welcome-bucket-habits > .welcome-section-header{margin-bottom:0;}
@@ -2171,7 +2272,7 @@ body.demo-mode.install-mode .app-header{top:calc(var(--demo-banner-h,36px) + var
 .install-how-video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;}
 
 /* ── Lists Page ── */
-.list-item-list{padding:0 16px 4px;flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;}
+.list-item-list{padding:0 16px 4px;flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:4px;--edge-pad-x:16px;}
 .project-card-header + .list-item-list{padding-top:10px;}
 .list-item{display:flex;flex-direction:column;align-items:stretch;border-left:3px solid var(--muted);padding-left:10px;margin-bottom:4px;}
 .list-item-checked{opacity:0.5;}
@@ -2403,6 +2504,14 @@ a.sharing-drive-link{text-decoration:none;}
 .sharing-empty-actions{display:flex;gap:8px;justify-content:center;margin-top:8px;}
 .sharing-join-btn{border-color:var(--muted);}
 .sharing-avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:600;flex-shrink:0;line-height:1;}
+.sharing-group-avatar{overflow:hidden;background:var(--surface2);color:var(--muted);}
+.sharing-group-avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%;}
+.sharing-group-avatar-btn{display:inline-flex;flex-shrink:0;padding:0;border:none;background:none;border-radius:50%;cursor:pointer;color:inherit;}
+.sharing-group-avatar-btn:hover .sharing-group-avatar,.sharing-group-avatar-btn:focus-visible .sharing-group-avatar{box-shadow:0 0 0 2px var(--accent);}
+.sharing-group-avatar-btn:disabled{cursor:default;opacity:0.6;}
+.sharing-group-avatar-wrap{display:inline-flex;flex-shrink:0;}
+.mascot-avatar{overflow:hidden;background:var(--surface2);}
+.mascot-avatar img{display:block;width:100%;height:100%;object-fit:contain;}
 .shared-badge{font-size:0.68rem;color:var(--accent);background:color-mix(in srgb, var(--accent) 12%, transparent);border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);padding:2px 8px;border-radius:4px;display:flex;align-items:center;gap:4px;white-space:nowrap;width:fit-content;margin-bottom:4px;letter-spacing:0.02em;cursor:default;}
 .shared-badge[data-group-id]{cursor:pointer;}
 .shared-badge-tooltip{position:fixed;z-index:9999;background:var(--bg);border:1px solid var(--border, #ccc);border-radius:8px;padding:6px 8px;box-shadow:0 4px 16px rgba(0,0,0,0.12);min-width:120px;max-width:260px;animation:badge-tip-in 0.15s ease-out;}
@@ -2458,10 +2567,7 @@ a.sharing-drive-link{text-decoration:none;}
    padding, sidebar to pane, management card to index, card to card
    in both axes, and the cards' inner padding. It was 0 / 16 / 16 /
    14 / 12, which read as drift rather than a grid. */
-#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:14px;}
-.groups-unlock{margin-top:18px;display:flex;flex-direction:column;align-items:center;gap:8px;}
-.groups-unlock label{font-size:.85rem;color:var(--muted);}
-.groups-unlock-input{text-align:center;}
+#groupsView{flex:1;display:flex;flex-direction:column;min-height:0;padding:calc(var(--fixed-header-clearance) + 14px) 14px 14px;}
 .groups-layout{flex:1;display:flex;gap:14px;align-items:stretch;min-height:0;}
 .groups-sidebar{width:280px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0;}
 .groups-sidebar-actions{display:flex;gap:8px;}
@@ -2469,7 +2575,9 @@ a.sharing-drive-link{text-decoration:none;}
 .groups-add-btn{width:100%;}
 .groups-add-menu{display:none;position:absolute;top:calc(100% + 6px);left:0;right:0;background:var(--dropdown-bg);border:1px solid var(--border);border-radius:10px;z-index:200;box-shadow:0 4px 20px rgba(0,0,0,0.25);padding:4px 0;}
 .groups-add-wrap.open .groups-add-menu{display:block;}
-.groups-list{display:flex;flex-direction:column;gap:4px;flex:1;min-height:0;overflow-y:auto;}
+/* The sidebar's 14px padding moves into the list the same way as
+   .welcome-items, so its strips run to the card's edges. */
+.groups-list{display:flex;flex-direction:column;gap:4px;flex:1;min-height:0;overflow-y:auto;margin-left:-14px;margin-right:-14px;padding-left:14px;padding-right:14px;--edge-pad-x:14px;}
 .groups-list-item{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--text);cursor:pointer;text-align:left;font-family:inherit;}
 .groups-list-item:hover{background:var(--surface2);}
 .groups-list-item.selected{background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 45%,transparent);}
@@ -2482,7 +2590,7 @@ a.sharing-drive-link{text-decoration:none;}
 .groups-list-item-meta{display:block;font-size:0.75rem;color:var(--muted);margin-top:2px;}
 .groups-detail{flex:1;min-width:0;min-height:0;}
 .groups-detail .sharing-group-card{margin-bottom:0;padding:14px;border-radius:12px;}
-.groups-back-btn{display:none;margin-bottom:14px;}
+.groups-back-btn{display:none;flex-shrink:0;width:40px;padding:0;align-items:center;justify-content:center;color:var(--text);}
 /* Shared-items index under the management card: type cards in the
    tabs' own adaptive grid (applySectionGrid sets the columns —
    400px blocks, 700px cap, centred — this only supplies the grid
@@ -2540,7 +2648,7 @@ a.sharing-drive-link{text-decoration:none;}
   /* One column (the grid's own doing), rows a little taller than
      desktop so touch targets stay honest. Page padding follows the
      other tabs' phone sides; the 14px rhythm inside is unchanged. */
-  #groupsView{padding:6px 4px 14px;}
+  #groupsView{padding:calc(var(--fixed-header-clearance) + 6px) 4px 14px;}
   .groups-shared-row{min-height:40px;gap:8px;padding:7px 8px 7px 6px;}
   .groups-shared-status{font-size:.72rem;padding:2px 7px;}
   .groups-shared-go{display:none;}
@@ -2550,7 +2658,9 @@ a.sharing-drive-link{text-decoration:none;}
      .groups-detail-active slides them (list left out, detail in from the
      right, and the reverse on back). Vertical fill comes from stretch. */
   .groups-layout{flex-direction:row;gap:0;overflow-x:hidden;}
-  .groups-sidebar{flex:0 0 100%;width:auto;min-height:0;}
+  /* min-width:0 or a long group name's min-content widens the sidebar
+     past the layout and the slid-in detail lands half off-screen. */
+  .groups-sidebar{flex:0 0 100%;width:auto;min-height:0;min-width:0;}
   .groups-detail{flex:0 0 100%;min-height:0;}
   .groups-sidebar,.groups-detail{transition:transform .28s ease;}
   .groups-layout.groups-detail-active .groups-sidebar,
@@ -2560,6 +2670,273 @@ a.sharing-drive-link{text-decoration:none;}
 @media (prefers-reduced-motion: reduce){
   .groups-sidebar,.groups-detail{transition:none;}
 }
+
+/* Group subviews: one line of header above, one pane below. Back
+   (the slider's chevron, icon only), the name, the counts and the
+   actions share that line at every width — the tall block it was,
+   back button over a two-line card, spent a sixth of a phone on
+   chrome the conversation needed. The name is what gives: it
+   truncates, full name in its title and in the sidebar row, while
+   counts and actions never wrap or leave the screen. Width sheds
+   the counts in order — shared items first (the sidebar row and the
+   Items cards still say it), then the word members, the icon and
+   number staying. The switcher is the tabs' own
+   .page-filters/.filter-btn, left-aligned like a filter row; on the
+   phone the labels share the width. */
+.groups-detail-head{display:flex;gap:8px;align-items:stretch;min-width:0;}
+.groups-detail-head .sharing-group-card-header{flex:1;min-width:0;}
+.groups-detail .sharing-group-card-header{padding:8px 12px;}
+.groups-detail .sharing-group-card-header .sharing-group-header{margin-bottom:0;flex-wrap:nowrap;align-items:center;gap:10px;}
+.sharing-group-card-header .sharing-group-info{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;}
+.sharing-group-card-header .sharing-group-info h4{display:flex;align-items:center;min-width:0;flex:0 1 auto;}
+.sharing-group-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.sharing-group-card-header .sharing-group-stats{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;white-space:nowrap;font-size:.84rem;}
+.sharing-group-count-short{display:none;align-items:center;gap:4px;}
+.sharing-group-card-header .sharing-group-actions{flex-wrap:nowrap;}
+.sharing-group-card-header .sharing-action-btn-compact{min-width:32px;min-height:32px;justify-content:center;}
+/* Renaming takes the line: the editor gets the counts' room too. */
+.sharing-group-card-header .sharing-group-info:has(.sharing-rename-input) .sharing-group-stats{display:none;}
+.sharing-group-card-header .sharing-group-info h4:has(.sharing-rename-wrap){flex:1 1 auto;}
+.sharing-group-card-header .sharing-rename-wrap{flex:1;min-width:0;}
+@media (max-width: 900px){
+  /* Touch, not mouse: back and every action a full 40px. */
+  .groups-detail .sharing-group-card-header{padding:7px 10px;}
+  .sharing-group-card-header .sharing-action-btn-compact{min-width:40px;min-height:40px;}
+}
+@media (max-width: 640px){
+  .sharing-group-count-items,.sharing-group-disconnected-text{display:none;}
+  .sharing-group-disconnected-stamp{margin-left:6px;padding:4px 6px;}
+}
+@media (max-width: 380px){
+  .sharing-group-count-members{display:none;}
+  .sharing-group-count-short{display:inline-flex;}
+}
+.groups-subviews{margin:14px 0;}
+.groups-subviews .filter-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;}
+@media (max-width: 560px){
+  .groups-subviews .filter-btn{flex:1;justify-content:center;padding:6px 4px;min-height:36px;}
+}
+/* Routing: one card per member, origins on the left, my bucket on the
+   right. Rows wrap on the phone rather than squeezing the picker. */
+.groups-routing{display:flex;flex-direction:column;gap:14px;max-width:700px;margin:0 auto;}
+.groups-routing-hint{margin:0;}
+.groups-routing-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;}
+.groups-routing-member{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:.95rem;font-weight:600;color:var(--text);}
+.groups-routing-type-name{display:flex;align-items:center;gap:6px;margin:12px 0 6px;font-size:.78rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;}
+.groups-routing-row{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;padding:5px 0;}
+.groups-routing-row + .groups-routing-row{border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);}
+.groups-routing-origin{display:flex;align-items:center;gap:7px;flex:1 1 180px;min-width:0;color:var(--text);font-size:.88rem;padding-top:7px;}
+.groups-routing-origin-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;}
+.groups-routing-catchall .groups-routing-origin-name{color:var(--muted);font-weight:500;}
+.groups-routing-count{font-size:.74rem;color:var(--muted);white-space:nowrap;}
+.groups-routing-arrow{display:inline-flex;flex-shrink:0;padding-top:10px;}
+.groups-routing-target{display:flex;flex-direction:column;align-items:stretch;gap:3px;flex:0 1 240px;min-width:170px;margin-left:auto;}
+.groups-routing-target .bucket-picker-trigger{width:100%;max-width:none;min-width:0;}
+.groups-routing-note{display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:.74rem;line-height:1.35;text-align:right;}
+.groups-routing-broken{color:var(--red);}
+.groups-routing-hidden{color:var(--muted);}
+/* Phone keeps the row one line — origin truncates, trigger column
+   narrows — rather than wrapping the trigger under a stranded arrow. */
+@media (max-width:600px){
+  .groups-routing-row{flex-wrap:nowrap;gap:7px;}
+  .groups-routing-origin{flex:1 1 0;flex-wrap:wrap;row-gap:0;}
+  .groups-routing-count{flex-basis:100%;padding-left:21px;}
+  .groups-routing-target{flex:0 1 172px;min-width:150px;}
+}
+
+/* Group conversation: the one viewport-filling pane. The log
+   scrolls inside its own card and the composer sits in flow below
+   it, so no scroll position can put the composer over a word — a
+   sticky bar in page flow covers the strip passing under it however
+   much padding is reserved, and its translucent surface let the
+   covered words ghost through. One column the routing pane's width;
+   own words right in the accent's tint, everyone else left on the
+   raised surface under their name — the variables carry both themes,
+   no colour is written here. The composer is outside the repainted
+   log, so its draft survives every poll.
+
+   The height chain, not a calc() of guessed chrome: the class (set
+   by syncGroupConversation for exactly as long as the pane is open)
+   gives #app the dynamic viewport — dvh, so Safari's toolbars are
+   already accounted for, and every fixed banner's padding-top rides
+   inside it, border-box — the site footer gives its strip to the log
+   for as long as the conversation is open, and flex hands what the
+   header, group card and subviews leave to the log alone. No
+   overflow:hidden anywhere: a window too short for the shell scrolls
+   the page rather than clipping the composer. The keyboard is the
+   platform's: iOS overlays it and pans the focused composer into
+   view, as it did the sticky one — no visualViewport chasing. */
+body.groups-conversation-open #app{height:100vh;height:100dvh;min-height:0;}
+body.groups-conversation-open .site-footer{display:none;}
+body.groups-conversation-open .groups-detail{display:flex;flex-direction:column;}
+body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-shrink:0;}
+.groups-conversation{max-width:700px;margin:0 auto;width:100%;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;}
+.groups-messages-log{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:3px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;--edge-pad-top:14px;--edge-pad-bottom:14px;--edge-pad-x:14px;}
+/* A short log sits at the end it will grow from; the auto margin
+   collapses to nothing once the history outgrows the card, where
+   justify-content:flex-end would push the top out of scroll reach.
+   The announcements pane cancels this (its own rule, below): it is
+   a reading pane, read from the top down. */
+.groups-messages-log>:first-child{margin-top:auto;}
+.groups-messages-empty{border:none;padding:28px 16px;margin:auto 0;}
+.groups-messages-kept{margin:0;text-align:center;font-size:.74rem;color:var(--muted);}
+.groups-messages-day{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.74rem;font-weight:600;margin:14px 0 6px;}
+.groups-messages-day::before,.groups-messages-day::after{content:'';flex:1;border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent);}
+.groups-message{display:flex;gap:8px;min-width:0;align-items:flex-end;}
+.groups-message.is-run-first{margin-top:10px;}
+.groups-message.is-mine{justify-content:flex-end;}
+.groups-message .sharing-avatar{flex-shrink:0;}
+.groups-message-avatar-spacer{width:28px;flex-shrink:0;}
+.groups-message-former-avatar{opacity:.55;filter:grayscale(.6);display:inline-flex;}
+.groups-message-main{min-width:0;max-width:min(78%,540px);display:flex;flex-direction:column;}
+.groups-message.is-mine .groups-message-main{align-items:flex-end;}
+.groups-message:has(.groups-message-editor) .groups-message-main{flex:0 1 min(88%,540px);}
+.groups-message-bubble{min-width:0;max-width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:16px;padding:8px 12px 5px;}
+.groups-message.is-mine .groups-message-bubble{background:color-mix(in srgb,var(--accent) 18%,var(--surface2));border-color:color-mix(in srgb,var(--accent) 32%,var(--border));}
+/* Only a run's end squares the corner toward its author; the rest of
+   the run keeps the full round, so a run reads as one utterance. */
+.groups-message.is-run-last:not(.is-mine) .groups-message-bubble{border-bottom-left-radius:6px;}
+.groups-message.is-mine.is-run-last .groups-message-bubble{border-bottom-right-radius:6px;}
+.groups-message.is-failed .groups-message-bubble{border-color:color-mix(in srgb,var(--red) 45%,var(--border));background:color-mix(in srgb,var(--red) 8%,var(--surface2));}
+.groups-message-foot{display:flex;align-items:center;gap:6px;margin-top:3px;min-height:20px;}
+.groups-message.is-mine .groups-message-foot{justify-content:flex-end;}
+.groups-message-meta{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;margin:0 2px 3px;}
+.groups-message-author{font-weight:650;font-size:.82rem;color:var(--text);}
+.groups-message-former{font-size:.7rem;color:var(--muted);background:color-mix(in srgb,var(--muted) 13%,transparent);border-radius:999px;padding:1px 7px;white-space:nowrap;}
+.groups-message-time,.groups-message-edited{font-size:.7rem;color:color-mix(in srgb,var(--text) 62%,transparent);white-space:nowrap;}
+.groups-message-actions{display:inline-flex;gap:2px;margin-left:auto;}
+/* Desktop keeps them quiet until the line is under the pointer, as the
+   index chevron does; touch has no hover to ask with, so they stay. */
+@media (hover:hover){
+  .groups-message-actions{opacity:0;transition:opacity .15s;}
+  .groups-message:hover .groups-message-actions,.groups-message:focus-within .groups-message-actions{opacity:1;}
+}
+.groups-message-action{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:none;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;}
+.groups-message-action:hover{color:var(--text);background:color-mix(in srgb,var(--text) 9%,transparent);}
+.groups-message-text{font-size:.92rem;line-height:1.5;color:var(--text);overflow-wrap:anywhere;min-width:0;}
+.groups-message-text a{overflow-wrap:anywhere;}
+.groups-message-text .md-code-block,.groups-message-text .md-table{max-width:100%;}
+.groups-message-text .md-inline-code{overflow-wrap:anywhere;}
+.groups-message-text pre{overflow-x:auto;}
+.groups-message-text table{display:block;overflow-x:auto;}
+.groups-message-state{display:inline-flex;align-items:center;gap:5px;font-size:.72rem;color:var(--muted);flex-wrap:wrap;}
+.groups-message-state.is-failed{color:var(--red);}
+.groups-message-retry{display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:.74rem;font-weight:600;color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 35%,transparent);border-radius:999px;padding:2px 9px;cursor:pointer;}
+.groups-message-retry:disabled{opacity:.5;cursor:default;}
+.groups-message-seen{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:.74rem;color:var(--muted);min-height:18px;margin-top:6px;}
+.groups-message-seen:empty{display:none;}
+.groups-message-seen-btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:.74rem;color:var(--muted);background:transparent;border:none;padding:4px 6px;margin:-4px -6px;border-radius:8px;cursor:pointer;max-width:100%;text-align:right;}
+.groups-message-seen-btn:hover{color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent);}
+.groups-message-seen-avatars{display:inline-flex;flex-shrink:0;}
+.groups-seen-modal{max-width:380px;}
+.groups-seen-scroll{overflow-y:auto;max-height:min(60vh,480px);min-height:0;}
+.groups-seen-heading{font-size:.8rem;color:var(--muted);margin:12px 0 6px;}
+.groups-seen-scroll .groups-seen-heading:first-child{margin-top:2px;}
+.groups-message-seen-avatars .sharing-avatar{margin-left:-4px;border:1.5px solid var(--surface);}
+.groups-message-seen-avatars .sharing-avatar:first-child{margin-left:0;}
+.groups-message-editor{display:flex;flex-direction:column;gap:6px;min-width:min(360px,68vw);}
+.groups-message-editor-btns{display:flex;gap:6px;justify-content:flex-end;}
+.groups-message-save{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;}
+.groups-message-edit-input,.groups-message-input{width:100%;box-sizing:border-box;font:inherit;font-size:.92rem;line-height:1.45;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:9px 11px;resize:none;}
+.groups-message-edit-input:focus,.groups-message-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 20%,transparent);}
+.groups-message-input:disabled{opacity:.6;}
+/* In flow, never over the log; relative only so the N-new pill can
+   stand above it. No floating shadow — it floats over nothing. */
+.groups-composer-wrap{position:relative;flex-shrink:0;margin-top:14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px;}
+.groups-composer{display:flex;gap:8px;align-items:flex-end;}
+.groups-composer .groups-message-input{flex:1;}
+.groups-message-send{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;background:var(--accent);border-color:var(--accent);color:#fff;}
+.groups-message-send:disabled{opacity:.45;cursor:default;}
+.groups-composer-note{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:.78rem;color:var(--muted);}
+.groups-message-counter{margin:4px 2px 0;}
+.groups-messages-new{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 8px);display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:.78rem;font-weight:600;color:#fff;background:var(--accent);border:none;border-radius:999px;padding:6px 13px;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.2);white-space:nowrap;}
+.groups-messages-new[hidden]{display:none;}
+.groups-list-item-text{flex:1;}
+.groups-list-item-unread{flex-shrink:0;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:var(--accent);color:#fff;font-size:.72rem;font-weight:700;}
+.groups-list-item-unread[hidden]{display:none;}
+@media (max-width:560px){
+  /* Four subviews on the phone: the icons stay, shrunk to 12px with a
+     3px gap — labels alone read as plain text. */
+  .groups-subviews{gap:2px;}
+  .groups-subviews .filter-btn{padding:6px 2px;font-size:.78rem;gap:3px;}
+  .groups-subviews .filter-btn svg{width:12px;height:12px;flex-shrink:0;}
+  .groups-messages-log{padding:12px 10px;--edge-pad-top:12px;--edge-pad-bottom:12px;--edge-pad-x:10px;}
+  .groups-message-action{width:30px;height:30px;}
+  .groups-message-main{max-width:84%;}
+  .groups-message:has(.groups-message-editor) .groups-message-main{flex-basis:92%;}
+}
+@media (max-width:380px){
+  /* Four icon+label chips cannot share 320px at a readable size
+     (FR Aiguillage alone needs ~91px), so the row sheds its single
+     line for a 2x2 grid — every icon and label stays, nothing is
+     hidden or clipped. Two-chip rows (announcements) are unchanged:
+     one row of two halves. */
+  .groups-subviews{display:grid;grid-template-columns:1fr 1fr;}
+}
+
+/* ── Announcements: the built-in DeLaClaw group ───────────────────
+   The conversation pane is the messaging pane; what is its own is
+   the read-only notice where the composer would sit, and the tips
+   pager. The scene SVGs come in two frames, shown by width like the
+   group header's counts. */
+.groups-announce-note{flex-shrink:0;justify-content:center;margin:12px 0 0;text-align:center;}
+/* Announcements start at the top: the first one sits under the pane
+   top and later ones accumulate downward, so the log's end anchor
+   (the auto top margin a short conversation log sits on) is
+   cancelled for this pane only — real conversations keep it. */
+.groups-announce-conversation .groups-messages-log>:first-child{margin-top:0;}
+/* The tips column is the conversation column's width (700px, see
+   .groups-conversation): the two subviews of the announcements
+   group present one card at the same width. */
+.groups-tips{max-width:700px;margin:0 auto;width:100%;}
+.groups-tips.is-sliding{overflow:hidden;}
+.groups-tip-track{display:flex;align-items:flex-start;will-change:transform;}
+.groups-tip-track>.groups-tip-card{flex:0 0 100%;min-width:0;}
+.groups-tip-card{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px;}
+/* In the title row, in flow — never an overlay: absolute over the
+   card's top-right it sat on the scene's miniature window corner. */
+.groups-tip-new{flex-shrink:0;background:var(--accent);color:#fff;font-size:.7rem;font-weight:700;border-radius:999px;padding:2px 9px;}
+.groups-tip-scene{display:flex;justify-content:center;}
+.groups-tip-scene-svg{width:100%;height:auto;}
+/* The scenes' tab colours, split by theme exactly as .view-tab
+   splits them: lightColor in light, color in dark (js/state.js
+   ALL_TABS). The scene SVGs reference these variables so the
+   miniature header wears the same colours as the real one. */
+.groups-tip-scene-svg{--ts-tab-welcome:#2563eb;--ts-tab-todos:#15803d;--ts-tab-habits:#db2777;--ts-tab-flashcards:#0e7490;--ts-tab-lists:#0d9488;--ts-tab-calendar:#c2410c;--ts-tab-groups:#9333ea;}
+[data-theme="dark"] .groups-tip-scene-svg{--ts-tab-welcome:#3b82f6;--ts-tab-todos:#22c55e;--ts-tab-habits:#ec4899;--ts-tab-flashcards:#06b6d4;--ts-tab-lists:#14b8a6;--ts-tab-calendar:#f97316;--ts-tab-groups:#a855f7;}
+.groups-tip-scene-phone{display:none;}
+/* Tip scenes animate (SMIL); a reduced-motion reader gets the still
+   each scene carries instead of the playing layer. */
+.groups-tip-scene-svg .ts-static{display:none;}
+@media (prefers-reduced-motion: reduce){
+  .groups-tip-scene-svg .ts-anim{display:none;}
+  .groups-tip-scene-svg .ts-static{display:inline;}
+}
+@media (max-width:640px){
+  .groups-tip-scene-desktop{display:none;}
+  /* The phone scene fills the card's content width (the shared
+     width:100% above): the cropped scenes are wide enough to use
+     it, and a fixed cap left dead margins either side. Height is
+     capped at 75vh so the tallest crop cannot push the tip's own
+     text and nav a full screen down on short viewports; the SVG's
+     meet fit centres the drawing, aspect intact, when it binds. */
+  .groups-tip-scene-phone{display:block;max-height:75vh;}
+}
+.groups-tip-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 6px;}
+.groups-tip-title{font-size:1rem;margin:0;}
+.groups-tip-text{font-size:.9rem;line-height:1.55;color:var(--text);margin:0 0 14px;}
+.groups-tip-seen{display:flex;align-items:center;gap:8px;font-size:.88rem;cursor:pointer;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);}
+.groups-tip-seen input{width:17px;height:17px;accent-color:var(--accent);flex-shrink:0;cursor:pointer;}
+.groups-tip-seen input:disabled{cursor:default;}
+.groups-tip-nav{display:flex;align-items:center;gap:10px;margin-top:14px;}
+.groups-tip-step{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;flex-shrink:0;}
+.groups-tip-step:disabled{opacity:.4;cursor:default;}
+.groups-tip-dots{display:inline-flex;align-items:center;gap:7px;flex:1;justify-content:center;}
+.groups-tip-dot{width:9px;height:9px;padding:0;border-radius:50%;border:1.5px solid var(--muted);background:transparent;cursor:pointer;}
+.groups-tip-dot.seen{background:color-mix(in srgb,var(--muted) 45%,transparent);}
+.groups-tip-dot.active{background:var(--accent);border-color:var(--accent);}
+.groups-tip-position{font-size:.78rem;color:var(--muted);white-space:nowrap;}
+
 
 /* ── Auth prompt modal ────────────────────────────────────────── */
 .auth-prompt-modal{max-width:480px;padding:2rem;text-align:center;}
@@ -2767,6 +3144,10 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   flex: 1;
   min-width: 0;
 }
+/* A birthday chip's turning age: the name's annotation, not a
+   second title — same size, quieter paint, and last in the title
+   so the clamp above spends it before the name on a narrow cell. */
+.cal-chip-age { opacity: 0.72; }
 /* Words for the arrows, for a screen reader only. */
 .cal-sr-only {
   position: absolute;
@@ -2945,7 +3326,7 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   display: flex;
   gap: 3px;
   background: var(--surface2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--field-border);
   border-radius: 10px;
   padding: 3px;
   margin-top: 12px;
@@ -2961,7 +3342,7 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   background: transparent;
   border: 0;
   border-radius: 7px;
-  color: var(--muted);
+  color: var(--text);
   font: inherit;
   font-size: 0.85rem;
   cursor: pointer;
@@ -2970,7 +3351,7 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   background: var(--surface);
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 0 0 1px var(--field-border), 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 .event-allday-state {
   display: none;
@@ -2991,7 +3372,11 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 }
 .event-time-grid {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* minmax(0,…): a plain 1fr track is minmax(auto,1fr), so a native
+     date/time input whose intrinsic size exceeds the track (iOS
+     Safari's do) pushes the input past its column into the next
+     one. The zero floor makes the track authoritative. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 8px;
   align-items: end;
 }
@@ -3017,7 +3402,7 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 }
 @media (max-width: 480px) {
   .event-time-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .event-time-arrow {
     display: none;
@@ -3180,6 +3565,14 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
    cross-margins defeat stretch) — neutralize so the grid spans full width */
 #calendarView > .main-content { margin-left: 0; margin-right: 0; display: flex; flex-direction: column; min-height: 0; }
 #calendarGrid { flex: 1; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }
+/* Period slide (swipe nav): while a slide runs the grid clips, and
+   the two periods ride a track across it — each pane a full grid
+   width and a flex column like the grid itself, so a pane lays out
+   exactly as the plain render does. The track's height is set
+   inline (the cross-animation's endpoints), so it never flexes. */
+#calendarGrid.is-sliding{overflow:hidden;}
+.cal-slide-track{display:flex;align-items:stretch;flex:none;will-change:transform;}
+.cal-slide-pane{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;min-height:0;}
 .cal-weeks { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .cal-week { flex: 1 0 auto; }
 .cal-week-page { flex: 1 0 auto; }
@@ -3220,6 +3613,12 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
 .cal-week-page .cal-day { max-height: 60vh; }
 .cal-week-page .cal-day-head { flex: none; background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
 .cal-week-page .cal-chips { flex: 1; min-height: 0; overflow-y: auto; }
+/* The cell's 6px horizontal padding moves into the head and the chips
+   scroller, so the chips' scroll-edge strips run to the cell's edges
+   like every other host's; the vertical padding stays on the cell. */
+.cal-week-page .cal-day { padding-left: 0; padding-right: 0; }
+.cal-week-page .cal-day-head { padding-left: 6px; padding-right: 6px; }
+.cal-week-page .cal-chips { padding-left: 6px; padding-right: 6px; --edge-pad-x:6px; }
 .cal-week-page .cal-chip { flex: none; }
 /* Week columns never go under 160px: below the width seven of those
    need (7*160 + 6*4 gap = 1144), the days wrap. The counts are chosen
@@ -3266,6 +3665,9 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   padding: 8px;
 }
 .cal-mini-title {
+  display: block;
+  width: 100%;
+  text-align: left;
   background: none;
   border: none;
   color: var(--text);
@@ -3278,6 +3680,7 @@ a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor:
   margin-bottom: 4px;
 }
 .cal-mini-title:hover { background: var(--accent-dim); }
+.cal-mini-title:active { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 .cal-mini-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -3430,4 +3833,22 @@ html.touch .task-actions > button.row-action-kebab{display:inline-flex;align-ite
 .row-actions-menu button svg{width:16px;height:16px;flex-shrink:0;}
 .event-datetime{display:grid;gap:6px;min-width:0}
 .event-datetime label{margin-bottom:0}
-.event-datetime input{min-width:0}
+.event-datetime input{min-width:0;max-width:100%}
+/* iOS Safari paints native date/time controls at their localised
+   string's intrinsic width, past the grid track — the End box drawn
+   over the Start box and the sheet gone pannable — even with
+   minmax(0,1fr) tracks and capped inputs: desktop engines honour the
+   caps, iOS's native control does not. On touch-primary devices the
+   native chrome comes off instead: appearance:none makes iOS size
+   the control like a text field, so the width rules above finally
+   bind, and the whole field stays the tap target for its picker.
+   Fine pointers keep the native control (this block is inert there),
+   so desktop rendering is untouched. The value pseudo carries a
+   default margin under appearance:none; zeroed so the value sits
+   flush like a text field's. The grid clips any control that still
+   paints wide rather than letting it widen the sheet. */
+@media (hover:none) and (pointer:coarse){
+.modal input[type="date"],.modal input[type="time"],.modal input[type="datetime-local"]{-webkit-appearance:none;appearance:none}
+.modal input[type="date"]::-webkit-date-and-time-value,.modal input[type="time"]::-webkit-date-and-time-value,.modal input[type="datetime-local"]::-webkit-date-and-time-value{margin:0;text-align:left}
+.event-time-grid,.event-schedule-stack{overflow:hidden}
+}

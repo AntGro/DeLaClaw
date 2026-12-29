@@ -11,7 +11,7 @@ import { wrapWithOfflineCache, loadCacheSnapshot, driveCacheScope, showReadOnlyB
 import { DRIVE_SCOPE_FILE, clearStoredDriveEmail, getStoredDriveEmail } from './adapters/drive.js';
 import { initCalSync, enableCalSync, disableCalSync, getCalSyncPrefs, reconcileAll as reconcileCalendar, reconcileLedger as reconcileCalendarLedger, syncTable as syncCalendarTable, markDirty as markCalDirty, markCategoryRenamed, deleteTypeEvents, pushType as pushCalType, resetCalendar as resetCalendarForImport, CAT_TABLE_TO_ITEM_TABLE } from './calendar-sync.js';
 
-import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection } from './utils.js';
+import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection, swipeScope, swipeStartInRect } from './utils.js';
 import { initScrollEdgeShadows, suppressContextMenuWhileDragging } from './item-utils.js';
 
 const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'account'];
@@ -26,16 +26,17 @@ import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPoin
 import { renderCalendar, rerenderOpenCalendarDayPanel } from './calendar.js';
 import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts } from './flashcards.js';
 import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
-import { renderGroups, rerenderSharedIndex, refreshSharedIndex } from './groups.js';
+import { renderGroups, rerenderSharedIndex, refreshSharedIndex, initGroupConversation, syncGroupConversation, updateGroupUnreadCounts, openAnnounceTips, ANNOUNCE_TIPS_HASH } from './groups.js';
 import { setPrivacyHooks, clearReveals, hasPrivacyReveals } from './privacy.js';
+import { renderPrivacyGateSettings } from './privacy-gate.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
 import { isHabitSnoozed } from './calendar-pure.js';
 import './sharing-ui.js'; // side effects: window.* sharing actions
 import { SHARING_POINTER_TABLES, buildSharingCacheBlob } from './sharing-interface.js';
 import { renderAgentsPane, applyAgentsI18n } from './agents-ui.js';
 import { refreshWelcome, renderWelcome } from './welcome.js';
-import { DEFAULT_CATEGORY_PALETTE, GENERAL_CATEGORY_COLOR } from './state.js';
 import { compareVersions } from '../migrations/version-compare.js';
+import { materializeDemoCategories } from './demo-categories.js';
 
 // Nav colours from the one tab identity, keyed by data-view rather
 // than position: reordering or hiding tabs cannot repaint them.
@@ -104,94 +105,12 @@ function swapLsScope(newMode) {
   localStorage.setItem(ACTIVE_MODE_KEY, newMode);
 }
 
-/** Build category table rows in the demo adapter store from item data. */
-function setDemoCategoriesFromData(data) {
+/** Materialize category tables in the demo adapter store from item data.
+ * The logic lives in demo-categories.js; opts.preserveTables marks the
+ * tables a backup restore must reinstate verbatim (see performImportFromText). */
+function setDemoCategoriesFromData(data, opts) {
   if (!state.demoAdapter) return;
-  const store = state.demoAdapter._store;
-
-  function buildCatRows(items, nameField, tableName, allowPaths = false) {
-    const names = [...new Set((items || []).map(i => i[nameField]).filter(Boolean))];
-    const ts = new Date().toISOString();
-    const rows = [
-      // Protected default row (empty name, like real DB)
-      { id: `demo-cat-${tableName}-default`, name: '', shortname: null, color: GENERAL_CATEGORY_COLOR, sort_order: 0, is_protected: true, created_at: ts, updated_at: ts },
-      // Protected __shared__ row
-      { id: `demo-cat-${tableName}-shared`, name: '__shared__', shortname: null, color: GENERAL_CATEGORY_COLOR, sort_order: 9999, is_protected: true, created_at: ts, updated_at: ts },
-    ];
-    // Full-name → bucket-row id lookup for enriching items ('' and
-    // '__shared__' resolve to the protected rows).
-    const lookup = new Map([['', rows[0].id], ['__shared__', rows[1].id]]);
-    // sort_order is per sibling group: root rows count from 1 (as before),
-    // children of a section count from 0.
-    const sortCounters = new Map();
-    const nextSort = (parentId) => {
-      const key = parentId || '__root';
-      const v = sortCounters.get(key) ?? (parentId ? 0 : 1);
-      sortCounters.set(key, v + 1);
-      return v;
-    };
-    const pathRows = new Map(); // 'A>B' path key → section/bucket row
-    let paletteIdx = 0;
-    let pathIdx = 0;
-    const mkRow = (name, kind, parentId) => {
-      const row = {
-        id: null, name, shortname: null,
-        color: kind === 'section' ? '#3b82f6' : DEFAULT_CATEGORY_PALETTE[paletteIdx++ % DEFAULT_CATEGORY_PALETTE.length],
-        sort_order: nextSort(parentId), is_protected: false,
-        kind, parent_id: parentId, created_at: ts, updated_at: ts,
-      };
-      rows.push(row);
-      return row;
-    };
-    names.forEach((name, idx) => {
-      // Nested sections: a category given as a path ('Reading > Fiction')
-      // becomes a section chain plus a leaf bucket, so demo data can show
-      // the feature. Decks take this path too since flashcard sections
-      // landed (the Geography sample section).
-      const segments = allowPaths ? name.split('>').map(s => s.trim()).filter(Boolean) : [name];
-      if (segments.length <= 1) {
-        const row = mkRow(name, 'bucket', null);
-        row.id = `demo-cat-${tableName}-${idx}`;
-        lookup.set(name, row.id);
-        return;
-      }
-      let parentId = null;
-      let key = '';
-      segments.forEach((seg, i) => {
-        key = key ? `${key}>${seg}` : seg;
-        const isLeaf = i === segments.length - 1;
-        let row = pathRows.get(key);
-        if (!row) {
-          row = mkRow(seg, isLeaf ? 'bucket' : 'section', parentId);
-          row.id = `demo-cat-${tableName}-p${pathIdx++}`;
-          pathRows.set(key, row);
-        }
-        if (isLeaf) lookup.set(name, row.id);
-        parentId = row.id;
-      });
-    });
-    store[tableName] = rows;
-    return lookup;
-  }
-
-  const todoLookup = buildCatRows(data.todos, 'category', 'todo_categories', true);
-  const habitLookup = buildCatRows(data.habits, 'category', 'habit_categories', true);
-  const deckLookup = buildCatRows([...(data.flashcards || []), ...(data.texts || [])], 'deck', 'flashcard_decks', true);
-
-  // Enrich items with category_id / deck_id (fall back to default row).
-  // A path category ('Reading > Fiction') resolves to its leaf bucket;
-  // the item's legacy category string becomes the leaf name.
-  const leafName = (name) => (typeof name === 'string' && name.includes('>')) ? name.split('>').pop().trim() : name;
-  for (const t of (store.todos || [])) { t.category_id = todoLookup.get(t.category) || todoLookup.get('') || null; t.category = leafName(t.category); }
-  for (const h of (store.habits || [])) { h.category_id = habitLookup.get(h.category) || habitLookup.get('') || null; h.category = leafName(h.category); }
-  for (const f of (store.flashcards || [])) f.deck_id = deckLookup.get(f.deck) || deckLookup.get('') || null;
-  for (const tx of (store.texts || [])) tx.deck_id = deckLookup.get(tx.deck) || deckLookup.get('') || null;
-  // Explicit demo deck rows survive the derivation: a PAO grid carries
-  // its type and letter code on the row, and its entries point at the
-  // row by id — there is no item deck string to build it from.
-  for (const row of (data.flashcard_decks || [])) {
-    if (!store.flashcard_decks.some(r => r.id === row.id)) store.flashcard_decks.push({ ...row });
-  }
+  materializeDemoCategories(state.demoAdapter._store, data, opts);
 }
 
 // ===================================================================
@@ -455,8 +374,10 @@ function initGate() {
   // Set login hash (user is on the login page) — preserve #setup if present,
   // and preserve a deep-link hash (#type/id): it must survive the gate so
   // handleStartupDeepLink can still navigate to the linked item after
-  // login/demo entry (a cold-pasted link otherwise dies here).
-  if (window.location.hash !== '#setup' && !parseDeepLink(window.location.hash)) {
+  // login/demo entry (a cold-pasted link otherwise dies here). The Tips
+  // view link (#groups/tips) survives on the same terms.
+  if (window.location.hash !== '#setup' && !parseDeepLink(window.location.hash)
+    && window.location.hash !== ANNOUNCE_TIPS_HASH) {
     history.replaceState(null, '', '#login');
     showHero();
   }
@@ -1003,7 +924,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     state.demoAdapter = adapter;
     state.demoMode = true;
     setDemoCategoriesFromData(demoData);
-    // Initialize sharing stub so share buttons render (groups are gated)
+    // Initialize sharing stub so share buttons render
     const { createSharing } = await import('./sharing.js');
     state.sharing = await createSharing('demo');
   } else if (mode === 'googledrive') {
@@ -1246,7 +1167,10 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
           }[table];
           if (repair && state.sharing) {
             const { changed } = await repair[0]();
-            if (changed && !isEditing()) await repair[1]();
+            // External, and not awaited: a merge repair repaints under
+            // nobody's hands, and a held repaint must not hold the
+            // calendar sync below it either.
+            if (changed) repair[1](false, { external: true }).catch(e => console.warn('repair refresh:', e));
           }
           // Category table flush → sync the corresponding item table
           const itemTable = CAT_TABLE_TO_ITEM_TABLE[table];
@@ -1271,7 +1195,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     const firstVisible = getVisibleTabs()[0];
     savedView = firstVisible ? firstVisible.key : 'welcome';
   }
-  switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash));
+  switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH);
   // A deep-link hash must survive this switchView: its hash sync would
   // otherwise replace #type/id with #<view> before handleStartupDeepLink
   // (after data load) reads it, so a cold-pasted link would never navigate.
@@ -1292,6 +1216,10 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     // Close settings if navigating away
     const settingsModal = document.getElementById('settingsModal');
     if (settingsModal?.classList.contains('visible')) closeSettings();
+    if (hash === ANNOUNCE_TIPS_HASH) {
+      navigateToAnnounceTips();
+      return;
+    }
     const deepLink = parseDeepLink(hash);
     if (deepLink) {
       navigateToItem(deepLink.type, deepLink.id);
@@ -1337,12 +1265,12 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   }
   if (mode !== 'demo' && mode !== 'googledrive') {
     state.db.channel('tasks-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'todos' }, debouncedHandler(() => { if (!isEditing()) refreshTodos().then(() => markLastUpdated()); }))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'habits' }, debouncedHandler(() => refreshHabits().then(() => markLastUpdated())))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'habit_completions' }, debouncedHandler(() => refreshHabits().then(() => markLastUpdated())))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'birthdays' }, debouncedHandler(() => refreshBirthdays().then(() => markLastUpdated())))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'flashcards' }, debouncedHandler(() => refreshFlashcards().then(() => markLastUpdated())))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'flashcard_notes' }, debouncedHandler(() => refreshFlashcards().then(() => markLastUpdated())))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'todos' }, debouncedHandler(() => refreshTodos(false, { external: true }).then(() => markLastUpdated())))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'habits' }, debouncedHandler(() => refreshHabits(false, { external: true }).then(() => markLastUpdated())))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'habit_completions' }, debouncedHandler(() => refreshHabits(false, { external: true }).then(() => markLastUpdated())))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'birthdays' }, debouncedHandler(() => refreshBirthdays(false, { external: true }).then(() => markLastUpdated())))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'flashcards' }, debouncedHandler(() => refreshFlashcards(false, { external: true }).then(() => markLastUpdated())))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'flashcard_notes' }, debouncedHandler(() => refreshFlashcards(false, { external: true }).then(() => markLastUpdated())))
       .subscribe();
   }
 
@@ -1350,7 +1278,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   document.addEventListener('sharing-group-unreachable', (e) => {
     const name = e.detail?.groupName || '';
     showToast(t('sharing.group_unreachable', name), 'info');
-    renderGroups();
+    renderGroups(false, { external: true });
   });
   document.addEventListener('sharing-group-deletion-confirm', async (e) => {
     const { groupId, groupName } = e.detail || {};
@@ -1376,27 +1304,44 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     );
   });
   document.addEventListener('sharing-group-recovered', () => {
-    renderGroups();
+    renderGroups(false, { external: true });
   });
 
   // Drive: wire poll-based change detection to the same refresh functions
   if (mode === 'googledrive' && state.driveAdapter) {
     // Personal polls are where a pointer planted by another device first
     // becomes visible beside this device's — repair before rendering.
+    // Every table a view paints, categories and Memory's texts/PAO
+    // included — an unmapped table was an external change dropped in
+    // every state, not just mid-edit. The rest paints nothing:
+    // settings reloads state only, and projects/tasks/prompts,
+    // daily_visits (read on Settings open), gcal_sync, agent_grants
+    // and groups (the sharing poll owns it) have no view to repaint.
+    const ext = { external: true };
     const driveRefreshMap = {
-      todos: async () => { if (state.sharing) await repairSharedTodoPointers(); await refreshTodos(); },
-      habits: async () => { if (state.sharing) await repairSharedHabitPointers(); await refreshHabits(); },
-      habit_completions: () => refreshHabits(),
-      birthdays: () => refreshBirthdays(),
-      events: async () => { if (state.sharing) await repairSharedEventPointers(); await refreshEvents(); },
-      flashcards: () => refreshFlashcards(),
-      flashcard_notes: () => refreshFlashcards(),
-      lists: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(); },
-      list_items: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(); },
+      todos: async () => { if (state.sharing) await repairSharedTodoPointers(); await refreshTodos(false, ext); },
+      todo_categories: () => refreshTodos(false, ext),
+      habits: async () => { if (state.sharing) await repairSharedHabitPointers(); await refreshHabits(false, ext); },
+      habit_categories: () => refreshHabits(false, ext),
+      habit_completions: () => refreshHabits(false, ext),
+      birthdays: () => refreshBirthdays(false, ext),
+      events: async () => { if (state.sharing) await repairSharedEventPointers(); await refreshEvents(false, ext); },
+      flashcards: () => refreshFlashcards(false, ext),
+      flashcard_notes: () => refreshFlashcards(false, ext),
+      flashcard_decks: () => refreshFlashcards(false, ext),
+      texts: () => refreshFlashcards(false, ext),
+      text_line_progress: () => refreshFlashcards(false, ext),
+      pao_entries: () => refreshFlashcards(false, ext),
+      pao_stats: () => refreshFlashcards(false, ext),
+      lists: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(false, ext); },
+      list_items: async () => { if (state.sharing) await repairSharedListItemPointers(); await refreshLists(false, ext); },
       settings: () => loadSettings(),
     };
     state.driveAdapter._onExternalChange = (table) => {
-      if (isEditing()) return;
+      // No isEditing() return: that dropped the change outright. Each
+      // view's gate holds its repaint while an interaction runs and
+      // replays it, coalesced, when it ends (js/refresh-cooldown.js).
+      // Pointer repair is data-only and runs either way.
       const fn = driveRefreshMap[table];
       if (fn) fn().then(() => markLastUpdated()).catch(e => console.warn('Drive refresh error:', e));
       else markLastUpdated();
@@ -1437,7 +1382,13 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
         // round-trip through syncShared* -> refresh* and tear down in-flight
         // inline edits and drags. Only remote changes (poll's items-changed)
         // and structural events need the re-sync.
-        if (!event.startsWith('item-')) document.dispatchEvent(new CustomEvent('sharing-changed'));
+        // Conversation events are the Group tab's own: no pointer sync
+        // reads a message, and re-broadcasting one would re-sync every
+        // item type on each send and each 4s poll. The snapshot below
+        // still takes them — the log belongs in the offline cache.
+        if (!event.startsWith('item-') && event !== 'messages-changed' && event !== 'read-cursors-changed') {
+          document.dispatchEvent(new CustomEvent('sharing-changed'));
+        }
         // Remote / structural changes are new "latest online version" —
         // refresh the read-only cache's sharing snapshot. (Local item-*
         // events fire at staging time; their snapshot happens when the
@@ -1470,6 +1421,9 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
   // Ensure shared groups/items are loaded before the first feature refresh.
   // Otherwise local shared pointers render as blank rows until the next poll.
   await initialSharingLoad;
+  // Unread counts and the conversation's events, before the Group tab
+  // is ever opened.
+  initGroupConversation();
 
   // Initialize TODOs
   initTodoModals();
@@ -1522,10 +1476,15 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
       // Each sync reports whether anything affecting the display changed
       // (pointer created/deleted/repaired, or shared content updated) —
       // refresh only the views that need it.
-      if (await syncSharedTodos()) await refreshTodos();
-      if (await syncSharedHabits()) await refreshHabits();
-      if (await syncSharedListItems()) await refreshLists();
-      if (await syncSharedEvents()) await refreshEvents();
+      // Syncs first (data only), repaints after and unawaited: each is
+      // external, so a view held by an interaction must neither tear
+      // it down nor block the other types' syncs behind the edit.
+      const repaint = [];
+      if (await syncSharedTodos()) repaint.push(refreshTodos);
+      if (await syncSharedHabits()) repaint.push(refreshHabits);
+      if (await syncSharedListItems()) repaint.push(refreshLists);
+      if (await syncSharedEvents()) repaint.push(refreshEvents);
+      for (const fn of repaint) fn(false, { external: true }).catch(e => console.warn('sharing refresh:', e));
     } catch (e) {
       console.warn('sharing refresh:', e);
     }
@@ -1656,10 +1615,13 @@ document.addEventListener('sharing-group-purge-items', async (e) => {
   } catch (err) { console.warn('sharing purge items:', err); return; }
   // The syncs can't see this deletion (the group is already gone from
   // memory), so refresh the views directly instead of relying on the
-  // sharing-changed handler below.
-  await refreshTodos();
-  await refreshHabits();
-  await refreshLists();
+  // sharing-changed handler below. Forced past the refresh cooldown,
+  // like every local pointer write the sync cannot see (refreshItemView
+  // in sharing-ui.js): a reload left to trail the cooldown, or to wait
+  // out an edit, would keep the purged group's items on screen.
+  await refreshTodos(true);
+  await refreshHabits(true);
+  await refreshLists(true);
   await refreshEvents();
   document.dispatchEvent(new CustomEvent('sharing-changed'));
 });
@@ -1940,9 +1902,11 @@ function updateStaticLabels() {
       // Keep the icon SVG, wrap text label in <span class="tab-label">
       const svg = el.querySelector('svg');
       const svgHtml = svg ? svg.outerHTML : '';
-      el.innerHTML = svgHtml + ' <span class="tab-label">' + t(key) + '</span>';
+      el.innerHTML = svgHtml + ' <span class="tab-label">' + t(key) + '</span>'
+        + (id === 'tabGroups' ? '<span class="tab-badge" hidden><span class="tab-badge-num"></span></span>' : '');
     }
   }
+  updateGroupUnreadCounts(); // the label rewrite above took the tab chip with it
   // Login — re-apply all mode-specific labels (hint, button, url/key labels, visibility)
   const loginMode = getSelectedMode();
   switchBackendMode(loginMode);
@@ -2084,6 +2048,7 @@ function updateStaticLabels() {
   const settingsPaneStatsTitle = document.getElementById('settingsPaneStatsTitle');
   if (settingsPaneStatsTitle) settingsPaneStatsTitle.textContent = t('menu.settings_stats');
   applyAgentsI18n();
+  renderPrivacyGateSettings();
   // Account pane i18n
   const settingsNavAccountLabel = document.getElementById('settingsNavAccountLabel');
   if (settingsNavAccountLabel) settingsNavAccountLabel.textContent = t('account.nav');
@@ -2408,6 +2373,7 @@ function openSettings(pane) {
   updateMenuThemeItem();
   // Init calendar sync toggles
   updateCalSyncUI().catch(() => {});
+  renderPrivacyGateSettings();
   // Calendar sync click handlers: all handled via delegation.js
   // (data-action="toggle-cal-sync" → window.toggleCalSync,
   //  data-action="toggle-cal-sync-*" → explicit cases calling toggleCalSyncSub)
@@ -3082,6 +3048,12 @@ async function performImportFromText(text) {
         for (let i = 0; i < rows.length; i += 100) {
           const batch = rows.slice(i, i + 100)
             .filter(r => !PROTECTED_IDS.has(r.id))        // skip protected defaults (already exist)
+            // Category tables: skip ANY protected row, not just the legacy
+            // ids above — a backup from another backend carries its own
+            // protected ids (demo: demo-cat-*), and the target's protected
+            // pair always survives the delete loop, so inserting the
+            // backup's pair would duplicate the default/shared rows.
+            .filter(r => !(CATEGORY_TABLES.has(table) && (r.is_protected === true || r.is_protected === 1)))
             .map(r => {
               const { owner_id, ...rest } = r;            // strip owner_id — trigger stamps new uid
               return rest;
@@ -3134,7 +3106,13 @@ async function performImportFromText(text) {
           showToast(t('menu.settings_restore_migrated', migrated), 'info');
         }
       }
-      setDemoCategoriesFromData(reseedData);
+      // Category tables the backup carries are restored verbatim (the
+      // reseed already placed them); only a table the backup lacks is
+      // re-derived from item strings. Deriving unconditionally flattened
+      // nested sections — exported items name leaf buckets only.
+      const preserveTables = [...CATEGORY_TABLES]
+        .filter(table => Array.isArray(backup[table]) && backup[table].length > 0);
+      setDemoCategoriesFromData(reseedData, { preserveTables });
 
       // Re-inject saved calendar settings over whatever the backup had
       if (state.driveMode && Object.keys(savedCalSettings).length > 0) {
@@ -3285,7 +3263,8 @@ setPrivacyHooks({
     try { renderEditEventPrivacySlot(); renderEditBirthdayPrivacySlot(); } catch {}
   },
   // Forced where the refresh has a cooldown: the flag was just
-  // written, and a skipped reload would repaint the old setting.
+  // written, and a reload left to trail the cooldown would repaint
+  // the old setting in the meantime.
   refreshTable: async (table) => {
     if (table === 'todos' || table === 'todo_categories') await refreshTodos(true);
     else if (table === 'habits' || table === 'habit_categories') await refreshHabits(true);
@@ -3295,7 +3274,41 @@ setPrivacyHooks({
   },
 });
 
-function switchView(view, skipHash) {
+// ── Swipe tab-switch transition ────────────────────────────────
+// Only the touch swipe passes a direction (see the swipe handler
+// below): the incoming view settles in from a short offset on the
+// side the swipe came from. A two-view track like the tips' is
+// wrong here — views differ wildly in height, scroll position and
+// sticky furniture, and the outgoing view is already hidden by the
+// switch itself — so the incoming view slides the last stretch
+// alone. A second swipe mid-flight cancels the running animation
+// where it stands rather than queueing behind it. Under
+// prefers-reduced-motion the switch stays instant.
+let _viewSwipeAnim = null;
+
+function _swipeReducedMotion() {
+  return typeof window !== 'undefined' && !!window.matchMedia
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function _animateSwipedViewIn(view, dir) {
+  if (_viewSwipeAnim) {
+    try { _viewSwipeAnim.cancel(); } catch { /* already gone */ }
+    _viewSwipeAnim = null;
+  }
+  if (_swipeReducedMotion()) return;
+  const el = document.getElementById(`${view}View`);
+  if (!el || typeof el.animate !== 'function') return;
+  const from = dir === 'next' ? 44 : -44;
+  const anim = el.animate(
+    [{ transform: `translateX(${from}px)`, opacity: 0.45 },
+     { transform: 'translateX(0px)', opacity: 1 }],
+    { duration: 280, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)' });
+  _viewSwipeAnim = anim;
+  anim.onfinish = () => { if (_viewSwipeAnim === anim) _viewSwipeAnim = null; };
+}
+
+function switchView(view, skipHash, opts) {
   // Unknown views (a stale saved view from a removed tab, a stale hash)
   // fall back to Welcome instead of showing a blank page.
   if (!VALID_VIEWS.includes(view)) view = 'welcome';
@@ -3399,6 +3412,12 @@ function switchView(view, skipHash) {
   if (activeTab) activeTab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
 
   updateViewFooterStats();
+  syncGroupConversation(); // the 4s message poll lives and dies with its pane
+
+  // A swipe-initiated switch slides the incoming view in; tab-bar
+  // taps, deep links, Alt+Arrow and programmatic switches keep the
+  // instant switch above (they pass no direction).
+  if (!sameTab && opts && opts.swipeDir) _animateSwipedViewIn(view, opts.swipeDir);
 
   if (sameTab && window.scrollY > 0) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3483,13 +3502,16 @@ function renderLastUpdated() {
 // ===================================================================
 const STALE_TAB_MS = 2 * 60 * 1000; // 2 minutes
 
+// Both callers are external (stale-tab return, auth recovery): a tab
+// can be returned to with an edit still open, so the refetch is held
+// and replayed like a poll's, render chained behind the hold.
 const _viewRefreshMap = {
-  welcome:    () => refreshWelcome().then(() => { renderWelcome(); markLastUpdated(); }),
-  todos:      () => refreshTodos().then(() => { renderTodos(); markLastUpdated(); }),
-  habits:     () => refreshHabits().then(() => { renderHabits(); markLastUpdated(); }),
-  birthdays:  () => refreshBirthdays().then(() => { renderBirthdays(); markLastUpdated(); }),
-  flashcards: () => refreshFlashcards().then(() => markLastUpdated()),
-  lists:      () => refreshLists().then(() => { renderLists(); markLastUpdated(); }),
+  welcome:    () => refreshWelcome(false, { external: true }).then(() => { renderWelcome(); markLastUpdated(); }),
+  todos:      () => refreshTodos(false, { external: true }).then(() => { renderTodos(); markLastUpdated(); }),
+  habits:     () => refreshHabits(false, { external: true }).then(() => { renderHabits(); markLastUpdated(); }),
+  birthdays:  () => refreshBirthdays(false, { external: true }).then(() => { renderBirthdays(); markLastUpdated(); }),
+  flashcards: () => refreshFlashcards(false, { external: true }).then(() => markLastUpdated()),
+  lists:      () => refreshLists(false, { external: true }).then(() => { renderLists(); markLastUpdated(); }),
 };
 
 // Refresh whatever view is showing (auth recovery, stale-tab return).
@@ -3575,18 +3597,53 @@ window.switchView = switchView;
 // click of the swipe gesture is swallowed (capture, once, with a
 // 350ms fallback) so it cannot toggle or activate whatever sits under
 // the finger in the newly shown tab.
+//
+// Two surfaces scope the gesture to themselves (swipeScope, decided
+// from where the swipe STARTED): on the calendar the swipe navigates
+// the calendar by its current period instead of switching tabs, and
+// on an announcements tip card it steps to the previous / next tip
+// (clamped at both ends, like the card's own step buttons). A scoped
+// swipe is consumed here: the tab never also switches.
+//
+// Every swipe-initiated change is animated: the calendar period
+// slides (calendarNavAnimated), the tip card slides (groupsTipStep),
+// and a tab switch slides the incoming view in (switchView's
+// swipeDir). The same actions from buttons, the tab bar or the
+// keyboard stay instant — only the gesture carries a direction.
+//
+// The calendar's scope is the RENDERED content, not the grid box:
+// #calendarGrid flex-fills the height between the toolbar and the
+// footer, so under a short month most of its box is empty space, and
+// a swipe starting down there must keep the tab behaviour. The
+// touchstart handler captures the content rect from the calendar
+// module (window.calendarContentRect) in the same frame as the
+// start point; at touchend the start point is tested against that
+// rect plus a small margin (swipeStartInRect). The toolbar above
+// the grid is outside #calendarGrid entirely, so it keeps the tab
+// behaviour whatever the margin says.
 let _swipeStart = null;
 if (isTouchDevice()) {
   document.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) { _swipeStart = null; return; }
     const t = e.touches[0];
     _swipeStart = { x: t.clientX, y: t.clientY, time: Date.now(), target: e.target };
+    // The content rect belongs to the gesture's first frame: read it
+    // now, beside the start point, not at touchend — a scroll or a
+    // rotation in between would measure a different screen than the
+    // one the finger landed on. Absent provider (a mixed-version
+    // cache) leaves calRect undefined and the grid box decides, as
+    // it did before the rect existed.
+    if (e.target.closest && e.target.closest('#calendarGrid')
+        && typeof window.calendarContentRect === 'function') {
+      _swipeStart.calRect = window.calendarContentRect();
+    }
   }, { passive: true });
   document.addEventListener('touchend', (e) => {
     if (!_swipeStart || e.changedTouches.length !== 1) { _swipeStart = null; return; }
     const t = e.changedTouches[0];
     const dir = swipeDirection(t.clientX - _swipeStart.x, t.clientY - _swipeStart.y, Date.now() - _swipeStart.time);
     const startTarget = _swipeStart.target;
+    const startX = _swipeStart.x, startY = _swipeStart.y, startCalRect = _swipeStart.calRect;
     _swipeStart = null;
     if (!dir) return;
     // Guards: editable field, header (tabs), open modal/popover, drag.
@@ -3598,16 +3655,23 @@ if (isTouchDevice()) {
     if (practice && getComputedStyle(practice).display !== 'none') return;
     if (document.querySelector('.header-menu.open, .row-actions-menu.open')) return;
     if (document.body.classList.contains('item-drag-active')) return;
-    const tabs = getVisibleTabs();
-    if (tabs.length < 2) return;
-    const idx = tabs.findIndex(t => t.key === state.currentView);
-    const cur = idx === -1 ? 0 : idx;
-    const next = dir === 'next'
-      ? (cur + 1) % tabs.length
-      : (cur - 1 + tabs.length) % tabs.length;
-    // Swallow the trailing click of this gesture: after the view
-    // switches, the click would otherwise land on whatever sits under
-    // the finger in the new tab.
+    // One decision point for every horizontal swipe: the scope is
+    // read from the recorded start target, then exactly one action
+    // runs — a scoped surface consumes the gesture, anything else
+    // falls through to the tab switch below.
+    const inGrid = !!(startTarget.closest && startTarget.closest('#calendarGrid'));
+    const scope = swipeScope({
+      // Inside the grid AND on (or just beside) the rendered
+      // content: the grid's empty tail below a short month is tab
+      // territory. No rect provider → the grid box alone decides.
+      calendar: inGrid && (startCalRect === undefined
+        ? true
+        : swipeStartInRect(startX, startY, startCalRect)),
+      tip: !!(startTarget.closest && startTarget.closest('.groups-tip-card')),
+    });
+    // Swallow the trailing click of this gesture: after the action,
+    // the click would otherwise land on whatever sits under the
+    // finger (a day cell, a tip button, or the newly shown tab).
     const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); cleanupSwallow(); };
     const timer = setTimeout(cleanupSwallow, 350);
     function cleanupSwallow() {
@@ -3615,7 +3679,30 @@ if (isTouchDevice()) {
       clearTimeout(timer);
     }
     document.addEventListener('click', swallow, true);
-    switchView(tabs[next].key);
+    if (scope === 'calendar') {
+      // The swipe takes the animated nav (period slide); the plain
+      // calendarNav is the fallback for a mixed-version cache whose
+      // calendar module predates it.
+      const nav = window.calendarNavAnimated || window.calendarNav;
+      if (typeof nav === 'function') {
+        nav(dir === 'next' ? 1 : -1);
+        return;
+      }
+    }
+    if (scope === 'tip' && typeof window.groupsTipStep === 'function') {
+      window.groupsTipStep(dir === 'next' ? 1 : -1);
+      return;
+    }
+    const tabs = getVisibleTabs();
+    if (tabs.length < 2) return;
+    const idx = tabs.findIndex(t => t.key === state.currentView);
+    const cur = idx === -1 ? 0 : idx;
+    const next = dir === 'next'
+      ? (cur + 1) % tabs.length
+      : (cur - 1 + tabs.length) % tabs.length;
+    // The direction rides along so the incoming view slides in;
+    // every other switchView caller stays instant.
+    switchView(tabs[next].key, false, { swipeDir: dir });
   }, { passive: true });
 }
 
@@ -3779,7 +3866,22 @@ function expandParentIfNeeded(type, id, el) {
   }
 }
 
+/** The Tips view link (#groups/tips): land on the Groups tab with
+ *  the announcements group open on its Tips subview. The hash is
+ *  kept — switchView is told to skip its hash sync, as for item
+ *  deep links, so the URL goes on pointing at the Tips view and a
+ *  refresh re-lands on it. */
+function navigateToAnnounceTips() {
+  if (state.currentView !== 'groups') switchView('groups', true);
+  openAnnounceTips();
+}
+
 function handleStartupDeepLink() {
+  // The Tips view link, on startup as on hashchange
+  if (location.hash === ANNOUNCE_TIPS_HASH) {
+    navigateToAnnounceTips();
+    return;
+  }
   // Settings deep link on startup
   if (location.hash === '#settings' || location.hash.startsWith('#settings/')) {
     // The Settings → Sharing pane was removed — sharing lives in the Group tab
@@ -3801,6 +3903,16 @@ document.addEventListener('click', (e) => {
   if (deepLink) {
     e.preventDefault();
     const val = deepLink.dataset.deepLink;
+    // The Tips view link is a view address, not an item: route it
+    // to its pane instead of navigateToItem. (Without this, a
+    // reader already standing on #groups/tips — where a subview
+    // switch leaves the hash — would get no navigation at all
+    // from the hashchange path, the hash never changing.)
+    if (val === 'groups/tips') {
+      history.pushState(null, '', '#' + val);
+      navigateToAnnounceTips();
+      return;
+    }
     const parts = val.split('/');
     if (parts.length === 2) {
       const [type, id] = parts;

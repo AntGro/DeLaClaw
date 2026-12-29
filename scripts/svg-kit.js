@@ -302,6 +302,9 @@ const THEME = {
   border: compositeOver([212, 212, 216, 0.7], '#edeeed'),
   text: '#18181b',
   muted: '#71717a',
+  // .filter-btn inactive labels: color-mix(in srgb, var(--text) 78%,
+  // transparent) composited over the page background (style.css).
+  filterText: compositeOver([24, 24, 27, 0.78], '#edeeed'),
   accent: oklchToHex(0.55, 0.18, 264),       // --accent
   banner: oklchToHex(0.55, 0.15, 264),       // .demo-banner background
   logoColor: '#454dc6',                      // .header-logo color
@@ -1000,6 +1003,10 @@ function paintPhoneFooter(out, y, opts = {}) {
 // root's width/height drop to 90% (the viewBox — the drawing
 // itself — is untouched) and the whole canvas is clipped to the
 // iPhone corner profile, so it reads as a phone's on the page.
+// A thin black bezel — the same corner profile inset by half
+// its 3-unit stroke, so the full line lands inside the canvas —
+// rings the screen on top of the clipped content, the device
+// outline the clip alone doesn't draw.
 // Composed renders (the tour's pages) opt out with frame:false.
 const PHONE_FRAME_RADIUS = 60;
 // The iPhone corner is not a circular arc: its curvature is
@@ -1105,8 +1112,9 @@ function phoneFrame(svg, topColor = THEME.surface) {
   if (/width="[\d.]+" height="[\d.]+"/.test(root)) root = root.replace(/width="[\d.]+" height="[\d.]+"/, `width="${w}" height="${h}"`);
   else root = root.replace(/(viewBox="[^"]*")/, `$1 width="${w}" height="${h}"`);
   const clip = `<defs><clipPath id="phoneFrameClip"><path d="${phoneFramePath(W, totalH)}"/></clipPath></defs><g clip-path="url(#phoneFrameClip)">`;
+  const bezel = `<path d="${phoneFramePath(W - 3, totalH - 3)}" transform="translate(1.5 1.5)" fill="none" stroke="#000000" stroke-width="3"/>`;
   const close = svg.lastIndexOf('</svg>');
-  return root + clip + `<g transform="translate(0 ${STATUS_BAR_H})">` + svg.slice(openEnd, close) + '</g>' + statusBarSvg(W, topColor) + '</g>' + svg.slice(close);
+  return root + clip + `<g transform="translate(0 ${STATUS_BAR_H})">` + svg.slice(openEnd, close) + '</g>' + statusBarSvg(W, topColor) + '</g>' + bezel + svg.slice(close);
 }
 
 // ── Generator harness ────────────────────────────────────────

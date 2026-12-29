@@ -4,6 +4,7 @@
 // repair enforces the invariant when timing or clocks defeat the grace.
 
 import { normalizePrivacy } from './privacy-pure.js';
+import { isOwnSharedItem } from './shared-routing.js';
 
 export const SHARED_POINTER_GRACE_MS = 60_000;
 
@@ -12,11 +13,18 @@ export function sharedPointerKey(groupId, sharedId) {
 }
 
 // Milliseconds until an own share may be treated as missing its pointer.
-// Missing shared_at (items shared before the field existed) gets no grace.
-// A timestamp more than one grace period in the future is clock skew, not
-// evidence of a just-staged share, so it gets no grace either.
+// "Own" is routing's resolver (js/shared-routing.js): the origin stamp
+// where one exists, `created_by` only without it — so an event, which
+// stamps nothing, reads exactly as before. An item I originated keeps
+// its grace even if `created_by` was rewritten away, and a former
+// member's item handed to me as creator gets none: no pointer of mine
+// is in flight for it, so it lands (routed, if a rule says so) at once,
+// like any other arrival. Missing shared_at (items shared before the
+// field existed) gets no grace. A timestamp more than one grace period
+// in the future is clock skew, not evidence of a just-staged share, so
+// it gets no grace either.
 export function ownShareGraceDelay(item, myMemberId, now = Date.now()) {
-  if (!item || !myMemberId || item.created_by !== myMemberId) return 0;
+  if (!isOwnSharedItem(item, myMemberId)) return 0;
   const sharedAt = Date.parse(item.shared_at || '');
   if (!Number.isFinite(sharedAt)) return 0;
   const delay = sharedAt + SHARED_POINTER_GRACE_MS - now;

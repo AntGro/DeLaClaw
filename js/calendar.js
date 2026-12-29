@@ -6,7 +6,8 @@
 // ===================================================================
 
 import state, { CALENDAR_PREFS_KEY } from './state.js';
-import { esc, renderMd, highlightItem } from './utils.js';
+import { esc, renderMd, highlightItem, interactionInProgress } from './utils.js';
+import { createRefreshGate } from './refresh-cooldown.js';
 import { initItemHoverDelay } from './item-utils.js';
 import { lucideIcon } from './icons.js';
 import { sharedBadge } from './sharing-ui.js';
@@ -17,7 +18,7 @@ import { normalizeAttachments, attachmentsHtml } from './attachments.js';
 import { computeNextDue, isStructuredRule, normalizeFrequencyRule, catIdForHabit, getHabitCategoryColor, getHabitCatPath, getHabitCatOrderKey, isAutoHabit, editHabitInline, habitActionsHtml, habitAttachmentPending, habitPrivacyChain, habitNodePrivacyChain } from './habits.js';
 import { compareOrderKeys } from './sections-pure.js';
 import { eventShareActionBtn, eventAttachmentPending } from './events.js';
-import { captureInnerScrollPositions, restoreInnerScrollPositions } from './item-utils.js';
+import { captureInnerScrollPositions, restoreInnerScrollPositions, refreshScrollEdgeShadows } from './item-utils.js';
 import { toDateStr, getMonthGrid, expandHabitOccurrences, birthdaysInRange, toggleShow, buildFilterDiscBackground, addDays, getWeekDates, isHabitSnoozed, parseLocalDate, overdueDays, eventDatesInRange, eventSpan, eventChipParts, instantToDateStr, instantToTimeStr, localTimeZone, fitChipCount, habitDueStatus, itemEdgeColor, todoCalendarPlacement } from './calendar-pure.js';
 
 let calYear;
@@ -330,7 +331,15 @@ function chipHTML(ev, hidden) {
   const sr = (key) => `<span class="cal-sr-only">, ${esc(t(key))}</span>`;
   const lead = parts.leadingArrow || parts.time
     ? `<span class="cal-chip-meta">${parts.leadingArrow ? arrow : ''}${parts.time ? `<span>${esc(parts.time)}</span>` : ''}</span>` : '';
-  const body = `<span class="cal-chip-title">${lead}${lead ? ' ' : ''}${title}</span>`
+  // A birthday chip annotates the name with the age being turned:
+  // the occurrence's sub, the very string the day panel row shows.
+  // It rides at the end of the title, so the title's clamp gives up
+  // the annotation before the name on a narrow cell. A masked
+  // birthday's sub is '' at collection (the age identifies as surely
+  // as the name), so a masked chip stays bare.
+  const age = ev.type === 'birthday' && !ev.masked && ev.sub
+    ? ` <span class="cal-chip-age">${esc(ev.sub)}</span>` : '';
+  const body = `<span class="cal-chip-title">${lead}${lead ? ' ' : ''}${title}${age}</span>`
     + (parts.leadingArrow ? sr('calendar.continued_from_previous_day') : '')
     + (parts.trailingArrow ? arrow + sr('calendar.continues_next_day') : '');
   // Background encodes the item's category color (birthdays have no
@@ -373,13 +382,22 @@ function fitCalendarChips() {
 }
 
 let calResizeTimer = null;
+// The resize repaint through the one refresh gate (no cooldown). Every
+// other external calendar repaint arrives inside a gated data refresh
+// (events, birthdays, TODOs, habits), so this is the only direct one.
+const repaintCalendarAfterResize = createRefreshGate(async () => {
+  if (state.currentView === 'calendar') renderCalendar();
+}, { cooldownMs: 0, held: interactionInProgress });
 function armCalendarResize() {
   if (armCalendarResize.done) return;
   armCalendarResize.done = true;
   window.addEventListener('resize', () => {
     clearTimeout(calResizeTimer);
     calResizeTimer = setTimeout(() => {
-      if (state.currentView === 'calendar') renderCalendar();
+      // External: a resize (a phone rotating, a window dragged) must
+      // not tear down an inline edit in the grid or the day panel; the
+      // repaint replays when the interaction ends.
+      if (state.currentView === 'calendar') repaintCalendarAfterResize(false, { external: true });
     }, 200);
   });
 }
@@ -560,18 +578,29 @@ function pickCalendarDay(dateStr) {
   renderCalendar();
 }
 
+/** Render the current period into any element with the grid's own
+ *  layout — the real grid for a plain repaint, the incoming pane of
+ *  a period slide for the swipe transition. */
+function _renderCalPeriodInto(el) {
+  if (calView === 'week') renderWeekView(el);
+  else if (calView === 'day') renderDayView(el);
+  else if (calView === 'year') renderYearView(el);
+  else renderMonthView(el);
+}
+
 function renderCalendar() {
   ensureInit();
   const grid = document.getElementById('calendarGrid');
   if (!grid) return;
+  // A plain repaint supersedes a running period slide: cancel it
+  // where it stands rather than letting its finish repaint over
+  // this one.
+  _cancelCalSlide();
   syncCalendarToolbar();
   updateCalendarLabel();
   armCalendarResize();
   const gridScroll = captureInnerScrollPositions(grid);
-  if (calView === 'week') renderWeekView(grid);
-  else if (calView === 'day') renderDayView(grid);
-  else if (calView === 'year') renderYearView(grid);
-  else renderMonthView(grid);
+  _renderCalPeriodInto(grid);
   fitCalendarChips();
   restoreInnerScrollPositions(grid, gridScroll);
   // Keep an open day panel in sync (e.g. after add/edit/delete)
@@ -640,8 +669,10 @@ function renderDayView(grid) {
 // Navigation + add menu
 // -------------------------------------------------------------------
 
-function calendarNav(delta) {
-  ensureInit();
+/** Move the anchor one period in the current view's granularity.
+ *  Shared by the instant nav and the swipe slide, so the two can
+ *  never disagree about where a step lands. */
+function _advanceCalAnchor(delta) {
   if (calView === 'week') setAnchor(addDays(calDate, 7 * delta));
   else if (calView === 'day') setAnchor(addDays(calDate, delta));
   else if (calView === 'year') setAnchor(toDateStr(calYear + delta, 0, 1));
@@ -649,7 +680,119 @@ function calendarNav(delta) {
     const d = new Date(calYear, calMonth + delta, 1);
     setAnchor(toDateStr(d.getFullYear(), d.getMonth(), 1));
   }
+}
+
+function calendarNav(delta) {
+  ensureInit();
+  _advanceCalAnchor(delta);
   renderCalendar();
+}
+
+// ── Period slide transition (swipe only) ───────────────────────
+// calendarNavAnimated is the swipe handler's entry point: the old
+// and new periods ride a track across the grid (translateX, the
+// tip-slide pattern in groups.js) instead of swapping in one
+// frame. The anchor moves first — state leads, the toolbar and
+// label update with it — the incoming period renders into the
+// second pane, and when the track lands the grid settles back to
+// the plain renderCalendar(). Button and keyboard navigation keep
+// the instant calendarNav above.
+//
+// The track's height cross-animates between the two periods'
+// heights wherever the grid's own height is content-driven (the
+// day list, the year grid: the box grows with its content, so an
+// un-animated change would jump the page under it). Where the
+// grid is flex-filled (a phone month: the box reaches the footer
+// whatever the rows say), both panes render at that full box
+// height and only the painted content slides — the box cannot
+// move, so there is no height to animate. A nav requested
+// mid-slide settles the running one instantly first, and any
+// other repaint cancels the slide where it stands (renderCalendar
+// calls _cancelCalSlide). Under prefers-reduced-motion, or
+// without the Web Animations API, the change is the instant nav
+// it always was.
+let _calSlide = null;
+
+function _calReducedMotion() {
+  return typeof window !== 'undefined' && !!window.matchMedia
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function _cancelCalSlide() {
+  if (!_calSlide) return;
+  const slide = _calSlide;
+  _calSlide = null;
+  slide.grid.classList.remove('is-sliding');
+  for (const anim of [slide.trackAnim, slide.heightAnim]) {
+    if (anim) { try { anim.cancel(); } catch { /* already gone */ } }
+  }
+}
+
+function _settleCalSlide() {
+  if (!_calSlide) return;
+  _cancelCalSlide();
+  renderCalendar();
+}
+
+function calendarNavAnimated(delta) {
+  ensureInit();
+  const grid = document.getElementById('calendarGrid');
+  if (!grid) { calendarNav(delta); return; }
+  _settleCalSlide();
+  if (_calReducedMotion() || typeof grid.animate !== 'function'
+      || !grid.offsetParent || !grid.firstElementChild) {
+    calendarNav(delta);
+    return;
+  }
+  const step = delta < 0 ? -1 : 1;
+  const fromRect = _calContentRectIn(grid);
+  const fromH = fromRect ? fromRect.bottom - fromRect.top : 0;
+  // The outgoing pane holds the very nodes on screen — nothing is
+  // re-rendered on its side of the track.
+  const fromPane = document.createElement('div');
+  fromPane.className = 'cal-slide-pane';
+  while (grid.firstChild) fromPane.appendChild(grid.firstChild);
+  // With the grid emptied, its height is the flex floor: the box
+  // the layout assigns it however short the content is. The track
+  // starts at the taller of floor and outgoing content (the
+  // height the grid actually showed) and lands at the taller of
+  // floor and incoming content (the height the settled grid will
+  // show).
+  const flexFloor = grid.clientHeight;
+  const startH = Math.max(flexFloor, fromH);
+  _advanceCalAnchor(step);
+  syncCalendarToolbar();
+  updateCalendarLabel();
+  const toPane = document.createElement('div');
+  toPane.className = 'cal-slide-pane';
+  const track = document.createElement('div');
+  track.className = 'cal-slide-track';
+  if (step > 0) track.append(fromPane, toPane); else track.append(toPane, fromPane);
+  track.style.height = `${startH}px`;
+  grid.appendChild(track);
+  grid.classList.add('is-sliding');
+  _renderCalPeriodInto(toPane);
+  // The plain render's restore pass also marks the scroll-edge
+  // hosts, and the host class carries height (the edge strips):
+  // without it the incoming pane lays out a few pixels shorter
+  // than the render it settles into, and the height below is
+  // measured against the wrong box.
+  refreshScrollEdgeShadows(toPane);
+  fitCalendarChips();
+  const toRect = _calContentRectIn(toPane);
+  const toH = toRect ? toRect.bottom - toRect.top : 0;
+  const endH = Math.max(flexFloor, toH);
+  const timing = { duration: 300, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'forwards' };
+  const trackAnim = track.animate(
+    [{ transform: step > 0 ? 'translateX(0)' : 'translateX(-100%)' },
+     { transform: step > 0 ? 'translateX(-100%)' : 'translateX(0)' }],
+    timing);
+  const heightAnim = endH === startH ? null
+    : track.animate([{ height: `${startH}px` }, { height: `${endH}px` }], timing);
+  _calSlide = { grid, trackAnim, heightAnim };
+  trackAnim.onfinish = () => {
+    if (_calSlide && _calSlide.trackAnim === trackAnim) _settleCalSlide();
+  };
 }
 
 function setCalendarView(view, opts) {
@@ -1025,12 +1168,12 @@ function editCalendarHabitInline(row, id) {
   editHabitInline(id, row, { nameEl: titleEl, containerEl: row, refreshFn: refreshCalendarSurfaces, attachments: true });
 }
 
-function editCalendarRowInline(row, type, id) {
+async function editCalendarRowInline(row, type, id) {
   // Editing is an explicit ask to see the text, so a masked row
   // reveals first — without a re-render, which would destroy the
   // row the inline editor is about to anchor on.
   const key = row?.querySelector('.privacy-eye-btn')?.dataset.privacyKey;
-  if (key) revealPrivacy(key, { rerender: false });
+  if (key && !await revealPrivacy(key, { rerender: false })) return;
   if (type === 'todo') editCalendarTodoInline(row, id);
   else if (type === 'habit') editCalendarHabitInline(row, id);
 }
@@ -1237,8 +1380,41 @@ for (const evt of ['events-changed', 'birthdays-changed']) {
   });
 }
 
+/** The bounding box of what the current view actually rendered
+ *  inside #calendarGrid — the weekday header, the day cells, the
+ *  mini-months, the day list — measured live on every call, so it
+ *  tracks the current view, scroll and rotation. #calendarGrid
+ *  itself flex-fills the whole height between the toolbar and the
+ *  footer, so its box is mostly empty space under a short month;
+ *  the swipe scope in main.js reads this rect (plus a small margin)
+ *  so a swipe starting in that emptiness switches tabs instead of
+ *  paging the calendar. The week and month rows are deliberately
+ *  not measured: their boxes stretch with the flex chain while
+ *  their cells (.cal-day) are the painted content. Null when
+ *  nothing is rendered. */
+function _calContentRectIn(root) {
+  let out = null;
+  root.querySelectorAll('.cal-weekdays, .cal-day, .cal-mini, .cal-dayview').forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    if (!out) { out = { top: r.top, left: r.left, bottom: r.bottom, right: r.right }; return; }
+    out.top = Math.min(out.top, r.top);
+    out.left = Math.min(out.left, r.left);
+    out.bottom = Math.max(out.bottom, r.bottom);
+    out.right = Math.max(out.right, r.right);
+  });
+  return out;
+}
+
+function calendarContentRect() {
+  const grid = document.getElementById('calendarGrid');
+  return grid ? _calContentRectIn(grid) : null;
+}
+
 window.renderCalendar = renderCalendar;
 window.calendarNav = calendarNav;
+window.calendarNavAnimated = calendarNavAnimated;
+window.calendarContentRect = calendarContentRect;
 window.calendarToday = calendarToday;
 window.toggleCalendarFilter = toggleCalendarFilter;
 window.filterCalendarSearch = filterCalendarSearch;

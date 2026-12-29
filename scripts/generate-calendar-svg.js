@@ -226,6 +226,7 @@ function paintWrappedLines(out, lines, x, firstBaseline, lineH, size, fill, firs
           size, weight: word.seg.bold ? 600 : 400,
           fill: word.seg.link ? T.accent : fill,
           italic: word.seg.italic || undefined,
+          opacity: word.seg.dim ? 0.72 : undefined,
         }));
       }
       cx += word.w;
@@ -340,7 +341,10 @@ function collectMonth(data, anchor) {
   for (const b of data.birthdays) {
     const bMasked = privacy.rowMasked('birthdays', b);
     for (const occ of CAL.birthdaysInRange(b.birthday, start, end)) {
-      push(occ.date, { type: 'birthday', id: b.id, title: bMasked ? '' : (b.name || ''), masked: bMasked, avatar: bMasked ? null : (b.avatar_url || null), catColor: PINK });
+      // The sub mirrors collectRangeEvents: the localised turning
+      // age (the replica is English: 'Turns {0}'), '' when masked —
+      // a turning age identifies as surely as a name.
+      push(occ.date, { type: 'birthday', id: b.id, title: bMasked ? '' : (b.name || ''), sub: bMasked ? '' : `Turns ${occ.turningAge}`, masked: bMasked, avatar: bMasked ? null : (b.avatar_url || null), catColor: PINK });
     }
   }
 
@@ -397,7 +401,14 @@ function chipTitleSegs(e) {
   // The title alone: an event's time and continuation arrows are
   // their own flex items in the app (chipHTML), so the painter
   // places them beside the wrapped title rather than inside it.
-  if (e.type === 'birthday' || e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
+  // A birthday's turning age rides at the title's end as a dim
+  // segment (.cal-chip-age), so the wrap spends it before the name.
+  if (e.type === 'birthday') {
+    const segs = [{ text: e.title, bold: false, italic: false, link: false, code: false, dim: false }];
+    if (e.sub) segs.push({ text: e.sub, bold: false, italic: false, link: false, code: false, dim: true });
+    return segs;
+  }
+  if (e.type === 'event') return [{ text: e.title, bold: false, italic: false, link: false, code: false }];
   return mdSegments(e.title);
 }
 function chipParts(e) {

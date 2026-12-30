@@ -8,7 +8,9 @@
 // checkmate and stalemate detection, and the automatic draws —
 // insufficient material, the fifty-move rule and threefold
 // repetition. On top of the rules sits a small alpha-beta bot
-// (material + piece-square tables) with three difficulty levels.
+// (material + piece-square tables, quiescence at the horizon,
+// terminal scores at every node, in-search repetition, iterative
+// deepening under a per-level node budget) with three levels.
 //
 // The board is an array of 64 squares, index 0 = a1 … 63 = h8
 // (rank = index >> 3, file = index & 7). Pieces are single letters:
@@ -363,14 +365,34 @@ export function perft(state, depth) {
 }
 
 function insufficientMaterial(board) {
-  const pieces = board.filter(Boolean);
-  if (pieces.some(p => ['P', 'R', 'Q', 'p', 'r', 'q'].includes(p))) return false;
-  const minors = pieces.filter(p => p.toUpperCase() !== 'K');
-  if (minors.length <= 1) return true; // bare kings, or one bishop/knight
+  // One pass, no allocations — the search calls this at every node.
+  let minors = 0, bishops = 0, bishopParity = -1, sameColourBishops = true;
+  for (let sq = 0; sq < 64; sq++) {
+    const p = board[sq];
+    if (!p) continue;
+    const kind = p.toUpperCase();
+    if (kind === 'P' || kind === 'R' || kind === 'Q') return false;
+    if (kind === 'K') continue;
+    minors++;
+    if (kind === 'B') {
+      bishops++;
+      const parity = ((sq >> 3) + (sq & 7)) % 2;
+      if (bishopParity < 0) bishopParity = parity;
+      else if (parity !== bishopParity) sameColourBishops = false;
+    }
+  }
+  if (minors <= 1) return true; // bare kings, or one bishop/knight
   // K+B vs K+B with bishops on the same colour is dead too.
-  if (minors.length === 2 && minors.every(p => p.toUpperCase() === 'B')) {
-    const squares = board.map((p, i) => p && p.toUpperCase() === 'B' ? i : -1).filter(i => i >= 0);
-    return ((squares[0] >> 3) + (squares[0] & 7)) % 2 === ((squares[1] >> 3) + (squares[1] & 7)) % 2;
+  return minors === 2 && bishops === 2 && sameColourBishops;
+}
+
+/** Whether the side to move has any legal move at all — the
+ *  terminal test at the search horizon, at first-success cost
+ *  instead of a full legal generation. */
+function anyLegalMove(state) {
+  for (const move of generatePseudoMoves(state)) {
+    const next = applyMoveShallow(state, move);
+    if (!isAttacked(next, kingSquare(next, state.turn), next.turn)) return true;
   }
   return false;
 }
@@ -440,14 +462,80 @@ function orderMoves(state, moves) {
   return moves;
 }
 
-function search(state, depth, alpha, beta, ply) {
-  if (depth === 0) return evaluate(state);
-  const moves = orderMoves(state, generateLegalMoves(state));
-  if (!moves.length) return inCheck(state) ? -100000 + ply : 0;
+const MATE_SCORE = 100000;
+const MAX_QDEPTH = 16; // quiescence plies past the horizon — capture chains run out long before
+
+/** Legal captures and promotions only, legality-tested per
+ *  capture — much cheaper than a full legal generation, which is
+ *  what keeps quiescence affordable in this engine. */
+function generateLegalCaptures(state) {
+  return generatePseudoMoves(state).filter(m => {
+    if (!m.captured && !m.promotion) return false;
+    const next = applyMoveShallow(state, m);
+    return !isAttacked(next, kingSquare(next, state.turn), next.turn);
+  });
+}
+
+const DELTA_MARGIN = 200; // delta pruning: a capture that cannot lift the score near alpha is not searched
+
+/** Quiescence: at the horizon, keep searching captures (and
+ *  promotions) until the position is quiet, so a capture made on
+ *  the last searched ply is never scored before its recapture.
+ *  Stand pat on the static evaluation when not in check; a side
+ *  in check has no stand-pat — it searches every evasion, and
+ *  having none is mate, scored with its distance. The fifty-move
+ *  and insufficient-material draws hold here too. Two prunings
+ *  keep the capture tree bushy-but-bounded: only captures that
+ *  win or trade material, promote, or give check are extended
+ *  (a capture that loses material is one its own side would not
+ *  choose over standing pat — its refutation, the recapture, is
+ *  a winning capture and IS searched when the grab itself was
+ *  made in the main search), and delta pruning drops captures
+ *  whose best possible gain cannot approach alpha. */
+function qsearch(state, alpha, beta, ply, ctx, movesHint, qdepth) {
+  ctx.nodes++;
+  if (ctx.aborted || ctx.nodes > ctx.budget) { ctx.aborted = true; return 0; }
   if (state.half >= 100 || insufficientMaterial(state.board)) return 0;
-  let best = -Infinity;
-  for (const move of moves) {
-    const score = -search(applyMoveShallow(state, move), depth - 1, -beta, -alpha, ply + 1);
+  if (inCheck(state)) {
+    const moves = orderMoves(state, movesHint || generateLegalMoves(state));
+    if (!moves.length) return -MATE_SCORE + ply;
+    if (qdepth >= MAX_QDEPTH) return evaluate(state);
+    let best = -Infinity;
+    for (const move of moves) {
+      const score = -qsearch(applyMoveShallow(state, move), -beta, -alpha, ply + 1, ctx, null, qdepth + 1);
+      if (ctx.aborted) return 0;
+      if (score > best) best = score;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+  const standPat = evaluate(state);
+  if (qdepth >= MAX_QDEPTH) return standPat;
+  let best = standPat;
+  if (best >= beta) return best;
+  if (best > alpha) alpha = best;
+  const legal = movesHint || generateLegalCaptures(state);
+  const captures = orderMoves(state, legal.filter(m => m.captured || m.promotion));
+  for (const move of captures) {
+    const gain = (move.captured ? VALUES[move.captured.toUpperCase()] : 0)
+      + (move.promotion ? VALUES[move.promotion.toUpperCase()] : 0);
+    if (standPat + gain + DELTA_MARGIN < alpha) continue; // cannot approach alpha
+    if (move.captured && !move.promotion
+      && VALUES[move.captured.toUpperCase()] < VALUES[move.piece.toUpperCase()]) {
+      // A material-losing capture: extend it only when it gives
+      // check (a forcing move stand-pat cannot judge).
+      const next = applyMoveShallow(state, move);
+      if (!inCheck(next)) continue;
+      const score = -qsearch(next, -beta, -alpha, ply + 1, ctx, null, qdepth + 1);
+      if (ctx.aborted) return 0;
+      if (score > best) best = score;
+      if (best > alpha) alpha = best;
+      if (alpha >= beta) break;
+      continue;
+    }
+    const score = -qsearch(applyMoveShallow(state, move), -beta, -alpha, ply + 1, ctx, null, qdepth + 1);
+    if (ctx.aborted) return 0;
     if (score > best) best = score;
     if (best > alpha) alpha = best;
     if (alpha >= beta) break;
@@ -455,29 +543,150 @@ function search(state, depth, alpha, beta, ply) {
   return best;
 }
 
+/** Negamax with alpha-beta. Terminal positions score correctly
+ *  at EVERY node — the mate/stalemate test runs before the
+ *  depth-zero hand-off, so a mate or stalemate sitting exactly on
+ *  the horizon is a mate or a draw, never a material count — and
+ *  the horizon itself is a quiescence search, not a static eval.
+ *  Repetition is scored inside the search: a node whose position
+ *  already occurred in the game (ctx.seen is seeded with the
+ *  game's position keys) or earlier on this very line is a draw
+ *  for the side to move — the first repetition counts, the
+ *  pragmatic treatment, so the bot never evaluates a line as
+ *  winning that the game's own threefold rule would end level.
+ *  ctx carries the node budget: past it the search aborts and
+ *  the caller discards the partial iteration. */
+function search(state, depth, alpha, beta, ply, ctx) {
+  ctx.nodes++;
+  if (ctx.aborted || ctx.nodes > ctx.budget) { ctx.aborted = true; return 0; }
+  let key = null;
+  if (ply > 0) {
+    if (state.half >= 100 || insufficientMaterial(state.board)) return 0;
+    key = positionKey(state);
+    if (ctx.seen.has(key)) return 0;
+  }
+  if (depth <= 0) {
+    if (!anyLegalMove(state)) return inCheck(state) ? -MATE_SCORE + ply : 0;
+    return qsearch(state, alpha, beta, ply, ctx, null, 0);
+  }
+  const moves = orderMoves(state, generateLegalMoves(state));
+  if (!moves.length) return inCheck(state) ? -MATE_SCORE + ply : 0;
+  if (key !== null) ctx.seen.set(key, (ctx.seen.get(key) || 0) + 1);
+  let best = -Infinity;
+  for (const move of moves) {
+    const score = -search(applyMoveShallow(state, move), depth - 1, -beta, -alpha, ply + 1, ctx);
+    if (ctx.aborted) break;
+    if (score > best) best = score;
+    if (best > alpha) alpha = best;
+    if (alpha >= beta) break;
+  }
+  if (key !== null) {
+    const n = (ctx.seen.get(key) || 1) - 1;
+    if (n > 0) ctx.seen.set(key, n); else ctx.seen.delete(key);
+  }
+  return best;
+}
+
 export const BOT_LEVELS = [1, 2, 3];
-const LEVEL_DEPTH = { 1: 1, 2: 2, 3: 3 };
+// The ladder: depth is the iterative-deepening target, nodes the
+// hard budget for the whole decision (the search aborts past it
+// and the deepest COMPLETED iteration stands), window the
+// centipawn band under the best score that the final pick is
+// randomised across, so games vary without playing worse moves.
+// Budgets are calibrated to this engine's node cost (~10–20µs a
+// node — immutable board copies, full legality tests): ~45k
+// nodes is the worst-case second, spent by iterative deepening
+// on the deepest round it can complete; a capture-rich outlier
+// (kiwipete-class) falls back a round instead of thinking long.
+const LEVEL_CONFIG = {
+  1: { depth: 1, nodes: 8000, window: 80 },
+  2: { depth: 3, nodes: 30000, window: 15 },
+  3: { depth: 5, nodes: 45000, window: 15 },
+};
+const BLUNDER_CHANCE = 0.25;
+const BLUNDER_MIN = 150;  // an Easy mistake costs at least this much…
+const BLUNDER_MAX = 400;  // …and never more: human-shaped, bounded-bad
+
+const moveId = m => `${m.from}:${m.to}:${m.promotion || ''}`;
+
+/** One iterative-deepening round: every root move scored at the
+ *  given depth with a full window (the pick among near-equal
+ *  moves, and Easy's blunder band, both need honest scores, not
+ *  bounds), ordered by the previous round's ranking. A round the
+ *  node budget cuts short comes back incomplete with only the
+ *  moves it finished — the caller keeps the last complete round. */
+function scoreRootMoves(state, depth, ctx, prior) {
+  const moves = orderMoves(state, generateLegalMoves(state));
+  if (prior) {
+    const rank = new Map(prior.map((s, i) => [moveId(s.move), i]));
+    const FAR = Number.MAX_SAFE_INTEGER;
+    moves.sort((a, b) => (rank.get(moveId(a)) ?? FAR) - (rank.get(moveId(b)) ?? FAR));
+  }
+  const scored = [];
+  for (const move of moves) {
+    const score = -search(applyMoveShallow(state, move), depth - 1, -Infinity, Infinity, 1, ctx);
+    if (ctx.aborted) return { scored: scored.sort((a, b) => b.score - a.score), complete: false };
+    scored.push({ move, score });
+  }
+  return { scored: scored.sort((a, b) => b.score - a.score), complete: true };
+}
+
+/** The bot's scored root moves at a level, best first — the
+ *  deepest completed iterative-deepening round, under the
+ *  level's node budget. Exported for the suite; findBestMove is
+ *  the playing entry point. `opts.nodeBudget` overrides the
+ *  level's budget (tests drive the abort path with a tiny one). */
+export function scoreMoves(state, level = 2, opts = {}) {
+  const cfg = LEVEL_CONFIG[level] || LEVEL_CONFIG[2];
+  const seen = new Map();
+  const history = Array.isArray(state.history) ? state.history : [];
+  for (const k of history) seen.set(k, (seen.get(k) || 0) + 1);
+  const rootKey = positionKey(state);
+  if (!history.length || history[history.length - 1] !== rootKey) {
+    seen.set(rootKey, (seen.get(rootKey) || 0) + 1);
+  }
+  const ctx = {
+    nodes: 0,
+    budget: Number.isFinite(opts.nodeBudget) ? opts.nodeBudget : cfg.nodes,
+    aborted: false,
+    seen,
+  };
+  let scored = null;
+  let prior = null;
+  for (let depth = 1; depth <= cfg.depth; depth++) {
+    const round = scoreRootMoves(state, depth, ctx, prior);
+    if (round.complete) { scored = round.scored; prior = round.scored; }
+    if (ctx.aborted) {
+      if (!scored && round.scored.length) scored = round.scored;
+      break;
+    }
+    if (scored && scored[0].score >= MATE_SCORE - 100) break; // a forced mate is in hand
+  }
+  return scored || [];
+}
 
 /** The bot's move for the side to move, or null when the game is
- *  over. Level 1 searches one ply and plays loosely — a real
- *  chance of a blunder; level 2 searches two plies; level 3 three.
- *  Among near-equal best moves the choice is randomised slightly
- *  at every level so games vary. `rng` is injectable for tests. */
-export function findBestMove(state, level = 2, rng = Math.random) {
-  const moves = orderMoves(state, generateLegalMoves(state));
-  if (!moves.length) return null;
-  const depth = LEVEL_DEPTH[level] || 2;
-  const scored = moves.map(move => ({
-    move,
-    score: -search(applyMoveShallow(state, move), depth - 1, -Infinity, Infinity, 1),
-  }));
-  scored.sort((a, b) => b.score - a.score);
-  if (level === 1 && rng() < 0.25 && scored.length > 3) {
-    // The blunder: a plainly worse move, one time in four.
-    const rest = scored.slice(3);
-    return rest[Math.floor(rng() * rest.length)].move;
+ *  over. Easy searches one ply (plus quiescence) and, one time in
+ *  four, makes a human-shaped mistake: a move from the bounded
+ *  band 150–400 centipawns below the best — bad, never the worst
+ *  on the board, and never instead of a mate in hand (a mating
+ *  move leaves the band empty, and an empty band means no blunder
+ *  at all). Normal searches three plies, Hard five, both under a
+ *  node budget that keeps the worst case near a second. Among
+ *  near-equal best moves the choice is randomised slightly at
+ *  every level so games vary. `rng` is injectable for tests, as
+ *  is `opts.nodeBudget`. */
+export function findBestMove(state, level = 2, rng = Math.random, opts = {}) {
+  const legal = generateLegalMoves(state);
+  if (!legal.length) return null;
+  const cfg = LEVEL_CONFIG[level] || LEVEL_CONFIG[2];
+  const scored = scoreMoves(state, level, opts);
+  if (!scored.length) return orderMoves(state, legal.slice())[0];
+  if (level === 1 && scored.length > 1 && rng() < BLUNDER_CHANCE) {
+    const best = scored[0].score;
+    const bad = scored.filter(s => best - s.score >= BLUNDER_MIN && best - s.score <= BLUNDER_MAX);
+    if (bad.length) return bad[Math.floor(rng() * bad.length)].move;
   }
-  const window = level === 1 ? 80 : 15;
-  const nearBest = scored.filter(s => s.score >= scored[0].score - window);
+  const nearBest = scored.filter(s => s.score >= scored[0].score - cfg.window);
   return nearBest[Math.floor(rng() * nearBest.length)].move;
 }

@@ -2995,6 +2995,10 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .chess-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
 .chess-side{flex:1 1 220px;min-width:200px;display:flex;flex-direction:column;gap:16px;}
 .chess-controls{display:flex;flex-direction:column;gap:10px;}
+.chess-player-card{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:8px 12px;}
+.chess-player-main{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.chess-player-name{font-weight:700;font-size:.92rem;}
+.chess-you-avatar{background:var(--surface2);color:var(--muted);}
 .chess-control-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
 .chess-control-label{font-size:.82rem;color:var(--muted);font-weight:600;min-width:74px;}
 .chess-seg{margin:0;}

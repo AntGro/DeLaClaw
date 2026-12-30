@@ -21838,6 +21838,110 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the level-3 bot finds the mate in one');
   });
 
+  test('chess: terminals score at the horizon and quiescence sees the recapture', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const san = (st, m) => c.moveToSAN(st, m);
+    // The mate in one is the TOP-SCORED move at every level — at
+    // depth 1 it lands exactly on the horizon, where the old
+    // search returned a material count and could not see mate at
+    // all. Easy is driven with the blunder roll suppressed.
+    const mateIn1 = c.parseFEN('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+    for (const lvl of [1, 2, 3]) {
+      const top = c.scoreMoves(mateIn1, lvl)[0];
+      assert(san(mateIn1, top.move) === 'Qxf7#' && top.score > 90000,
+        `level ${lvl}: the mate in one is top-scored, as a mate (score ${top.score})`);
+      assert(san(mateIn1, c.findBestMove(mateIn1, lvl, () => 0.5)) === 'Qxf7#',
+        `level ${lvl}: the mate in one is played`);
+    }
+    // Stalemate at the horizon is a draw, not a material win:
+    // Qf7 stalemates the bare king and must score 0, and the bot
+    // plays one of the mates instead.
+    const stale = c.parseFEN('7k/8/6K1/5Q2/8/8/8/8 w - - 0 1');
+    const staleScored = c.scoreMoves(stale, 2);
+    assert(staleScored.find(s => san(stale, s.move) === 'Qf7')?.score === 0,
+      'the stalemating move scores exactly 0');
+    assert(san(stale, c.findBestMove(stale, 2, () => 0.5)).endsWith('#'),
+      'the bot mates rather than stalemating');
+    // The horizon trap: Qxd7+ wins the bishop statically but the
+    // rook recaptures the queen. Quiescence follows the recapture,
+    // so the grab scores as the queen loss it is — a deficit of
+    // more than the queen's net value against the best move — and
+    // is never the pick at Normal or Hard.
+    const poison = c.parseFEN('3rk3/3b4/8/8/8/8/5PPP/3QK3 w - - 0 1');
+    for (const lvl of [2, 3]) {
+      const scored = c.scoreMoves(poison, lvl);
+      const grab = scored.find(s => s.move.from === c.parseSquare('d1') && s.move.to === c.parseSquare('d7'));
+      assert(grab && scored[0].score - grab.score > 400,
+        `level ${lvl}: the poisoned grab scores as losing the queen (deficit ${scored[0].score - grab?.score})`);
+      assert(san(poison, c.findBestMove(poison, lvl, () => 0.5)) !== 'Qxd7+',
+        `level ${lvl}: the poisoned grab is refused`);
+    }
+  });
+
+  test('chess: repetition inside the search, the bounded blunder, the node budget', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const san = (st, m) => c.moveToSAN(st, m);
+    // In-search repetition: Black is down a rook and lost on every
+    // line — except Qe7, which recreates a position the game has
+    // already seen (the hand-set history is what replaying a real
+    // game would have built). The search scores the repeat as a
+    // draw at the node itself, so it stands at exactly 0 while
+    // every alternative stays lost, and the bot takes it. Strip
+    // the history and the same move scores as the lost position
+    // it is — the 0 comes from the repetition rule, not the eval.
+    const root = c.parseFEN('3qk3/8/8/8/8/8/8/3QKR2 b - - 0 1');
+    const qe7 = { from: c.parseSquare('d8'), to: c.parseSquare('e7') };
+    const isQe7 = s => s.move.from === qe7.from && s.move.to === qe7.to;
+    const withHist = { ...root, history: [c.positionKey(c.makeMove(root, qe7)), c.positionKey(root)] };
+    const repScored = c.scoreMoves(withHist, 2);
+    assert(repScored.find(isQe7)?.score === 0, 'the move that repeats a game position scores exactly 0');
+    assert(repScored.filter(s => !isQe7(s)).every(s => s.score < -150),
+      'every non-repeating move stays clearly lost');
+    assert(isQe7({ move: c.findBestMove(withHist, 2, () => 0.5) }), 'the bot takes the repetition draw');
+    const control = { ...root, history: [c.positionKey(root)] };
+    assert(c.scoreMoves(control, 2).find(isQe7)?.score < -150,
+      'without the history, the same move scores as the lost position it is');
+    // Easy's blunder is bounded-bad: from a position with a free
+    // bishop (best), pawn wins (~230 below) and quiet moves (~330
+    // below), every Easy pick across sixty rng streams is either
+    // a near-best pick (≤80 below) or a blunder inside the
+    // 150–400 band — never the old uniform draw from everything
+    // below the top three, which could pick the worst move on the
+    // board. Both regimes occur.
+    const bp = c.parseFEN('6k1/3b1p1p/8/p6p/8/8/5PPP/R2QK1N1 w - - 0 1');
+    const all = c.scoreMoves(bp, 1);
+    const bestScore = all[0].score;
+    const deficitOf = m => bestScore - all.find(x => x.move.from === m.from && x.move.to === m.to
+      && x.move.promotion === m.promotion).score;
+    assert(all.some(s => bestScore - s.score >= 150 && bestScore - s.score <= 400),
+      'the position offers moves inside the blunder band');
+    let sawBand = false, sawNear = false;
+    for (let seed = 1; seed <= 60; seed++) {
+      let s = (seed * 2654435761) % 4294967296;
+      const rng = () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
+      const deficit = deficitOf(c.findBestMove(bp, 1, rng));
+      assert(deficit <= 400, `seed ${seed}: no Easy pick is ever worse than the band's floor (deficit ${deficit})`);
+      if (deficit >= 150) sawBand = true;
+      if (deficit <= 80) sawNear = true;
+    }
+    assert(sawBand && sawNear, 'blunders and normal picks both occur across the streams');
+    // A mate in hand leaves the band empty: even with the blunder
+    // roll forced, Easy mates.
+    const mateIn1 = c.parseFEN('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+    assert(san(mateIn1, c.findBestMove(mateIn1, 1, () => 0.1)) === 'Qxf7#',
+      'a forced blunder roll cannot override a mate in one');
+    // The node budget aborts gracefully: even a budget of zero
+    // still returns a legal move (the deepest completed round, a
+    // partial round, or the first ordered legal move).
+    const kiwi = c.parseFEN('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1');
+    const legal = c.generateLegalMoves(kiwi);
+    for (const budget of [0, 1, 10, 100]) {
+      const m = c.findBestMove(kiwi, 3, () => 0.5, { nodeBudget: budget });
+      assert(m && legal.some(x => x.from === m.from && x.to === m.to && x.promotion === m.promotion),
+        `node budget ${budget}: a legal move comes back`);
+    }
+  });
+
   test('games: the saved game is a PGN movetext — the position is derived by replay', async () => {
     // Browser shims for the view-module chain, same as the i18n test.
     if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };

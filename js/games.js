@@ -2,8 +2,9 @@
 // GAMES — playable games inside the announcements group
 // ===================================================================
 // The announcements group gains a third subview next to
-// Announcements and Tips: Games. V1 is chess against a built-in
-// bot (js/chess.js — rules and engine, pure), one player, offline:
+// Announcements and Tips: Games. V1 is chess against Clawderlos,
+// the DeLaClaw mascot (js/chess.js — rules and engine, pure), one
+// player, offline:
 // everything runs locally and the modules ride the service-worker
 // precache. The subview lives only on the synthetic announcements
 // group; real groups keep their own subviews and never see it.
@@ -17,9 +18,9 @@
 // the few scalars the movetext can't carry (the player's side,
 // the difficulty, the finished status). The position is DERIVED
 // by replaying the movetext through the engine on load — no board
-// snapshots are ever stored. A finished game's record against the
-// bot (played / won / lost / drawn per difficulty level) rides in
-// the same blob, counted exactly once per game id.
+// snapshots are ever stored. A finished game's record against
+// Clawderlos (played / won / lost / drawn per difficulty level)
+// rides in the same blob, counted exactly once per game id.
 //
 // And retention is best-effort by design: the blob lives in the
 // user's personal settings (Drive-synced; localStorage in demo),
@@ -40,6 +41,7 @@ import state from './state.js';
 import { t } from './i18n.js';
 import { esc } from './utils.js';
 import { lucideIcon } from './icons.js';
+import { MASCOT_NAME, mascotAvatarHtml } from './announcements.js';
 import {
   startState, applySAN, makeMove, moveToSAN, generateLegalMoves, gameResult,
   inCheck, findBestMove, sanListToPgn, pgnToSanList, squareName,
@@ -515,20 +517,26 @@ function gamesBoardHtml() {
   const canUndo = live() && sans().length > 0 && !_thinking;
   return `
     <div class="chess-head">
-      <h3 class="chess-title">${lucideIcon('bot', 18, 'currentColor')} ${esc(t('games.chess'))}</h3>
+      <h3 class="chess-title">${lucideIcon('gamepad-2', 18, 'currentColor')} ${esc(t('games.chess'))}</h3>
       <p class="chess-status" role="status">${esc(statusText())}</p>
     </div>
     <div class="chess-layout">
       <div class="chess-board-wrap">${boardSvg()}<p class="chess-sr-only" id="chessBoardHelp">${esc(t('games.board_help'))}</p></div>
       <div class="chess-side">
         <div class="chess-controls">
-          <div class="chess-control-group">
-            <span class="chess-control-label">${esc(t('games.play_as'))}</span>
-            <div class="page-filters chess-seg">${segBtn('games-chess-side', 'side', 'w', g.player === 'w', t('games.white'))}${segBtn('games-chess-side', 'side', 'b', g.player === 'b', t('games.black'))}</div>
+          <div class="chess-player-card">
+            ${mascotAvatarHtml(36)}
+            <div class="chess-player-main">
+              <span class="chess-player-name">${esc(MASCOT_NAME)}</span>
+              <div class="page-filters chess-seg" role="group" aria-label="${esc(t('games.difficulty'))}">${[1, 2, 3].map(l => segBtn('games-chess-level', 'level', String(l), g.level === l, t(`games.level_${l}`))).join('')}</div>
+            </div>
           </div>
-          <div class="chess-control-group">
-            <span class="chess-control-label">${esc(t('games.difficulty'))}</span>
-            <div class="page-filters chess-seg">${[1, 2, 3].map(l => segBtn('games-chess-level', 'level', String(l), g.level === l, t(`games.level_${l}`))).join('')}</div>
+          <div class="chess-player-card">
+            <span class="sharing-avatar chess-you-avatar" style="width:36px;height:36px">${lucideIcon('user', 20, 'currentColor')}</span>
+            <div class="chess-player-main">
+              <span class="chess-player-name">${esc(t('games.you'))}</span>
+              <div class="page-filters chess-seg" role="group" aria-label="${esc(t('games.play_as'))}">${segBtn('games-chess-side', 'side', 'w', g.player === 'w', t('games.white'))}${segBtn('games-chess-side', 'side', 'b', g.player === 'b', t('games.black'))}</div>
+            </div>
           </div>
           <div class="chess-actions">
             <button type="button" class="btn" data-action="games-chess-new">${lucideIcon('rotate-ccw', 14, 'currentColor')} ${esc(t('games.new_game'))}</button>

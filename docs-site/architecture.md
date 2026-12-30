@@ -211,8 +211,8 @@ js/
   groups.js                Group tab: Items / Routing / Messages / Members
   group-messages.js        Group conversation engine: flat log, gates, read receipts (transport-free)
   announcements.js         The built-in announcements group: bundled announcements and tips, reader state
-  chess.js                 Pure chess: legal moves, SAN/PGN, game results, the bot's alpha-beta search
-  games.js                 The announcements group's Games subview: chess vs the bot, PGN-saved game and record
+  chess.js                 Pure chess: legal moves, SAN/PGN, game results, the opponent's alpha-beta search (quiescence, in-search repetition, node budgets)
+  games.js                 The announcements group's Games subview: chess vs Clawderlos, PGN-saved game and record
   bucket-picker.js         Shared bucket picker: colour dots, masked paths, eyes
   agents-ui.js             Settings > Agents pane
   delegation.js            All click/change/input/keydown handling: 4 document-level listeners routing data-action (classic script, no imports)

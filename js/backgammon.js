@@ -369,38 +369,48 @@ export function botChoosePlay(state, side, dice, level, rng = Math.random) {
 
 // ── Combined (sum-of-the-dice) moves ─────────────────────────────
 /** Two-step pairs inside the legal plays that may be offered as
- *  ONE move to the sum of the dice, under the unambiguity rule:
- *  from the position the plays are walked at `depth`, a pair
- *  (steps[depth], steps[depth+1]) moving the SAME checker twice
- *  (the second step starts where the first landed) qualifies for
- *  its (from, to) when it is the ONLY distinct two-step sequence
- *  reaching that destination from that source — two dice orders
- *  through different intermediate points are two sequences, so
- *  the destination stays step-by-step — and the one sequence
- *  captures nothing on either landing: a capture on ANY path to
- *  the destination (including a second, hitting path beside a
- *  clean one) keeps the move manual, so the capture choice
- *  stays the player's. A bear-off as the second step qualifies
- *  on the same terms (it never captures); a bear-off can never
- *  be the first step, since nothing continues after it.
+ *  ONE move to the sum of the dice, under the unambiguity rule —
+ *  unambiguity of OUTCOME, not of path. From the position the
+ *  plays are walked at `depth` (the caller passes that position
+ *  as `state`, and the moving `side`), a pair (steps[depth],
+ *  steps[depth+1]) moving the SAME checker twice (the second
+ *  step starts where the first landed) qualifies for its
+ *  (from, to) when EVERY pair reaching that destination produces
+ *  the same resulting position — the full board state after the
+ *  pair, compared, so two dice orders converging through
+ *  different intermediate points on the identical position are
+ *  one move, not two — and NO pair captures on either landing:
+ *  a capture on any path keeps the move manual, so the capture
+ *  choice stays the player's (the explicit no-capture condition
+ *  still bites when every path captures identically — the same
+ *  resulting position, but a hit is a deliberate act, never a
+ *  one-tap accident). Divergent resulting positions (in
+ *  practice a capture on one path only) keep the move
+ *  step-by-step. A bear-off as the second step qualifies on the
+ *  same terms (it never captures); a bear-off can never be the
+ *  first step, since nothing continues after it. The pair
+ *  returned for an offered destination is the canonical one —
+ *  the higher die first; by construction the choice cannot
+ *  change the outcome, it only fixes the glide path.
  *  Returns a Map keyed `${from}>${to}` → { steps: [s1, s2] }. */
-export function combinedFromPlays(plays, depth) {
-  const byDest = new Map();   // destKey → Map(seqKey → pair)
+export function combinedFromPlays(plays, depth, state, side) {
+  const byDest = new Map();   // destKey → [{ steps, key, hit }]
   for (const play of plays) {
     const s1 = play.steps[depth], s2 = play.steps[depth + 1];
     if (!s1 || !s2) continue;
     if (s2.from !== s1.to) continue;                    // the same checker moves on
     const destKey = `${s1.from}>${s2.to}`;
-    const seqKey = `${s1.from}>${s1.to}>${s2.to}`;
-    if (!byDest.has(destKey)) byDest.set(destKey, new Map());
-    byDest.get(destKey).set(seqKey, { steps: [s1, s2] });
+    const landed = applyStep(applyStep(state, side, s1), side, s2);
+    if (!byDest.has(destKey)) byDest.set(destKey, []);
+    byDest.get(destKey).push({ steps: [s1, s2], key: bgStateKey(landed), hit: !!(s1.hit || s2.hit) });
   }
   const out = new Map();
-  for (const [destKey, seqs] of byDest) {
-    if (seqs.size !== 1) continue;                      // two paths: ambiguous
-    const pair = [...seqs.values()][0];
-    if (pair.steps[0].hit || pair.steps[1].hit) continue; // a capture: manual
-    out.set(destKey, pair);
+  for (const [destKey, pairs] of byDest) {
+    if (pairs.some(p => p.hit)) continue;               // a capture on any path: manual
+    if (pairs.some(p => p.key !== pairs[0].key)) continue; // divergent outcomes: ambiguous
+    let best = pairs[0];
+    for (const p of pairs) if (p.steps[0].die > best.steps[0].die) best = p;
+    out.set(destKey, { steps: best.steps });
   }
   return out;
 }

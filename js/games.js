@@ -619,7 +619,7 @@ function bgCombinedTargets() {
   const depth = _bgWork.steps.length;
   const singleTos = new Set(bgNextSteps().filter(s => s.from === _bgSel).map(s => s.to));
   const out = new Map();
-  for (const pair of combinedFromPlays(_bgWork.plays, depth).values()) {
+  for (const pair of combinedFromPlays(_bgWork.plays, depth, _bgWork.state, 'w').values()) {
     if (pair.steps[0].from !== _bgSel) continue;
     const to = pair.steps[1].to;
     if (singleTos.has(to)) continue;

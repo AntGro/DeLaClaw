@@ -22571,18 +22571,63 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       mut(board);
       return { board, bar: { w: 0, b: 0 }, off: { w: offW, b: offB } };
     };
-    const offered = (state, dice) => bg.combinedFromPlays(bg.legalPlays(state, 'w', dice), 0);
+    const offered = (state, dice) => bg.combinedFromPlays(bg.legalPlays(state, 'w', dice), 0, state, 'w');
+    const pairStr = p => p.steps.map(s => `${s.from}>${s.to}`).join(',');
+    // The distinct resulting positions a destination's pairs land
+    // on — the outcome comparison the rule is built on.
+    const landings = (state, dice, from, to) => {
+      const set = new Set();
+      for (const p of bg.legalPlays(state, 'w', dice)) {
+        const [a, b] = p.steps;
+        if (a && b && a.from === from && b.from === a.to && b.to === to) {
+          set.add(JSON.stringify([a, b].reduce((st, s) => bg.applyStep(st, 'w', s), state)));
+        }
+      }
+      return set;
+    };
     // Unique and clean: the start position's 3-1 builder — one
     // order is blocked by the made point on 11, the other runs.
     const startComb = offered(bg.startBgState(), [3, 1]);
-    assert(startComb.has('12>8') && startComb.get('12>8').steps.map(s => `${s.from}>${s.to}`).join(',') === '12>9,9>8',
+    assert(startComb.has('12>8') && pairStr(startComb.get('12>8')) === '12>9,9>8',
       'the start 3-1 offers 12>8 as one move through 9');
-    // Both orders legal through different intermediates: ambiguous.
-    assert(!offered(lone(b => { b[10] = 1; }), [3, 2]).has('10>5'),
-      'two paths through different intermediates: not offered');
-    // A hit on one of the two paths poisons the destination.
-    assert(!offered(lone(b => { b[10] = 1; b[7] = -1; }), [3, 2]).has('10>5'),
-      'a capture on one path: not offered, though a clean path exists');
+    // Convergence is not ambiguity: the start 3-1 also reaches
+    // 7>3 by both orders (through 4 or through 6) onto the
+    // identical position, capturing nothing — offered, played
+    // higher-die first. (The browser live test found the old
+    // sequence-counting rule refusing exactly this shape.)
+    assert(landings(bg.startBgState(), [3, 1], 7, 3).size === 1,
+      'the two orders onto 3 land on one identical position');
+    assert(startComb.has('7>3') && pairStr(startComb.get('7>3')) === '7>4,4>3',
+      'the start 3-1 offers the converging 7>3 as one move, higher die first');
+    // Both orders legal through different intermediates, same
+    // landing: offered (the old rule refused this too).
+    const conv = offered(lone(b => { b[10] = 1; }), [3, 2]);
+    assert(conv.has('10>5') && pairStr(conv.get('10>5')) === '10>7,7>5',
+      'two clean paths converging on one position: offered, higher die first');
+    // Bar entries converge the same way: entering with either
+    // die first lands the same checker on the same point.
+    const barState = (offW = 14) => ({ board: new Array(24).fill(0), bar: { w: 1, b: 0 }, off: { w: offW, b: 15 } });
+    const bar64 = offered(barState(), [6, 4]);
+    assert(bar64.has('24>14') && pairStr(bar64.get('24>14')) === '24>18,18>14',
+      'a 6-4 bar entry converges on 14 by either order: offered');
+    const bar21 = offered(barState(), [2, 1]);
+    assert(bar21.has('24>21') && pairStr(bar21.get('24>21')) === '24>22,22>21',
+      'a 2-1 bar entry converges on 21 by either order: offered');
+    // A hit on one of the two paths makes the outcomes diverge —
+    // the destination stays step-by-step.
+    const oneHit = lone(b => { b[10] = 1; b[7] = -1; });
+    assert(landings(oneHit, [3, 2], 10, 5).size === 2,
+      'a capture on one path makes the two orders land on different positions');
+    assert(!offered(oneHit, [3, 2]).has('10>5'),
+      'divergent outcomes: not offered, though a clean path exists');
+    // Every path captures (a blot on the destination itself):
+    // the outcomes agree, but a hit is a deliberate act — the
+    // no-capture condition refuses it on its own.
+    const allHit = lone(b => { b[10] = 1; b[5] = -1; });
+    assert(landings(allHit, [3, 2], 10, 5).size === 1,
+      'both orders hit the same blot: the outcomes are identical');
+    assert(!offered(allHit, [3, 2]).has('10>5'),
+      'a capture on every path: not offered — capturing stays manual');
     // A hit on the only path: the capture stays manual.
     const onlyHit = lone(b => { b[10] = 1; b[7] = -1; b[8] = -2; });
     assert(bg.legalPlays(onlyHit, 'w', [3, 2]).some(p => p.steps.some(s => s.hit)),
@@ -22602,6 +22647,15 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const bearOff = offered(lone(b => { b[4] = 1; b[1] = -2; }, 14, 13), [3, 2]);
     assert(bearOff.has('4>-1') && bearOff.get('4>-1').steps[1].to === bg.BG_OFF,
       'a bear-off sum is offered when its path is the only one');
+    // Bear-off convergence: both orders legally bear the same
+    // lone checker off (4>1 then the exact 2, or 4>2 then the
+    // exact 3) onto the identical position — offered. The
+    // rearmost rule makes no divergent variant here: with a
+    // checker behind, the order that would strand the bear-off
+    // simply drops out of the plays, leaving a one-path offer.
+    const bearConv = offered(lone(b => { b[4] = 1; }), [3, 2]);
+    assert(bearConv.has('4>-1') && pairStr(bearConv.get('4>-1')) === '4>1,1>-1',
+      'a bear-off both orders reach identically: offered, higher die first');
   });
 
   test('games bg: match-era blobs — migration abandons the old single game, stats carry', async () => {

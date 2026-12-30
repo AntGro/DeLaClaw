@@ -22399,6 +22399,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(games.includes('class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll"')
       && games.includes('class="btn bg-board-action" data-action="games-bg-double"'),
       'Roll and Double are the cluster’s buttons, on their standing delegation actions');
+    assert(games.includes('data-action="games-bg-roll" aria-label="${esc(t(\'games.bg_roll\'))}"')
+      && games.includes('${bgRollDiceSvg()}</button>') && games.includes('class="bg-roll-dice"'),
+      'the Roll button shows two tumbling dice — the localized word rides as its aria-label, the ×2 pattern');
+    assert(!games.includes('data-action="games-bg-roll">${esc(t(\'games.bg_roll\'))}</button>'),
+      'no visible Roll word remains on the button');
     assert(!games.includes('data-action="games-bg-roll"${canRoll') && !games.includes('data-action="games-bg-double"${canDouble'),
       'no disabled Roll/Double remain in the side controls');
     assert(styleCss.includes('.bg-board-actions{position:absolute'),

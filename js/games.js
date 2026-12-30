@@ -1062,9 +1062,14 @@ export function diceUseStates(dice, spentDice) {
   });
 }
 
+const BG_PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+
+/** The pips of one die face, in the 36×36 box bgDiceSvg draws. */
+function bgDiePips(value, pip) {
+  return BG_PIPS[value].map(i => `<circle cx="${9 + (i % 3) * 9}" cy="${9 + Math.floor(i / 3) * 9}" r="3.4" fill="${pip}"/>`).join('');
+}
+
 function bgDiceSvg(entries, side) {
-  const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-  const pipXY = i => [9 + (i % 3) * 9, 9 + Math.floor(i / 3) * 9];
   const n = entries.length;
   const size = n > 2 ? 30 : 36;                    // four faces of a double sit smaller
   const pitch = size + (n > 2 ? 7 : 8);
@@ -1075,9 +1080,21 @@ function bgDiceSvg(entries, side) {
   const pip = side === 'w' ? '#191919' : '#f7f2e7';
   return entries.map((e, i) => {
     const dx = x0 + i * pitch;
-    const pips = PIPS[e.value].map(p => { const [px, py] = pipXY(p); return `<circle cx="${px}" cy="${py}" r="3.4" fill="${pip}"/>`; }).join('');
-    return `<g class="bg-die${e.spent ? ' bg-die-spent' : ''}"${e.spent ? ' opacity="0.32"' : ''} transform="translate(${dx} ${y}) scale(${size / 36})"><rect width="36" height="36" rx="7" fill="${face}" stroke="#191919" stroke-width="1.6"/>${pips}</g>`;
+    return `<g class="bg-die${e.spent ? ' bg-die-spent' : ''}"${e.spent ? ' opacity="0.32"' : ''} transform="translate(${dx} ${y}) scale(${size / 36})"><rect width="36" height="36" rx="7" fill="${face}" stroke="#191919" stroke-width="1.6"/>${bgDiePips(e.value, pip)}</g>`;
   }).join('');
+}
+
+/** The Roll button's face: no word, two dice caught mid-tumble —
+ *  the board's own die drawing (the player's off-white face),
+ *  tilted against each other and offset vertically so the pair
+ *  reads as falling, not as a neat row. The faces are fixed
+ *  (5 and 3): a repaint must never flicker them. Static tilt
+ *  only — no tumble animation on tap; the roll itself is the
+ *  motion. The localized word rides as the button's aria-label,
+ *  the ×2 pattern beside it. */
+function bgRollDiceSvg() {
+  const die = (value, cx, cy, rot) => `<g class="bg-roll-die" transform="translate(${cx} ${cy}) rotate(${rot}) scale(0.78) translate(-18 -18)"><rect width="36" height="36" rx="7" fill="#f7f2e7" stroke="#191919" stroke-width="1.6"/>${bgDiePips(value, '#191919')}</g>`;
+  return `<svg class="bg-roll-dice" viewBox="0 0 68 48" aria-hidden="true" focusable="false">${die(5, 21, 20, -14)}${die(3, 46, 26, 11)}</svg>`;
 }
 
 /** The highlight of Clawderlos's latest turn, derived from the
@@ -1448,7 +1465,7 @@ function bgBoardHtml() {
   // cluster is absolutely positioned, so its coming and going
   // moves nothing — the phone board-top stays put across a turn.
   const turnActions = (canRoll || canDouble) ? `<div class="bg-board-actions">
-            ${canRoll ? `<button type="button" class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll">${esc(t('games.bg_roll'))}</button>` : ''}
+            ${canRoll ? `<button type="button" class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll" aria-label="${esc(t('games.bg_roll'))}" title="${esc(t('games.bg_roll'))}">${bgRollDiceSvg()}</button>` : ''}
             ${canDouble ? `<button type="button" class="btn bg-board-action" data-action="games-bg-double" aria-label="${esc(t('games.bg_double'))}" title="${esc(t('games.bg_double'))}">×2</button>` : ''}
           </div>` : '';
   return `${head}

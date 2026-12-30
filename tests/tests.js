@@ -22759,18 +22759,34 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(!offered(oneHit, [3, 2]).has('10>5'),
       'divergent outcomes: not offered, though a clean path exists');
     // Every path captures (a blot on the destination itself):
-    // the outcomes agree, but a hit is a deliberate act — the
-    // no-capture condition refuses it on its own.
+    // the outcomes agree, and the hit is part of that one
+    // outcome — offered. (Antoine's case: the blot the sum of
+    // the dice away, both orders landing on it.)
     const allHit = lone(b => { b[10] = 1; b[5] = -1; });
     assert(landings(allHit, [3, 2], 10, 5).size === 1,
       'both orders hit the same blot: the outcomes are identical');
-    assert(!offered(allHit, [3, 2]).has('10>5'),
-      'a capture on every path: not offered — capturing stays manual');
-    // A hit on the only path: the capture stays manual.
+    const allHitOffered = offered(allHit, [3, 2]);
+    assert(allHitOffered.has('10>5') && pairStr(allHitOffered.get('10>5')) === '10>7,7>5',
+      'a capture on every path: offered as one move, higher die first');
+    // Captures on BOTH intermediate points: each order hits the
+    // blot on its own intermediate and leaves the other order's
+    // blot standing, so the resulting positions diverge — the
+    // rule keys on the outcome, not on the capture, and this
+    // stays step-by-step.
+    const bothInter = lone(b => { b[10] = 1; b[7] = -1; b[8] = -1; });
+    assert(landings(bothInter, [3, 2], 10, 5).size === 2,
+      'a capture on each intermediate: the two orders land on different positions');
+    assert(!offered(bothInter, [3, 2]).has('10>5'),
+      'divergent capture outcomes: not offered');
+    // A hit on the only path: one legal sequence, one outcome —
+    // unambiguous by the same test, so the capture is offered
+    // like any other unique path.
     const onlyHit = lone(b => { b[10] = 1; b[7] = -1; b[8] = -2; });
     assert(bg.legalPlays(onlyHit, 'w', [3, 2]).some(p => p.steps.some(s => s.hit)),
       'the staged position really has its hitting play');
-    assert(!offered(onlyHit, [3, 2]).has('10>5'), 'a capture on the only path: not offered');
+    const onlyHitOffered = offered(onlyHit, [3, 2]);
+    assert(onlyHitOffered.has('10>5') && pairStr(onlyHitOffered.get('10>5')) === '10>7,7>5',
+      'a capture on the only path: offered — one sequence, one outcome');
     // Both intermediates blocked: no two-step sequence exists.
     assert(!offered(lone(b => { b[10] = 1; b[7] = -2; b[8] = -2; }), [3, 2]).has('10>5'),
       'blocked intermediates: not offered');

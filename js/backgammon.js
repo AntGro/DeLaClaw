@@ -400,24 +400,26 @@ export function botChoosePlay(state, side, dice, level, rng = Math.random) {
  *  step starts where the first landed) qualifies for its
  *  (from, to) when EVERY pair reaching that destination produces
  *  the same resulting position — the full board state after the
- *  pair, compared, so two dice orders converging through
- *  different intermediate points on the identical position are
- *  one move, not two — and NO pair captures on either landing:
- *  a capture on any path keeps the move manual, so the capture
- *  choice stays the player's (the explicit no-capture condition
- *  still bites when every path captures identically — the same
- *  resulting position, but a hit is a deliberate act, never a
- *  one-tap accident). Divergent resulting positions (in
- *  practice a capture on one path only) keep the move
- *  step-by-step. A bear-off as the second step qualifies on the
- *  same terms (it never captures); a bear-off can never be the
+ *  pair, compared, captures included, wherever they occur: a
+ *  capture every path makes is part of the identical outcome,
+ *  not an ambiguity. With two distinct dice the only landing
+ *  the two orders share besides the origin is the destination
+ *  itself, so an identical-outcome capture is the blot on the
+ *  destination, hit by either order; a capture on one order
+ *  only (or on differing intermediate points, each order leaving
+ *  the other order's blot standing) changes the resulting
+ *  position and keeps the move step-by-step, as does any other
+ *  divergence. A destination reached by exactly one legal
+ *  sequence is unambiguous by the same test — one sequence, one
+ *  outcome, capture or not. A bear-off as the second step
+ *  qualifies on the same terms; a bear-off can never be the
  *  first step, since nothing continues after it. The pair
  *  returned for an offered destination is the canonical one —
  *  the higher die first; by construction the choice cannot
  *  change the outcome, it only fixes the glide path.
  *  Returns a Map keyed `${from}>${to}` → { steps: [s1, s2] }. */
 export function combinedFromPlays(plays, depth, state, side) {
-  const byDest = new Map();   // destKey → [{ steps, key, hit }]
+  const byDest = new Map();   // destKey → [{ steps, key }]
   for (const play of plays) {
     const s1 = play.steps[depth], s2 = play.steps[depth + 1];
     if (!s1 || !s2) continue;
@@ -425,11 +427,10 @@ export function combinedFromPlays(plays, depth, state, side) {
     const destKey = `${s1.from}>${s2.to}`;
     const landed = applyStep(applyStep(state, side, s1), side, s2);
     if (!byDest.has(destKey)) byDest.set(destKey, []);
-    byDest.get(destKey).push({ steps: [s1, s2], key: bgStateKey(landed), hit: !!(s1.hit || s2.hit) });
+    byDest.get(destKey).push({ steps: [s1, s2], key: bgStateKey(landed) });
   }
   const out = new Map();
   for (const [destKey, pairs] of byDest) {
-    if (pairs.some(p => p.hit)) continue;               // a capture on any path: manual
     if (pairs.some(p => p.key !== pairs[0].key)) continue; // divergent outcomes: ambiguous
     let best = pairs[0];
     for (const p of pairs) if (p.steps[0].die > best.steps[0].die) best = p;

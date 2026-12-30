@@ -2980,9 +2980,17 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
    The square pair is the classic fixed scheme — a self-contained
    board reads the same on either app theme, so the pair does not
    flip with the theme; the frame and everything around the board
-   use the app's own surfaces. */
+   use the app's own surfaces.
+   The palette variables are defined on EVERY board root that
+   consumes them (.chess-board and .bg-board alike): a var()
+   referencing an undefined custom property is invalid at
+   computed-value time, so the element paints the SVG default —
+   black fill, no stroke. The backgammon target dots referenced
+   --chess-dot/--chess-dot-edge while scoped out of this rule
+   and rendered black on every point, invisible on the black
+   ones; keep any new board root in this selector. */
 .groups-games{padding:4px 2px 8px;}
-.chess-board,.chess-promo-btn,.chess-result{--chess-sq-light:#efe7d3;--chess-sq-dark:#20232a;--chess-lastmove:rgba(242,183,5,.42);--chess-check:rgba(193,39,45,.55);--chess-dot:#c1272d;--chess-dot-edge:#f7f2e7;--chess-ring:#c1272d;--chess-ring-edge:#f7f2e7;--chess-select:#c1272d;}
+.chess-board,.bg-board,.chess-promo-btn,.chess-result{--chess-sq-light:#efe7d3;--chess-sq-dark:#20232a;--chess-lastmove:rgba(242,183,5,.42);--chess-check:rgba(193,39,45,.55);--chess-dot:#c1272d;--chess-dot-edge:#f7f2e7;--chess-ring:#c1272d;--chess-ring-edge:#f7f2e7;--chess-select:#c1272d;}
 .chess-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 12px;}
 .chess-title{display:flex;align-items:center;gap:7px;font-size:1rem;margin:0;}
 .chess-status{margin:0;font-size:.9rem;color:var(--muted);font-weight:600;}

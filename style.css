@@ -3033,6 +3033,15 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .games-switch{margin:0 0 14px}
 .bg-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px}
 .bg-board-wrap{position:relative}
+/* ── Games: tarot (one SVG table, programmatic cards) ── */
+.tarot-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px}
+.tarot-hit{cursor:pointer}
+.tarot-hit:focus{outline:none;stroke:var(--accent);stroke-width:3px;fill:color-mix(in srgb,var(--accent) 22%,transparent)}
+.tarot-lead-line{font-size:.82rem;color:var(--muted)}
+.tarot-scores{display:flex;flex-direction:column;gap:2px}
+.tarot-score-line{margin:0;font-size:.88rem;font-weight:600;color:var(--text)}
+.tarot-trick-line{color:var(--muted);font-weight:500}
+.tarot-result-detail{margin:0;font-size:.88rem;color:var(--text)}
 /* The turn's primary actions float on the board itself, in the
    empty central field of the player's half — the dice zone,
    nudged right of its centre (x 468/632, y 220/440 of the

@@ -1748,7 +1748,7 @@ export function openAnnounceTips() {
  *  standing game nor the unread flip can pull the landing
  *  elsewhere. */
 export function openAnnounceGame(game) {
-  if (game !== 'chess' && game !== 'backgammon') return;
+  if (game !== 'chess' && game !== 'backgammon' && game !== 'tarot') return;
   gamesSwitch(game);
   selectGroup(ANNOUNCE_GROUP_ID, { subview: 'games' });
 }

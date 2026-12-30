@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 68 modules (v2.50.11). Total LOC 58197. Do not hand-edit.
+> Generated from 69 modules (v2.51.0). Total LOC 59548. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -25,14 +25,14 @@
 | todos | 3039 | todo_categories,todos | currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | add-position-pure,attachments,batch-import,bucket-picker,calendar-pure,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,todo-import,utils | calendar-sync.js,calendar.js,main.js,sharing-ui.js,welcome.js | page-empty-state,modal,btn,project-card,category-nav-btn,toast | pendingSet | 58 | 111 |
 | welcome | 926 | - | allBirthdays,allHabitCompletions,allHabits,currentView,db,sharing | attachments,bucket-picker,calendar,calendar-pure,flashcards,habits,i18n,icons,item-utils,privacy,refresh-cooldown,sharing-ui,state,todos,utils | main.js | modal,app-header,btn,category-nav-btn | pendingSet | 85 | 56 |
 
-## Core modules (58)
+## Core modules (59)
 
 | Module | LOC | Tables | Depends | Dependents | Risks |
 |--------|-----|--------|---------|------------|-------|
 | main | 4311 | daily_visits,settings,todos | agents-ui,backend-logos,birthdays,calendar,calendar-pure,calendar-sync,daily-visits,db,demo,demo-categories,demo-chooser,demo-data,drive,drive-folders,events,flashcards,games,groups,habits,hero,i18n,icons,item-utils,lists,logo,migrations/version-compare,offline-cache,privacy,privacy-gate,rest,sharing,sharing-interface,state,todos,utils,welcome | - | esc:12,guard+pendingSet,window:33 |
-| i18n | 3384 | - |  | agents-ui.js,attachments.js,avatar-crop.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,drive.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,utils.js,welcome.js | pendingSet |
+| i18n | 3474 | - |  | agents-ui.js,attachments.js,avatar-crop.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,drive.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,utils.js,welcome.js | pendingSet |
 | sharing-drive | 3352 | groups,settings | drive-folders,group-messages,i18n,sharing-envelope,sharing-file-reconcile,sharing-interface,sharing-mutation-queue,utils | sharing.js | - |
-| games | 2261 | settings | announcements,backgammon,chess,i18n,icons,state,utils | groups.js,main.js | esc:78,pendingSet,window:22 |
+| games | 3015 | settings | announcements,backgammon,chess,i18n,icons,state,tarot,utils | groups.js,main.js | esc:100,pendingSet,window:26 |
 | announcements | 2079 | settings |  | games.js,groups.js | esc:1 |
 | drive | 2067 | - | demo,drive-backup-policy,drive-folders,i18n,migrations/drive-migrations,migrations/version-compare,offline-cache,sharing-file-reconcile | main.js | pendingSet |
 | item-utils | 1842 | - | add-position-pure,db,i18n,icons,state,utils | calendar.js,flashcards.js,groups.js,habits.js,lists.js,main.js,todos.js,welcome.js | esc:2,window:1 |
@@ -42,13 +42,14 @@
 | group-messages | 728 | - | sharing-file-reconcile | groups.js,sharing-drive.js,sharing.js | - |
 | calendar-pure | 717 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,frequency-rule.js,groups.js,habits.js,main.js,todos.js,utils.js,welcome.js | - |
 | chess | 693 | - |  | games.js | - |
-| delegation | 643 | - |  | - | window:1 |
+| delegation | 647 | - |  | - | window:1 |
 | sections-pure | 617 | flashcard_decks |  | calendar.js,flashcards.js,groups.js,habits.js,lists.js,todos.js,utils.js | - |
 | demo-chooser | 605 | - | calendar-pure,habits,i18n,icons,llm-services,pao-pure | flashcards.js,main.js | - |
 | attachments | 586 | - | i18n,icons,state,utils | calendar.js,events.js,habits.js,lists.js,sharing-ui.js,todos.js,welcome.js | esc:15,pendingSet |
 | backgammon | 572 | - |  | games.js | - |
 | batch-import | 568 | - | calendar-pure,icons,import-pure,llm-services,sharing-ui,state,utils | habits.js,todos.js | esc:10 |
 | pao-pure | 526 | - |  | demo-chooser.js,flashcards.js | - |
+| tarot | 503 | - |  | games.js | - |
 | hero | 448 | - | logo | main.js | - |
 | offline-cache | 439 | - | i18n,state | drive.js,main.js,sharing.js | - |
 | scene-parse | 403 | text_line_progress,texts |  | flashcards.js | - |

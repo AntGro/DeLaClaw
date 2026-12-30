@@ -470,6 +470,10 @@
       case 'games-bg-next-game': callWindow('gamesBgNextGame', []); break;
       case 'games-bg-new-match': callWindow('gamesBgNewMatch', []); break;
       case 'games-bg-abandon': callWindow('gamesBgAbandon', []); break;
+      case 'games-tarot-play': callWindow('gamesTarotPlay', [el.dataset.card]); break;
+      case 'games-tarot-new': callWindow('gamesTarotNew', []); break;
+      case 'games-tarot-level': callWindow('gamesTarotLevel', [el.dataset.level]); break;
+      case 'games-tarot-concede': callWindow('gamesTarotConcede', []); break;
       case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
       case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
       case 'groups-message-reply': callWindow('groupsMessageReply', [el.dataset.groupId, el.dataset.messageId]); break;

@@ -22858,12 +22858,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
     if (!globalThis.window) globalThis.window = globalThis;
     const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
-    assert(g.parseGamesHash('#groups/games/chess') === 'chess' && g.parseGamesHash('#groups/games/backgammon') === 'backgammon',
-      'both game hashes parse to their game');
+    assert(g.parseGamesHash('#groups/games/chess') === 'chess' && g.parseGamesHash('#groups/games/backgammon') === 'backgammon'
+      && g.parseGamesHash('#groups/games/tarot') === 'tarot',
+      'all three game hashes parse to their game');
     assert(g.parseGamesHash('#groups/tips') === null && g.parseGamesHash('#groups/games') === null
       && g.parseGamesHash('#groups/games/poker') === null && g.parseGamesHash('') === null,
       'nothing else is a game hash — the tips route and the bare subview keep their own meanings');
-    assert(g.gamesHashFor('chess') === '#groups/games/chess' && g.gamesHashFor('backgammon') === '#groups/games/backgammon',
+    assert(g.gamesHashFor('chess') === '#groups/games/chess' && g.gamesHashFor('backgammon') === '#groups/games/backgammon'
+      && g.gamesHashFor('tarot') === '#groups/games/tarot',
       'each game names its hash');
     const games = jsFiles['games.js'];
     assert(games.includes('syncGamesHash(which)') && games.includes('history.replaceState(null, \'\', want)'),
@@ -22879,7 +22881,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(main.includes('navigateToAnnounceGame(gamesHashTarget)') && main.includes('navigateToAnnounceGame(gamesLinkTarget)'),
       'hashchange and the markdown-link click both route a game hash');
     const utils = jsFiles['utils.js'];
-    assert(utils.includes('(groups\\/games\\/(?:chess|backgammon))'),
+    assert(utils.includes('(groups\\/games\\/(?:chess|backgammon|tarot))'),
       'renderMd linkifies the per-game view links like the Tips link');
     const delegation = jsFiles['delegation.js'];
     for (const a of ['games-bg-match-length', 'games-bg-match-start', 'games-bg-next-game', 'games-bg-new-match', 'games-bg-abandon']) {
@@ -22898,6 +22900,290 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the status reserves its two lines at phone width');
     assert(styleCss.includes('.chess-head{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;}'),
       'the head stacks at phone width instead of wrapping beside the title');
+  });
+
+  test('games tarot: deck, deal and points — the repo 1v1 distribution', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const deck = tr.tarotDeck();
+    assert(deck.length === 78 && new Set(deck).size === 78, '78 distinct cards');
+    assert(deck.reduce((n, c) => n + tr.tarotPoint(c), 0) === 130, 'the deck totals 130 points');
+    assert(deck.filter(tr.tarotIsBout).join(',') === '0,1,21', 'the bouts are the Excuse, the Petit and trump 21');
+    // Points: Excuse 5; trumps 1 and 21 five, the rest 1; a suit
+    // card max(1, rank − 9) — 1..10 worth 1, then 2, 3, 4, 5.
+    const suitCard = (s, r) => 22 + s * 14 + (r - 1);
+    assert(tr.tarotPoint(0) === 5 && tr.tarotPoint(1) === 5 && tr.tarotPoint(21) === 5 && tr.tarotPoint(7) === 1,
+      'Excuse, Petit and 21 are worth 5, a plain trump 1');
+    assert([1, 10, 11, 12, 13, 14].map(r => tr.tarotPoint(suitCard(0, r))).join(',') === '1,1,2,3,4,5',
+      'suit points run 1,1,2,3,4,5 across Ace, 10, Valet, Cavalier, Dame, Roi');
+    for (const seed of [1, 7, 123456]) {
+      const deal = tr.tarotDeal(seed);
+      for (const side of ['w', 'b']) {
+        assert(deal[side].hand.length === 11, 'a hand of 11');
+        assert(deal[side].stacks.map(s => s.length).join(',') === '7,6,5,4,3,2,1', 'stacks of 7 down to 1');
+        const keys = deal[side].hand.map(tr.tarotSortKey);
+        assert(keys.every((k, i) => i === 0 || k > keys[i - 1]), 'the hand is dealt sorted');
+      }
+      const all = [...deal.w.hand, ...deal.b.hand, ...deal.w.stacks.flat(), ...deal.b.stacks.flat()];
+      assert(all.length === 78 && new Set(all).size === 78, 'the whole deck is dealt, no talon');
+      assert(JSON.stringify(tr.tarotDeal(seed)) === JSON.stringify(deal), 'the same seed deals the same game');
+    }
+  });
+
+  test('games tarot: play obligations — follow, trump, monter, the Excuse, buried cards', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    const legal = (s, side) => tr.tarotLegalPlays(s, side).map(p => p.card).sort((a, b) => a - b).join(',');
+    // Follow suit: the 5 of hearts is led (40); hearts in hand and
+    // on a stack top are the only answers, plus the Excuse — a
+    // trump buried under a stack top forces nothing.
+    let s = bare({ trick: { leader: 'b', lead: 40, reply: null } });
+    s.hand.w = [36, 22, 5, 0];
+    s.stacks.w[0] = [66, 37];       // top: 2 of hearts
+    s.stacks.w[1] = [9, 24];        // trump 9 buried under the 3 of spades
+    assert(legal(s, 'w') === '0,36,37', 'follow the led suit from hand and stack tops; the Excuse is always playable');
+    // Void in the suit: a trump must come out.
+    s = bare({ trick: { leader: 'b', lead: 40, reply: null } });
+    s.hand.w = [22, 24, 5];
+    assert(legal(s, 'w') === '5', 'void in the led suit, the trump is forced');
+    s.hand.w = [22, 24, 5, 0];
+    assert(legal(s, 'w') === '0,5', '…and the Excuse rides along');
+    // A trump is led: monter — a higher trump if one is available.
+    s = bare({ trick: { leader: 'b', lead: 10, reply: null } });
+    s.hand.w = [5, 14, 22];
+    assert(legal(s, 'w') === '14', 'a higher trump is owed when one is available');
+    s.hand.w = [5, 22];
+    assert(legal(s, 'w') === '5', 'no higher trump: any trump answers');
+    s.hand.w = [22, 24];
+    assert(legal(s, 'w') === '22,24', 'no trump at all: anything answers');
+    // A buried trump is not available: only the stack top counts.
+    s = bare({ trick: { leader: 'b', lead: 10, reply: null } });
+    s.hand.w = [22];
+    s.stacks.w[0] = [14, 30];
+    assert(legal(s, 'w') === '22,30', 'trump 14 buried under the 9 of spades cannot be owed');
+    s.stacks.w[0] = [30, 14];
+    assert(legal(s, 'w') === '14', 'the same trump as a stack top must monter');
+    // The Excuse leads: anything answers it. And leading is free.
+    s = bare({ trick: { leader: 'b', lead: 0, reply: null } });
+    s.hand.w = [22, 5, 36];
+    assert(legal(s, 'w') === '5,22,36', 'a led Excuse frees the reply');
+    s = bare();
+    s.hand.w = [22, 5, 36];
+    assert(legal(s, 'w') === '5,22,36', 'the leader plays anything available');
+    assert(legal(s, 'b') === '', 'no plays off the turn');
+  });
+
+  test('games tarot: trick resolution — points shed one, bouts banked, the Excuse kept and lost', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    const play2 = (s, leadCard, replyCard) => {
+      const leader = s.turn;
+      s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, leader).find(p => p.card === leadCard));
+      s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, s.turn).find(p => p.card === replyCard));
+      return tr.tarotResolveTrick(s);
+    };
+    // Roi de Trèfle (77, 5 pts) over the 3 of clubs (66, 1 pt):
+    // the winner banks both points minus the one every trick sheds.
+    let s = bare(); s.hand.w = [77]; s.hand.b = [66];
+    s = play2(s, 77, 66);
+    assert(s.taken.w.points === 5 && s.taken.b.points === 0 && s.lastTrick.winner === 'w' && s.turn === 'w',
+      'the winner banks the two cards minus one point and leads next');
+    // A trump takes a suit card.
+    s = bare(); s.hand.w = [31]; s.hand.b = [2];
+    s = play2(s, 31, 2);
+    assert(s.taken.b.points === 1 && s.lastTrick.winner === 'b', 'any trump beats a suit card');
+    // The Excuse led: its owner keeps it (4 points and the bout);
+    // the reply takes the trick and banks its own card in full.
+    // (Spare cards on both sides — this is not the last trick.)
+    s = bare(); s.hand.w = [0, 30]; s.hand.b = [77, 31];
+    s = play2(s, 0, 77);
+    assert(s.taken.w.points === 4 && s.taken.w.bouts === 1 && s.taken.b.points === 5 && s.lastTrick.winner === 'b',
+      'a led Excuse stays with its owner; the Roi banks in full');
+    // The Excuse as the reply: same keep, the leader's card in full.
+    s = bare(); s.hand.w = [49, 30]; s.hand.b = [0, 31];
+    s = play2(s, 49, 0);
+    assert(s.taken.w.points === 5 && s.taken.b.points === 4 && s.taken.b.bouts === 1 && s.lastTrick.winner === 'w',
+      'a replied Excuse stays with its owner too');
+    // On the very last trick the Excuse falls to the trick winner.
+    s = bare({ turn: 'b' }); s.hand.b = [21]; s.hand.w = [0];
+    s = play2(s, 21, 0);
+    assert(s.over && s.taken.b.points === 9 && s.taken.b.bouts === 2 && s.taken.w.points === 0,
+      'the last trick takes the Excuse with it: 4 + 5 points, both bouts');
+    // A played stack top exposes the next card at resolution, not before.
+    s = bare(); s.stacks.w[0] = [30, 44]; s.hand.b = [22];
+    s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'w').find(p => p.card === 44));
+    assert(s.pendingReveal.w === 0, 'the newly exposed top stays face-down during the trick');
+    s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'b').find(p => p.card === 22));
+    s = tr.tarotResolveTrick(s);
+    assert(s.pendingReveal.w === null && s.stacks.w[0].length === 1, 'the card flips when the trick resolves');
+  });
+
+  test('games tarot: a full scripted game — 91 points, exactly one threshold, replay is the state', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    for (const seed of [3, 42, 2026]) {
+      for (const level of [1, 2, 3]) {
+        const rng = tr.tarotRng(seed * 31 + level);
+        const starter = seed % 2 ? 'b' : 'w';
+        let s = tr.newTarotState(seed, starter);
+        let plays = '';
+        let guard = 0;
+        while (!s.over && guard++ < 200) {
+          const play = tr.tarotBotPlay(s, s.turn, level, rng);
+          assert(play, 'the bot always has a play in a live game');
+          plays += tr.tarotEncodeCard(play.card);
+          s = tr.tarotApplyPlay(s, play);
+          if (s.trick && s.trick.reply !== null) s = tr.tarotResolveTrick(s);
+        }
+        assert(s.over && plays.length === 78, 'a game is 78 plays — 39 tricks');
+        assert(s.taken.w.points + s.taken.b.points === 91, 'the two scores always sum to 91');
+        const r = tr.tarotGameResult(s.taken.w, s.taken.b);
+        const reached = (s.taken.w.points >= r.wThreshold ? 1 : 0) + (s.taken.b.points >= r.bThreshold ? 1 : 0);
+        assert(reached === 1, 'exactly one side reaches its threshold — no draws, no double-hits');
+        assert(s.winner === r.winner && s.matchPoints === r.matchPoints, 'the state carries the result arithmetic');
+        const record = { seed, starter, level, plays };
+        assert(JSON.stringify(record).length < 300, 'the stored transcript stays a few hundred bytes');
+        const rep = tr.replayTarot(record);
+        assert(rep && rep.over && rep.taken.w.points === s.taken.w.points && rep.taken.b.points === s.taken.b.points
+          && rep.winner === s.winner && rep.matchPoints === s.matchPoints,
+          'the replay rebuilds the finished game exactly');
+      }
+    }
+    // A transcript that breaks the rules is rejected whole.
+    const s0 = tr.newTarotState(7, 'w');
+    const avail = new Set(tr.tarotAvailable(s0, 'w').map(p => p.card));
+    const foreign = tr.tarotDeck().find(c => !avail.has(c));
+    assert(tr.replayTarot({ seed: 7, starter: 'w', plays: tr.tarotEncodeCard(foreign) }) === null,
+      'a card the leader does not hold cannot open the transcript');
+    assert(tr.replayTarot({ seed: 7, starter: 'w', plays: '"' }) === null, 'characters outside the alphabet reject');
+    assert(tr.replayTarot({ seed: 'x', starter: 'w', plays: '' }) === null, 'a non-integer seed rejects');
+    assert(tr.replayTarot(null) === null, 'no record, no game');
+  });
+
+  test('games tarot: the three levels differ measurably', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'b', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    // A led Excuse hands the trick to the reply: Normal banks
+    // the richest card — the Roi de Trèfle, its sort order
+    // breaking the 5-point tie away from the Petit — while
+    // Hard's lookahead sees the Petit is the richer play: onto
+    // a led Excuse its bout is captured safely, worth more
+    // than the Roi. Easy, off its random branch, sheds its
+    // cheapest card instead.
+    let s = bare({ trick: { leader: 'w', lead: 0, reply: null } });
+    s.hand.b = [1, 77, 24];
+    assert(tr.tarotBotPlay(s, 'b', 2, () => 0.99).card === 77, 'Normal banks the Roi on a led Excuse');
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 1, 'Hard banks the Petit — the bout is safe there');
+    assert(tr.tarotBotPlay(s, 'b', 1, () => 0.99).card === 24, 'Easy sheds its cheapest card');
+    const rolls = [0.1, 0];
+    assert(tr.tarotBotPlay(s, 'b', 1, () => rolls.shift()).card === 1, 'Easy takes a random legal play on its blunder roll');
+    // Trump economy: trump 16 is led (1 point). Normal spends the
+    // 21 to take it; Hard keeps the 21 back and sheds the Excuse
+    // instead — which its owner keeps anyway. Against a led bout
+    // the economy switches off: Hard contests with the 21.
+    s = bare({ trick: { leader: 'w', lead: 16, reply: null } });
+    s.hand.b = [21, 3, 0, 24, 26, 28, 30, 32];
+    assert(tr.tarotBotPlay(s, 'b', 2, () => 0.99).card === 21, 'Normal spends the 21 on a cheap trump trick');
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 0, 'Hard sheds the Excuse and keeps the 21');
+    s = bare({ trick: { leader: 'w', lead: 1, reply: null } });
+    s.hand.b = [21, 0, 24, 26, 28, 30, 32, 34];
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 21, 'Hard contests a led bout with the 21, its only higher trump');
+    // Petit protection: with only the Petit and the Excuse left
+    // and the 21 unaccounted for, Normal leads the Petit (its
+    // only trump); Hard's endgame lookahead prices the Petit
+    // lead — the 21 takes it, both bouts gone — and leads the
+    // Excuse instead, which its owner keeps whatever happens.
+    s = bare();
+    s.hand.b = [0, 1];
+    s.hand.w = [21, 40];
+    assert(tr.tarotBotPlay(s, 'b', 2, () => 0.99).card === 1, 'Normal leads its only trump, the Petit');
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 0, 'Hard leads the Excuse while the 21 is unseen');
+  });
+
+  test('games tarot: wiring — blob keys, switcher, delegation, precache, strings, keyboard model', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const games = jsFiles['games.js'];
+    assert(games.includes('tarot: _session.tarotGame') && games.includes('tarotStats: _session.tarotStats'),
+      'the games blob gains a tarot section and its own stats, the other sections untouched');
+    assert(games.includes('GAMES_TAROT_HASH') && games.includes('recordTarotStatsOnce') && games.includes('stats.countedId === g.id'),
+      'the tarot hash and the exactly-once stats fold are wired');
+    assert(games.includes("data-game=\"tarot\"") || games.includes("'tarot', _activeGame === 'tarot'"),
+      'the switcher gains the tarot entry');
+    const delegation = jsFiles['delegation.js'];
+    for (const a of ['games-tarot-play', 'games-tarot-new', 'games-tarot-level', 'games-tarot-concede']) {
+      assert(delegation.includes(`case '${a}'`), `delegation routes ${a}`);
+    }
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes("game !== 'chess' && game !== 'backgammon' && game !== 'tarot'"),
+      'the deep-link guard admits tarot');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/tarot.js'"), 'the engine module rides the precache (offline play)');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['tarot_concede:', 'tarot_card_trump:', 'tarot_stats_title:', 'tarot_help:', 'tarot_ranks:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert((i18nSrc.match(/^\s+tarot: '/gm) || []).length === 3, 'the game name exists in EN, FR and ES');
+    assert(styleCss.includes('.tarot-board') && styleCss.includes('.tarot-hit'),
+      'the tarot table styles exist');
+    // An old blob parses with a fresh tarot game; a stored record
+    // round-trips through the blob with its position rebuilt.
+    const fresh = g.parseGamesBlob(JSON.stringify({ chess: null }));
+    assert(fresh.tarotGame && fresh.tarotGame.plays === '' && fresh.tarotView && fresh.tarotView.tricks === 0,
+      'a pre-tarot blob parses with a fresh tarot game');
+    let s = tr.newTarotState(7, 'w');
+    let plays = '';
+    const rng = tr.tarotRng(5);
+    for (let i = 0; i < 10; i++) {
+      const play = tr.tarotBotPlay(s, s.turn, 2, rng);
+      plays += tr.tarotEncodeCard(play.card);
+      s = tr.tarotApplyPlay(s, play);
+      if (s.trick && s.trick.reply !== null) s = tr.tarotResolveTrick(s);
+    }
+    const stored = g.parseGamesBlob(JSON.stringify({
+      tarot: { id: 'tx', seed: 7, starter: 'w', level: 3, plays, status: 'playing', matchPoints: null },
+      tarotStats: { byLevel: { '2': { played: 4, won: 3, lost: 1, drawn: 0, points: 55 } }, countedId: 'old' },
+    }));
+    assert(stored.tarotGame.plays === plays && stored.tarotGame.level === 3 && stored.tarotView.tricks === 5,
+      'a stored transcript replays to its position on load');
+    assert(stored.tarotStats.byLevel['2'].points === 55 && stored.tarotStats.countedId === 'old',
+      'the tarot stats carry over');
+    const broken = g.parseGamesBlob(JSON.stringify({ tarot: { seed: 'x', plays: '' } }));
+    assert(broken.tarotGame && broken.tarotGame.plays === '', 'a malformed tarot record degrades to a fresh game');
+    // The result kind is a pure function of the stored result.
+    assert(g.tarotResultKind({ status: 'conceded', matchPoints: -10 }, { over: false }) === 'loss', 'a concession is a loss');
+    assert(g.tarotResultKind({ status: 'over' }, { over: true, winner: 'w' }) === 'win', 'a won game banners green');
+    assert(g.tarotResultKind({ status: 'over' }, { over: true, winner: 'b' }) === 'loss', 'a lost game banners red');
+    assert(g.tarotResultKind({ status: 'over' }, { over: true, winner: 'draw' }) === 'draw', 'a draw banners dark');
+    assert(g.tarotResultKind({ status: 'playing' }, { over: false }) === null, 'a live game has no banner');
+    // The keyboard model: stack tops on the top row, the hand
+    // below; arrows walk the displayed order, clamped.
+    const view = { stacks: { w: [[9], [10], [], [11], [], [], []] }, hand: { w: [30, 31, 32] } };
+    const cells = g.tarotCellGrid(view);
+    assert(cells.map(c => c.key).join(',') === 's0,s1,s3,c30,c31,c32', 'cells list the live stack tops, then the hand');
+    assert(g.nextTarotFocus(cells, 's1', 1, 0) === 's3', 'Right walks the stack row');
+    assert(g.nextTarotFocus(cells, 's3', 0, 1) === 'c32', 'Down lands on the proportional hand card');
+    assert(g.nextTarotFocus(cells, 'c30', 0, -1) === 's0', 'Up returns to the stacks');
+    assert(g.nextTarotFocus(cells, 'c32', 1, 0) === 'c32', 'the walk clamps at the row end');
   });
 
   test('announcements: a failed write reverts the change and reaches the caller', async () => {

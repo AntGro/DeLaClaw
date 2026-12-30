@@ -108,7 +108,7 @@ function renderMd(text) {
   // The per-game view links [text](#groups/games/chess) and
   // [text](#groups/games/backgammon) — same view-address family,
   // routed by the same click handler to the named game's pane.
-  html = html.replace(/\[([^\]]+)\]\(#(groups\/games\/(?:chess|backgammon))\)/g, '<a href="#$2" class="deep-link" data-deep-link="$2">$1</a>');
+  html = html.replace(/\[([^\]]+)\]\(#(groups\/games\/(?:chess|backgammon|tarot))\)/g, '<a href="#$2" class="deep-link" data-deep-link="$2">$1</a>');
   // Bare URLs (not already in an <a> tag)
   html = html.replace(/(?<!href="|">)(https?:\/\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
   html = html.replace(/(?<!href="|"|\/)(www\.[^\s<&]+)/g, '<a href="https://$1" target="_blank" rel="noopener">$1</a>');

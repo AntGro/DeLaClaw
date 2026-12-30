@@ -52,6 +52,11 @@ import {
   combinedFromPlays, matchCrawfordPending, cubeMatchContext, applyBgGameToMatch,
   cubeAlreadyDecidesMatch,
 } from './backgammon.js';
+import {
+  replayTarot, tarotLegalPlays, tarotBotPlay, tarotApplyPlay, tarotResolveTrick,
+  tarotThreshold, tarotPlaysValid, tarotEncodeCard, tarotCardsLeft, tarotReplyWins,
+  tarotSuit, tarotRank, TAROT_TRICKS,
+} from './tarot.js';
 
 export const GAMES_STATE_KEY = 'games_state';
 export const GAMES_LS_KEY = 'claw_cc_games_state';
@@ -70,6 +75,12 @@ const MOVE_ANIM_MS = 180;
 //              gamesPlayed, over, winner } | null,
 //   bgStats: { byLevel: { '1': {played,won,lost,points}, … },
 //              matches: { played, won, lost }, countedMatchId,
+//              countedId: <the game id already in the stats> },
+//   tarot: { id, seed, starter: 'w'|'b', level: 1|2|3,
+//            plays: '<one char per card played>',
+//            status: 'playing'|'over'|'conceded',
+//            matchPoints: <the conceded game's stake, signed> | null },
+//   tarotStats: { byLevel: { '1': {played,won,lost,drawn,points}, … },
 //              countedId: <the game id already in the stats> } }
 // The backgammon section is additive: a blob written before it
 // existed parses with a fresh backgammon game, and the chess
@@ -153,6 +164,58 @@ function reviveBgGame(record) {
   return { game, view };
 }
 
+function freshTarotStats() {
+  return {
+    byLevel: { '1': { played: 0, won: 0, lost: 0, drawn: 0, points: 0 }, '2': { played: 0, won: 0, lost: 0, drawn: 0, points: 0 }, '3': { played: 0, won: 0, lost: 0, drawn: 0, points: 0 } },
+    countedId: null,
+  };
+}
+
+function tarotId() {
+  return `t${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+}
+
+/** A fresh tarot game: a new deal seed and the first leader.
+ *  The leader alternates from game to game (the repo's rule), so
+ *  the pane passes the previous game's starter and this flips
+ *  it; the very first game takes its leader from the seed. The
+ *  transcript is the seed, the starter and the plays to come. */
+function newTarotGame(level = 2, prevStarter = null) {
+  const seed = Math.floor(Math.random() * 0x100000000);
+  return {
+    id: tarotId(),
+    seed,
+    starter: prevStarter ? (prevStarter === 'w' ? 'b' : 'w') : (seed % 2 ? 'b' : 'w'),
+    level,
+    plays: '',
+    status: 'playing',
+    matchPoints: null,
+  };
+}
+
+/** Replay a stored tarot record; a malformed one degrades to no
+ *  game, never a crash (same rule as the other games). A conceded
+ *  game's finish rests on the record's word — the replay alone
+ *  stops mid-game — so its signed stake must be there. */
+function reviveTarotGame(record) {
+  if (!record || typeof record !== 'object') return null;
+  if (!Number.isInteger(record.seed)) return null;
+  if (record.starter !== 'w' && record.starter !== 'b') return null;
+  if (!tarotPlaysValid(record.plays)) return null;
+  const level = [1, 2, 3].includes(record.level) ? record.level : 2;
+  const view = replayTarot(record);
+  if (!view) return null;
+  const game = {
+    id: typeof record.id === 'string' && record.id ? record.id : tarotId(),
+    seed: record.seed, starter: record.starter, level,
+    plays: record.plays,
+    status: record.status === 'conceded' ? 'conceded' : view.over ? 'over' : 'playing',
+    matchPoints: Number.isFinite(record.matchPoints) ? record.matchPoints : null,
+  };
+  if (game.status === 'conceded' && game.matchPoints === null) return null;
+  return { game, view };
+}
+
 function newGame(player = 'w', level = 2) {
   return {
     id: `g${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`,
@@ -193,7 +256,7 @@ export function parseGamesBlob(value) {
   if (typeof value === 'string') {
     try { parsed = JSON.parse(value); } catch { parsed = null; }
   }
-  const session = { game: null, position: null, stats: freshStats(), bgGame: null, bgView: null, bgMatch: null, bgStats: freshBgStats() };
+  const session = { game: null, position: null, stats: freshStats(), bgGame: null, bgView: null, bgMatch: null, bgStats: freshBgStats(), tarotGame: null, tarotView: null, tarotStats: freshTarotStats() };
   if (parsed && typeof parsed === 'object') {
     const revived = reviveGame(parsed.chess);
     if (revived) { session.game = revived.game; session.position = revived.position; }
@@ -247,10 +310,32 @@ export function parseGamesBlob(value) {
       }
     }
     if (typeof parsed.stats?.countedId === 'string') session.stats.countedId = parsed.stats.countedId;
+    // The tarot section is additive like backgammon's: a blob
+    // written before it existed parses with a fresh tarot game.
+    const tarotRevived = reviveTarotGame(parsed.tarot);
+    if (tarotRevived) { session.tarotGame = tarotRevived.game; session.tarotView = tarotRevived.view; }
+    const tarotByLevel = parsed.tarotStats?.byLevel;
+    if (tarotByLevel && typeof tarotByLevel === 'object') {
+      for (const lvl of ['1', '2', '3']) {
+        const line = tarotByLevel[lvl];
+        if (!line) continue;
+        for (const k of ['played', 'won', 'lost', 'drawn']) {
+          const n = Number(line[k]);
+          if (Number.isFinite(n) && n >= 0) session.tarotStats.byLevel[lvl][k] = Math.floor(n);
+        }
+        const pts = Number(line.points);
+        if (Number.isFinite(pts)) session.tarotStats.byLevel[lvl].points = Math.floor(pts);
+      }
+    }
+    if (typeof parsed.tarotStats?.countedId === 'string') session.tarotStats.countedId = parsed.tarotStats.countedId;
   }
   if (!session.game) {
     session.game = newGame();
     session.position = startState();
+  }
+  if (!session.tarotGame) {
+    session.tarotGame = newTarotGame();
+    session.tarotView = replayTarot(session.tarotGame);
   }
   // No stored backgammon game is a state, not an error: no match
   // (the pane shows the match chooser) or a match between games.
@@ -290,9 +375,11 @@ function ensureGamesState() {
       _loadPromise = null;
       if (_session.bgGame) _bgPendingLevel = _session.bgGame.level;
       if (recordBgStatsOnce()) saveGames();
+      if (recordTarotStatsOnce()) saveGames();
       refreshGamesPane();
       maybeScheduleBot();
       maybeScheduleBgBot();
+      maybeScheduleTarotBot();
       return _session;
     })();
   }
@@ -301,7 +388,7 @@ function ensureGamesState() {
 
 function saveGames() {
   if (!_session || state.readOnlyMode) return;
-  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats, backgammon: _session.bgGame, bgMatch: _session.bgMatch, bgStats: _session.bgStats });
+  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats, backgammon: _session.bgGame, bgMatch: _session.bgMatch, bgStats: _session.bgStats, tarot: _session.tarotGame, tarotStats: _session.tarotStats });
   try {
     if (state.demoMode) {
       localStorage.setItem(GAMES_LS_KEY, blob);
@@ -1553,6 +1640,605 @@ function bgBoardHtml() {
     </div>`;
 }
 
+// ── Tarot ──────────────────────────────────────────────────────
+// The third game (engine: js/tarot.js — the 1v1 dynamic of
+// Antoine's tarot repo: no bidding, no chien; stacks and hands).
+// The record is the transcript — deal seed, first leader, one
+// character per card played — and the position is its replay.
+// Live play applies plays to the replayed state directly; a
+// completed trick sits on the table for a beat before it is
+// scored, the presentation-over-state split the other games'
+// glides use, so the score never moves before the cards settle.
+
+const TAROT_BOT_MS = 700;
+const TAROT_BEAT_MS = 900;
+
+let _tarotThinking = false;
+let _tarotTimer = null;
+let _tarotBeat = false;      // a completed trick is on the table, unscored
+let _tarotAnim = null;       // { card, dx, dy } — the glide of the card just played
+let _tarotFocusKey = null;   // roving-focus cell key ('s<stack>' | 'c<card>')
+
+function tarotGame() { return _session?.tarotGame; }
+function tarotView() { return _session?.tarotView; }
+
+function tarotEnded() {
+  const g = tarotGame(), v = tarotView();
+  return !!g && (g.status === 'conceded' || g.status === 'over' || !!(v && v.over));
+}
+
+function tarotLive() { return !!tarotView() && !tarotEnded(); }
+
+function clearTarotTimer() { if (_tarotTimer) { clearTimeout(_tarotTimer); _tarotTimer = null; } }
+
+/** Record a finished tarot game in the stats, at most once per
+ *  game id (the countedId guard, as for the other games). Match
+ *  points land signed, from the player's side — a win banks them,
+ *  a loss (or a concession, whose stake the record carries)
+ *  sheds them. Returns true when it counted, so the load path
+ *  can persist the catch-up. */
+function recordTarotStatsOnce() {
+  const g = tarotGame(), v = tarotView(), stats = _session?.tarotStats;
+  if (!g || !v || !stats || !tarotEnded() || stats.countedId === g.id) return false;
+  const line = stats.byLevel[String(g.level)];
+  line.played += 1;
+  if (g.status === 'conceded') { line.lost += 1; line.points += g.matchPoints; }
+  else if (v.winner === 'w') { line.won += 1; line.points += v.matchPoints; }
+  else if (v.winner === 'b') { line.lost += 1; line.points += v.matchPoints; }
+  else { line.drawn += 1; }
+  stats.countedId = g.id;
+  return true;
+}
+
+/** A finished tarot game's banner kind, a pure function of the
+ *  stored result — the chessResultKind pattern. */
+export function tarotResultKind(g, v) {
+  if (!g || !v) return null;
+  if (g.status === 'conceded') return 'loss';
+  if (!v.over) return null;
+  return v.winner === 'w' ? 'win' : v.winner === 'b' ? 'loss' : 'draw';
+}
+
+/** The cards the player may play right now — empty unless it is
+ *  their turn in a live game with no trick settling and no bot
+ *  thinking. The hand's lift/dim and the cells' spoken labels
+ *  both read this one surface. */
+function tarotPlayableCards(view) {
+  if (!view || !tarotLive() || _tarotBeat || _tarotThinking || view.turn !== 'w') return new Set();
+  return new Set(tarotLegalPlays(view, 'w').map(p => p.card));
+}
+
+/** Play one card — the player's tap and Clawderlos's choice land
+ *  here alike: the character joins the transcript, the state
+ *  advances, and a completed trick starts its beat. */
+function tarotCommitPlay(play, animFrom) {
+  const g = tarotGame();
+  if (!g || !play) return;
+  _tarotAnim = !bgReducedMotion() && animFrom ? { card: play.card, dx: animFrom.dx, dy: animFrom.dy } : null;
+  _session.tarotView = tarotApplyPlay(tarotView(), play);
+  g.plays += tarotEncodeCard(play.card);
+  if (tarotView().trick && tarotView().trick.reply !== null) {
+    _tarotBeat = true;
+    clearTarotTimer();
+    const gameId = g.id;
+    _tarotTimer = setTimeout(() => {
+      _tarotTimer = null;
+      if (tarotGame()?.id === gameId) settleTarotTrick();
+    }, TAROT_BEAT_MS);
+  }
+  saveGames();
+  refreshGamesPane();
+  if (!_tarotBeat) maybeScheduleTarotBot();
+}
+
+/** Score the trick sitting on the table, fold a finish into the
+ *  stats once, and hand over to whoever leads next. */
+function settleTarotTrick() {
+  if (!_tarotBeat) return;
+  _tarotBeat = false;
+  clearTarotTimer();
+  _session.tarotView = tarotResolveTrick(tarotView());
+  const g = tarotGame(), v = tarotView();
+  if (v.over && g.status === 'playing') g.status = 'over';
+  recordTarotStatsOnce();
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleTarotBot();
+}
+
+function maybeScheduleTarotBot() {
+  if (!_session || !tarotLive() || _tarotBeat || _tarotThinking) return;
+  const v = tarotView();
+  if (!v || v.turn !== 'b') return;
+  _tarotThinking = true;
+  refreshGamesPane();
+  const gameId = tarotGame().id;
+  clearTarotTimer();
+  _tarotTimer = setTimeout(() => {
+    _tarotTimer = null;
+    _tarotThinking = false;
+    if (!_session || tarotGame()?.id !== gameId || !tarotLive() || tarotView().turn !== 'b') { refreshGamesPane(); return; }
+    try {
+      const play = tarotBotPlay(tarotView(), 'b', tarotGame().level, Math.random);
+      if (play) { tarotCommitPlay(play, tarotAnimSource(play, tarotView())); return; }
+    } catch (e) { console.warn('games tarot bot:', e); }
+    refreshGamesPane();
+  }, TAROT_BOT_MS);
+}
+
+export function gamesTarotPlay(card) {
+  if (!_session || !tarotLive() || _tarotBeat || _tarotThinking) return;
+  const v = tarotView();
+  if (!v || v.turn !== 'w') return;
+  const play = tarotLegalPlays(v, 'w').find(p => p.card === Number(card));
+  if (!play) return;
+  // Focus follows the play: a stack cell survives its card (the
+  // next top takes the cell), a played hand card's cell is gone
+  // and focus re-homes at the repaint.
+  _tarotFocusKey = play.from === 'stack' ? `s${play.stack}` : null;
+  tarotCommitPlay(play, tarotAnimSource(play, v));
+}
+
+export function gamesTarotNew() {
+  if (!_session || actionLocked()) return;
+  clearTarotTimer(); _tarotThinking = false; _tarotBeat = false; _tarotAnim = null;
+  const prev = tarotGame();
+  _session.tarotGame = newTarotGame(prev ? prev.level : 2, prev ? prev.starter : null);
+  _session.tarotView = replayTarot(_session.tarotGame);
+  _tarotFocusKey = null;
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleTarotBot();
+}
+
+export function gamesTarotLevel(level) {
+  if (!_session) return;
+  const lvl = Number(level);
+  if (![1, 2, 3].includes(lvl)) return;
+  const prev = tarotGame();
+  if (prev && lvl === prev.level) return;
+  // Difficulty is the opponent: changing it starts a fresh game
+  // at the new level (the abandoned game counts nothing), as for
+  // chess and backgammon.
+  clearTarotTimer(); _tarotThinking = false; _tarotBeat = false; _tarotAnim = null;
+  _session.tarotGame = newTarotGame(lvl, prev ? prev.starter : null);
+  _session.tarotView = replayTarot(_session.tarotGame);
+  _tarotFocusKey = null;
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleTarotBot();
+}
+
+export function gamesTarotConcede() {
+  if (!_session || actionLocked() || !tarotLive() || _tarotBeat) return;
+  clearTarotTimer(); _tarotThinking = false;
+  const g = tarotGame(), v = tarotView();
+  // Conceding ends the game on the spot: Clawderlos takes it,
+  // with the match points the end-of-game arithmetic gives him
+  // from the current tally — 10 plus his margin over his own
+  // threshold, floored at the bare 10. Immediate, like chess's
+  // resign: a labelled button, not an in-board icon.
+  g.status = 'conceded';
+  g.matchPoints = -(10 + Math.max(0, v.taken.b.points - tarotThreshold(v.taken.b.bouts)));
+  recordTarotStatsOnce();
+  saveGames();
+  refreshGamesPane();
+}
+
+// ── Tarot table geometry ───────────────────────────────────────
+// One SVG, 640×620: Clawderlos's hand backs across the top, his
+// stack row, the trick on its ink panel at the centre, the
+// player's stack row, and the player's hand fanned at the
+// bottom. The layout helpers are shared by the renderer and the
+// glide, so a played card starts exactly where it was drawn.
+
+const TAROT_STACK_X = i => 24 + i * 88;
+const TAROT_STACK_W = 64, TAROT_STACK_H = 94;
+const TAROT_BOT_STACK_Y = 84;
+const TAROT_MY_STACK_Y = 378;
+const TAROT_TRICK_X = { lead: 216, reply: 328 };
+const TAROT_TRICK_Y = 200, TAROT_CARD_W = 96, TAROT_CARD_H = 140;
+const TAROT_BOT_HAND_Y = 16, TAROT_BACK_W = 40, TAROT_BACK_H = 58;
+const TAROT_HAND_Y = 486, TAROT_HAND_W = 84, TAROT_HAND_H = 122;
+
+function tarotHandPitch(n) {
+  return n <= 1 ? 0 : Math.min(56, (640 - TAROT_HAND_W - 16) / (n - 1));
+}
+
+function tarotHandX(n, i) {
+  const w = TAROT_HAND_W + (n - 1) * tarotHandPitch(n);
+  return (640 - w) / 2 + i * tarotHandPitch(n);
+}
+
+function tarotBotHandX(n, i) {
+  const pitch = n <= 1 ? 0 : Math.min(24, (640 - TAROT_BACK_W - 32) / (n - 1));
+  const w = TAROT_BACK_W + (n - 1) * pitch;
+  return (640 - w) / 2 + i * pitch;
+}
+
+/** Where a card was drawn before it was played, as the offset
+ *  the glide starts from: the centre of its fan slot, stack top
+ *  or hand back, against the centre of the trick slot it lands
+ *  in. Computed on the pre-play state. */
+function tarotAnimSource(play, view) {
+  const slotX = view.trick ? TAROT_TRICK_X.reply : TAROT_TRICK_X.lead;
+  const slotCx = slotX + TAROT_CARD_W / 2, slotCy = TAROT_TRICK_Y + TAROT_CARD_H / 2;
+  let cx, cy;
+  if (play.from === 'hand' && view.turn === 'w') {
+    const n = view.hand.w.length;
+    const i = view.hand.w.indexOf(play.card);
+    cx = tarotHandX(n, i) + TAROT_HAND_W / 2;
+    cy = TAROT_HAND_Y - 12 + TAROT_HAND_H / 2;
+  } else if (play.from === 'hand') {
+    const n = view.hand.b.length;
+    const i = view.hand.b.indexOf(play.card);
+    cx = tarotBotHandX(n, i) + TAROT_BACK_W / 2;
+    cy = TAROT_BOT_HAND_Y + TAROT_BACK_H / 2;
+  } else {
+    cx = TAROT_STACK_X(play.stack) + TAROT_STACK_W / 2;
+    cy = (view.turn === 'w' ? TAROT_MY_STACK_Y : TAROT_BOT_STACK_Y) + TAROT_STACK_H / 2;
+  }
+  return { dx: Math.round(cx - slotCx), dy: Math.round(cy - slotCy) };
+}
+
+// ── Tarot keyboard model ───────────────────────────────────────
+/** The focusable cells of the tarot table, in displayed order:
+ *  the player's stack tops on row 0, their hand on row 1.
+ *  { key: 's<stack>' | 'c<card>', row, col } — col is the index
+ *  within the row; nextTarotFocus maps rows proportionally. */
+export function tarotCellGrid(view) {
+  const cells = [];
+  if (!view) return cells;
+  let col = 0;
+  view.stacks.w.forEach((st, i) => { if (st.length) cells.push({ key: `s${i}`, row: 0, col: col++ }); });
+  view.hand.w.forEach((card, i) => cells.push({ key: `c${card}`, row: 1, col: i }));
+  return cells;
+}
+
+/** One arrow-key step between tarot cells, in displayed space:
+ *  Left/Right walk the row, Up/Down change row at the nearest
+ *  proportional position, everything clamped. */
+export function nextTarotFocus(cells, key, dxStep, dyStep) {
+  const cell = cells.find(c => c.key === key);
+  if (!cell) return key;
+  const rowCells = cells.filter(c => c.row === cell.row);
+  if (dyStep !== 0) {
+    const target = cells.filter(c => c.row === cell.row + dyStep);
+    if (!target.length) return key;
+    const frac = rowCells.length <= 1 ? 0 : cell.col / (rowCells.length - 1);
+    return target[Math.round(frac * (target.length - 1))].key;
+  }
+  const idx = Math.min(rowCells.length - 1, Math.max(0, cell.col + dxStep));
+  return rowCells[idx].key;
+}
+
+function tarotFocusHome(view) {
+  const cells = tarotCellGrid(view);
+  if (!cells.length) return null;
+  return (cells.find(c => c.row === 1) || cells[0]).key;
+}
+
+function tarotEffectiveFocusKey(view) {
+  const cells = tarotCellGrid(view);
+  return cells.some(c => c.key === _tarotFocusKey) ? _tarotFocusKey : tarotFocusHome(view);
+}
+
+/** A card's spoken name — the game's own French terms ride the
+ *  translations (Petit, Excuse), the rest localises. */
+export function tarotCardName(card) {
+  if (card === 0) return t('games.tarot_card_excuse');
+  if (card <= 21) {
+    const base = t('games.tarot_card_trump', card);
+    return card === 1 ? `${base} — ${t('games.tarot_card_petit')}` : base;
+  }
+  const ranks = t('games.tarot_ranks').split('|');
+  const suits = t('games.tarot_suits').split('|');
+  return t('games.tarot_card_suit', ranks[tarotRank(card) - 1], suits[tarotSuit(card)]);
+}
+
+/** A tarot cell's accessible name: the card, where it sits, and
+ *  whether it can be played right now. */
+export function tarotCellAriaLabel(key, view) {
+  const playable = tarotPlayableCards(view);
+  let card, source;
+  if (key.startsWith('s')) {
+    const st = view.stacks.w[Number(key.slice(1))];
+    card = st[st.length - 1];
+    source = t('games.tarot_on_stack', Number(key.slice(1)) + 1, st.length);
+  } else {
+    card = Number(key.slice(1));
+    source = t('games.tarot_in_hand');
+  }
+  let label = `${tarotCardName(card)} — ${source}`;
+  if (playable.has(card)) label += `, ${t('games.tarot_playable')}`;
+  return label;
+}
+
+// ── Tarot cards, drawn ─────────────────────────────────────────
+// Programmatic faces in the board's Bauhaus tones: suit cards by
+// geometric pips, the four honours as flat figures on a suit
+// band with their letter large, trumps numbered over a rotating
+// geometric motif (the 21 under a star, the Petit named), the
+// Excuse a yellow field with a black star. No images, no glyph
+// fonts — shapes only, so the honours read by silhouette AND by
+// letter at hand size.
+
+const TAROT_SUIT_FILL = [BG_BLACK, BG_RED, BG_RED, BG_BLACK]; // spades, hearts, diamonds, clubs
+
+const TAROT_PIPS = {
+  1: [[.5, .5]],
+  2: [[.5, .22], [.5, .78]],
+  3: [[.5, .22], [.5, .5], [.5, .78]],
+  4: [[.28, .22], [.72, .22], [.28, .78], [.72, .78]],
+  5: [[.28, .22], [.72, .22], [.5, .5], [.28, .78], [.72, .78]],
+  6: [[.28, .22], [.72, .22], [.28, .5], [.72, .5], [.28, .78], [.72, .78]],
+  7: [[.28, .22], [.72, .22], [.5, .36], [.28, .5], [.72, .5], [.28, .78], [.72, .78]],
+  8: [[.28, .22], [.72, .22], [.5, .36], [.28, .5], [.72, .5], [.5, .64], [.28, .78], [.72, .78]],
+  9: [[.28, .2], [.72, .2], [.28, .4], [.72, .4], [.5, .5], [.28, .6], [.72, .6], [.28, .8], [.72, .8]],
+  10: [[.28, .2], [.72, .2], [.5, .3], [.28, .4], [.72, .4], [.28, .6], [.72, .6], [.5, .7], [.28, .8], [.72, .8]],
+};
+
+function tarotSuitGlyph(suit, cx, cy, s, fill, flip) {
+  let inner;
+  if (suit === 2) inner = '<polygon points="0,-1 0.72,0 0,1 -0.72,0"/>';
+  else if (suit === 1) inner = '<circle cx="-0.38" cy="-0.28" r="0.44"/><circle cx="0.38" cy="-0.28" r="0.44"/><polygon points="-0.8,-0.1 0.8,-0.1 0,1"/>';
+  else if (suit === 0) inner = '<polygon points="0,-1 0.82,0.38 -0.82,0.38"/><circle cx="-0.4" cy="0.34" r="0.43"/><circle cx="0.4" cy="0.34" r="0.43"/><polygon points="-0.3,0.62 0.3,0.62 0.14,1 -0.14,1"/>';
+  else inner = '<circle cx="0" cy="-0.42" r="0.44"/><circle cx="-0.45" cy="0.28" r="0.44"/><circle cx="0.45" cy="0.28" r="0.44"/><polygon points="-0.3,0.55 0.3,0.55 0.14,1 -0.14,1"/>';
+  return `<g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${s.toFixed(2)} ${(flip ? -s : s).toFixed(2)})" fill="${fill}">${inner}</g>`;
+}
+
+function tarotStar(cx, cy, r, fill) {
+  const pts = [];
+  for (let i = 0; i < 16; i++) {
+    const rad = i % 2 ? r * 0.45 : r;
+    const a = (Math.PI / 8) * i - Math.PI / 2;
+    pts.push(`${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`);
+  }
+  return `<polygon points="${pts.join(' ')}" fill="${fill}"/>`;
+}
+
+/** The four honours' flat figures, in the card's paper tone on
+ *  the suit band: Valet a triangle, Cavalier an angular horse
+ *  head, Dame a crown over a gown, Roi a spiked crown over a
+ *  block — silhouettes first, the letter below settles it. */
+function tarotHonourFigure(rank, cx, cy, s, fill) {
+  let inner;
+  if (rank === 11) inner = '<polygon points="0,-0.85 0.8,0.65 -0.8,0.65"/><circle cx="0" cy="-0.95" r="0.22"/>';
+  else if (rank === 12) inner = '<polygon points="-0.55,-0.8 0.28,-0.98 0.62,-0.32 0.34,0.02 0.68,0.4 0.22,0.52 0.3,0.95 -0.42,0.95 -0.34,0.2 -0.62,-0.18"/>';
+  else if (rank === 13) inner = '<polygon points="-0.62,-0.6 -0.62,-0.08 -0.31,-0.34 0,-0.04 0.31,-0.34 0.62,-0.08 0.62,-0.6"/><polygon points="-0.3,0.08 0.3,0.08 0.56,0.92 -0.56,0.92"/>';
+  else inner = '<polygon points="-0.66,-0.52 -0.66,0.02 0.66,0.02 0.66,-0.52 0.33,-0.2 0,-0.66 -0.33,-0.2"/><circle cx="-0.66" cy="-0.66" r="0.13"/><circle cx="0" cy="-0.82" r="0.13"/><circle cx="0.66" cy="-0.66" r="0.13"/><rect x="-0.45" y="0.18" width="0.9" height="0.72"/>';
+  return `<g transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${s.toFixed(2)})" fill="${fill}">${inner}</g>`;
+}
+
+/** A card's face, drawn in a 0..w × 0..h box (the caller wraps
+ *  it in a positioned group). */
+function tarotCardFace(card, w, h) {
+  const parts = [];
+  parts.push(`<rect x="0" y="0" width="${w}" height="${h}" rx="${Math.max(4, w * 0.08)}" fill="${BG_FIELD}" stroke="${BG_BLACK}" stroke-width="2"/>`);
+  if (card === 0) {
+    parts.push(`<rect x="4" y="4" width="${w - 8}" height="${h - 8}" rx="${Math.max(3, w * 0.06)}" fill="${BG_YELLOW}"/>`);
+    parts.push(tarotStar(w / 2, h * 0.40, w * 0.27, BG_BLACK));
+    parts.push(`<text x="${w / 2}" y="${h * 0.80}" text-anchor="middle" font-size="${(w * 0.16).toFixed(1)}" font-weight="800" fill="${BG_BLACK}">EXCUSE</text>`);
+    return parts.join('');
+  }
+  if (card <= 21) {
+    const motifFill = card % 3 === 0 ? BG_YELLOW : card % 3 === 1 ? BG_RED : BG_BLUE;
+    if (card === 21) parts.push(tarotStar(w / 2, h * 0.30, w * 0.20, BG_YELLOW));
+    else if (card % 3 === 0) parts.push(`<circle cx="${w / 2}" cy="${h * 0.30}" r="${w * 0.13}" fill="${motifFill}"/>`);
+    else if (card % 3 === 1) parts.push(`<polygon points="${w / 2},${h * 0.17} ${w / 2 + w * 0.15},${h * 0.43} ${w / 2 - w * 0.15},${h * 0.43}" fill="${motifFill}"/>`);
+    else parts.push(`<rect x="${w / 2 - w * 0.13}" y="${h * 0.17}" width="${w * 0.26}" height="${w * 0.26}" fill="${motifFill}"/>`);
+    parts.push(`<text x="${w / 2}" y="${h * 0.72}" text-anchor="middle" font-size="${(h * 0.34).toFixed(1)}" font-weight="800" fill="${BG_BLACK}">${card}</text>`);
+    parts.push(`<text x="${w * 0.15}" y="${h * 0.15}" font-size="${(h * 0.11).toFixed(1)}" font-weight="700" fill="${BG_BLACK}">${card}</text>`);
+    if (card === 1) parts.push(`<text x="${w / 2}" y="${h * 0.90}" text-anchor="middle" font-size="${(w * 0.15).toFixed(1)}" font-weight="800" fill="${BG_RED}">PETIT</text>`);
+    return parts.join('');
+  }
+  const suit = tarotSuit(card), rank = tarotRank(card);
+  const fill = TAROT_SUIT_FILL[suit];
+  const rankLabel = rank <= 10 ? String(rank) : 'VCDR'[rank - 11];
+  parts.push(`<text x="${w * 0.14}" y="${h * 0.15}" font-size="${(h * 0.13).toFixed(1)}" font-weight="800" fill="${fill}">${rankLabel}</text>`);
+  parts.push(tarotSuitGlyph(suit, w * 0.14, h * 0.235, w * 0.05, fill, false));
+  if (rank === 1) {
+    parts.push(tarotSuitGlyph(suit, w / 2, h * 0.52, w * 0.20, fill, false));
+  } else if (rank <= 10) {
+    for (const [fx, fy] of TAROT_PIPS[rank]) {
+      parts.push(tarotSuitGlyph(suit, w * fx, h * fy, w * 0.068, fill, fy > 0.5));
+    }
+  } else {
+    parts.push(`<rect x="${w * 0.14}" y="${h * 0.30}" width="${w * 0.72}" height="${h * 0.40}" fill="${fill}"/>`);
+    parts.push(tarotHonourFigure(rank, w / 2, h * 0.50, w * 0.30, BG_FIELD));
+    parts.push(`<text x="${w / 2}" y="${h * 0.88}" text-anchor="middle" font-size="${(h * 0.20).toFixed(1)}" font-weight="800" fill="${fill}">${rankLabel}</text>`);
+  }
+  return parts.join('');
+}
+
+/** A card's back, in the same box: ink, a red frame, a yellow
+ *  diamond and a red heart-of-the-table disc. */
+function tarotCardBack(w, h) {
+  return `<rect x="0" y="0" width="${w}" height="${h}" rx="${Math.max(4, w * 0.08)}" fill="${BG_BLACK}" stroke="${BG_FIELD}" stroke-width="2"/>`
+    + `<rect x="5" y="5" width="${w - 10}" height="${h - 10}" fill="none" stroke="${BG_RED}" stroke-width="2"/>`
+    + `<polygon points="${w / 2},${h * 0.22} ${w * 0.76},${h / 2} ${w / 2},${h * 0.78} ${w * 0.24},${h / 2}" fill="none" stroke="${BG_YELLOW}" stroke-width="2"/>`
+    + `<circle cx="${w / 2}" cy="${h / 2}" r="${w * 0.10}" fill="${BG_RED}"/>`;
+}
+
+function tarotCardGroup(card, x, y, w, h, opts = {}) {
+  const inner = opts.back ? tarotCardBack(w, h) : tarotCardFace(card, w, h);
+  const anim = opts.anim
+    ? `<animateTransform attributeName="transform" type="translate" from="${opts.anim.dx} ${opts.anim.dy}" to="0 0" dur="0.18s" begin="0s" fill="freeze" additive="sum"/>`
+    : '';
+  return `<g transform="translate(${x} ${y})"${opts.opacity !== undefined ? ` opacity="${opts.opacity}"` : ''}>${anim}${inner}</g>`;
+}
+
+/** One stack: offset backs for depth, the top card (a back while
+ *  its reveal is pending), and a count badge past one card. */
+function tarotStackGroup(view, side, i, x, y) {
+  const st = view.stacks[side][i];
+  if (!st.length) {
+    return `<rect x="${x}" y="${y}" width="${TAROT_STACK_W}" height="${TAROT_STACK_H}" rx="6" fill="none" stroke="${BG_BLACK}" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.35"/>`;
+  }
+  const parts = [];
+  for (let d = Math.min(st.length - 1, 2); d >= 1; d--) {
+    parts.push(`<g transform="translate(${x + d * 3} ${y + d * 3})">${tarotCardBack(TAROT_STACK_W, TAROT_STACK_H)}</g>`);
+  }
+  const top = st[st.length - 1];
+  const faceDown = view.pendingReveal[side] === i;
+  parts.push(tarotCardGroup(top, x, y, TAROT_STACK_W, TAROT_STACK_H, { back: faceDown }));
+  if (st.length > 1) {
+    parts.push(`<g><circle cx="${x + TAROT_STACK_W - 10}" cy="${y + TAROT_STACK_H - 10}" r="11" fill="${BG_BLACK}"/><text x="${x + TAROT_STACK_W - 10}" y="${y + TAROT_STACK_H - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="${BG_FIELD}">${st.length}</text></g>`);
+  }
+  return parts.join('');
+}
+
+function tarotBoardSvg() {
+  const v = tarotView();
+  const parts = [];
+  parts.push(`<rect x="0" y="0" width="640" height="620" fill="#191919"/>`);
+  parts.push(`<rect x="10" y="10" width="620" height="600" fill="${BG_FIELD}"/>`);
+  // Clawderlos's hand: one back per card he holds.
+  const botN = v.hand.b.length;
+  for (let i = 0; i < botN; i++) {
+    parts.push(`<g transform="translate(${tarotBotHandX(botN, i).toFixed(1)} ${TAROT_BOT_HAND_Y})">${tarotCardBack(TAROT_BACK_W, TAROT_BACK_H)}</g>`);
+  }
+  for (let i = 0; i < 7; i++) parts.push(tarotStackGroup(v, 'b', i, TAROT_STACK_X(i), TAROT_BOT_STACK_Y));
+  // The trick, on its ink panel. A finished trick stays, faded,
+  // until the next lead; the winner's card wears the yellow edge.
+  parts.push(`<rect x="204" y="190" width="236" height="172" rx="10" fill="${BG_BLACK}"/>`);
+  const trick = v.trick || v.lastTrick;
+  if (trick) {
+    const complete = trick.reply !== null && trick.reply !== undefined;
+    const winner = complete
+      ? (tarotReplyWins(trick.lead, trick.reply) ? (trick.leader === 'w' ? 'b' : 'w') : trick.leader)
+      : null;
+    const faded = v.trick ? undefined : 0.45;
+    const animFor = (card) => _tarotAnim && _tarotAnim.card === card ? _tarotAnim : undefined;
+    parts.push(tarotCardGroup(trick.lead, TAROT_TRICK_X.lead, TAROT_TRICK_Y, TAROT_CARD_W, TAROT_CARD_H, { opacity: faded, anim: animFor(trick.lead) }));
+    if (complete) {
+      parts.push(tarotCardGroup(trick.reply, TAROT_TRICK_X.reply, TAROT_TRICK_Y, TAROT_CARD_W, TAROT_CARD_H, { opacity: faded, anim: animFor(trick.reply) }));
+    } else {
+      parts.push(`<rect x="${TAROT_TRICK_X.reply}" y="${TAROT_TRICK_Y}" width="${TAROT_CARD_W}" height="${TAROT_CARD_H}" rx="7" fill="none" stroke="${BG_FIELD}" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.5"/>`);
+    }
+    if (winner === trick.leader) parts.push(`<rect x="${TAROT_TRICK_X.lead - 3}" y="${TAROT_TRICK_Y - 3}" width="${TAROT_CARD_W + 6}" height="${TAROT_CARD_H + 6}" rx="9" fill="none" stroke="${BG_YELLOW}" stroke-width="3" pointer-events="none"/>`);
+    else if (winner) parts.push(`<rect x="${TAROT_TRICK_X.reply - 3}" y="${TAROT_TRICK_Y - 3}" width="${TAROT_CARD_W + 6}" height="${TAROT_CARD_H + 6}" rx="9" fill="none" stroke="${BG_YELLOW}" stroke-width="3" pointer-events="none"/>`);
+    const leadName = trick.leader === 'w' ? t('games.you') : MASCOT_NAME;
+    const replyName = trick.leader === 'w' ? MASCOT_NAME : t('games.you');
+    parts.push(`<text x="${TAROT_TRICK_X.lead + TAROT_CARD_W / 2}" y="355" text-anchor="middle" font-size="11" font-weight="600" fill="${BG_FIELD}">${esc(leadName)}</text>`);
+    parts.push(`<text x="${TAROT_TRICK_X.reply + TAROT_CARD_W / 2}" y="355" text-anchor="middle" font-size="11" font-weight="600" fill="${BG_FIELD}">${esc(replyName)}</text>`);
+  }
+  for (let i = 0; i < 7; i++) parts.push(tarotStackGroup(v, 'w', i, TAROT_STACK_X(i), TAROT_MY_STACK_Y));
+  // The player's hand: playable cards lift, the rest dim while
+  // an answer is owed — both read off the legal surface.
+  const playable = tarotPlayableCards(v);
+  const n = v.hand.w.length;
+  v.hand.w.forEach((card, i) => {
+    const lift = playable.has(card) ? 12 : 0;
+    const dim = v.turn === 'w' && tarotLive() && !_tarotBeat && !playable.has(card);
+    parts.push(tarotCardGroup(card, tarotHandX(n, i), TAROT_HAND_Y - lift, TAROT_HAND_W, TAROT_HAND_H, { opacity: dim ? 0.45 : undefined }));
+  });
+  // Hit cells (keyboard + pointer share them).
+  const focusKey = tarotEffectiveFocusKey(v);
+  for (const cell of tarotCellGrid(v)) {
+    let x, y, w, h, card;
+    if (cell.key.startsWith('s')) {
+      const i = Number(cell.key.slice(1));
+      const st = v.stacks.w[i];
+      card = st[st.length - 1];
+      x = TAROT_STACK_X(i); y = TAROT_MY_STACK_Y; w = TAROT_STACK_W; h = TAROT_STACK_H;
+    } else {
+      card = Number(cell.key.slice(1));
+      const i = v.hand.w.indexOf(card);
+      x = tarotHandX(n, i); y = TAROT_HAND_Y - (playable.has(card) ? 12 : 0); w = TAROT_HAND_W; h = TAROT_HAND_H;
+    }
+    const label = tarotCellAriaLabel(cell.key, v);
+    parts.push(`<rect class="tarot-hit" x="${x.toFixed(1)}" y="${y}" width="${w}" height="${h}" fill="transparent" role="gridcell" tabindex="${cell.key === focusKey ? '0' : '-1'}" aria-label="${esc(label)}" data-action="games-tarot-play" data-card="${card}" data-cell="${cell.key}"><title>${esc(label)}</title></rect>`);
+  }
+  return `<svg class="tarot-board" viewBox="0 0 640 620" role="grid" aria-label="${esc(t('games.tarot_board_label'))}" aria-describedby="tarotBoardHelp">${parts.join('')}</svg>`;
+}
+
+function tarotStatusText() {
+  const g = tarotGame(), v = tarotView();
+  if (!g || !v) return '';
+  if (g.status === 'conceded') return t('games.tarot_conceded', MASCOT_NAME, -g.matchPoints);
+  if (v.over) {
+    if (v.winner === 'w') return t('games.tarot_won', v.taken.w.points, v.taken.b.points);
+    if (v.winner === 'b') return t('games.tarot_lost', MASCOT_NAME, v.taken.b.points, v.taken.w.points);
+    return t('games.tarot_draw', v.taken.w.points);
+  }
+  if (_tarotBeat && v.trick) {
+    const winner = tarotReplyWins(v.trick.lead, v.trick.reply) ? (v.trick.leader === 'w' ? 'b' : 'w') : v.trick.leader;
+    return winner === 'w' ? t('games.tarot_trick_you') : t('games.tarot_trick_bot', MASCOT_NAME);
+  }
+  if (_tarotThinking) return t('games.thinking');
+  if (v.turn === 'b') return t('games.tarot_turn_bot', MASCOT_NAME);
+  return v.trick ? t('games.tarot_turn_reply') : t('games.tarot_turn_lead');
+}
+
+function tarotStatsHtml() {
+  const { byLevel } = _session.tarotStats;
+  const total = { played: 0, won: 0, lost: 0, drawn: 0, points: 0 };
+  const rows = [];
+  for (const lvl of ['1', '2', '3']) {
+    const s = byLevel[lvl];
+    for (const k of Object.keys(total)) total[k] += s[k];
+    if (s.played) rows.push(`<p class="chess-stats-line">${esc(t('games.tarot_stats_level_line', t(`games.level_${lvl}`), s.played, s.won, s.lost, s.drawn, s.points))}</p>`);
+  }
+  if (!rows.length) return '';
+  return `<div class="chess-stats">
+    <h4 class="chess-stats-title">${esc(t('games.tarot_stats_title', MASCOT_NAME))}</h4>
+    ${rows.join('')}
+    ${rows.length > 1 ? `<p class="chess-stats-line chess-stats-total">${esc(t('games.tarot_stats_total_line', total.played, total.won, total.lost, total.drawn, total.points))}</p>` : ''}
+  </div>`;
+}
+
+function tarotBoardHtml() {
+  const g = tarotGame(), v = tarotView();
+  const kind = tarotResultKind(g, v);
+  const scoreLine = (name, taken) => `<p class="tarot-score-line">${esc(t('games.tarot_score_line', name, taken.points, taken.bouts, tarotThreshold(taken.bouts)))}</p>`;
+  let detail = '';
+  if (v.over) {
+    const mp = v.matchPoints;
+    detail = `<p class="tarot-result-detail">${esc(t('games.tarot_result_detail', v.taken.w.points, v.taken.w.bouts, tarotThreshold(v.taken.w.bouts), MASCOT_NAME, v.taken.b.points, v.taken.b.bouts, tarotThreshold(v.taken.b.bouts)))}</p>
+      <p class="tarot-result-detail">${esc(t('games.tarot_match_points', mp > 0 ? `+${mp}` : `${mp}`))}</p>`;
+  } else if (g.status === 'conceded') {
+    detail = `<p class="tarot-result-detail">${esc(t('games.tarot_match_points', `${g.matchPoints}`))}</p>`;
+  }
+  return `
+    <div class="chess-head">
+      <h3 class="chess-title">${lucideIcon('layers', 18, 'currentColor')} ${esc(t('games.tarot'))}</h3>
+      <p class="chess-status${kind ? ` chess-result chess-result-${kind}` : ''}" role="status">${esc(tarotStatusText())}</p>
+    </div>
+    <div class="chess-layout">
+      <div class="chess-board-wrap tarot-board-wrap">${tarotBoardSvg()}<p class="chess-sr-only" id="tarotBoardHelp">${esc(t('games.tarot_help'))}</p></div>
+      <div class="chess-side">
+        <div class="chess-controls">
+          <div class="chess-player-card">
+            ${mascotAvatarHtml(36)}
+            <div class="chess-player-main">
+              <span class="chess-player-name">${esc(MASCOT_NAME)}</span>
+              <div class="page-filters chess-seg" role="group" aria-label="${esc(t('games.difficulty'))}">${[1, 2, 3].map(l => segBtn('games-tarot-level', 'level', String(l), g.level === l, t(`games.level_${l}`))).join('')}</div>
+            </div>
+          </div>
+          <div class="chess-player-card">
+            <span class="sharing-avatar chess-you-avatar" style="width:36px;height:36px">${lucideIcon('user', 20, 'currentColor')}</span>
+            <div class="chess-player-main">
+              <span class="chess-player-name">${esc(t('games.you'))}</span>
+              <span class="tarot-lead-line">${esc(t('games.tarot_leads', g.starter === 'w' ? t('games.you') : MASCOT_NAME))}</span>
+            </div>
+          </div>
+          <div class="tarot-scores">
+            ${scoreLine(t('games.you'), v.taken.w)}
+            ${scoreLine(MASCOT_NAME, v.taken.b)}
+            <p class="tarot-score-line tarot-trick-line">${esc(t('games.tarot_trick_n', Math.min(v.tricks + 1, TAROT_TRICKS), TAROT_TRICKS))}</p>
+          </div>
+          ${detail}
+          <div class="chess-actions">
+            <button type="button" class="btn" data-action="games-tarot-new">${lucideIcon('rotate-ccw', 14, 'currentColor')} ${esc(t('games.new_game'))}</button>
+            <button type="button" class="btn" data-action="games-tarot-concede"${tarotLive() ? '' : ' disabled'}>${lucideIcon('flag', 14, 'currentColor')} ${esc(t('games.tarot_concede'))}</button>
+          </div>
+        </div>
+        ${tarotStatsHtml()}
+      </div>
+    </div>`;
+}
+
 // ── Pieces ───────────────────────────────────────────────────────
 // One SVG rendering for the whole board (requirement: every visual
 // element is SVG — squares, highlights, dots, rings and pieces).
@@ -1804,13 +2490,14 @@ let _activeGame = 'chess';
 // current as the player moves between the games.
 export const GAMES_CHESS_HASH = '#groups/games/chess';
 export const GAMES_BG_HASH = '#groups/games/backgammon';
+export const GAMES_TAROT_HASH = '#groups/games/tarot';
 
 export function gamesHashFor(which) {
-  return which === 'backgammon' ? GAMES_BG_HASH : GAMES_CHESS_HASH;
+  return which === 'backgammon' ? GAMES_BG_HASH : which === 'tarot' ? GAMES_TAROT_HASH : GAMES_CHESS_HASH;
 }
 
 export function parseGamesHash(hash) {
-  return hash === GAMES_CHESS_HASH ? 'chess' : hash === GAMES_BG_HASH ? 'backgammon' : null;
+  return hash === GAMES_CHESS_HASH ? 'chess' : hash === GAMES_BG_HASH ? 'backgammon' : hash === GAMES_TAROT_HASH ? 'tarot' : null;
 }
 
 export function gamesActiveGame() { return _activeGame; }
@@ -1827,14 +2514,21 @@ function syncGamesHash(which) {
 }
 
 export function gamesSwitch(which) {
-  if (which !== 'chess' && which !== 'backgammon') return;
+  if (which !== 'chess' && which !== 'backgammon' && which !== 'tarot') return;
   syncGamesHash(which);
   if (_activeGame === which) return;
+  // Leaving the tarot table mid-beat settles the trick first, so
+  // the state the pane returns to is the scored one.
+  if (_activeGame === 'tarot') {
+    if (_tarotBeat) settleTarotTrick();
+    clearTarotTimer(); _tarotThinking = false;
+  }
   _activeGame = which;
   refreshGamesPane();
   // A cube offer Clawderlos made while the chess pane was up is
   // answered now that the backgammon pane is on screen.
   if (which === 'backgammon') maybeScheduleBgBot();
+  if (which === 'tarot') maybeScheduleTarotBot();
 }
 
 function gamesInnerHtml() {
@@ -1842,8 +2536,13 @@ function gamesInnerHtml() {
     ensureGamesState();
     return `<p class="chess-loading">${esc(t('common.loading'))}</p>`;
   }
-  const switcher = `<div class="page-filters chess-seg games-switch" role="group" aria-label="${esc(t('games.switch_label'))}">${segBtn('games-switch', 'game', 'chess', _activeGame === 'chess', t('games.chess'))}${segBtn('games-switch', 'game', 'backgammon', _activeGame === 'backgammon', t('games.backgammon'))}</div>`;
+  const switcher = `<div class="page-filters chess-seg games-switch" role="group" aria-label="${esc(t('games.switch_label'))}">${segBtn('games-switch', 'game', 'chess', _activeGame === 'chess', t('games.chess'))}${segBtn('games-switch', 'game', 'backgammon', _activeGame === 'backgammon', t('games.backgammon'))}${segBtn('games-switch', 'game', 'tarot', _activeGame === 'tarot', t('games.tarot'))}</div>`;
   if (_activeGame === 'backgammon') return switcher + bgBoardHtml();
+  if (_activeGame === 'tarot') {
+    const html = tarotBoardHtml();
+    _tarotAnim = null; // the glide plays on the first render after a play, only
+    return switcher + html;
+  }
   const html = gamesBoardHtml();
   _animFrom = null; // the slide plays on the first render after a move, only
   return switcher + html;
@@ -1930,12 +2629,16 @@ function refreshGamesPane() {
   const cubeUp = !!document.getElementById('gamesBgCubeModal');
   const restore = _activeGame === 'backgammon'
     ? boardFocusRestore(bgBoardHasFocus(el), cubeUp)
-    : boardFocusRestore(boardHasFocus(el), promoUp);
+    : _activeGame === 'tarot'
+      ? boardFocusRestore(tarotBoardHasFocus(el), false)
+      : boardFocusRestore(boardHasFocus(el), promoUp);
   el.innerHTML = gamesInnerHtml();
   const moves = el.querySelector('.chess-moves');
   if (moves) moves.scrollTop = moves.scrollHeight;
   if (restore && !promoUp && !cubeUp) {
-    if (_activeGame === 'backgammon') focusBgCell(); else focusBoardSquare();
+    if (_activeGame === 'backgammon') focusBgCell();
+    else if (_activeGame === 'tarot') focusTarotCell();
+    else focusBoardSquare();
   }
 }
 
@@ -1952,6 +2655,21 @@ function focusBgCell() {
   if (cell) cell.focus({ preventScroll: true });
 }
 
+/** The tarot board's focus twins — same present-tense
+ *  discipline, on the .tarot-hit cells. */
+function tarotBoardHasFocus(pane) {
+  const ae = document.activeElement;
+  return !!(ae && ae.classList && ae.classList.contains('tarot-hit')
+    && (!pane || pane.contains(ae)));
+}
+
+function focusTarotCell() {
+  const key = tarotEffectiveFocusKey(tarotView());
+  if (!key) return;
+  const cell = document.querySelector(`#groupsView .tarot-hit[data-cell="${CSS.escape(key)}"]`);
+  if (cell) cell.focus({ preventScroll: true });
+}
+
 /** Focus the roving square's cell in the painted board. */
 function focusBoardSquare() {
   if (_focusSq < 0) return;
@@ -1963,7 +2681,7 @@ function focusBoardSquare() {
  *  the stored game, then repaint and let the bot open if the
  *  player took Black. */
 export function initGamesPane() {
-  ensureGamesState().then(() => { refreshGamesPane(); maybeScheduleBot(); maybeScheduleBgBot(); });
+  ensureGamesState().then(() => { refreshGamesPane(); maybeScheduleBot(); maybeScheduleBgBot(); maybeScheduleTarotBot(); });
 }
 
 // ── Actions (data-action delegation targets) ────────────────────
@@ -2234,6 +2952,38 @@ document.addEventListener('focusin', (e) => {
   if (e.target && e.target.classList && e.target.classList.contains('bg-hit')) {
     _bgFocusCell = e.target.dataset.pt;
   }
+  if (e.target && e.target.classList && e.target.classList.contains('tarot-hit')) {
+    _tarotFocusKey = e.target.dataset.cell;
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  const cell = e.target;
+  if (!cell || !cell.classList || !cell.classList.contains('tarot-hit')) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!tarotGame()) return;
+  const key = cell.dataset.cell;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    gamesTarotPlay(cell.dataset.card);
+    return;
+  }
+  const cells = tarotCellGrid(tarotView());
+  let next = null;
+  if (e.key === 'ArrowLeft') next = nextTarotFocus(cells, key, -1, 0);
+  else if (e.key === 'ArrowRight') next = nextTarotFocus(cells, key, 1, 0);
+  else if (e.key === 'ArrowUp') next = nextTarotFocus(cells, key, 0, -1);
+  else if (e.key === 'ArrowDown') next = nextTarotFocus(cells, key, 0, 1);
+  else if (e.key === 'Home') next = nextTarotFocus(cells, key, -99, 0);
+  else if (e.key === 'End') next = nextTarotFocus(cells, key, 99, 0);
+  else return;
+  e.preventDefault();
+  _tarotFocusKey = next;
+  const target = document.querySelector(`#groupsView .tarot-hit[data-cell="${CSS.escape(String(next))}"]`);
+  if (target) target.focus({ preventScroll: true });
+  document.querySelectorAll('#groupsView .tarot-hit').forEach(c => {
+    c.setAttribute('tabindex', c.dataset.cell === String(_tarotFocusKey) ? '0' : '-1');
+  });
 });
 
 window.gamesChessSquare = gamesChessSquare;
@@ -2258,3 +3008,7 @@ window.gamesBgMatchStart = gamesBgMatchStart;
 window.gamesBgNextGame = gamesBgNextGame;
 window.gamesBgNewMatch = gamesBgNewMatch;
 window.gamesBgAbandon = gamesBgAbandon;
+window.gamesTarotPlay = gamesTarotPlay;
+window.gamesTarotNew = gamesTarotNew;
+window.gamesTarotLevel = gamesTarotLevel;
+window.gamesTarotConcede = gamesTarotConcede;

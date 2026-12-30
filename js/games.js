@@ -922,7 +922,28 @@ export function gamesBgLevel(level) {
   maybeScheduleBgBot();
 }
 
+/** The flag on the board asks first: it is a small icon inside
+ *  the play area, where a mis-tap is far likelier than on the
+ *  labelled button it replaces, so the tap opens the shared
+ *  confirm in its neutral (blue) tone — the abandon-match
+ *  pattern — with the concrete stake in the body. Chess resign
+ *  keeps its immediate execution; this confirm is backgammon's
+ *  alone. */
 export function gamesBgResign() {
+  if (!_session || actionLocked() || !bgLive()) return;
+  const v = bgView();
+  if (v.turn !== 'w' || v.pendingOffer || _bgWork || _bgAnimating) return;
+  showConfirmAction(t('games.bg_resign_title'), t('games.bg_resign_msg', MASCOT_NAME, v.cube.value), () => bgDoResign(), null, {
+    variant: 'neutral',
+    btnText: t('games.resign'),
+    iconSvg: lucideIcon('flag', 28),
+    btnIconSvg: lucideIcon('flag', 15, 'currentColor'),
+  });
+}
+
+/** The resign itself, once confirmed — the guards re-run, as the
+ *  table may have moved while the modal was up. */
+function bgDoResign() {
   if (!_session || actionLocked() || !bgLive()) return;
   const v = bgView();
   if (v.turn !== 'w' || v.pendingOffer || _bgWork || _bgAnimating) return;
@@ -1468,9 +1489,17 @@ function bgBoardHtml() {
             ${canRoll ? `<button type="button" class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll" aria-label="${esc(t('games.bg_roll'))}" title="${esc(t('games.bg_roll'))}">${bgRollDiceSvg()}</button>` : ''}
             ${canDouble ? `<button type="button" class="btn bg-board-action" data-action="games-bg-double" aria-label="${esc(t('games.bg_double'))}" title="${esc(t('games.bg_double'))}">×2</button>` : ''}
           </div>` : '';
+  // Resign rides the board too: a flag button over the borne-off
+  // tray's vertical middle — the one stretch of the tray no
+  // borne-off stack can reach (his bank from the top, the
+  // player's from the bottom, the middle stays empty) — shown
+  // whenever a game is live, on either turn, and disabled
+  // outside the exact states the old below-board button allowed.
+  // Its tap opens a confirm (gamesBgResign), never the result.
+  const resignFlag = bgLive() ? `<button type="button" class="bg-board-resign" data-action="games-bg-resign" aria-label="${esc(t('games.resign'))}" title="${esc(t('games.resign'))}"${myTurn && !_bgWork && !_bgAnimating ? '' : ' disabled'}><span class="bg-board-resign-chip">${lucideIcon('flag', 16, 'currentColor')}</span></button>` : '';
   return `${head}
     <div class="chess-layout">
-      <div class="chess-board-wrap bg-board-wrap">${bgBoardSvg()}${turnActions}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
+      <div class="chess-board-wrap bg-board-wrap">${bgBoardSvg()}${turnActions}${resignFlag}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
       <div class="chess-side">
         ${bgMatchCardHtml()}
         <div class="bg-opp-card">${mascotAvatarHtml(30)}<div class="bg-opp-meta"><span class="bg-opp-name">${esc(MASCOT_NAME)}</span><span class="bg-opp-sub">${esc(t('games.bg_opponent_sub'))}</span></div></div>
@@ -1482,7 +1511,6 @@ function bgBoardHtml() {
           <p class="bg-cube-line">${lucideIcon('box', 14, 'currentColor')} ${esc(cubeText)}</p>
           <div class="chess-actions">
             <button type="button" class="btn" data-action="games-bg-undo-turn"${_bgWork && _bgWork.steps.length && !_bgAnimating ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.bg_undo_turn'))}</button>
-            <button type="button" class="btn" data-action="games-bg-resign"${myTurn && !_bgWork ? '' : ' disabled'}>${lucideIcon('flag', 14, 'currentColor')} ${esc(t('games.resign'))}</button>
           </div>
         </div>
         ${bgMovesHtml()}

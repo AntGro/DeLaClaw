@@ -22410,6 +22410,38 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the cluster is absolutely positioned — its coming and going shifts no layout');
   });
 
+  test('games bg: Resign is a flag on the board, behind a neutral confirm', async () => {
+    const games = jsFiles['games.js'];
+    // The flag renders inside the board wrap, over the tray,
+    // whenever a game is live — and no labelled Resign button
+    // remains in the side controls (Undo-turn stays there alone).
+    assert(games.includes('class="bg-board-resign" data-action="games-bg-resign"')
+      && games.includes('${turnActions}${resignFlag}'),
+      'the resign flag rides the board wrap beside the action cluster');
+    assert(games.includes('aria-label="${esc(t(\'games.resign\'))}" title="${esc(t(\'games.resign\'))}"'),
+      'the localized Resign word rides as the flag’s aria-label and title — the ×2 pattern');
+    assert(!games.includes('data-action="games-bg-resign"${myTurn'),
+      'the below-board labelled Resign button is gone');
+    assert(games.includes('data-action="games-bg-undo-turn"'), 'Undo-turn stays below the board');
+    // The tap opens the shared confirm in the neutral tone —
+    // the abandon-match pattern — with the live cube stake in
+    // the body; the old immediate execution survives only as
+    // the confirmed path (bgDoResign).
+    assert(games.includes("showConfirmAction(t('games.bg_resign_title'), t('games.bg_resign_msg', MASCOT_NAME, v.cube.value), () => bgDoResign()"),
+      'resign asks first, naming the stake at the current cube');
+    assert(games.includes("variant: 'neutral',\n    btnText: t('games.resign'),\n    iconSvg: lucideIcon('flag', 28)"),
+      'the confirm wears the neutral tone and the flag, never the delete red');
+    assert(games.includes('function bgDoResign()') && games.includes("appendBgEvent('S')"),
+      'the confirmed path still appends the resign event');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['bg_resign_title:', 'bg_resign_msg:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert(styleCss.includes('.bg-board-resign{position:absolute;right:0;top:50%')
+      && styleCss.includes('.bg-board-resign-chip{'),
+      'the flag is a 44px hit box on the board’s right edge with a smaller visible chip');
+  });
+
   test('games: Bauhaus chess — the backgammon palette and classic-silhouette pieces', async () => {
     if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };

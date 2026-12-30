@@ -22133,7 +22133,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(games.includes("tabindex=\"${sq === focusSq ? '0' : '-1'}\""),
       'a roving tabindex parks Tab on the focus square only');
     assert(games.includes('aria-selected="${sq === _selected'), 'cells expose the selection state');
-    assert(games.includes("class=\"chess-status\" role=\"status\""), 'the turn status stays a live region');
+    assert(games.includes("class=\"chess-status${resultKind ? ` chess-result chess-result-${resultKind}` : ''}\" role=\"status\""), 'the turn status stays a live region — the result banner is a modifier on that same element, never a second one');
     assert(games.includes("addEventListener('keydown'") && games.includes('gamesChessSquare(sq)'),
       'the keyboard handler activates squares through gamesChessSquare — one path for pointer and keys');
     assert(games.includes('aria-describedby="chessBoardHelp"') && games.includes("t('games.board_help')"),
@@ -22142,6 +22142,37 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     for (const key of ['piece_pawn:', 'piece_knight:', 'piece_bishop:', 'piece_rook:', 'piece_queen:', 'piece_king:', 'sq_piece:', 'sq_empty:', 'board_help:']) {
       assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `i18n.js: games.${key.slice(0, -1)} must exist in EN/FR/ES`);
     }
+  });
+
+  test('games: a finished game classifies into a result kind — and the banner is the status element itself', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // The whole classification table, behaviourally: every
+    // terminal status lands in exactly one kind, a live game in
+    // none — the pane paints the banner from this alone.
+    assert(g.chessResultKind(null) === null, 'no game: no result');
+    assert(g.chessResultKind({ status: 'playing', winner: null }) === null, 'a live game has no result kind');
+    assert(g.chessResultKind({ status: 'checkmate', winner: 'player' }) === 'win', 'checkmate by the player is a win');
+    assert(g.chessResultKind({ status: 'checkmate', winner: 'bot' }) === 'loss', 'checkmate by Clawderlos is a loss');
+    assert(g.chessResultKind({ status: 'resigned', winner: 'bot' }) === 'loss', 'a resignation is a loss');
+    assert(g.chessResultKind({ status: 'stalemate', winner: null }) === 'draw', 'stalemate is a draw');
+    assert(g.chessResultKind({ status: 'draw', winner: null }) === 'draw', 'an automatic draw is a draw');
+    // The wiring: gamesBoardHtml hangs the kind on the status
+    // element as modifier classes — one element, one announcement.
+    const games = jsFiles['games.js'];
+    assert(games.includes('const resultKind = chessResultKind(g);'),
+      'the pane classifies through the helper');
+    assert(games.includes('role="status"') && !games.includes('chess-result-banner'),
+      'no second banner element exists beside the status line');
+    // The fills: one per kind, from the board palette / app green.
+    assert(styleCss.includes('.chess-result-win{background:color-mix(in srgb,var(--green) 55%,#000);'),
+      'the win banner takes the app green, darkened for its off-white text');
+    assert(styleCss.includes('.chess-result-loss{background:var(--chess-select);'),
+      'the loss banner takes the board Bauhaus red');
+    assert(styleCss.includes('.chess-result-draw{background:var(--chess-sq-dark);'),
+      'the draw banner takes the board near-black');
   });
 
   test('games: the repaint focus restore is present-tense — decided per repaint, never remembered', async () => {

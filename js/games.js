@@ -1639,6 +1639,21 @@ function boardSvg() {
   return `<svg class="chess-board" viewBox="0 0 400 400" role="grid" aria-label="${esc(t('games.board_label'))}" aria-describedby="chessBoardHelp">${rows.join('')}</svg>`;
 }
 
+/** The result treatment for a chess game: 'win' | 'loss' | 'draw'
+ *  once it is over, null while it is live. A pure function of the
+ *  stored game's status/winner, so the suite can pin the whole
+ *  table. The pane renders a non-null kind as a filled banner on
+ *  the status element itself — the element stays the single
+ *  role="status" live region, so the result is announced exactly
+ *  as a turn change is, and there is never a second status line. */
+export function chessResultKind(g) {
+  if (!g) return null;
+  if (g.status === 'checkmate') return g.winner === 'player' ? 'win' : 'loss';
+  if (g.status === 'resigned') return 'loss';
+  if (g.status === 'stalemate' || g.status === 'draw') return 'draw';
+  return null;
+}
+
 function statusText() {
   const g = game();
   if (!g) return '';
@@ -1745,10 +1760,11 @@ function gamesInnerHtml() {
 function gamesBoardHtml() {
   const g = game();
   const canUndo = live() && sans().length > 0 && !_thinking;
+  const resultKind = chessResultKind(g);
   return `
     <div class="chess-head">
       <h3 class="chess-title">${lucideIcon('gamepad-2', 18, 'currentColor')} ${esc(t('games.chess'))}</h3>
-      <p class="chess-status" role="status">${esc(statusText())}</p>
+      <p class="chess-status${resultKind ? ` chess-result chess-result-${resultKind}` : ''}" role="status">${esc(statusText())}</p>
     </div>
     <div class="chess-layout">
       <div class="chess-board-wrap">${boardSvg()}<p class="chess-sr-only" id="chessBoardHelp">${esc(t('games.board_help'))}</p></div>

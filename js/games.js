@@ -935,7 +935,7 @@ export function gamesBgResign() {
   if (v.turn !== 'w' || v.pendingOffer || _bgWork || _bgAnimating) return;
   showConfirmAction(t('games.bg_resign_title'), t('games.bg_resign_msg', MASCOT_NAME, v.cube.value), () => bgDoResign(), null, {
     variant: 'neutral',
-    btnText: t('games.resign'),
+    btnText: t('games.bg_concede'),
     iconSvg: lucideIcon('flag', 28),
     btnIconSvg: lucideIcon('flag', 15, 'currentColor'),
   });
@@ -1496,7 +1496,7 @@ function bgBoardHtml() {
   // whenever a game is live, on either turn, and disabled
   // outside the exact states the old below-board button allowed.
   // Its tap opens a confirm (gamesBgResign), never the result.
-  const resignFlag = bgLive() ? `<button type="button" class="bg-board-resign" data-action="games-bg-resign" aria-label="${esc(t('games.resign'))}" title="${esc(t('games.resign'))}"${myTurn && !_bgWork && !_bgAnimating ? '' : ' disabled'}><span class="bg-board-resign-chip">${lucideIcon('flag', 16, 'currentColor')}</span></button>` : '';
+  const resignFlag = bgLive() ? `<button type="button" class="bg-board-resign" data-action="games-bg-resign" aria-label="${esc(t('games.bg_concede'))}" title="${esc(t('games.bg_concede'))}"${myTurn && !_bgWork && !_bgAnimating ? '' : ' disabled'}><span class="bg-board-resign-chip">${lucideIcon('flag', 16, 'currentColor')}</span></button>` : '';
   return `${head}
     <div class="chess-layout">
       <div class="chess-board-wrap bg-board-wrap">${bgBoardSvg()}${turnActions}${resignFlag}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>

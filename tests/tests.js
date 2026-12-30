@@ -22410,7 +22410,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the cluster is absolutely positioned — its coming and going shifts no layout');
   });
 
-  test('games bg: Resign is a flag on the board, behind a neutral confirm', async () => {
+  test('games bg: Concede game is a flag on the board, behind a neutral confirm', async () => {
     const games = jsFiles['games.js'];
     // The flag renders inside the board wrap, over the tray,
     // whenever a game is live — and no labelled Resign button
@@ -22418,8 +22418,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(games.includes('class="bg-board-resign" data-action="games-bg-resign"')
       && games.includes('${turnActions}${resignFlag}'),
       'the resign flag rides the board wrap beside the action cluster');
-    assert(games.includes('aria-label="${esc(t(\'games.resign\'))}" title="${esc(t(\'games.resign\'))}"'),
-      'the localized Resign word rides as the flag’s aria-label and title — the ×2 pattern');
+    assert(games.includes('aria-label="${esc(t(\'games.bg_concede\'))}" title="${esc(t(\'games.bg_concede\'))}"'),
+      'the localized Concede game word rides as the flag’s aria-label and title — the ×2 pattern');
     assert(!games.includes('data-action="games-bg-resign"${myTurn'),
       'the below-board labelled Resign button is gone');
     assert(games.includes('data-action="games-bg-undo-turn"'), 'Undo-turn stays below the board');
@@ -22429,14 +22429,28 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // the confirmed path (bgDoResign).
     assert(games.includes("showConfirmAction(t('games.bg_resign_title'), t('games.bg_resign_msg', MASCOT_NAME, v.cube.value), () => bgDoResign()"),
       'resign asks first, naming the stake at the current cube');
-    assert(games.includes("variant: 'neutral',\n    btnText: t('games.resign'),\n    iconSvg: lucideIcon('flag', 28)"),
+    assert(games.includes("variant: 'neutral',\n    btnText: t('games.bg_concede'),\n    iconSvg: lucideIcon('flag', 28)"),
       'the confirm wears the neutral tone and the flag, never the delete red');
     assert(games.includes('function bgDoResign()') && games.includes("appendBgEvent('S')"),
       'the confirmed path still appends the resign event');
     const i18nSrc = jsFiles['i18n.js'];
-    for (const key of ['bg_resign_title:', 'bg_resign_msg:']) {
+    for (const key of ['bg_resign_title:', 'bg_resign_msg:', 'bg_concede:']) {
       assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
     }
+    // The action is named Concede game in all three languages —
+    // the chess Resign word stays chess's alone, and a conceded
+    // game reports itself with the new verb.
+    assert(i18nSrc.includes("bg_concede: 'Concede game'") && i18nSrc.includes("bg_concede: 'Concéder la partie'")
+      && i18nSrc.includes("bg_concede: 'Conceder el juego'"), 'the concede label exists per language');
+    assert(i18nSrc.includes("bg_resigned: 'You conceded — {0} wins {1} point(s).'")
+      && i18nSrc.includes("bg_resign_title: 'Concede this game?'")
+      && i18nSrc.includes("bg_resign_title: 'Concéder cette partie ?'"),
+      'the concede confirm and result lines carry the new wording');
+    // The abandon-match body keeps only its second sentence —
+    // the discarded-score sentence is gone in all three languages.
+    assert(!i18nSrc.includes('The match score is discarded') && !i18nSrc.includes('Le score du match est perdu')
+      && !i18nSrc.includes('El marcador del encuentro se descarta'),
+      'no language still says the match score is discarded');
     assert(styleCss.includes('.bg-board-resign{position:absolute;right:0;top:50%')
       && styleCss.includes('.bg-board-resign-chip{'),
       'the flag is a 44px hit box on the board’s right edge with a smaller visible chip');

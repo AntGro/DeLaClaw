@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 67 modules (v2.46.0). Total LOC 55695. Do not hand-edit.
+> Generated from 67 modules (v2.46.1). Total LOC 55716. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -38,7 +38,7 @@
 | sharing-ui | 1461 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,avatar-crop,backend-logos,events,habits,i18n,icons,lists,privacy-pure,sharing-envelope,sharing-interface,state,todos,utils | batch-import.js,calendar.js,events.js,groups.js,habits.js,lists.js,todos.js,welcome.js | esc:58,pendingSet,window:25 |
 | utils | 1290 | flashcards | calendar-pure,i18n,icons,sections-pure,state,version | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,llm-services.js,main.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,welcome.js | esc:9,window:7 |
 | calendar-sync | 1273 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n,icons,state,todos,utils | main.js | - |
-| games | 822 | settings | chess,i18n,icons,state,utils | groups.js | esc:20,window:8 |
+| games | 843 | settings | chess,i18n,icons,state,utils | groups.js | esc:20,window:8 |
 | group-messages | 728 | - | sharing-file-reconcile | groups.js,sharing-drive.js,sharing.js | - |
 | calendar-pure | 717 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,frequency-rule.js,groups.js,habits.js,main.js,todos.js,utils.js,welcome.js | - |
 | delegation | 628 | - |  | - | window:1 |

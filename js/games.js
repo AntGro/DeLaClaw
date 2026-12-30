@@ -226,7 +226,6 @@ let _lastMove = null;        // { from, to } for the highlight
 let _animFrom = null;        // the slide's origin square, consumed by one render
 let _actionAt = 0;           // double-fire lock for the control buttons
 let _focusSq = -1;           // the roving-tabindex square (keyboard focus position)
-let _boardHadFocus = false;  // the board held focus across the last repaint
 
 function game() { return _session?.game; }
 function position() { return _session?.position; }
@@ -549,22 +548,43 @@ export function gamesHtml() {
   return `<section class="groups-games">${gamesInnerHtml()}</section>`;
 }
 
+/** The focus-restore decision for ONE repaint of the Games pane,
+ *  as a pure function of the moment just before the swap: hand
+ *  focus back to the board only when the board itself holds it
+ *  right now, and never while the promotion modal is up (focus
+ *  belongs to the modal then; its close path returns it).
+ *  Present tense by construction — nothing is remembered across
+ *  repaints, so a pane torn down while a cell had focus can never
+ *  resurrect that focus when the pane is painted again on entry:
+ *  at entry the live focus is on the chip the user activated, and
+ *  the decision reads exactly that. */
+export function boardFocusRestore(boardFocused, promoModalUp) {
+  return !!boardFocused && !promoModalUp;
+}
+
+/** Does the board hold focus right now? The live active element
+ *  is one of the pane's cells — a present-tense check, never a
+ *  remembered flag. */
+function boardHasFocus(pane) {
+  const ae = document.activeElement;
+  return !!(ae && ae.classList && ae.classList.contains('chess-hit')
+    && (!pane || pane.contains(ae)));
+}
+
 function refreshGamesPane() {
   const el = document.querySelector('#groupsView .groups-games');
   if (!el) return;
-  // Captured before the repaint: replacing the pane's DOM blurs
-  // the focused cell (its focusout lands while the node is still
-  // connected), which would clear the flag the restore below
-  // reads — so the restore works from this snapshot, and the
-  // focusin of the restored cell re-arms the flag itself.
-  const hadFocus = _boardHadFocus;
+  // Decided before the swap, from the live focus state: the
+  // repaint blurs the focused cell to <body>, so focus is handed
+  // back to the roving square only when THIS repaint is the one
+  // taking it away — the board holding focus at this instant.
+  // Focus anywhere else (a control button, the subview chip on a
+  // fresh entry) never restores, however the pane was left.
+  const restore = boardFocusRestore(boardHasFocus(el), !!document.getElementById('gamesPromoModal'));
   el.innerHTML = gamesInnerHtml();
   const moves = el.querySelector('.chess-moves');
   if (moves) moves.scrollTop = moves.scrollHeight;
-  // The repaint drops keyboard focus to <body>: hand it back to
-  // the roving square, unless the promotion modal is up — focus
-  // belongs to the modal then.
-  if (hadFocus && !document.getElementById('gamesPromoModal')) focusBoardSquare();
+  if (restore) focusBoardSquare();
 }
 
 /** Focus the roving square's cell in the painted board. */
@@ -625,11 +645,18 @@ function openPromoModal() {
   document.getElementById('app').appendChild(overlay);
   // A keyboard-driven promotion lands focus on the first choice;
   // either way out, focus returns to the board (promote/cancel).
-  if (_boardHadFocus) overlay.querySelector('.chess-promo-btn')?.focus();
+  if (boardHasFocus()) overlay.querySelector('.chess-promo-btn')?.focus();
 }
 
 export function gamesChessPromote(promo) {
-  document.getElementById('gamesPromoModal')?.remove();
+  // Captured before the modal goes: did focus live inside it?
+  // The modal borrowed the board's focus at open; closing it
+  // hands that focus back explicitly, below — the repaint in
+  // between cannot (the modal's removal drops focus to <body>
+  // before the repaint reads the live state).
+  const modal = document.getElementById('gamesPromoModal');
+  const giveBack = !!(modal && modal.contains(document.activeElement));
+  modal?.remove();
   if (!_promo || !_session || !live()) { _promo = null; return; }
   const move = generateLegalMoves(position()).find(m =>
     m.from === _promo.from && m.to === _promo.to && m.promotion === promo);
@@ -637,16 +664,18 @@ export function gamesChessPromote(promo) {
   _focusSq = move ? move.to : _focusSq;
   if (move) commitMove(move, false);
   else refreshGamesPane();
-  // Focus returns to the board via refreshGamesPane's restore —
-  // the modal is gone by the time it runs.
+  if (giveBack) focusBoardSquare();
 }
 
 export function gamesChessPromoCancel() {
-  document.getElementById('gamesPromoModal')?.remove();
+  const modal = document.getElementById('gamesPromoModal');
+  const giveBack = !!(modal && modal.contains(document.activeElement));
+  modal?.remove();
   if (_promo) _focusSq = _promo.from;
   _promo = null;
   _selected = -1; _targets = [];
   refreshGamesPane();
+  if (giveBack) focusBoardSquare();
 }
 
 function actionLocked() {
@@ -791,24 +820,16 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('focusin', (e) => {
+  // Track the roving square from wherever focus actually lands
+  // (Tab arrival, the arrow walk, a tap). Nothing else is
+  // remembered: the repaint restore reads the LIVE focus state
+  // (boardHasFocus), never a "had focus" flag — a flag whose
+  // clearing depends on focus-transfer events stays set when a
+  // pane is torn down mid-focus and would resurrect that focus
+  // on the next visit.
   if (e.target && e.target.classList && e.target.classList.contains('chess-hit')) {
-    _boardHadFocus = true;
     _focusSq = Number(e.target.dataset.sq);
-    return;
   }
-  // Focus arrived from a cell but landed elsewhere (and no
-  // promotion modal is borrowing it): the board no longer holds it.
-  const rel = e.relatedTarget;
-  if (rel && rel.classList && rel.classList.contains('chess-hit')
-    && !document.getElementById('gamesPromoModal')) _boardHadFocus = false;
-});
-
-document.addEventListener('focusout', (e) => {
-  if (!e.target || !e.target.classList || !e.target.classList.contains('chess-hit')) return;
-  if (!e.target.isConnected) return; // a repaint removed the cell — refreshGamesPane restores focus
-  if (document.getElementById('gamesPromoModal')) return; // the modal holds focus for the board
-  const rel = e.relatedTarget;
-  if (!rel || !rel.classList || !rel.classList.contains('chess-hit')) _boardHadFocus = false;
 });
 
 window.gamesChessSquare = gamesChessSquare;

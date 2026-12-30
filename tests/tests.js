@@ -22025,6 +22025,40 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     }
   });
 
+  test('games: the repaint focus restore is present-tense — decided per repaint, never remembered', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // The restore decision itself, driven behaviourally over its
+    // whole input space: it fires only for the repaint that
+    // catches the board holding focus, and the promotion modal
+    // suppresses it (focus belongs to the modal; its close path
+    // hands focus back explicitly).
+    assert(g.boardFocusRestore(true, false) === true,
+      'a repaint that catches the board holding focus restores it');
+    assert(g.boardFocusRestore(false, false) === false,
+      'focus anywhere else — a control button, the subview chip on a fresh entry, body — never restores');
+    assert(g.boardFocusRestore(true, true) === false,
+      'the promotion modal up suppresses the restore');
+    assert(g.boardFocusRestore(false, true) === false,
+      'modal up and the board unfocused: no restore');
+    // The wiring: refreshGamesPane decides through the helper
+    // from the live focus state read before the swap, and no
+    // persistent historical flag survives anywhere — a flag was
+    // the defect (its clearing needed a focus transfer, so a
+    // pane torn down mid-focus resurrected focus on re-entry).
+    const games = jsFiles['games.js'];
+    assert(games.includes('boardFocusRestore(boardHasFocus(el)'),
+      'refreshGamesPane decides through the helper from the pre-swap live state');
+    assert(games.includes('document.activeElement'),
+      'the decision reads the live active element, not a memory');
+    assert(!games.includes('_boardHadFocus'),
+      'the persistent had-focus flag is gone — no historical focus state remains');
+    assert(games.includes("modal.contains(document.activeElement)"),
+      'the promotion close paths hand focus back only when the modal actually held it');
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads

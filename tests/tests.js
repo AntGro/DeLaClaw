@@ -22523,6 +22523,49 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(games.includes('bg-die-spent'), 'spent faces render dimmed');
   });
 
+  test('games bg: the cube’s bar slot and the bar stacks can never overlap', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const discBox = ({ cx, cy, r }) => ({ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r });
+    const c = g.bgCubeBox('c'), w = g.bgCubeBox('w'), b = g.bgCubeBox('b');
+    assert(c.y + c.size / 2 === 220 && w.y > c.y && b.y < c.y,
+      'the cube sits at the bar’s centre, nudged toward its owner’s half');
+    for (const owner of ['c', 'w', 'b']) {
+      const box = g.bgCubeBox(owner);
+      const cube = { x0: box.x, x1: box.x + box.size, y0: box.y, y1: box.y + box.size };
+      // The owner triangle rides 2..7 units outside the box on
+      // the owner’s side — it is audited as part of the cube.
+      const mark = owner === 'c' ? cube
+        : owner === 'w' ? { ...cube, y1: cube.y1 + 7 } : { ...cube, y0: cube.y0 - 7 };
+      for (let bw = 0; bw <= 15; bw++) for (let bb = 0; bb <= 15; bb++) {
+        const state = { board: Array(24).fill(0), bar: { w: bw, b: bb }, off: { w: 0, b: 0 } };
+        for (const side of ['w', 'b']) {
+          for (let k = 0; k < state.bar[side]; k++) {
+            assert(!overlap(mark, discBox(g.bgStackXY(state, side, bg.BG_BAR, k))),
+              `cube (${owner}) clears bar disc ${side}#${k} at bar ${bw}/${bb}`);
+          }
+        }
+      }
+      // The point discs beside the bar clear the box at any stack.
+      for (let slot = 0; slot < 24; slot++) {
+        for (let n = 1; n <= 15; n++) {
+          const board = Array(24).fill(0);
+          board[slot] = slot % 2 ? n : -n;
+          const state = { board, bar: { w: 0, b: 0 }, off: { w: 0, b: 0 } };
+          const side = board[slot] > 0 ? 'w' : 'b';
+          for (let k = 0; k < n; k++) {
+            assert(!overlap(cube, discBox(g.bgStackXY(state, side, slot, k))),
+              `cube (${owner}) clears point disc on slot ${slot} at stack ${n}`);
+          }
+        }
+      }
+    }
+  });
+
   test('games bg: Clawderlos’s last turn is highlighted from the transcript alone', async () => {
     if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };

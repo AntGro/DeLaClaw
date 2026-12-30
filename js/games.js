@@ -1021,9 +1021,19 @@ function bgStackCount(state, side, key) {
 /** The centre and radius of the k-th checker (0-based, from the
  *  stack's base) on a stack in the given state — one geometry
  *  for the static board and the glide frames alike, so an
- *  animated checker lands exactly where the static one sits. */
-function bgStackXY(state, side, key, k) {
-  if (key === BG_BAR) return { cx: 301, cy: side === 'b' ? 31 + k * 41 : 409 - k * 41, r: 13 };
+ *  animated checker lands exactly where the static one sits.
+ *  Bar stacks grow from their end of the bar toward the centre
+ *  and stop at the cube's reserved slot (bgCubeBox): the pitch
+ *  compresses past four checkers so the innermost disc's edge
+ *  never passes y 182 (black) or y 258 (white) at any count —
+ *  the slot's union, triangle tips included, starts at 183 /
+ *  ends at 257, so a bar checker and the cube can never meet. */
+export function bgStackXY(state, side, key, k) {
+  if (key === BG_BAR) {
+    const n = state.bar[side];
+    const step = n <= 1 ? 41 : Math.min(41, 138 / (n - 1));
+    return { cx: 301, cy: side === 'b' ? 31 + k * step : 409 - k * step, r: 13 };
+  }
   if (key === BG_OFF) return { cx: 601, cy: side === 'b' ? 16 + k * 11 + 4.5 : 415 - k * 11 + 4.5, r: 12 };
   const n = Math.abs(state.board[key]);
   const step = n <= 5 ? 41 : 160 / n;
@@ -1051,7 +1061,8 @@ function bgCheckerItems(state, skip) {
     for (let k = 0; k < n; k++) pushDisc(side, slot, k, k === n - 1 ? n : 0);
   }
   for (const side of ['b', 'w']) {
-    for (let k = 0; k < state.bar[side]; k++) pushDisc(side, BG_BAR, k, 0);
+    const n = state.bar[side];
+    for (let k = 0; k < n; k++) pushDisc(side, BG_BAR, k, k === n - 1 ? n : 0);
   }
   return parts.join('');
 }
@@ -1199,6 +1210,20 @@ export function bgCellAriaLabel(key, state) {
   return label;
 }
 
+/** The doubling cube's box on the bar, by owner: a 32×32 slot
+ *  at the bar's centre (centre y 220), nudged 14 units toward
+ *  the owner's half — the player's cube sits below centre,
+ *  Clawderlos's above, an unowned cube dead centre — with the
+ *  owner triangle drawn on the owner's side (see bgBoardSvg).
+ *  The slot is reserved: at 285..317 the box also clears the
+ *  point discs beside the bar (their edges stop at 284 / start
+ *  at 318), and bar stacks compress before its union
+ *  (y 190..250, bgStackXY) — cube and checkers never overlap,
+ *  at any bar count. Pure, so the suite proves the bound. */
+export function bgCubeBox(owner) {
+  return { x: 285, y: owner === 'c' ? 204 : owner === 'w' ? 218 : 190, size: 32 };
+}
+
 function bgBoardSvg() {
   const v = bgView();
   // The display state: an animation frame while a glide runs,
@@ -1297,15 +1322,24 @@ function bgBoardSvg() {
     parts.push(`<circle cx="601" cy="330" r="10" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
     parts.push(`<g class="bg-combined-badge" pointer-events="none"><circle cx="613" cy="318" r="7.5" fill="${BG_BLACK}"/><text x="613" y="321.2" text-anchor="middle" class="bg-combined-sum">${sum}</text></g>`);
   }
-  // The doubling cube rides the bar: centre when unowned, the
-  // owner's end of the bar otherwise. Its face shows the stake.
-  // In the Crawford game it is dead: greyed, struck through, and
-  // never offered by either side.
-  const cubeY = v.cube.owner === 'c' ? 202 : v.cube.owner === 'w' ? 330 : 74;
+  // The doubling cube rides the bar in its reserved centre
+  // slot (bgCubeBox), nudged toward its owner's half, with a
+  // small triangle on the owner's side pointing the same way —
+  // ownership reads off the board, and the cube line under it
+  // spells it out. Its face shows the stake. In the Crawford
+  // game it is dead: greyed, struck through, and never offered
+  // by either side.
+  const { x: cubeX, y: cubeY, size: cubeSize } = bgCubeBox(v.cube.owner);
+  const cubeFace = `<rect x="${cubeX}" y="${cubeY}" width="${cubeSize}" height="${cubeSize}" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 22}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text>`;
+  const cubeMark = v.cube.owner === 'w'
+    ? `<path d="M296 ${cubeY + cubeSize + 2} L306 ${cubeY + cubeSize + 2} L301 ${cubeY + cubeSize + 7}" fill="${BG_BLACK}" pointer-events="none"/>`
+    : v.cube.owner === 'b'
+      ? `<path d="M296 ${cubeY - 2} L306 ${cubeY - 2} L301 ${cubeY - 7}" fill="${BG_BLACK}" pointer-events="none"/>`
+      : '';
   if (v.crawford) {
-    parts.push(`<g class="bg-cube-inert" opacity="0.35"><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g><line x1="285" y1="${cubeY + 33}" x2="317" y2="${cubeY + 3}" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>`);
+    parts.push(`<g class="bg-cube-inert" opacity="0.35"><g>${cubeFace}</g><line x1="${cubeX + 2}" y1="${cubeY + cubeSize - 3}" x2="${cubeX + cubeSize - 2}" y2="${cubeY + 3}" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>${cubeMark}</g>`);
   } else {
-    parts.push(`<g><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g>`);
+    parts.push(`<g class="bg-cube">${cubeFace}</g>${cubeMark}`);
   }
   if (animHtml) parts.push(animHtml);
   // Dice: the last roll, centred on the mover's side of the

@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 65 modules (v2.44.1). Total LOC 54279. Do not hand-edit.
+> Generated from 67 modules (v2.45.0). Total LOC 55443. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -18,34 +18,36 @@
 | calendar | 1439 | - | allBirthdays,allEvents,allHabits,currentView,driveAdapter,sharing | attachments,calendar-pure,events,habits,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,sharing-ui,state,todos,utils | main.js,welcome.js | page-empty-state,modal,btn | - | 32 | 25 |
 | events | 992 | events | allEvents,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,calendar-pure,i18n,icons,privacy,refresh-cooldown,shared-pointers,sharing-ui,state,utils | calendar.js,main.js,sharing-ui.js | modal,btn,toast | pendingSet | 13 | 39 |
 | flashcards | 5841 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,readOnlyMode,reverse | bucket-picker,demo-chooser,i18n,icons,item-utils,llm-services,logo,pao-pure,refresh-cooldown,scene-parse,sections-pure,state,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | pendingSet | 197 | 257 |
-| groups | 2687 | - | currentView,db,demoMode,readOnlyMode,sharing,sharingInitFailed | announcements,bucket-picker,calendar-pure,group-messages,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js | page-empty-state,modal,btn,toast | - | 160 | 121 |
+| groups | 2694 | - | currentView,db,demoMode,readOnlyMode,sharing,sharingInitFailed | announcements,bucket-picker,calendar-pure,games,group-messages,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js | page-empty-state,modal,btn,toast | - | 160 | 121 |
 | habits | 3968 | habit_categories,habit_completions,habits | _historyHabitId,allHabitCompletions,allHabits,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,batch-import,bucket-picker,calendar-pure,frequency-rule,habit-import,i18n,icons,item-utils,pending-next-due,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | calendar-sync.js,calendar.js,demo-chooser.js,main.js,sharing-ui.js,welcome.js | page-empty-state,modal,btn,project-card,category-nav-btn,toast | pendingSet | 55 | 139 |
 | lists | 2389 | list_items,lists | allListItems,allLists,currentView,db,driveAdapter,sharing | add-position-pure,attachments,bucket-picker,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js,sharing-ui.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | pendingSet | 46 | 62 |
 | privacy | 300 | - | db | i18n,icons,privacy-gate,privacy-pure,state,utils | birthdays.js,bucket-picker.js,calendar.js,events.js,groups.js,habits.js,lists.js,main.js,todos.js,welcome.js | modal,btn,toast | pendingSet | 12 | 14 |
 | todos | 3039 | todo_categories,todos | currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | add-position-pure,attachments,batch-import,bucket-picker,calendar-pure,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,todo-import,utils | calendar-sync.js,calendar.js,main.js,sharing-ui.js,welcome.js | page-empty-state,modal,btn,project-card,category-nav-btn,toast | pendingSet | 58 | 111 |
 | welcome | 926 | - | allBirthdays,allHabitCompletions,allHabits,currentView,db,sharing | attachments,bucket-picker,calendar,calendar-pure,flashcards,habits,i18n,icons,item-utils,privacy,refresh-cooldown,sharing-ui,state,todos,utils | main.js | modal,app-header,btn,category-nav-btn | pendingSet | 85 | 56 |
 
-## Core modules (55)
+## Core modules (57)
 
 | Module | LOC | Tables | Depends | Dependents | Risks |
 |--------|-----|--------|---------|------------|-------|
 | main | 4284 | daily_visits,settings,todos | agents-ui,backend-logos,birthdays,calendar,calendar-pure,calendar-sync,daily-visits,db,demo,demo-categories,demo-chooser,demo-data,drive,drive-folders,events,flashcards,groups,habits,hero,i18n,icons,item-utils,lists,logo,migrations/version-compare,offline-cache,privacy,privacy-gate,rest,sharing,sharing-interface,state,todos,utils,welcome | - | esc:12,guard+pendingSet,window:33 |
 | sharing-drive | 3352 | groups,settings | drive-folders,group-messages,i18n,sharing-envelope,sharing-file-reconcile,sharing-interface,sharing-mutation-queue,utils | sharing.js | - |
-| i18n | 3111 | - |  | agents-ui.js,attachments.js,avatar-crop.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,drive.js,events.js,flashcards.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,utils.js,welcome.js | pendingSet |
+| i18n | 3159 | - |  | agents-ui.js,attachments.js,avatar-crop.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,drive.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,utils.js,welcome.js | pendingSet |
 | announcements | 2079 | settings |  | groups.js | esc:1 |
 | drive | 2067 | - | demo,drive-backup-policy,drive-folders,i18n,migrations/drive-migrations,migrations/version-compare,offline-cache,sharing-file-reconcile | main.js | pendingSet |
 | item-utils | 1842 | - | add-position-pure,db,i18n,icons,state,utils | calendar.js,flashcards.js,groups.js,habits.js,lists.js,main.js,todos.js,welcome.js | esc:2,window:1 |
 | sharing-ui | 1461 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,avatar-crop,backend-logos,events,habits,i18n,icons,lists,privacy-pure,sharing-envelope,sharing-interface,state,todos,utils | batch-import.js,calendar.js,events.js,groups.js,habits.js,lists.js,todos.js,welcome.js | esc:58,pendingSet,window:25 |
 | calendar-sync | 1273 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n,icons,state,todos,utils | main.js | - |
-| utils | 1259 | flashcards | calendar-pure,i18n,icons,sections-pure,state,version | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,events.js,flashcards.js,groups.js,habits.js,item-utils.js,lists.js,llm-services.js,main.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,welcome.js | esc:9,window:7 |
+| utils | 1259 | flashcards | calendar-pure,i18n,icons,sections-pure,state,version | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,llm-services.js,main.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,welcome.js | esc:9,window:7 |
 | group-messages | 728 | - | sharing-file-reconcile | groups.js,sharing-drive.js,sharing.js | - |
 | calendar-pure | 717 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,frequency-rule.js,groups.js,habits.js,main.js,todos.js,utils.js,welcome.js | - |
-| delegation | 620 | - |  | - | window:1 |
+| delegation | 628 | - |  | - | window:1 |
+| games | 626 | settings | chess,i18n,icons,state,utils | groups.js | esc:18,window:8 |
 | sections-pure | 617 | flashcard_decks |  | calendar.js,flashcards.js,groups.js,habits.js,lists.js,todos.js,utils.js | - |
 | demo-chooser | 605 | - | calendar-pure,habits,i18n,icons,llm-services,pao-pure | flashcards.js,main.js | - |
 | attachments | 586 | - | i18n,icons,state,utils | calendar.js,events.js,habits.js,lists.js,sharing-ui.js,todos.js,welcome.js | esc:15,pendingSet |
 | batch-import | 568 | - | calendar-pure,icons,import-pure,llm-services,sharing-ui,state,utils | habits.js,todos.js | esc:10 |
 | pao-pure | 526 | - |  | demo-chooser.js,flashcards.js | - |
+| chess | 474 | - |  | games.js | - |
 | hero | 448 | - | logo | main.js | - |
 | offline-cache | 439 | - | i18n,state | drive.js,main.js,sharing.js | - |
 | scene-parse | 403 | text_line_progress,texts |  | flashcards.js | - |
@@ -57,7 +59,7 @@
 | avatar-crop | 258 | - | i18n,icons,utils | birthdays.js,sharing-ui.js,sharing.js | esc:1 |
 | logo | 257 | - |  | flashcards.js,hero.js,main.js | - |
 | frequency-rule | 248 | - | calendar-pure | habit-import.js,habits.js | - |
-| icons | 224 | - |  | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,flashcards.js,groups.js,habits.js,item-utils.js,lists.js,main.js,privacy-gate.js,privacy.js,sharing-ui.js,todos.js,utils.js,welcome.js | - |
+| icons | 225 | - |  | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,main.js,privacy-gate.js,privacy.js,sharing-ui.js,todos.js,utils.js,welcome.js | - |
 | shared-routing | 218 | settings |  | groups.js,habits.js,lists.js,shared-pointers.js,todos.js | - |
 | sharing-file-reconcile | 218 | - |  | drive.js,group-messages.js,sharing-drive.js | - |
 | agents-ui | 207 | agent_grants | db,i18n,icons,state,utils | main.js | esc:31,window:5 |
@@ -71,7 +73,7 @@
 | db | 131 | todos | db | agents-ui.js,item-utils.js,main.js,state.js | pendingSet |
 | todo-import | 94 | - | import-pure | todos.js | - |
 | sharing-mutation-queue | 83 | - |  | sharing-drive.js | - |
-| state | 79 | - | db | agents-ui.js,attachments.js,batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-categories.js,events.js,flashcards.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy.js,sharing-ui.js,todos.js,utils.js,welcome.js | window:1 |
+| state | 79 | - | db | agents-ui.js,attachments.js,batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-categories.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy.js,sharing-ui.js,todos.js,utils.js,welcome.js | window:1 |
 | daily-visits | 77 | - |  | main.js | - |
 | privacy-gate-pure | 74 | - |  | privacy-gate.js | - |
 | sharing-envelope | 67 | - |  | sharing-drive.js,sharing-ui.js,sharing.js | - |
@@ -105,7 +107,7 @@
 | lists | lists |
 | pao_entries | flashcards |
 | pao_stats | flashcards |
-| settings | announcements, calendar-sync, flashcards, main, shared-routing, sharing-drive |
+| settings | announcements, calendar-sync, flashcards, games, main, shared-routing, sharing-drive |
 | text_line_progress | flashcards, scene-parse |
 | texts | flashcards, scene-parse |
 | todo_categories | sharing-ui, todos |

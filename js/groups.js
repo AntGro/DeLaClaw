@@ -12,6 +12,7 @@ import { ROUTING_TYPES, sharedItemOrigin, isOwnSharedItem, matchRoutingRule, rul
 import { bucketPickerTriggerHtml, openBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor, replyExcerpt } from './group-messages.js';
 import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, tipInlineHtml, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
+import { gamesHtml, initGamesPane } from './games.js';
 import { updateScrollEdgeShadows } from './item-utils.js';
 
 // ── Pure groups helpers ──
@@ -1412,10 +1413,12 @@ function _composerHtml(group) {
 // ANNOUNCEMENTS — the built-in DeLaClaw group (js/announcements.js).
 // Pinned first in the sidebar in every mode, demo included: it is
 // bundled content, not a sharing group, so selecting it never touches
-// the sharing adapter or a group file. Two subviews of its own —
-// Announcements and Tips — and no Items, Routing or Members. The
-// conversation pane borrows the messaging UI whole, minus the
-// composer: there is no send path here at all.
+// the sharing adapter or a group file. Three subviews of its own —
+// Announcements, Tips and Games (js/games.js: chess against the
+// built-in bot, the reader's own state like the rest of this group)
+// — and no Items, Routing or Members. The conversation pane borrows
+// the messaging UI whole, minus the composer: there is no send path
+// here at all.
 // ===================================================================
 
 /** The Tips subview's own URL: the Groups view's hash plus the
@@ -1426,7 +1429,7 @@ function _composerHtml(group) {
  *  it here. welcome-1 links to it. */
 export const ANNOUNCE_TIPS_HASH = '#groups/tips';
 
-let _announceSubview = 'announcements'; // 'announcements' | 'tips'
+let _announceSubview = 'announcements'; // 'announcements' | 'tips' | 'games'
 let _tipOrder = null;           // tip ids in this visit's display order
 let _tipIndex = 0;
 const _tipPending = new Set();  // tip ids whose seen toggle is saving
@@ -1521,6 +1524,7 @@ function announceSubviewHtml() {
   const tabs = [
     ['announcements', 'megaphone', 'groups.announce_subview'],
     ['tips', 'lightbulb', 'groups.subview_tips'],
+    ['games', 'gamepad-2', 'groups.subview_games'],
   ];
   return `<div class="page-filters groups-subviews" role="tablist">${tabs.map(([key, icon, label]) =>
     `<button type="button" class="filter-btn${_announceSubview === key ? ' active' : ''}" role="tab" aria-selected="${_announceSubview === key}" data-action="groups-announce-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
@@ -1671,7 +1675,7 @@ function announceDetailHtml() {
   return `<div class="groups-detail-head"><button class="btn groups-back-btn" data-action="groups-back" title="${esc(t('groups.back_to_groups'))}" aria-label="${esc(t('groups.back_to_groups'))}">${lucideIcon('chevron-left', 18, 'currentColor')}</button>
        ${header}</div>
        ${announceSubviewHtml()}
-       ${_announceSubview === 'tips' ? tipsHtml() : announceConversationHtml()}`;
+       ${_announceSubview === 'tips' ? tipsHtml() : _announceSubview === 'games' ? gamesHtml() : announceConversationHtml()}`;
 }
 
 /** Opening the announcements pane reads it, like opening a real
@@ -1708,7 +1712,7 @@ function markAnnouncementsRead() {
 
 /** Switch the announcements group's own subview. View state only. */
 export function groupsAnnounceSubview(subview) {
-  if (!['announcements', 'tips'].includes(subview) || subview === _announceSubview) return;
+  if (!['announcements', 'tips', 'games'].includes(subview) || subview === _announceSubview) return;
   _announceSubview = subview;
   if (subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
   if (selectedGroupId === ANNOUNCE_GROUP_ID) selectGroup(ANNOUNCE_GROUP_ID);
@@ -2452,7 +2456,7 @@ export function selectGroup(groupId, opts = {}) {
     // A caller may name the subview (the Tips deep link does);
     // a plain selection keeps the standing rule — a row wearing
     // an unread count lands in Announcements.
-    if (opts.subview === 'tips' || opts.subview === 'announcements') {
+    if (opts.subview === 'tips' || opts.subview === 'announcements' || opts.subview === 'games') {
       _announceSubview = opts.subview;
       if (opts.subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
     } else if (announceUnread() > 0) _announceSubview = 'announcements';
@@ -2471,6 +2475,7 @@ export function selectGroup(groupId, opts = {}) {
       layout.classList.add('groups-detail-active');
       if (window.matchMedia('(max-width: 900px)').matches && _announceSubview !== 'announcements') window.scrollTo(0, 0);
       syncAnnouncePane();
+      if (_announceSubview === 'games') initGamesPane();
       updateGroupUnreadCounts();
     });
     return;
@@ -2585,6 +2590,7 @@ async function paintGroups() {
       <section class="groups-detail">${detailHtml}</section>
     </div>`;
     syncAnnouncePane();
+    if (announceSelected && _announceSubview === 'games') initGamesPane();
     updateGroupUnreadCounts();
     updateScrollEdgeShadows(container.querySelector('.groups-list'));
   };
@@ -2643,6 +2649,7 @@ async function paintGroups() {
   if (pane) applySectionGrid(pane);
   syncGroupConversation();
   syncAnnouncePane();
+  if (announceSelected && _announceSubview === 'games') initGamesPane();
   updateGroupUnreadCounts();
   updateScrollEdgeShadows(container.querySelector('.groups-list'));
 }

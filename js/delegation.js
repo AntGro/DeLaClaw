@@ -447,6 +447,14 @@
       case 'groups-announce-subview': callWindow('groupsAnnounceSubview', [el.dataset.subview]); break;
       case 'groups-tip-step': callWindow('groupsTipStep', [el.dataset.dir]); break;
       case 'groups-tip-goto': callWindow('groupsTipGoto', [el.dataset.index]); break;
+      case 'games-chess-square': callWindow('gamesChessSquare', [el.dataset.sq]); break;
+      case 'games-chess-new': callWindow('gamesChessNew', []); break;
+      case 'games-chess-undo': callWindow('gamesChessUndo', []); break;
+      case 'games-chess-resign': callWindow('gamesChessResign', []); break;
+      case 'games-chess-side': callWindow('gamesChessSide', [el.dataset.side]); break;
+      case 'games-chess-level': callWindow('gamesChessLevel', [el.dataset.level]); break;
+      case 'games-chess-promote': callWindow('gamesChessPromote', [el.dataset.promo]); break;
+      case 'games-chess-promo-cancel': callWindow('gamesChessPromoCancel', []); break;
       case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
       case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
       case 'groups-message-reply': callWindow('groupsMessageReply', [el.dataset.groupId, el.dataset.messageId]); break;

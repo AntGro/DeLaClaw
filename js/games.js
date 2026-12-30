@@ -1,0 +1,625 @@
+// ===================================================================
+// GAMES — playable games inside the announcements group
+// ===================================================================
+// The announcements group gains a third subview next to
+// Announcements and Tips: Games. V1 is chess against a built-in
+// bot (js/chess.js — rules and engine, pure), one player, offline:
+// everything runs locally and the modules ride the service-worker
+// precache. The subview lives only on the synthetic announcements
+// group; real groups keep their own subviews and never see it.
+// Multiplayer in real groups is a later extension — nothing here
+// is welded to the announcements pane beyond this view living in
+// it; the game state and stats are the user's own.
+//
+// Persistence follows the announcements-state pattern with one
+// deliberate difference. The saved game is its story in compact
+// standard form: a PGN movetext string ("1. e4 e5 2. Nf3 …") plus
+// the few scalars the movetext can't carry (the player's side,
+// the difficulty, the finished status). The position is DERIVED
+// by replaying the movetext through the engine on load — no board
+// snapshots are ever stored. A finished game's record against the
+// bot (played / won / lost / drawn per difficulty level) rides in
+// the same blob, counted exactly once per game id.
+//
+// And retention is best-effort by design: the blob lives in the
+// user's personal settings (Drive-synced; localStorage in demo),
+// but a failed save — offline, quota, whatever — is swallowed.
+// Play is never blocked, never interrupted and never nagged; the
+// game continues in memory and that session's retention is simply
+// not promised.
+
+import state from './state.js';
+import { t } from './i18n.js';
+import { esc } from './utils.js';
+import { lucideIcon } from './icons.js';
+import {
+  startState, applySAN, makeMove, moveToSAN, generateLegalMoves, gameResult,
+  inCheck, findBestMove, sanListToPgn, pgnToSanList, squareName,
+} from './chess.js';
+
+export const GAMES_STATE_KEY = 'games_state';
+export const GAMES_LS_KEY = 'claw_cc_games_state';
+
+const BOT_DELAY_MS = 700;      // long enough for the move slide to settle
+const MOVE_ANIM_MS = 180;
+
+// ── Stored shape ─────────────────────────────────────────────────
+// { chess: { id, pgn, player: 'w'|'b', level: 1|2|3,
+//            status: 'playing'|'checkmate'|'stalemate'|'draw'|'resigned',
+//            winner: 'player'|'bot'|null },
+//   stats: { byLevel: { '1': {played,won,lost,drawn}, … },
+//            countedId: <the game id already in the stats> } }
+
+function freshStats() {
+  return { byLevel: { '1': { played: 0, won: 0, lost: 0, drawn: 0 }, '2': { played: 0, won: 0, lost: 0, drawn: 0 }, '3': { played: 0, won: 0, lost: 0, drawn: 0 } }, countedId: null };
+}
+
+function newGame(player = 'w', level = 2) {
+  return {
+    id: `g${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`,
+    pgn: '', player, level, status: 'playing', winner: null,
+  };
+}
+
+/** Replay a stored game record into a position, or return null
+ *  when the record is malformed — a bad blob degrades to a fresh
+ *  game, never to a crash. The stored status is trusted only where
+ *  the position agrees (resignation is the one finish the position
+ *  can't prove, so it is taken on the record's word). */
+function reviveGame(record) {
+  if (!record || typeof record !== 'object') return null;
+  const player = record.player === 'b' ? 'b' : 'w';
+  const level = [1, 2, 3].includes(record.level) ? record.level : 2;
+  let position = startState();
+  const sans = pgnToSanList(record.pgn);
+  try {
+    for (const san of sans) position = applySAN(position, san);
+  } catch { return null; }
+  const game = {
+    id: typeof record.id === 'string' && record.id ? record.id : newGame(player, level).id,
+    pgn: sanListToPgn(sans), player, level, status: 'playing', winner: null,
+  };
+  const result = gameResult(position);
+  if (record.status === 'resigned') { game.status = 'resigned'; game.winner = 'bot'; }
+  else if (result) {
+    game.status = result.type === 'draw' ? 'draw' : result.type;
+    game.winner = result.type === 'checkmate' ? (result.winner === player ? 'player' : 'bot') : null;
+    game.resultReason = result.reason || null;
+  }
+  return { game, position };
+}
+
+export function parseGamesBlob(value) {
+  let parsed = value;
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value); } catch { parsed = null; }
+  }
+  const session = { game: null, position: null, stats: freshStats() };
+  if (parsed && typeof parsed === 'object') {
+    const revived = reviveGame(parsed.chess);
+    if (revived) { session.game = revived.game; session.position = revived.position; }
+    const byLevel = parsed.stats?.byLevel;
+    if (byLevel && typeof byLevel === 'object') {
+      for (const lvl of ['1', '2', '3']) {
+        const line = byLevel[lvl];
+        if (!line) continue;
+        for (const k of ['played', 'won', 'lost', 'drawn']) {
+          const n = Number(line[k]);
+          if (Number.isFinite(n) && n >= 0) session.stats.byLevel[lvl][k] = Math.floor(n);
+        }
+      }
+    }
+    if (typeof parsed.stats?.countedId === 'string') session.stats.countedId = parsed.stats.countedId;
+  }
+  if (!session.game) {
+    session.game = newGame();
+    session.position = startState();
+  }
+  return session;
+}
+
+// ── The session store ────────────────────────────────────────────
+// In-memory first: the session is playable the moment it exists,
+// loaded or not. Loads replace it wholesale when they land (a game
+// touched before the load settles yields to the stored one — the
+// pane only becomes interactive once painted from a settled load,
+// so this is a beat, not a race). Saves are fire-and-forget: the
+// whole blob, every change, errors caught and logged — retention
+// is best-effort (see the header), so nothing here ever throws
+// into the UI, and read-only mode writes nothing at all.
+
+let _session = null;
+let _loadPromise = null;
+
+function ensureGamesState() {
+  if (_session) return Promise.resolve(_session);
+  if (!_loadPromise) {
+    _loadPromise = (async () => {
+      let loaded = null;
+      try {
+        if (state.demoMode) {
+          loaded = parseGamesBlob(localStorage.getItem(GAMES_LS_KEY));
+        } else if (state.db) {
+          const { data, error } = await state.db.from('settings').select('value').eq('key', GAMES_STATE_KEY);
+          if (error) throw error;
+          loaded = parseGamesBlob(data?.[0]?.value);
+        }
+      } catch (e) { console.warn('games state load:', e); }
+      _session = loaded || parseGamesBlob(null);
+      _loadPromise = null;
+      refreshGamesPane();
+      maybeScheduleBot();
+      return _session;
+    })();
+  }
+  return _loadPromise;
+}
+
+function saveGames() {
+  if (!_session || state.readOnlyMode) return;
+  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats });
+  try {
+    if (state.demoMode) {
+      localStorage.setItem(GAMES_LS_KEY, blob);
+    } else if (state.db) {
+      state.db.from('settings').upsert(
+        { key: GAMES_STATE_KEY, value: blob, updated_at: new Date().toISOString() },
+        { onConflict: 'key' })
+        .then(({ error }) => { if (error) console.warn('games state save:', error); })
+        .catch(e => console.warn('games state save:', e));
+    }
+  } catch (e) { console.warn('games state save:', e); }
+}
+
+// ── Play session (view state, never stored) ─────────────────────
+
+let _selected = -1;          // square index of the tapped piece
+let _targets = [];           // legal moves for the selected piece
+let _promo = null;           // { from, to } awaiting the promotion choice
+let _thinking = false;
+let _botTimer = null;
+let _lastMove = null;        // { from, to } for the highlight
+let _animFrom = null;        // the slide's origin square, consumed by one render
+let _actionAt = 0;           // double-fire lock for the control buttons
+
+function game() { return _session?.game; }
+function position() { return _session?.position; }
+function sans() { return pgnToSanList(game().pgn); }
+function playerTurn() { return position() && position().turn === game().player; }
+function live() { return !!game() && game().status === 'playing'; }
+
+function clearBotTimer() { if (_botTimer) { clearTimeout(_botTimer); _botTimer = null; } }
+
+function maybeScheduleBot() {
+  if (!_session || !live() || playerTurn() || _thinking) return;
+  _thinking = true;
+  refreshGamesPane();
+  _botTimer = setTimeout(() => {
+    _botTimer = null;
+    try {
+      const move = findBestMove(position(), game().level);
+      if (move && live() && !playerTurn()) commitMove(move, true);
+    } catch (e) { console.warn('games bot:', e); }
+    _thinking = false;
+    refreshGamesPane();
+  }, BOT_DELAY_MS);
+}
+
+/** Play a move (the player's or the bot's): SAN into the movetext,
+ *  the position re-derived, a finish recorded at most once. */
+function commitMove(move, byBot) {
+  const g = game();
+  const san = moveToSAN(position(), move);
+  _lastMove = { from: move.from, to: move.to };
+  _animFrom = { from: move.from, to: move.to };
+  _session.position = makeMove(position(), move);
+  g.pgn = sanListToPgn([...sans(), san]);
+  _selected = -1; _targets = []; _promo = null;
+  settleFinish();
+  saveGames();
+  refreshGamesPane();
+  if (!byBot) maybeScheduleBot();
+}
+
+function settleFinish() {
+  const g = game();
+  if (g.status !== 'playing') return;
+  const result = gameResult(position());
+  if (!result) return;
+  g.status = result.type === 'draw' ? 'draw' : result.type;
+  g.resultReason = result.reason || null;
+  g.winner = result.type === 'checkmate' ? (result.winner === g.player ? 'player' : 'bot') : null;
+  recordStatsOnce();
+}
+
+function recordStatsOnce() {
+  const g = game();
+  const stats = _session.stats;
+  if (!g || g.status === 'playing' || stats.countedId === g.id) return;
+  const line = stats.byLevel[String(g.level)];
+  line.played += 1;
+  if (g.winner === 'player') line.won += 1;
+  else if (g.winner === 'bot') line.lost += 1;
+  else line.drawn += 1;
+  stats.countedId = g.id;
+}
+
+// ── Pieces ───────────────────────────────────────────────────────
+// One SVG rendering for the whole board (requirement: every visual
+// element is SVG — squares, highlights, dots, rings and pieces).
+// Pieces are compact path groups in a 45×45 space, drawn in the
+// classic two-tone treatment: near-white or near-black fill, the
+// opposite tone for the detail strokes. No glyphs, no images.
+
+const PIECE_FILL = { w: '#fafafa', b: '#26262b' };
+const PIECE_STROKE = { w: '#1c1c1e', b: '#0a0a0c' };
+const PIECE_DETAIL = { w: '#1c1c1e', b: '#d9d9de' };
+
+function pieceShapes(kind, color) {
+  const d = PIECE_DETAIL[color];
+  const detail = `fill="none" stroke="${d}" stroke-width="1.4"`;
+  switch (kind) {
+    case 'P': return `
+      <circle cx="22.5" cy="12.8" r="5.1"/>
+      <path d="M16.9 20.9h11.2l-1.5 3.5h-8.2z"/>
+      <path d="M19.1 24.4c-.7 3.2-2.1 5.4-4.1 7.1h14.9c-2-1.7-3.4-3.9-4.1-7.1z"/>
+      <path d="M12.9 31.5h19.2l1.6 4.3H11.3z"/>`;
+    case 'R': return `
+      <path d="M14 9.5h17V15h-3.2v-2.8h-3.9V15h-2.8v-2.8h-3.9V15H14z"/>
+      <path d="M17.2 15h10.6l-1.1 11.2c-.2 1.9.4 3.2 1.6 4.3H16.7c1.2-1.1 1.8-2.4 1.6-4.3z"/>
+      <path d="M13.6 30.5h17.8l1.8 4.5H11.8z"/>`;
+    case 'N': return `
+      <path d="M10.6 24.6l1-6.4 4.9-7.4 3.4-4.6 3.1 4.2c4 2.5 7.4 8 8.4 14.6l.1 10.5H15.2l.7-6.9-3-2z"/>
+      <circle cx="19.6" cy="15.2" r="1.15" fill="${d}" stroke="none"/>
+      <path d="M11.2 21.2l4.4 1" ${detail}/>`;
+
+    case 'B': return `
+      <circle cx="22.5" cy="4.9" r="1.9"/>
+      <path d="M22.5 6.8c3.9 3.5 7.1 7.5 7.1 11.5 0 3.3-2 5.6-4.5 6.4.9.8 1.4 1.9 1.4 3.1H18.5c0-1.2.5-2.3 1.4-3.1-2.5-.8-4.5-3.1-4.5-6.4 0-4 3.2-8 7.1-11.5z"/>
+      <path d="M22.5 11.5v6.6M19.9 14.8h5.2" ${detail}/>
+      <path d="M16.4 27.8h12.2l1.6 3.2H14.8z"/>
+      <path d="M12.9 31.5h19.2l1.6 4.3H11.3z"/>`;
+    case 'Q': return `
+      <circle cx="8.6" cy="12.6" r="1.6"/><circle cx="17.4" cy="11" r="1.6"/><circle cx="27.6" cy="11" r="1.6"/><circle cx="36.4" cy="12.6" r="1.6"/>
+      <path d="M10.6 27.2L8.8 14.5l5.4 4.7 3.4-6.4 4.9 5.6 4.9-5.6 3.4 6.4 5.4-4.7-1.8 12.7z"/>
+      <path d="M15.2 23.6h14.6" ${detail}/>
+      <path d="M13.4 27.2h18.2l1.2 3.1H12.2z"/>
+      <path d="M11.6 30.3h21.8l1.5 4.2H10.1z"/>`;
+    case 'K': return `
+      <path d="M21.3 2.4h2.4v2.3h2.3v2.4h-2.3v3h-2.4v-3H19V4.7h2.3z"/>
+      <path d="M12.6 28.6c0-6.1 2-10.2 4.6-12.7 1.7 2.7 3.5 4.1 5.3 4.1s3.6-1.4 5.3-4.1c2.6 2.5 4.6 6.6 4.6 12.7z"/>
+      <path d="M22.5 17v9.6M17.6 19.4c1.2 1.7 2.9 2.6 4.9 2.6s3.7-.9 4.9-2.6" ${detail}/>
+      <path d="M14.4 28.6h16.2l1.4 3.2H13z"/>
+      <path d="M11.9 31.8h21.2l1.6 4H10.3z"/>`;
+    default: return '';
+  }
+}
+
+function pieceSvg(piece, x, y, animateFrom) {
+  const color = piece === piece.toUpperCase() ? 'w' : 'b';
+  const kind = piece.toUpperCase();
+  const anim = animateFrom
+    ? `<animateTransform attributeName="transform" type="translate" values="${animateFrom.x - x} ${animateFrom.y - y};0 0" keyTimes="0;1" dur="${MOVE_ANIM_MS}ms" fill="freeze" additive="sum"/>`
+    : '';
+  return `<g transform="translate(${x} ${y})" pointer-events="none">${anim}<g transform="scale(${50 / 45})" fill="${PIECE_FILL[color]}" stroke="${PIECE_STROKE[color]}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${pieceShapes(kind, color)}</g></g>`;
+}
+
+// ── Board rendering ──────────────────────────────────────────────
+
+function displayXY(sq, player) {
+  const file = sq & 7, rank = sq >> 3;
+  return player === 'w' ? { dx: file, dy: 7 - rank } : { dx: 7 - file, dy: rank };
+}
+
+function boardSvg() {
+  const g = game(), pos = position();
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const checkSq = pos && inCheck(pos) ? pos.board.indexOf(pos.turn === 'w' ? 'K' : 'k') : -1;
+  const targetTos = new Set(_targets.map(m => m.to));
+  const parts = [];
+  for (let dy = 0; dy < 8; dy++) {
+    for (let dx = 0; dx < 8; dx++) {
+      const file = g.player === 'w' ? dx : 7 - dx;
+      const rank = g.player === 'w' ? 7 - dy : dy;
+      const sq = rank * 8 + file;
+      const x = dx * 50, y = dy * 50;
+      const light = (file + rank) % 2 === 1;
+      parts.push(`<rect class="chess-sq" x="${x}" y="${y}" width="50" height="50" style="fill:var(${light ? '--chess-sq-light' : '--chess-sq-dark'})"/>`);
+      if (_lastMove && (_lastMove.from === sq || _lastMove.to === sq)) {
+        parts.push(`<rect x="${x}" y="${y}" width="50" height="50" style="fill:var(--chess-lastmove)" pointer-events="none"/>`);
+      }
+      if (sq === checkSq) {
+        parts.push(`<rect x="${x}" y="${y}" width="50" height="50" style="fill:var(--chess-check)" pointer-events="none"/>`);
+      }
+      if (sq === _selected) {
+        parts.push(`<rect x="${x + 1.5}" y="${y + 1.5}" width="47" height="47" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
+      }
+      const piece = pos.board[sq];
+      if (piece) {
+        const isMoved = _animFrom && _animFrom.to === sq && !reduced;
+        const fromXY = isMoved ? displayXY(_animFrom.from, g.player) : null;
+        parts.push(pieceSvg(piece, x, y, fromXY ? { x: fromXY.dx * 50, y: fromXY.dy * 50 } : null));
+      }
+      if (targetTos.has(sq)) {
+        if (pos.board[sq]) {
+          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="21" fill="none" style="stroke:var(--chess-ring)" stroke-width="4" pointer-events="none"/>`);
+        } else {
+          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="8" style="fill:var(--chess-dot)" pointer-events="none"/>`);
+        }
+      }
+      // Coordinates on the edge squares, in the opposing square tone.
+      const coordFill = `var(${light ? '--chess-sq-dark' : '--chess-sq-light'})`;
+      if (dx === 0) parts.push(`<text x="${x + 3}" y="${y + 11}" class="chess-coord" style="fill:${coordFill}" pointer-events="none">${rank + 1}</text>`);
+      if (dy === 7) parts.push(`<text x="${x + 40}" y="${y + 46}" class="chess-coord" style="fill:${coordFill}" pointer-events="none">${'abcdefgh'[file]}</text>`);
+      parts.push(`<rect class="chess-hit" x="${x}" y="${y}" width="50" height="50" fill="transparent" data-action="games-chess-square" data-sq="${sq}"><title>${squareName(sq)}</title></rect>`);
+    }
+  }
+  return `<svg class="chess-board" viewBox="0 0 400 400" role="img" aria-label="${esc(t('games.board_label'))}">${parts.join('')}</svg>`;
+}
+
+function statusText() {
+  const g = game();
+  if (!g) return '';
+  if (g.status === 'resigned') return t('games.you_resigned');
+  if (g.status === 'checkmate') return g.winner === 'player' ? t('games.you_won_checkmate') : t('games.bot_won_checkmate');
+  if (g.status === 'stalemate') return t('games.stalemate');
+  if (g.status === 'draw') {
+    return t(g.resultReason === 'material' ? 'games.draw_material'
+      : g.resultReason === 'fifty' ? 'games.draw_fifty'
+      : g.resultReason === 'repetition' ? 'games.draw_repetition' : 'games.draw');
+  }
+  if (_thinking) return t('games.thinking');
+  return inCheck(position()) ? `${t('games.your_turn')} · ${t('games.check')}` : t('games.your_turn');
+}
+
+function movesHtml() {
+  const list = sans();
+  if (!list.length) return '';
+  const rows = [];
+  for (let i = 0; i < list.length; i += 2) {
+    rows.push(`<div class="chess-move-row"><span class="chess-move-num">${i / 2 + 1}.</span><span class="chess-move-san${i === list.length - 1 ? ' current' : ''}">${esc(list[i])}</span><span class="chess-move-san${i + 1 === list.length - 1 ? ' current' : ''}">${esc(list[i + 1] || '')}</span></div>`);
+  }
+  return `<div class="chess-moves" aria-label="${esc(t('games.moves_label'))}">${rows.join('')}</div>`;
+}
+
+function statsHtml() {
+  const { byLevel } = _session.stats;
+  const total = { played: 0, won: 0, lost: 0, drawn: 0 };
+  const rows = [];
+  for (const lvl of ['1', '2', '3']) {
+    const s = byLevel[lvl];
+    for (const k of Object.keys(total)) total[k] += s[k];
+    if (s.played) rows.push(`<p class="chess-stats-line">${esc(t('games.stats_level_line', t(`games.level_${lvl}`), s.played, s.won, s.lost, s.drawn))}</p>`);
+  }
+  if (!rows.length) return '';
+  return `<div class="chess-stats">
+    <h4 class="chess-stats-title">${esc(t('games.stats_title'))}</h4>
+    ${rows.join('')}
+    ${rows.length > 1 ? `<p class="chess-stats-line chess-stats-total">${esc(t('games.stats_total_line', total.played, total.won, total.lost, total.drawn))}</p>` : ''}
+  </div>`;
+}
+
+function segBtn(action, dataKey, dataVal, current, label) {
+  return `<button type="button" class="filter-btn${current ? ' active' : ''}" data-action="${action}" data-${dataKey}="${dataVal}" aria-pressed="${current ? 'true' : 'false'}">${esc(label)}</button>`;
+}
+
+function gamesInnerHtml() {
+  if (!_session) {
+    ensureGamesState();
+    return `<p class="chess-loading">${esc(t('common.loading'))}</p>`;
+  }
+  const html = gamesBoardHtml();
+  _animFrom = null; // the slide plays on the first render after a move, only
+  return html;
+}
+
+function gamesBoardHtml() {
+  const g = game();
+  const canUndo = sans().length > 0 && !_thinking;
+  return `
+    <div class="chess-head">
+      <h3 class="chess-title">${lucideIcon('bot', 18, 'currentColor')} ${esc(t('games.chess'))}</h3>
+      <p class="chess-status" role="status">${esc(statusText())}</p>
+    </div>
+    <div class="chess-layout">
+      <div class="chess-board-wrap">${boardSvg()}</div>
+      <div class="chess-side">
+        <div class="chess-controls">
+          <div class="chess-control-group">
+            <span class="chess-control-label">${esc(t('games.play_as'))}</span>
+            <div class="page-filters chess-seg">${segBtn('games-chess-side', 'side', 'w', g.player === 'w', t('games.white'))}${segBtn('games-chess-side', 'side', 'b', g.player === 'b', t('games.black'))}</div>
+          </div>
+          <div class="chess-control-group">
+            <span class="chess-control-label">${esc(t('games.difficulty'))}</span>
+            <div class="page-filters chess-seg">${[1, 2, 3].map(l => segBtn('games-chess-level', 'level', String(l), g.level === l, t(`games.level_${l}`))).join('')}</div>
+          </div>
+          <div class="chess-actions">
+            <button type="button" class="btn" data-action="games-chess-new">${lucideIcon('rotate-ccw', 14, 'currentColor')} ${esc(t('games.new_game'))}</button>
+            <button type="button" class="btn" data-action="games-chess-undo"${canUndo ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.undo'))}</button>
+            <button type="button" class="btn" data-action="games-chess-resign"${live() ? '' : ' disabled'}>${lucideIcon('flag', 14, 'currentColor')} ${esc(t('games.resign'))}</button>
+          </div>
+        </div>
+        ${movesHtml()}
+        ${statsHtml()}
+      </div>
+    </div>`;
+}
+
+/** The Games subview's pane (rendered by groups.js inside the
+ *  announcements detail). */
+export function gamesHtml() {
+  return `<section class="groups-games">${gamesInnerHtml()}</section>`;
+}
+
+function refreshGamesPane() {
+  const el = document.querySelector('#groupsView .groups-games');
+  if (!el) return;
+  el.innerHTML = gamesInnerHtml();
+  const moves = el.querySelector('.chess-moves');
+  if (moves) moves.scrollTop = moves.scrollHeight;
+}
+
+/** Called by groups.js when the Games subview is painted: settle
+ *  the stored game, then repaint and let the bot open if the
+ *  player took Black. */
+export function initGamesPane() {
+  ensureGamesState().then(() => { refreshGamesPane(); maybeScheduleBot(); });
+}
+
+// ── Actions (data-action delegation targets) ────────────────────
+
+export function gamesChessSquare(sqIndex) {
+  if (!_session || !live() || _thinking || !playerTurn() || _promo) return;
+  const sq = Number(sqIndex);
+  const pos = position();
+  if (_selected >= 0) {
+    const move = _targets.find(m => m.to === sq);
+    if (move) {
+      if (move.promotion) { _promo = { from: move.from, to: move.to }; openPromoModal(); return; }
+      commitMove(move, false);
+      return;
+    }
+  }
+  const piece = pos.board[sq];
+  if (piece && (piece === piece.toUpperCase()) === (pos.turn === 'w')) {
+    _selected = sq;
+    _targets = generateLegalMoves(pos).filter(m => m.from === sq);
+  } else {
+    _selected = -1; _targets = [];
+  }
+  refreshGamesPane();
+}
+
+function openPromoModal() {
+  document.getElementById('gamesPromoModal')?.remove();
+  const color = game().player;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay visible';
+  overlay.id = 'gamesPromoModal';
+  overlay.addEventListener('click', e => { if (e.target === overlay) gamesChessPromoCancel(); });
+  overlay.innerHTML = `<div class="modal chess-promo-modal">
+    <h2>${esc(t('games.promote_to'))}</h2>
+    <div class="chess-promo-choices">
+      ${['q', 'r', 'b', 'n'].map(p => `<button type="button" class="chess-promo-btn" data-action="games-chess-promote" data-promo="${p}" aria-label="${p.toUpperCase()}"><svg viewBox="0 0 45 45" class="chess-promo-piece"><g fill="${PIECE_FILL[color]}" stroke="${PIECE_STROKE[color]}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${pieceShapes(p.toUpperCase(), color)}</g></svg></button>`).join('')}
+    </div>
+    <div class="modal-actions">
+      <button class="modal-save" data-action="games-chess-promo-cancel">${esc(t('games.cancel'))}</button>
+    </div>
+  </div>`;
+  document.getElementById('app').appendChild(overlay);
+}
+
+export function gamesChessPromote(promo) {
+  document.getElementById('gamesPromoModal')?.remove();
+  if (!_promo || !_session || !live()) { _promo = null; return; }
+  const move = generateLegalMoves(position()).find(m =>
+    m.from === _promo.from && m.to === _promo.to && m.promotion === promo);
+  _promo = null;
+  if (move) commitMove(move, false);
+  else refreshGamesPane();
+}
+
+export function gamesChessPromoCancel() {
+  document.getElementById('gamesPromoModal')?.remove();
+  _promo = null;
+  _selected = -1; _targets = [];
+  refreshGamesPane();
+}
+
+function actionLocked() {
+  const now = Date.now();
+  if (now - _actionAt < 300) return true;
+  _actionAt = now;
+  return false;
+}
+
+export function gamesChessNew() {
+  if (!_session || actionLocked()) return;
+  clearBotTimer(); _thinking = false;
+  const g = game();
+  _session.game = newGame(g.player, g.level);
+  _session.position = startState();
+  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null;
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleBot();
+}
+
+export function gamesChessUndo() {
+  if (!_session || actionLocked() || _thinking || !sans().length) return;
+  clearBotTimer();
+  const list = sans();
+  // Take back to the start of the player's last turn: two plies
+  // when the bot has already answered, one while it hasn't.
+  const drop = list.length >= 2 && position().turn === game().player ? 2 : 1;
+  const kept = list.slice(0, list.length - drop);
+  let pos = startState();
+  for (const san of kept) pos = applySAN(pos, san);
+  _session.position = pos;
+  const g = game();
+  g.pgn = sanListToPgn(kept);
+  g.status = 'playing'; g.winner = null; g.resultReason = null;
+  _lastMove = kept.length ? lastMoveOf(pos, kept) : null;
+  _selected = -1; _targets = []; _promo = null;
+  saveGames();
+  refreshGamesPane();
+}
+
+function lastMoveOf(pos, kept) {
+  // The last move's squares, for the highlight: replay once more,
+  // diffing the final step is overkill — derive from the SAN by
+  // matching the previous position's legal moves.
+  let prev = startState();
+  for (const san of kept.slice(0, -1)) prev = applySAN(prev, san);
+  const move = generateLegalMoves(prev).find(m => moveToSAN(prev, m) === kept[kept.length - 1]);
+  return move ? { from: move.from, to: move.to } : null;
+}
+
+export function gamesChessResign() {
+  if (!_session || actionLocked() || !live()) return;
+  clearBotTimer(); _thinking = false;
+  const g = game();
+  g.status = 'resigned'; g.winner = 'bot';
+  recordStatsOnce();
+  saveGames();
+  refreshGamesPane();
+}
+
+export function gamesChessSide(side) {
+  if (!_session || (side !== 'w' && side !== 'b')) return;
+  const g = game();
+  if (side === g.player && g.status === 'playing' && !sans().length) return;
+  // A side choice is a setup choice: it starts a fresh game (an
+  // abandoned in-progress game is never counted in the stats).
+  clearBotTimer(); _thinking = false;
+  _session.game = newGame(side, g.level);
+  _session.position = startState();
+  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null;
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleBot();
+}
+
+export function gamesChessLevel(level) {
+  if (!_session) return;
+  const lvl = Number(level);
+  if (![1, 2, 3].includes(lvl)) return;
+  const g = game();
+  if (lvl === g.level && g.status === 'playing' && !sans().length) return;
+  clearBotTimer(); _thinking = false;
+  _session.game = newGame(g.player, lvl);
+  _session.position = startState();
+  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null;
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleBot();
+}
+
+window.gamesChessSquare = gamesChessSquare;
+window.gamesChessNew = gamesChessNew;
+window.gamesChessUndo = gamesChessUndo;
+window.gamesChessResign = gamesChessResign;
+window.gamesChessSide = gamesChessSide;
+window.gamesChessLevel = gamesChessLevel;
+window.gamesChessPromote = gamesChessPromote;
+window.gamesChessPromoCancel = gamesChessPromoCancel;

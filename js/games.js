@@ -1349,20 +1349,6 @@ function bgBoardSvg() {
       if (_bgSel === slot && !anim) {
         parts.push(`<rect x="${x + 1}" y="${top ? 11 : 259}" width="42" height="170" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
       }
-      if (targets.has(slot)) {
-        const { cx, cy } = dotAt(slot);
-        parts.push(`<circle cx="${cx}" cy="${cy}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
-      }
-      if (combined.has(slot)) {
-        // A combined (both-dice) landing: the same red dot,
-        // ringed in the Bauhaus yellow and badged with the sum,
-        // so it reads as a different offer from a single step.
-        const { cx, cy } = dotAt(slot);
-        const sum = combined.get(slot).steps[0].die + combined.get(slot).steps[1].die;
-        parts.push(`<circle class="bg-combined-ring" cx="${cx}" cy="${cy}" r="13.5" fill="none" stroke="${BG_YELLOW}" stroke-width="2.5" pointer-events="none"/>`);
-        parts.push(`<circle cx="${cx}" cy="${cy}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
-        parts.push(`<g class="bg-combined-badge" pointer-events="none"><circle cx="${cx + 12}" cy="${cy - 12}" r="7.5" fill="${BG_BLACK}"/><text x="${cx + 12}" y="${cy - 8.8}" text-anchor="middle" class="bg-combined-sum">${sum}</text></g>`);
-      }
     }
   }
   // Bar (yellow) and the borne-off tray (blue) — their checkers
@@ -1389,6 +1375,36 @@ function bgBoardSvg() {
     }
   }
   parts.push(bgCheckerItems(state, skip));
+  // The destination markers paint AFTER the checkers they
+  // annotate — never in the points pass above. dotAt centres a
+  // marker on the stack's landing slot, which for a full
+  // five-stack (and again once compression pulls a taller
+  // stack's topmost disc back over the clamped centre) is the
+  // topmost checker's own centre: painted before the checkers,
+  // the dot — and the combined ring and badge with it — sat
+  // exactly under that disc and the offer was invisible on the
+  // very points where it matters most. On top of the stack the
+  // same centre reads as "this point": the red dot on the
+  // topmost checker, the yellow ring around it, the badge at
+  // its shoulder. The tray markers below already paint after
+  // the tray's rects, for the same reason. All markers keep
+  // pointer-events="none" — the hit cells own the taps.
+  for (let slot = 0; slot < 24; slot++) {
+    if (targets.has(slot)) {
+      const { cx, cy } = dotAt(slot);
+      parts.push(`<circle cx="${cx}" cy="${cy}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+    }
+    if (combined.has(slot)) {
+      // A combined (both-dice) landing: the same red dot,
+      // ringed in the Bauhaus yellow and badged with the sum,
+      // so it reads as a different offer from a single step.
+      const { cx, cy } = dotAt(slot);
+      const sum = combined.get(slot).steps[0].die + combined.get(slot).steps[1].die;
+      parts.push(`<circle class="bg-combined-ring" cx="${cx}" cy="${cy}" r="13.5" fill="none" stroke="${BG_YELLOW}" stroke-width="2.5" pointer-events="none"/>`);
+      parts.push(`<circle cx="${cx}" cy="${cy}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+      parts.push(`<g class="bg-combined-badge" pointer-events="none"><circle cx="${cx + 12}" cy="${cy - 12}" r="7.5" fill="${BG_BLACK}"/><text x="${cx + 12}" y="${cy - 8.8}" text-anchor="middle" class="bg-combined-sum">${sum}</text></g>`);
+    }
+  }
   // The bar is yellow already, so his turn's touch on it is
   // marked with a red outline on the half it touched: the top
   // half when he entered from it, the bottom when he hit a blot.

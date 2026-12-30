@@ -699,6 +699,17 @@ function bgNextSteps() {
   return out;
 }
 
+/** The slots the step dots mark, from the legal next steps:
+ *  every destination while nothing is selected, but once a
+ *  source is selected (a point, or the bar) only that source's
+ *  own destinations — a dot never advertises another checker’s
+ *  move as the selected one’s. The combined rings are scoped
+ *  to the selection already; the plain dots follow the same
+ *  rule. Pure, so the suite pins the scoping. */
+export function bgTargetSlots(steps, sel) {
+  return new Set((sel === null ? steps : steps.filter(st => st.from === sel)).map(st => st.to));
+}
+
 /** The combined (sum-of-the-dice) moves on offer for the
  *  selected source: destination slot → the two-step pair that
  *  lands there in one tap. Built from the working turn's plays
@@ -1323,7 +1334,7 @@ function bgBoardSvg() {
   const parts = [];
   parts.push(`<rect x="0" y="0" width="632" height="440" fill="#191919"/>`);
   parts.push(`<rect x="10" y="10" width="612" height="420" fill="${BG_FIELD}"/>`);
-  const targets = _bgWork && !anim ? new Set(bgNextSteps().map(st => st.to)) : new Set();
+  const targets = _bgWork && !anim ? bgTargetSlots(bgNextSteps(), _bgSel) : new Set();
   const combined = _bgWork && !anim ? bgCombinedTargets() : new Map();
   const dotAt = (slot) => {
     const top = slot >= 12;

@@ -22869,6 +22869,27 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'Clawderlos’s turn commits to the transcript when the glides settle — the record is unchanged by the animation');
   });
 
+  test('games bg: step dots scope to the selected checker', async () => {
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // Step sources: points, the bar (from 24) and a bear-off (to −1).
+    const steps = [
+      { from: 10, to: 7, die: 3 }, { from: 9, to: 6, die: 3 },
+      { from: 3, to: 0, die: 3 }, { from: 24, to: 20, die: 4 },
+      { from: 5, to: -1, die: 5 },
+    ];
+    assert([...g.bgTargetSlots(steps, null)].sort((a, b) => a - b).join(',') === '-1,0,6,7,20',
+      'unselected, the dots mark every checker’s next step');
+    assert([...g.bgTargetSlots(steps, 10)].join(',') === '7',
+      'selected, the dots mark only the selected source’s steps — a neighbouring checker’s far dot (3>0) is not the selected one’s');
+    assert([...g.bgTargetSlots(steps, 24)].join(',') === '20',
+      'the bar scopes like a point when it is the selected source');
+    assert([...g.bgTargetSlots(steps, 5)].join(',') === '-1',
+      'the selected checker’s own bear-off step keeps its tray dot');
+    const games = jsFiles['games.js'];
+    assert(games.includes('bgTargetSlots(bgNextSteps(), _bgSel)'),
+      'the board paints its step dots through the scoped helper');
+  });
+
   test('games: per-game deep links — #groups/games/<game> routes and stays current', async () => {
     if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };

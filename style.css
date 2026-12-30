@@ -3015,6 +3015,21 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .chess-stats-line{font-size:.83rem;color:var(--muted);margin:0 0 3px;}
 .chess-stats-total{color:var(--text);font-weight:600;}
 .chess-loading{color:var(--muted);font-size:.9rem;}
+/* ── Games: switcher + backgammon (Bauhaus board) ── */
+.games-switch{margin:0 0 14px}
+.bg-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px}
+.bg-hit{cursor:pointer}
+.bg-hit:focus{outline:none;stroke:var(--accent);stroke-width:3px;fill:color-mix(in srgb,var(--accent) 14%,transparent)}
+.bg-count{font-size:13px;font-weight:700}
+.bg-cube-num{font-size:17px;font-weight:800;fill:#191919}
+.bg-opp-card{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.bg-opp-meta{display:flex;flex-direction:column}
+.bg-opp-name{font-weight:700}
+.bg-opp-sub{font-size:12px;color:var(--muted)}
+.bg-cube-line{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin:0 0 10px}
+.bg-cube-head{display:flex;align-items:center;gap:10px}
+.bg-cube-head h2{margin:0}
+
 .chess-promo-choices{display:flex;gap:10px;justify-content:center;margin:14px 0 6px;}
 .chess-promo-btn{width:64px;height:64px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--chess-sq-dark);cursor:pointer;}
 .chess-promo-btn:hover{border-color:var(--accent);}

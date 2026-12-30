@@ -39,13 +39,17 @@
 
 import state from './state.js';
 import { t } from './i18n.js';
-import { esc } from './utils.js';
+import { esc, showToast } from './utils.js';
 import { lucideIcon } from './icons.js';
 import { MASCOT_NAME, mascotAvatarHtml } from './announcements.js';
 import {
   startState, applySAN, makeMove, moveToSAN, generateLegalMoves, gameResult,
   inCheck, findBestMove, sanListToPgn, pgnToSanList, squareName,
 } from './chess.js';
+import {
+  BG_BAR, BG_OFF, legalPlays, applyStep, botChoosePlay, botOffersDouble,
+  botTakesDouble, openingRoll, replayTranscript, stepsToNotation, CUBE_MAX,
+} from './backgammon.js';
 
 export const GAMES_STATE_KEY = 'games_state';
 export const GAMES_LS_KEY = 'claw_cc_games_state';
@@ -58,10 +62,46 @@ const MOVE_ANIM_MS = 180;
 //            status: 'playing'|'checkmate'|'stalemate'|'draw'|'resigned',
 //            winner: 'player'|'bot'|null },
 //   stats: { byLevel: { '1': {played,won,lost,drawn}, … },
-//            countedId: <the game id already in the stats> } }
+//            countedId: <the game id already in the stats> },
+//   backgammon: { id, level: 1|2|3, events: [<transcript strings>] },
+//   bgStats: { byLevel: { '1': {played,won,lost,points}, … },
+//              countedId: <the game id already in the stats> } }
+// The backgammon section is additive: a blob written before it
+// existed parses with a fresh backgammon game, and the chess
+// section's shape is untouched. A backgammon game is stored as
+// its transcript (js/backgammon.js) — dice, steps and cube events
+// — and its position, cube and result are derived by replay.
 
 function freshStats() {
   return { byLevel: { '1': { played: 0, won: 0, lost: 0, drawn: 0 }, '2': { played: 0, won: 0, lost: 0, drawn: 0 }, '3': { played: 0, won: 0, lost: 0, drawn: 0 } }, countedId: null };
+}
+
+function freshBgStats() {
+  return { byLevel: { '1': { played: 0, won: 0, lost: 0, points: 0 }, '2': { played: 0, won: 0, lost: 0, points: 0 }, '3': { played: 0, won: 0, lost: 0, points: 0 } }, countedId: null };
+}
+
+function newBgGame(level = 2) {
+  const opening = openingRoll();
+  return {
+    id: `b${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`,
+    level,
+    events: [`o${opening.dice[0]}${opening.dice[1]}`],
+  };
+}
+
+/** Replay a stored backgammon record; a malformed one degrades
+ *  to a fresh game, never a crash (same rule as chess). */
+function reviveBgGame(record) {
+  if (!record || typeof record !== 'object' || !Array.isArray(record.events)) return null;
+  const level = [1, 2, 3].includes(record.level) ? record.level : 2;
+  const view = replayTranscript(record.events);
+  if (!view) return null;
+  const game = {
+    id: typeof record.id === 'string' && record.id ? record.id : newBgGame(level).id,
+    level,
+    events: record.events.slice(),
+  };
+  return { game, view };
 }
 
 function newGame(player = 'w', level = 2) {
@@ -104,10 +144,26 @@ export function parseGamesBlob(value) {
   if (typeof value === 'string') {
     try { parsed = JSON.parse(value); } catch { parsed = null; }
   }
-  const session = { game: null, position: null, stats: freshStats() };
+  const session = { game: null, position: null, stats: freshStats(), bgGame: null, bgView: null, bgStats: freshBgStats() };
   if (parsed && typeof parsed === 'object') {
     const revived = reviveGame(parsed.chess);
     if (revived) { session.game = revived.game; session.position = revived.position; }
+    const bgRevived = reviveBgGame(parsed.backgammon);
+    if (bgRevived) { session.bgGame = bgRevived.game; session.bgView = bgRevived.view; }
+    const bgByLevel = parsed.bgStats?.byLevel;
+    if (bgByLevel && typeof bgByLevel === 'object') {
+      for (const lvl of ['1', '2', '3']) {
+        const line = bgByLevel[lvl];
+        if (!line) continue;
+        for (const k of ['played', 'won', 'lost']) {
+          const n = Number(line[k]);
+          if (Number.isFinite(n) && n >= 0) session.bgStats.byLevel[lvl][k] = Math.floor(n);
+        }
+        const pts = Number(line.points);
+        if (Number.isFinite(pts)) session.bgStats.byLevel[lvl].points = Math.floor(pts);
+      }
+    }
+    if (typeof parsed.bgStats?.countedId === 'string') session.bgStats.countedId = parsed.bgStats.countedId;
     const byLevel = parsed.stats?.byLevel;
     if (byLevel && typeof byLevel === 'object') {
       for (const lvl of ['1', '2', '3']) {
@@ -124,6 +180,11 @@ export function parseGamesBlob(value) {
   if (!session.game) {
     session.game = newGame();
     session.position = startState();
+  }
+  if (!session.bgGame) {
+    const fresh = newBgGame();
+    session.bgGame = fresh;
+    session.bgView = replayTranscript(fresh.events);
   }
   return session;
 }
@@ -159,8 +220,10 @@ function ensureGamesState() {
       } catch (e) { console.warn('games state load:', e); }
       _session = loaded || parseGamesBlob(null);
       _loadPromise = null;
+      if (recordBgStatsOnce()) saveGames();
       refreshGamesPane();
       maybeScheduleBot();
+      maybeScheduleBgBot();
       return _session;
     })();
   }
@@ -169,7 +232,7 @@ function ensureGamesState() {
 
 function saveGames() {
   if (!_session || state.readOnlyMode) return;
-  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats });
+  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats, backgammon: _session.bgGame, bgStats: _session.bgStats });
   try {
     if (state.demoMode) {
       localStorage.setItem(GAMES_LS_KEY, blob);
@@ -289,6 +352,575 @@ function recordStatsOnce() {
   else if (g.winner === 'bot') line.lost += 1;
   else line.drawn += 1;
   stats.countedId = g.id;
+}
+
+// ══ BACKGAMMON ══════════════════════════════════════════════════
+// The second game in the subview, against Clawderlos (the bot of
+// js/backgammon.js). The same standing rules as chess: everything
+// is local and SVG, the game is stored as a compact replayable
+// transcript (dice + steps + cube events — a full game is about a
+// kilobyte), stats count exactly once per game id, and saves are
+// fire-and-forget. The doubling cube is a first-class part of the
+// game: offers go through the modal when Clawderlos offers, and
+// his accept/refuse decisions use the engine's equity model.
+// Single games only in v1 — no Crawford rule, no match play; the
+// stats keep a cumulative point score instead.
+
+function bgGame() { return _session?.bgGame; }
+function bgView() { return _session?.bgView; }
+
+/** Record a finished backgammon game in the stats, at most once
+ *  per game id (the countedId guard, as for chess). Returns true
+ *  when it counted, so the load path can persist the catch-up. */
+function recordBgStatsOnce() {
+  const g = bgGame(), v = bgView(), stats = _session?.bgStats;
+  if (!g || !v || v.status !== 'over' || stats.countedId === g.id) return false;
+  const line = stats.byLevel[String(g.level)];
+  line.played += 1;
+  if (v.winner === 'w') { line.won += 1; line.points += v.points; }
+  else { line.lost += 1; line.points -= v.points; }
+  stats.countedId = g.id;
+  return true;
+}
+
+/** Append one transcript event, re-derive the position by replay,
+ *  record a finish at most once, save (best-effort) and repaint. */
+function appendBgEvent(ev) {
+  const g = bgGame();
+  if (!g) return;
+  g.events.push(ev);
+  const view = replayTranscript(g.events);
+  if (!view) { g.events.pop(); console.warn('games bg: event rejected by replay:', ev); return; }
+  _session.bgView = view;
+  recordBgStatsOnce();
+  saveGames();
+  refreshGamesPane();
+}
+
+// Working state for the turn being played right now — never
+// stored. _bgWork holds the dice, the position at the turn's
+// start, the steps applied so far, and the legal plays still
+// consistent with them: a step is only ever offered when a full
+// legal play starts with it, so the must-use-both-dice and
+// higher-die rules hold by construction.
+let _bgWork = null;          // { dice, base, state, plays, steps }
+let _bgSel = null;           // selected source: slot index | BG_BAR | null
+let _bgThinking = false;
+let _bgTimer = null;
+let _bgShownDice = null;     // { dice, side } — the last roll, for the board
+let _bgFocusCell = 'bar';    // roving-focus cell key for the bg board
+
+function clearBgTimer() { if (_bgTimer) { clearTimeout(_bgTimer); _bgTimer = null; } }
+
+function bgLive() { const v = bgView(); return !!v && v.status === 'playing'; }
+
+/** Can this side offer a double right now? (Before its roll, cube
+ *  below the cap, cube centred or already theirs.) */
+function bgCanOffer(side) {
+  const v = bgView();
+  if (!v || v.status !== 'playing' || v.pendingOffer || v.pendingDice) return false;
+  if (v.turn !== side || v.cube.value >= CUBE_MAX) return false;
+  return v.cube.owner === 'c' || v.cube.owner === side;
+}
+
+/** The legal next steps from the working position: the step at
+ *  the current depth of every play still consistent with the
+ *  steps already applied, deduplicated. */
+function bgNextSteps() {
+  if (!_bgWork) return [];
+  const depth = _bgWork.steps.length;
+  const seen = new Set();
+  const out = [];
+  for (const play of _bgWork.plays) {
+    const step = play.steps[depth];
+    if (!step) continue;
+    const key = `${step.from}>${step.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(step);
+  }
+  return out;
+}
+
+function bgStartWork(dice) {
+  const v = bgView();
+  _bgWork = {
+    dice,
+    base: v.state,
+    state: v.state,
+    plays: legalPlays(v.state, v.turn, dice),
+    steps: [],
+  };
+  _bgSel = null;
+  _bgShownDice = { dice, side: v.turn };
+  refreshGamesPane();
+  // A roll with no legal move at all commits as a pass at once —
+  // the dice stay on the board for a beat so the player sees why.
+  if (_bgWork.plays.every(p => p.steps.length === 0)) {
+    const gameId = bgGame().id;
+    setTimeout(() => {
+      if (_bgWork && bgGame()?.id === gameId && bgView()?.turn === 'w') bgCommitWork();
+    }, 900);
+  }
+}
+
+function bgCommitWork() {
+  if (!_bgWork) return;
+  const ev = `${_bgWork.dice[0]}${_bgWork.dice[1]}:${stepsToNotation(bgView().turn, _bgWork.steps)}`;
+  _bgWork = null;
+  _bgSel = null;
+  appendBgEvent(ev);
+  maybeScheduleBgBot();
+}
+
+// ── Clawderlos's turn ────────────────────────────────────────────
+// One timer chain drives him: answer a pending offer from the
+// player, consider offering himself (the offer itself needs the
+// player, so it parks as a modal when the backgammon pane is the
+// one on screen — and waits, unopened, when it isn't), then roll
+// and play the engine's chosen play whole.
+
+function maybeScheduleBgBot() {
+  if (!_session || !bgLive() || _bgThinking) return;
+  const v = bgView();
+  if (v.pendingOffer) {
+    if (v.turn === 'w') { scheduleBg(() => bgBotAnswerOffer()); return; }
+    // Clawderlos offered and the player must answer: the modal
+    // opens when the backgammon pane is shown (gamesSwitch and
+    // initGamesPane call back in here).
+    if (_activeGame === 'backgammon') openBgCubeModal();
+    return;
+  }
+  if (v.turn !== 'b') return;
+  scheduleBg(() => bgBotRollAndPlay());
+}
+
+function scheduleBg(fn) {
+  _bgThinking = true;
+  refreshGamesPane();
+  _bgTimer = setTimeout(() => {
+    _bgTimer = null;
+    _bgThinking = false;
+    try { fn(); } catch (e) { console.warn('games bg bot:', e); }
+    refreshGamesPane();
+  }, BOT_DELAY_MS);
+}
+
+function bgBotAnswerOffer() {
+  if (!bgLive() || !bgView().pendingOffer || bgView().turn !== 'w') return;
+  const g = bgGame();
+  if (botTakesDouble(bgView().state, 'b', g.level)) {
+    appendBgEvent('A');
+    showToast(t('games.bg_cube_bot_accepts', bgView().cube.value), 'success');
+  } else {
+    appendBgEvent('R');
+    showToast(t('games.bg_cube_bot_refuses', bgView().points), 'info');
+  }
+}
+
+function bgBotRollAndPlay() {
+  const v = bgView();
+  if (!bgLive() || v.turn !== 'b' || v.pendingOffer) return;
+  const g = bgGame();
+  if (bgCanOffer('b') && botOffersDouble(v.state, 'b', g.level)) {
+    appendBgEvent('D');
+    if (_activeGame === 'backgammon') openBgCubeModal();
+    return;
+  }
+  const dice = v.pendingDice || [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+  _bgShownDice = { dice, side: 'b' };
+  _bgThinking = true;
+  refreshGamesPane();
+  const play = botChoosePlay(v.state, 'b', dice, g.level);
+  _bgTimer = setTimeout(() => {
+    _bgTimer = null;
+    _bgThinking = false;
+    if (!bgLive() || bgView().turn !== 'b') { refreshGamesPane(); return; }
+    appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('b', play.steps)}`);
+  }, 450);
+}
+
+// ── The player's actions ─────────────────────────────────────────
+
+export function gamesBgRoll() {
+  if (!_session || _bgThinking || _bgWork || !bgLive()) return;
+  const v = bgView();
+  if (v.turn !== 'w' || v.pendingOffer) return;
+  const dice = v.pendingDice || [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+  bgStartWork(dice);
+}
+
+export function gamesBgPoint(target) {
+  if (!_session || _bgThinking || !bgLive() || !_bgWork) return;
+  const slot = target === 'bar' ? BG_BAR : target === 'off' ? BG_OFF : Number(target);
+  _bgFocusCell = target === 'bar' || target === 'off' ? target : slot;
+  const options = bgNextSteps();
+  if (_bgSel !== null) {
+    const step = options.find(s => s.from === _bgSel && s.to === slot);
+    if (step) {
+      _bgWork.plays = _bgWork.plays.filter(p => {
+        const st = p.steps[_bgWork.steps.length];
+        return st && st.from === step.from && st.to === step.to;
+      });
+      _bgWork.steps = [..._bgWork.steps, step];
+      _bgWork.state = applyStep(_bgWork.state, 'w', step);
+      _bgSel = null;
+      refreshGamesPane();
+      if (!bgNextSteps().length) bgCommitWork();
+      return;
+    }
+  }
+  // (Re)select a source that starts at least one legal step.
+  _bgSel = options.some(s => s.from === slot) ? slot : null;
+  refreshGamesPane();
+}
+
+export function gamesBgUndoTurn() {
+  if (!_bgWork || !bgView()) return;
+  const v = bgView();
+  _bgWork = {
+    dice: _bgWork.dice,
+    base: v.state,
+    state: v.state,
+    plays: legalPlays(v.state, 'w', _bgWork.dice),
+    steps: [],
+  };
+  _bgSel = null;
+  refreshGamesPane();
+}
+
+export function gamesBgDouble() {
+  if (!_session || _bgThinking || _bgWork || !bgCanOffer('w')) return;
+  appendBgEvent('D');
+  scheduleBg(() => bgBotAnswerOffer());
+}
+
+export function gamesBgCubeResponse(accept) {
+  if (!_session || !bgLive() || !bgView().pendingOffer || bgView().turn !== 'b') return;
+  closeBgCubeModal();
+  appendBgEvent(accept ? 'A' : 'R');
+  if (accept) maybeScheduleBgBot();
+}
+
+export function gamesBgNew() {
+  if (!_session || actionLocked()) return;
+  clearBgTimer(); _bgThinking = false;
+  _bgWork = null; _bgSel = null; _bgShownDice = null;
+  _session.bgGame = newBgGame(bgGame().level);
+  _session.bgView = replayTranscript(_session.bgGame.events);
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleBgBot();
+}
+
+export function gamesBgLevel(level) {
+  if (!_session) return;
+  const lvl = Number(level);
+  if (![1, 2, 3].includes(lvl) || lvl === bgGame().level) return;
+  clearBgTimer(); _bgThinking = false;
+  _bgWork = null; _bgSel = null; _bgShownDice = null;
+  _session.bgGame = newBgGame(lvl);
+  _session.bgView = replayTranscript(_session.bgGame.events);
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleBgBot();
+}
+
+export function gamesBgResign() {
+  if (!_session || actionLocked() || !bgLive()) return;
+  const v = bgView();
+  if (v.turn !== 'w' || v.pendingOffer || _bgWork) return;
+  clearBgTimer(); _bgThinking = false;
+  appendBgEvent('S');
+}
+
+// ── The cube-offer modal ─────────────────────────────────────────
+// Clawderlos's offers arrive as a modal with the stakes stated —
+// the same overlay pattern as the chess promotion modal.
+
+function openBgCubeModal() {
+  if (document.getElementById('gamesBgCubeModal')) return;
+  const v = bgView();
+  if (!v || !v.pendingOffer || v.turn !== 'b') return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay visible';
+  overlay.id = 'gamesBgCubeModal';
+  overlay.innerHTML = `<div class="modal bg-cube-modal">
+    <div class="bg-cube-head">${mascotAvatarHtml(36)}<h2>${esc(t('games.bg_cube_offer_title', MASCOT_NAME))}</h2></div>
+    <p>${esc(t('games.bg_cube_offer_msg', v.cube.value, v.cube.value * 2, v.cube.value))}</p>
+    <div class="modal-actions">
+      <button class="modal-cancel" data-action="games-bg-cube-refuse">${esc(t('games.bg_cube_refuse'))}</button>
+      <button class="modal-save" data-action="games-bg-cube-accept">${esc(t('games.bg_cube_accept'))}</button>
+    </div>
+  </div>`;
+  document.getElementById('app').appendChild(overlay);
+  overlay.querySelector('.modal-save')?.focus();
+}
+
+function closeBgCubeModal() {
+  document.getElementById('gamesBgCubeModal')?.remove();
+}
+
+// ── Bauhaus board, all SVG ───────────────────────────────────────
+// Flat geometry and the Bauhaus primaries: red and black points
+// on a warm off-white field, a yellow bar, a blue borne-off tray.
+// Checkers are flat discs — off-white with a black ring against
+// black with an off-white ring — so the two sides read instantly
+// at phone size. One SVG carries points, checkers, bar, tray,
+// dice and the doubling cube.
+
+const BG_RED = '#c1272d';
+const BG_BLACK = '#20232a';
+const BG_FIELD = '#efe7d3';
+const BG_YELLOW = '#f2b705';
+const BG_BLUE = '#00539f';
+
+function bgColX(col) { return col < 6 ? 22 + col * 44 : 316 + (col - 6) * 44; }
+// Displayed slots per column: top row runs 13→24 left to right
+// (slots 12..23), bottom row 12→1 (slots 11..0) — the player's
+// home board is the bottom-right quadrant, as on a real board.
+function bgTopSlot(col) { return 12 + col; }
+function bgBottomSlot(col) { return 11 - col; }
+
+function bgCheckerDisc(cx, cy, r, side, count) {
+  const disc = side === 'w'
+    ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="${r * 0.62}" fill="none" stroke="#191919" stroke-width="1.4"/>`
+    : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#17171a" stroke="#f7f2e7" stroke-width="2"/><circle cx="${cx}" cy="${cy}" r="${r * 0.62}" fill="none" stroke="#f7f2e7" stroke-width="1.4"/>`;
+  const label = count > 5
+    ? `<text x="${cx}" y="${cy + 4}" text-anchor="middle" class="bg-count" style="fill:${side === 'w' ? '#191919' : '#f7f2e7'}">${count}</text>`
+    : '';
+  return disc + label;
+}
+
+function bgPointCheckers(state, slot, top) {
+  const v = state.board[slot];
+  if (!v) return '';
+  const side = v > 0 ? 'w' : 'b';
+  const n = Math.abs(v);
+  const col = top ? slot - 12 : 11 - slot;
+  const cx = bgColX(col) + 22;
+  const step = n <= 5 ? 41 : 160 / n;
+  const parts = [];
+  for (let k = 0; k < n; k++) {
+    const cy = top ? 31 + k * step : 409 - k * step;
+    parts.push(bgCheckerDisc(cx, cy, 20, side, k === n - 1 ? n : 0));
+  }
+  return parts.join('');
+}
+
+function bgDiceSvg(dice, side, x, y) {
+  const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  const pipXY = i => [9 + (i % 3) * 9, 9 + Math.floor(i / 3) * 9];
+  return dice.map((d, i) => {
+    const dx = x + i * 44;
+    const face = side === 'w' ? '#f7f2e7' : '#17171a';
+    const pip = side === 'w' ? '#191919' : '#f7f2e7';
+    const pips = PIPS[d].map(p => { const [px, py] = pipXY(p); return `<circle cx="${dx + px}" cy="${y + py}" r="3.4" fill="${pip}"/>`; }).join('');
+    return `<g><rect x="${dx}" y="${y}" width="36" height="36" rx="7" fill="${face}" stroke="#191919" stroke-width="1.6"/>${pips}</g>`;
+  }).join('');
+}
+
+/** The focusable cells of the bg board, in displayed order:
+ *  { key: slot index | 'bar' | 'off', col, row } on a 14×2 grid
+ *  (column 6 is the bar, column 13 the borne-off tray). */
+export const BG_CELLS = (() => {
+  const cells = [];
+  for (let col = 0; col < 12; col++) cells.push({ key: bgTopSlot(col), col: col < 6 ? col : col + 1, row: 0 });
+  for (let col = 0; col < 12; col++) cells.push({ key: bgBottomSlot(col), col: col < 6 ? col : col + 1, row: 1 });
+  cells.push({ key: 'bar', col: 6, row: 1 });
+  cells.push({ key: 'off', col: 13, row: 1 });
+  return cells;
+})();
+
+/** One arrow-key step between bg cells, in displayed space,
+ *  clamped; a step onto a gap (bar/tray columns on the top row)
+ *  stays put. */
+export function nextBgFocus(key, dxStep, dyStep) {
+  const cell = BG_CELLS.find(c => String(c.key) === String(key));
+  if (!cell) return key;
+  const col = Math.min(13, Math.max(0, cell.col + dxStep));
+  const row = Math.min(1, Math.max(0, cell.row + dyStep));
+  const target = BG_CELLS.find(c => c.col === col && c.row === row);
+  return target ? target.key : key;
+}
+
+/** A bg cell's accessible name: the point (in the player's point
+ *  numbers) and who holds it, or the bar / borne-off tray. */
+export function bgCellAriaLabel(key, state) {
+  if (key === 'bar') {
+    return state.bar.w > 0 ? t('games.bg_bar_mine', state.bar.w) : t('games.bg_bar_empty');
+  }
+  if (key === 'off') {
+    return t('games.bg_off_mine', state.off.w);
+  }
+  const slot = Number(key);
+  const point = slot + 1;
+  const v = state.board[slot];
+  let label;
+  if (v > 0) label = t('games.bg_point_mine', point, v);
+  else if (v < 0) label = t('games.bg_point_opp', point, -v, MASCOT_NAME);
+  else label = t('games.bg_point_empty', point);
+  if (_bgSel === slot) label += `, ${t('games.sq_selected')}`;
+  if (_bgWork && bgNextSteps().some(st => st.to === slot)) label += `, ${t('games.sq_target')}`;
+  return label;
+}
+
+function bgBoardSvg() {
+  const v = bgView();
+  const state = _bgWork ? _bgWork.state : v.state;
+  const parts = [];
+  parts.push(`<rect x="0" y="0" width="632" height="440" fill="#191919"/>`);
+  parts.push(`<rect x="10" y="10" width="612" height="420" fill="${BG_FIELD}"/>`);
+  const targets = _bgWork ? new Set(bgNextSteps().map(st => st.to)) : new Set();
+  // Points (triangles), then the checkers on them.
+  for (let col = 0; col < 12; col++) {
+    const x = bgColX(col);
+    for (const top of [true, false]) {
+      const slot = top ? bgTopSlot(col) : bgBottomSlot(col);
+      const fill = slot % 2 === 0 ? BG_RED : BG_BLACK;
+      const tri = top
+        ? `<path d="M${x} 10 L${x + 44} 10 L${x + 22} 182 Z" fill="${fill}"/>`
+        : `<path d="M${x} 430 L${x + 44} 430 L${x + 22} 258 Z" fill="${fill}"/>`;
+      parts.push(tri);
+      if (_bgSel === slot) {
+        parts.push(`<rect x="${x + 1}" y="${top ? 11 : 259}" width="42" height="170" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
+      }
+      if (targets.has(slot)) {
+        const cy = top ? 31 + Math.min(Math.abs(state.board[slot]), 5) * 41 : 409 - Math.min(Math.abs(state.board[slot]), 5) * 41;
+        parts.push(`<circle cx="${x + 22}" cy="${top ? Math.min(cy, 196) : Math.max(cy, 244)}" r="9" style="fill:var(--chess-dot)" pointer-events="none"/>`);
+      }
+    }
+  }
+  for (let slot = 0; slot < 24; slot++) parts.push(bgPointCheckers(state, slot, slot >= 12));
+  // Bar (yellow) and its checkers.
+  parts.push(`<rect x="286" y="10" width="30" height="420" fill="${BG_YELLOW}"/>`);
+  for (let k = 0; k < state.bar.b; k++) parts.push(bgCheckerDisc(301, 31 + k * 41, 13, 'b', 0));
+  for (let k = 0; k < state.bar.w; k++) parts.push(bgCheckerDisc(301, 409 - k * 41, 13, 'w', 0));
+  if (_bgSel === BG_BAR) parts.push(`<rect x="287" y="240" width="28" height="189" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
+  // Borne-off tray (blue): bot's checkers banked at the top, the
+  // player's at the bottom, drawn as stacked flat discs.
+  parts.push(`<rect x="580" y="10" width="42" height="420" fill="${BG_BLUE}"/>`);
+  for (let k = 0; k < state.off.b; k++) parts.push(`<rect x="586" y="${16 + k * 11}" width="30" height="9" rx="4" fill="#17171a" stroke="#f7f2e7" stroke-width="1"/>`);
+  for (let k = 0; k < state.off.w; k++) parts.push(`<rect x="586" y="${415 - k * 11}" width="30" height="9" rx="4" fill="#f7f2e7" stroke="#191919" stroke-width="1"/>`);
+  if (targets.has(BG_OFF)) parts.push(`<circle cx="601" cy="330" r="10" style="fill:var(--chess-dot)" pointer-events="none"/>`);
+  // The doubling cube rides the bar: centre when unowned, the
+  // owner's end of the bar otherwise. Its face shows the stake.
+  const cubeY = v.cube.owner === 'c' ? 202 : v.cube.owner === 'w' ? 330 : 74;
+  parts.push(`<g><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g>`);
+  // Dice: the last roll, on the mover's side of the field.
+  if (_bgShownDice) {
+    const { dice, side } = _bgShownDice;
+    parts.push(bgDiceSvg(dice, side, side === 'w' ? 452 : 108, 202));
+  }
+  // Hit cells (keyboard + pointer share them).
+  for (const cell of BG_CELLS) {
+    let x, y, w, h;
+    if (cell.key === 'bar') { x = 286; y = 230; w = 30; h = 200; }
+    else if (cell.key === 'off') { x = 580; y = 230; w = 42; h = 200; }
+    else {
+      const slot = cell.key;
+      const col = slot >= 12 ? slot - 12 : 11 - slot;
+      x = bgColX(col); y = cell.row === 0 ? 10 : 230; w = 44; h = 200;
+    }
+    parts.push(`<rect class="bg-hit" x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent" role="gridcell" tabindex="${String(cell.key) === String(_bgFocusCell) ? '0' : '-1'}" aria-selected="${_bgSel === cell.key ? 'true' : 'false'}" aria-label="${esc(bgCellAriaLabel(cell.key, state))}" data-action="games-bg-point" data-pt="${cell.key}"><title>${esc(bgCellAriaLabel(cell.key, state))}</title></rect>`);
+  }
+  return `<svg class="bg-board" viewBox="0 0 632 440" role="grid" aria-label="${esc(t('games.bg_board_label'))}" aria-describedby="bgBoardHelp">${parts.join('')}</svg>`;
+}
+
+function bgStatusText() {
+  const v = bgView();
+  if (!v) return '';
+  if (v.status === 'over') {
+    if (v.kind === 'resigned') return t('games.bg_resigned', MASCOT_NAME, v.points);
+    if (v.kind === 'double-refused') return v.winner === 'w' ? t('games.bg_refused_you', v.points) : t('games.bg_refused_bot', MASCOT_NAME, v.points);
+    const key = `games.bg_${v.winner === 'w' ? 'won' : 'lost'}_${v.kind}`;
+    return v.winner === 'w' ? t(key, v.points) : t(key, MASCOT_NAME, v.points);
+  }
+  if (v.pendingOffer) return v.turn === 'b' ? t('games.bg_cube_offer_pending') : t('games.bg_cube_your_offer');
+  if (_bgThinking) return t('games.bg_bot_thinking', MASCOT_NAME);
+  if (v.turn === 'b') return t('games.bg_turn_bot', MASCOT_NAME);
+  if (_bgWork) return t('games.bg_turn_you_move');
+  if (v.pendingDice) return t('games.bg_opening_move');
+  return t('games.bg_turn_you_roll');
+}
+
+function bgMovesHtml() {
+  const events = bgGame().events;
+  const rows = [];
+  let turn = null, cube = 1;
+  let n = 0;
+  for (const ev of events) {
+    if (ev.startsWith('o')) { turn = ev[1] > ev[2] ? 'w' : 'b'; continue; }
+    if (ev === 'D') { rows.push(`<div class="chess-move-row"><span class="chess-move-num"></span><span class="chess-move-san">${turn === 'w' ? esc(t('games.bg_you')) : esc(MASCOT_NAME)}</span><span class="chess-move-san">${esc(t('games.bg_move_double', cube * 2))}</span></div>`); continue; }
+    if (ev === 'A') { cube *= 2; rows.push(`<div class="chess-move-row"><span class="chess-move-num"></span><span class="chess-move-san">${turn === 'w' ? esc(MASCOT_NAME) : esc(t('games.bg_you'))}</span><span class="chess-move-san">${esc(t('games.bg_move_accept'))}</span></div>`); continue; }
+    if (ev === 'R') { rows.push(`<div class="chess-move-row"><span class="chess-move-num"></span><span class="chess-move-san">${turn === 'w' ? esc(MASCOT_NAME) : esc(t('games.bg_you'))}</span><span class="chess-move-san">${esc(t('games.bg_move_refuse'))}</span></div>`); continue; }
+    if (ev === 'S') { rows.push(`<div class="chess-move-row"><span class="chess-move-num"></span><span class="chess-move-san">${turn === 'w' ? esc(t('games.bg_you')) : esc(MASCOT_NAME)}</span><span class="chess-move-san">${esc(t('games.bg_move_resign'))}</span></div>`); continue; }
+    const m = /^([1-6])([1-6]):(.*)$/.exec(ev);
+    if (m) {
+      n += turn === 'w' ? 1 : 0;
+      const steps = m[3] ? m[3].split(',').map(st => st.replace('>', '/')).join(' ') : t('games.bg_move_pass');
+      rows.push(`<div class="chess-move-row"><span class="chess-move-num">${turn === 'w' ? `${n}.` : ''}</span><span class="chess-move-san">${turn === 'w' ? esc(t('games.bg_you')) : esc(MASCOT_NAME)}</span><span class="chess-move-san">${m[1]}-${m[2]}: ${esc(steps)}</span></div>`);
+      turn = turn === 'w' ? 'b' : 'w';
+    }
+  }
+  if (!rows.length) return '';
+  return `<div class="chess-moves" aria-label="${esc(t('games.bg_moves_label'))}">${rows.join('')}</div>`;
+}
+
+function bgStatsHtml() {
+  const { byLevel } = _session.bgStats;
+  const total = { played: 0, won: 0, lost: 0, points: 0 };
+  const rows = [];
+  for (const lvl of ['1', '2', '3']) {
+    const s = byLevel[lvl];
+    for (const k of Object.keys(total)) total[k] += s[k];
+    if (s.played) rows.push(`<p class="chess-stats-line">${esc(t('games.bg_stats_level_line', t(`games.level_${lvl}`), s.played, s.won, s.lost, s.points))}</p>`);
+  }
+  if (!rows.length) return '';
+  return `<div class="chess-stats">
+    <h4 class="chess-stats-title">${esc(t('games.bg_stats_title', MASCOT_NAME))}</h4>
+    ${rows.join('')}
+    ${rows.length > 1 ? `<p class="chess-stats-line chess-stats-total">${esc(t('games.bg_stats_total_line', total.played, total.won, total.lost, total.points))}</p>` : ''}
+  </div>`;
+}
+
+function bgBoardHtml() {
+  const g = bgGame(), v = bgView();
+  const myTurn = bgLive() && v.turn === 'w' && !v.pendingOffer;
+  const canRoll = myTurn && !_bgWork && !_bgThinking;
+  const canDouble = myTurn && !_bgWork && !_bgThinking && bgCanOffer('w');
+  const cubeText = v.cube.owner === 'c' ? t('games.bg_cube_centered', v.cube.value)
+    : v.cube.owner === 'w' ? t('games.bg_cube_yours', v.cube.value)
+    : t('games.bg_cube_bots', v.cube.value, MASCOT_NAME);
+  return `
+    <div class="chess-head">
+      <h3 class="chess-title">${lucideIcon('dices', 18, 'currentColor')} ${esc(t('games.backgammon'))}</h3>
+      <p class="chess-status" role="status">${esc(bgStatusText())}</p>
+    </div>
+    <div class="chess-layout">
+      <div class="chess-board-wrap">${bgBoardSvg()}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
+      <div class="chess-side">
+        <div class="bg-opp-card">${mascotAvatarHtml(30)}<div class="bg-opp-meta"><span class="bg-opp-name">${esc(MASCOT_NAME)}</span><span class="bg-opp-sub">${esc(t('games.bg_opponent_sub'))}</span></div></div>
+        <div class="chess-controls">
+          <div class="chess-control-group">
+            <span class="chess-control-label">${esc(t('games.difficulty'))}</span>
+            <div class="page-filters chess-seg">${[1, 2, 3].map(l => segBtn('games-bg-level', 'level', String(l), g.level === l, t(`games.level_${l}`))).join('')}</div>
+          </div>
+          <p class="bg-cube-line">${lucideIcon('box', 14, 'currentColor')} ${esc(cubeText)}</p>
+          <div class="chess-actions">
+            <button type="button" class="btn" data-action="games-bg-roll"${canRoll ? '' : ' disabled'}>${lucideIcon('dices', 14, 'currentColor')} ${esc(t('games.bg_roll'))}</button>
+            <button type="button" class="btn" data-action="games-bg-double"${canDouble ? '' : ' disabled'}>${lucideIcon('chevrons-up', 14, 'currentColor')} ${esc(t('games.bg_double'))}</button>
+            <button type="button" class="btn" data-action="games-bg-undo-turn"${_bgWork && _bgWork.steps.length ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.bg_undo_turn'))}</button>
+          </div>
+          <div class="chess-actions">
+            <button type="button" class="btn" data-action="games-bg-new">${lucideIcon('rotate-ccw', 14, 'currentColor')} ${esc(t('games.new_game'))}</button>
+            <button type="button" class="btn" data-action="games-bg-resign"${myTurn && !_bgWork ? '' : ' disabled'}>${lucideIcon('flag', 14, 'currentColor')} ${esc(t('games.resign'))}</button>
+          </div>
+        </div>
+        ${bgMovesHtml()}
+        ${bgStatsHtml()}
+      </div>
+    </div>`;
 }
 
 // ── Pieces ───────────────────────────────────────────────────────
@@ -502,14 +1134,31 @@ function segBtn(action, dataKey, dataVal, current, label) {
   return `<button type="button" class="filter-btn${current ? ' active' : ''}" data-action="${action}" data-${dataKey}="${dataVal}" aria-pressed="${current ? 'true' : 'false'}">${esc(label)}</button>`;
 }
 
+// Which game the subview shows. View state only — never stored:
+// each game keeps its own saved state and stats in the blob, and
+// switching loses neither.
+let _activeGame = 'chess';
+
+export function gamesSwitch(which) {
+  if (which !== 'chess' && which !== 'backgammon') return;
+  if (_activeGame === which) return;
+  _activeGame = which;
+  refreshGamesPane();
+  // A cube offer Clawderlos made while the chess pane was up is
+  // answered now that the backgammon pane is on screen.
+  if (which === 'backgammon') maybeScheduleBgBot();
+}
+
 function gamesInnerHtml() {
   if (!_session) {
     ensureGamesState();
     return `<p class="chess-loading">${esc(t('common.loading'))}</p>`;
   }
+  const switcher = `<div class="page-filters chess-seg games-switch" role="group" aria-label="${esc(t('games.switch_label'))}">${segBtn('games-switch', 'game', 'chess', _activeGame === 'chess', t('games.chess'))}${segBtn('games-switch', 'game', 'backgammon', _activeGame === 'backgammon', t('games.backgammon'))}</div>`;
+  if (_activeGame === 'backgammon') return switcher + bgBoardHtml();
   const html = gamesBoardHtml();
   _animFrom = null; // the slide plays on the first render after a move, only
-  return html;
+  return switcher + html;
 }
 
 function gamesBoardHtml() {
@@ -588,11 +1237,30 @@ function refreshGamesPane() {
   // taking it away — the board holding focus at this instant.
   // Focus anywhere else (a control button, the subview chip on a
   // fresh entry) never restores, however the pane was left.
-  const restore = boardFocusRestore(boardHasFocus(el), !!document.getElementById('gamesPromoModal'));
+  const promoUp = !!document.getElementById('gamesPromoModal');
+  const cubeUp = !!document.getElementById('gamesBgCubeModal');
+  const restore = _activeGame === 'backgammon'
+    ? boardFocusRestore(bgBoardHasFocus(el), cubeUp)
+    : boardFocusRestore(boardHasFocus(el), promoUp);
   el.innerHTML = gamesInnerHtml();
   const moves = el.querySelector('.chess-moves');
   if (moves) moves.scrollTop = moves.scrollHeight;
-  if (restore) focusBoardSquare();
+  if (restore && !promoUp && !cubeUp) {
+    if (_activeGame === 'backgammon') focusBgCell(); else focusBoardSquare();
+  }
+}
+
+/** The bg board's focus twin of boardHasFocus / focusBoardSquare
+ *  — same present-tense discipline, on the .bg-hit cells. */
+function bgBoardHasFocus(pane) {
+  const ae = document.activeElement;
+  return !!(ae && ae.classList && ae.classList.contains('bg-hit')
+    && (!pane || pane.contains(ae)));
+}
+
+function focusBgCell() {
+  const cell = document.querySelector(`#groupsView .bg-hit[data-pt="${CSS.escape(String(_bgFocusCell))}"]`);
+  if (cell) cell.focus({ preventScroll: true });
 }
 
 /** Focus the roving square's cell in the painted board. */
@@ -606,7 +1274,7 @@ function focusBoardSquare() {
  *  the stored game, then repaint and let the bot open if the
  *  player took Black. */
 export function initGamesPane() {
-  ensureGamesState().then(() => { refreshGamesPane(); maybeScheduleBot(); });
+  ensureGamesState().then(() => { refreshGamesPane(); maybeScheduleBot(); maybeScheduleBgBot(); });
 }
 
 // ── Actions (data-action delegation targets) ────────────────────
@@ -827,6 +1495,42 @@ document.addEventListener('keydown', (e) => {
   syncRovingTabindex();
 });
 
+document.addEventListener('keydown', (e) => {
+  const cell = e.target;
+  if (!cell || !cell.classList || !cell.classList.contains('bg-hit')) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!bgGame()) return;
+  const key = cell.dataset.pt;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    gamesBgPoint(key);
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (_bgSel !== null) {
+      e.preventDefault();
+      _bgSel = null;
+      refreshGamesPane();
+    }
+    return;
+  }
+  let next = null;
+  if (e.key === 'ArrowLeft') next = nextBgFocus(key, -1, 0);
+  else if (e.key === 'ArrowRight') next = nextBgFocus(key, 1, 0);
+  else if (e.key === 'ArrowUp') next = nextBgFocus(key, 0, -1);
+  else if (e.key === 'ArrowDown') next = nextBgFocus(key, 0, 1);
+  else if (e.key === 'Home') next = nextBgFocus(key, -13, 0);
+  else if (e.key === 'End') next = nextBgFocus(key, 13, 0);
+  else return;
+  e.preventDefault();
+  _bgFocusCell = next;
+  const target = document.querySelector(`#groupsView .bg-hit[data-pt="${CSS.escape(String(next))}"]`);
+  if (target) target.focus({ preventScroll: true });
+  document.querySelectorAll('#groupsView .bg-hit').forEach(c => {
+    c.setAttribute('tabindex', c.dataset.pt === String(_bgFocusCell) ? '0' : '-1');
+  });
+});
+
 document.addEventListener('focusin', (e) => {
   // Track the roving square from wherever focus actually lands
   // (Tab arrival, the arrow walk, a tap). Nothing else is
@@ -838,6 +1542,9 @@ document.addEventListener('focusin', (e) => {
   if (e.target && e.target.classList && e.target.classList.contains('chess-hit')) {
     _focusSq = Number(e.target.dataset.sq);
   }
+  if (e.target && e.target.classList && e.target.classList.contains('bg-hit')) {
+    _bgFocusCell = e.target.dataset.pt;
+  }
 });
 
 window.gamesChessSquare = gamesChessSquare;
@@ -848,3 +1555,12 @@ window.gamesChessSide = gamesChessSide;
 window.gamesChessLevel = gamesChessLevel;
 window.gamesChessPromote = gamesChessPromote;
 window.gamesChessPromoCancel = gamesChessPromoCancel;
+window.gamesSwitch = gamesSwitch;
+window.gamesBgRoll = gamesBgRoll;
+window.gamesBgPoint = gamesBgPoint;
+window.gamesBgUndoTurn = gamesBgUndoTurn;
+window.gamesBgDouble = gamesBgDouble;
+window.gamesBgCubeResponse = gamesBgCubeResponse;
+window.gamesBgNew = gamesBgNew;
+window.gamesBgLevel = gamesBgLevel;
+window.gamesBgResign = gamesBgResign;

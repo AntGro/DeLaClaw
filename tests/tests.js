@@ -22163,6 +22163,186 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the promotion close paths hand focus back only when the modal actually held it');
   });
 
+
+  test('games bg: legal plays — both dice, doubles ×4, the higher-die rule', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const start = bg.startBgState();
+    assert(bg.pipCount(start, 'w') === 167 && bg.pipCount(start, 'b') === 167,
+      'the standard start is 167 pips a side');
+    const plays31 = bg.legalPlays(start, 'w', [3, 1]);
+    assert(plays31.length > 1 && plays31.every(p => p.steps.length === 2),
+      'a 3-1 from the start always uses both dice');
+    const open = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 13, b: 15 } };
+    open.board[20] = 2;
+    const doubles = bg.legalPlays(open, 'w', [3, 3]);
+    assert(doubles.length >= 1 && doubles.every(p => p.steps.length === 4),
+      'doubles play as four moves');
+    const hd = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 14, b: 11 } };
+    hd.board[8] = 1; hd.board[6] = -2; hd.board[1] = -2;
+    const hdPlays = bg.legalPlays(hd, 'w', [2, 5]);
+    assert(hdPlays.length === 1 && hdPlays[0].steps.length === 1
+      && hdPlays[0].steps[0].die === 5 && hdPlays[0].steps[0].from === 8 && hdPlays[0].steps[0].to === 3,
+      'when only one die can be played and each works alone, the higher die (5) is forced');
+  });
+
+  test('games bg: bar entry first, hits, and the bear-off edges', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const entry = { board: new Array(24).fill(0), bar: { w: 1, b: 0 }, off: { w: 14, b: 14 } };
+    entry.board[20] = -1;
+    const entryPlays = bg.legalPlays(entry, 'w', [4, 1]);
+    assert(entryPlays.length > 0 && entryPlays.every(p => p.steps[0].from === bg.BG_BAR),
+      'a checker on the bar enters before any other move');
+    assert(entryPlays.some(p => p.steps[0].to === 20 && p.steps[0].hit),
+      'entering on a blot hits it');
+    const blocked = { board: new Array(24).fill(0), bar: { w: 1, b: 0 }, off: { w: 14, b: 11 } };
+    blocked.board[20] = -2; blocked.board[23] = -2;
+    assert(bg.legalPlays(blocked, 'w', [4, 1]).every(p => p.steps.length === 0),
+      'with both entry points made, the turn is a pass');
+    const field = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 14, b: 14 } };
+    field.board[10] = 1; field.board[7] = -1;
+    assert(bg.legalPlays(field, 'w', [3, 2]).some(p => p.steps.some(s => s.from === 10 && s.to === 7 && s.hit)),
+      'landing on a blot in the field hits it');
+    const off = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 13, b: 15 } };
+    off.board[2] = 1; off.board[4] = 1;
+    const offPlays = bg.legalPlays(off, 'w', [6, 1]);
+    assert(offPlays.some(p => p.steps.some(s => s.from === 4 && s.to === bg.BG_OFF && s.die === 6)),
+      'an overshoot die bears off from the rearmost checker');
+    assert(!offPlays.some(p => p.steps.some(s => s.from === 2 && s.to === bg.BG_OFF)),
+      'no overshoot bear-off from a nearer point while a rear checker stands');
+  });
+
+  test('games bg: single, gammon and backgammon outcomes', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const finish = (loserBoard, loserOff, loserBar) => {
+      const st = { board: new Array(24).fill(0), bar: { w: 0, b: loserBar || 0 }, off: { w: 14, b: loserOff } };
+      st.board[2] = 1;
+      for (const [slot, n] of Object.entries(loserBoard)) st.board[Number(slot)] = -n;
+      return bg.bgOutcome(bg.applyStep(st, 'w', { from: 2, to: bg.BG_OFF, die: 3 }));
+    };
+    assert(finish({ 12: 5 }, 10, 0).kind === 'single',
+      'a loser who bore checkers off loses a single game');
+    assert(finish({ 12: 15 }, 0, 0).kind === 'gammon',
+      'a loser with nothing borne off loses a gammon');
+    assert(finish({ 12: 14, 3: 1 }, 0, 0).kind === 'backgammon',
+      'a loser with a checker in the winner’s home board loses a backgammon');
+    assert(finish({ 12: 14 }, 0, 1).kind === 'backgammon',
+      'a loser with a checker on the bar loses a backgammon');
+    assert(bg.BG_KIND_POINTS.single === 1 && bg.BG_KIND_POINTS.gammon === 2 && bg.BG_KIND_POINTS.backgammon === 3,
+      'the outcome multipliers are 1 / 2 / 3');
+  });
+
+  test('games bg: the transcript replays cube events and whole games', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    assert(bg.replayTranscript(['o11']) === null, 'a tied opening roll is not a transcript');
+    assert(bg.replayTranscript(['o21', 'D']) === null,
+      'no double before the opening roll is played');
+    const accepted = bg.replayTranscript(['o21', '21:24>22,8>7', 'D', 'A']);
+    assert(accepted && accepted.cube.value === 2 && accepted.cube.owner === 'w' && accepted.turn === 'b',
+      'accepting turns the cube: value 2, owned by the accepter, offerer to move');
+    const refused = bg.replayTranscript(['o21', '21:24>22,8>7', 'D', 'R']);
+    assert(refused && refused.status === 'over' && refused.winner === 'b' && refused.points === 1
+      && refused.kind === 'double-refused',
+      'refusing ends the game: the offerer wins the pre-double stake');
+    assert(bg.replayTranscript(['o21', '21:24>22,8>7', 'D', 'A', 'D']) === null,
+      'the side that does not own the cube cannot offer');
+    // A full seeded game, driven by the bot at Hard for both
+    // sides, replays to the same finish — and stays compact.
+    const mulberry32 = seed => () => {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let x = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+      return ((x ^ x >>> 14) >>> 0) / 4294967296;
+    };
+    const rng = mulberry32(42);
+    const opening = bg.openingRoll(rng);
+    const events = [`o${opening.dice[0]}${opening.dice[1]}`];
+    let view = bg.replayTranscript(events);
+    let guard = 0;
+    while (view && view.status === 'playing' && guard++ < 500) {
+      if (view.pendingOffer) {
+        events.push(bg.botTakesDouble(view.state, bg.otherSide(view.turn), 3) ? 'A' : 'R');
+      } else if (!view.pendingDice && view.cube.value < bg.CUBE_MAX
+        && (view.cube.owner === 'c' || view.cube.owner === view.turn)
+        && bg.botOffersDouble(view.state, view.turn, 3, rng)) {
+        events.push('D');
+      } else {
+        const dice = view.pendingDice || [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)];
+        const play = bg.botChoosePlay(view.state, view.turn, dice, 3, rng);
+        events.push(`${dice[0]}${dice[1]}:${bg.stepsToNotation(view.turn, play.steps)}`);
+      }
+      view = bg.replayTranscript(events);
+    }
+    assert(view && view.status === 'over', 'the seeded game finishes');
+    const bytes = JSON.stringify({ events }).length;
+    assert(bytes < 2000, `a full game transcript stays compact (${bytes} bytes)`);
+  });
+
+  test('games bg: the cube model — take point and the too-good cap', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const start = bg.startBgState();
+    assert(Math.abs(bg.winProbability(start, 'w') - 0.5) < 0.05,
+      'the start position is even');
+    assert(bg.botOffersDouble(start, 'w', 3) === false,
+      'Hard does not offer from an even position');
+    assert(bg.botTakesDouble(start, 'w', 2) === true,
+      'an even position is a take');
+    const rout = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 0, b: 14 } };
+    rout.board[12] = 15; rout.board[20] = -1;
+    assert(bg.winProbability(rout, 'b') > 0.9, 'the rout position is a near-certain win');
+    assert(bg.botTakesDouble(rout, 'w', 3) === false,
+      'Hard refuses a double in a rout (past the take point)');
+    assert(bg.botTakesDouble(rout, 'w', 1) === false,
+      'even Easy refuses a hopeless double');
+  });
+
+  test('games bg: the board is keyboard-operable — cells, spoken names, roving focus', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+    assert(g.BG_CELLS.length === 26, 'the grid has 24 points plus the bar and the tray');
+    assert(g.nextBgFocus(23, 1, 0) === 23, 'right clamps at the tray column on the top row');
+    assert(g.nextBgFocus(0, 0, -1) === 23, 'up from the ace point lands on point 24 above it');
+    assert(g.nextBgFocus(5, 1, 0) === 4, 'right steps one displayed column');
+    assert(g.nextBgFocus('bar', 0, -1) === 'bar', 'up from the bar cell stays (the bar top is a gap)');
+    const start = bg.startBgState();
+    assert(g.bgCellAriaLabel(23, start) === 'Point 24 — 2 of your checkers',
+      'a home point names its checkers');
+    assert(g.bgCellAriaLabel(0, start) === 'Point 1 — 2 of Clawderlos’s checkers',
+      'an opposing point names Clawderlos’s checkers');
+    assert(g.bgCellAriaLabel(1, start) === 'Point 2 — empty', 'an empty point says so');
+    assert(g.bgCellAriaLabel('bar', start) === 'Bar — empty', 'the bar names itself');
+  });
+
+  test('games bg: wiring — blob keys, switcher, delegation, precache, strings', async () => {
+    const games = jsFiles['games.js'];
+    assert(games.includes('backgammon: _session.bgGame') && games.includes('bgStats: _session.bgStats'),
+      'the games blob gains a backgammon section and its own stats, chess untouched');
+    assert(games.includes("'games-switch'") && games.includes('gamesBgPoint') && games.includes('openBgCubeModal'),
+      'the switcher, point play and the cube modal are wired');
+    assert(games.includes('mascotAvatarHtml') && games.includes('MASCOT_NAME'),
+      'the opponent is presented as Clawderlos');
+    const delegation = jsFiles['delegation.js'];
+    for (const a of ['games-switch', 'games-bg-roll', 'games-bg-point', 'games-bg-double', 'games-bg-cube-accept', 'games-bg-cube-refuse', 'games-bg-new', 'games-bg-level', 'games-bg-resign']) {
+      assert(delegation.includes(`case '${a}'`), `delegation routes ${a}`);
+    }
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/backgammon.js'"), 'the engine module rides the precache (offline play)');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['bg_roll:', 'bg_double:', 'bg_cube_offer_title:', 'bg_stats_title:', 'bg_point_mine:', 'bg_help:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert((i18nSrc.match(/^\s+backgammon: '/gm) || []).length === 3, 'the game name exists in EN, FR and ES');
+    const icons = jsFiles['icons.js'];
+    assert(icons.includes("'dices':") && icons.includes("'box':") && icons.includes("'chevrons-up':"),
+      'the backgammon controls use Lucide icons');
+    assert(styleCss.includes('.bg-board') && styleCss.includes('.bg-hit'),
+      'the Bauhaus board styles exist');
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads

@@ -62,7 +62,7 @@
     'sharing-copy-code': 1, 'sharing-copy-link': 1, 'sharing-copy-member-code': 1,
     'sharing-copy-member-link': 1, 'sharing-copy-code-value': 1, 'sharing-copy-link-value': 1,
     'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'groups-subview': 1, 'groups-messages-jump': 1, 'groups-message-seen': 1, 'groups-message-quote-jump': 1, 'welcome-open-habit-history': 1,
-    'groups-announce-subview': 1, 'groups-tip-step': 1, 'groups-tip-goto': 1,
+    'groups-announce-subview': 1, 'games-switch': 1, 'groups-tip-step': 1, 'groups-tip-goto': 1,
     'scroll-to-welcome-bucket': 1, 'go-to-practice': 1, 'go-to-revise': 1,
     'expand-meta': 1, 'privacy-reveal': 1, 'collapse-meta': 1, 'dismiss-schema-banner': 1,
     'end-practice': 1, 'end-text-practice': 1, 'overlay-close-settings': 1,
@@ -455,6 +455,16 @@
       case 'games-chess-level': callWindow('gamesChessLevel', [el.dataset.level]); break;
       case 'games-chess-promote': callWindow('gamesChessPromote', [el.dataset.promo]); break;
       case 'games-chess-promo-cancel': callWindow('gamesChessPromoCancel', []); break;
+      case 'games-switch': callWindow('gamesSwitch', [el.dataset.game]); break;
+      case 'games-bg-roll': callWindow('gamesBgRoll', []); break;
+      case 'games-bg-point': callWindow('gamesBgPoint', [el.dataset.pt]); break;
+      case 'games-bg-undo-turn': callWindow('gamesBgUndoTurn', []); break;
+      case 'games-bg-double': callWindow('gamesBgDouble', []); break;
+      case 'games-bg-cube-accept': callWindow('gamesBgCubeResponse', [true]); break;
+      case 'games-bg-cube-refuse': callWindow('gamesBgCubeResponse', [false]); break;
+      case 'games-bg-new': callWindow('gamesBgNew', []); break;
+      case 'games-bg-level': callWindow('gamesBgLevel', [el.dataset.level]); break;
+      case 'games-bg-resign': callWindow('gamesBgResign', []); break;
       case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
       case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
       case 'groups-message-reply': callWindow('groupsMessageReply', [el.dataset.groupId, el.dataset.messageId]); break;

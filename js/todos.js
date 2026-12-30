@@ -777,7 +777,7 @@ function todoActionsHtml(td, opts = {}) {
     ${isShared && !td.done && !_myCreatedSharedIds.has(td.shared_id) ? `<button data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
     ${canAttach && !td.done ? `<button data-action="attach-to-todo" data-id="${esc(td.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
     <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
-    <button data-action="copy-item-content" data-content-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("copy",16)}</button>
+    <button data-action="copy-item-content" data-content-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("clipboard-copy",16)}</button>
     ${privacyActionBtn('todos', td)}
     ${editBtn}
     <button data-action="delete-todo" data-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>

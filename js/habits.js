@@ -1511,7 +1511,7 @@ function habitActionsHtml(habit, opts = {}) {
     ${isShared && !isDraft && !_myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
     ${canAttach ? `<button data-action="attach-to-habit" data-id="${esc(habit.id)}" title="${t('habits.attach_file')}" aria-label="${t('habits.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
     <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
-    <button data-action="copy-item-content" data-content-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("copy",16)}</button>
+    <button data-action="copy-item-content" data-content-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("clipboard-copy",16)}</button>
     ${privacyActionBtn('habits', habit)}
     ${editBtn}
     <button data-action="delete-habit" data-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>

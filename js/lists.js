@@ -626,7 +626,7 @@ function renderListItem(item) {
         ${isShared && !_myCreatedSharedListItemIds.has(item.shared_id) ? `<button data-action="copy-list-item-to-personal" data-id="${esc(item.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon('copy', 14)}</button>` : ''}
         ${canAttach ? `<button data-action="attach-to-list-item" data-id="${esc(item.id)}" title="${t('lists.attach_file')}" aria-label="${t('lists.attach_file')}">${lucideIcon('paperclip', 14)}</button>` : ''}
         <button data-action="copy-item-link" data-link-type="listitem" data-id="${esc(item.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
-        <button data-action="copy-item-content" data-content-type="listitem" data-id="${esc(item.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon('copy', 14)}</button>
+        <button data-action="copy-item-content" data-content-type="listitem" data-id="${esc(item.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon('clipboard-copy', 14)}</button>
         ${privacyActionBtn('list_items', item)}
         <button data-action="edit-list-item-inline" data-id="${esc(item.id)}" title="Edit">${lucideIcon('pencil', 14)}</button>
         <button data-action="delete-list-item" data-id="${esc(item.id)}" title="Delete">${lucideIcon('trash-2', 14)}</button>

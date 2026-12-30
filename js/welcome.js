@@ -300,7 +300,7 @@ function renderFocusTodoItem(td) {
         <button data-action="edit-todo-inline" data-todo-id="${esc(td.id)}" title="${t('common.edit')}">${lucideIcon("pencil", 16)}</button>
         ${privacyActionBtn('todos', td)}
         <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link", 16)}</button>
-        <button data-action="copy-item-content" data-content-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("copy", 16)}</button>
+        <button data-action="copy-item-content" data-content-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("clipboard-copy", 16)}</button>
         <button data-action="welcome-delete-todo" data-todo-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>
@@ -393,7 +393,7 @@ function renderFocusHabitItem(habit) {
         <button data-action="edit-habit-inline" data-habit-id="${esc(habit.id)}" title="${t('common.edit')}">${lucideIcon("pencil", 16)}</button>
         ${privacyActionBtn('habits', habit)}
         <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link", 16)}</button>
-        <button data-action="copy-item-content" data-content-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("copy", 16)}</button>
+        <button data-action="copy-item-content" data-content-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("clipboard-copy", 16)}</button>
         <button data-action="welcome-delete-habit" data-habit-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2", 16)}</button>
       </div>
     </div>

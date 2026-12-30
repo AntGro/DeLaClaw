@@ -3290,6 +3290,19 @@ test('item content copy is wired into every item row cluster and delegation', ()
   assert(jsFiles['lists.js'].includes(btn('listitem')), 'the list item row carries the copy-content button');
   assert((jsFiles['welcome.js'].match(/data-action="copy-item-content"/g) || []).length === 2,
     'the Welcome focus rows (TODO + habit) carry it too');
+  // The glyph is clipboard-copy, not the plain copy of copy-to-personal:
+  // the two buttons sit in the same row cluster and were
+  // indistinguishable when both drew the overlapping-squares glyph.
+  assert(jsFiles['icons.js'].includes("'clipboard-copy':"), 'icons.js carries the clipboard-copy glyph');
+  assert(jsFiles['icons.js'].includes('<path d="M21 14H11"/><path d="m15 10-4 4 4 4"/>'),
+    'clipboard-copy is the real Lucide path data');
+  for (const f of ['todos.js', 'lists.js', 'habits.js', 'welcome.js']) {
+    const lines = jsFiles[f].split('\n').filter(l => l.includes('copy-item-content'));
+    assert(lines.length > 0 && lines.every(l => l.includes('clipboard-copy') && !l.includes('lucideIcon("copy"') && !l.includes("lucideIcon('copy'")),
+      `${f}: every copy-content button draws clipboard-copy, never plain copy`);
+  }
+  assert(jsFiles['todos.js'].includes('data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t(\'sharing.copy_to_personal\')}">${lucideIcon("copy",16)}'),
+    'copy-to-personal keeps the plain copy glyph');
   for (const f of ['todos.js', 'lists.js', 'habits.js']) {
     assert(jsFiles[f].includes('copyContentGated({'), `${f}: the handler runs the gated copy`);
     assert(jsFiles[f].includes("t('common.copy_content')"), `${f}: the button label comes from i18n`);

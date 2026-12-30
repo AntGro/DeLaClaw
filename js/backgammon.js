@@ -263,6 +263,15 @@ export function winProbability(state, side) {
 //   decider 1-away (at match point): never offer — a single-game
 //     win already takes the match, so the cube can only give the
 //     opponent a way back in.
+//   dead cube: once the standing cube alone reaches the points
+//     the decider needs (score + cube value >= length), no offer
+//     at all — a plain win at the current cube already takes the
+//     match and a refusal concedes at least the target, so the
+//     double is a no-op (cubeAlreadyDecidesMatch, read by the
+//     bot's offer and by the pane's offer gate alike). It
+//     generalises the match-point rule to every cube value;
+//     doubling INTO the state stays live — needing 11 at cube 8
+//     may still offer to 16.
 //   opponent 1-away: offer floor drops to 0.50 — a lost game ends
 //     the match anyway, so doubling is free upside (this is the
 //     post-Crawford trailer double, and it holds pre-Crawford too).
@@ -299,6 +308,7 @@ export function cubeThresholds(level, side, match) {
 }
 
 export function botOffersDouble(state, side, level, rng = Math.random, match = null) {
+  if (cubeAlreadyDecidesMatch(match, side)) return false;
   const { lo, hi } = cubeThresholds(level, side, match);
   if (!Number.isFinite(lo)) return false;
   const p = winProbability(state, side);
@@ -333,6 +343,19 @@ export function matchCrawfordPending(match) {
 export function cubeMatchContext(match, cubeValue) {
   if (!match || match.over) return null;
   return { score: { ...match.score }, length: match.length, cubeValue };
+}
+
+/** Dead double: in a match, when the standing cube alone
+ *  already reaches the points this side needs to win it
+ *  (score + cube value >= length), the game at the current
+ *  cube decides the match either way — a plain win takes it,
+ *  a refusal concedes at least the target — so an offer is a
+ *  no-op and is never made, by the bot or by the player's
+ *  control. Reads the cubeMatchContext shape; a null context
+ *  (no match, or the match is over) is never dead. */
+export function cubeAlreadyDecidesMatch(match, side) {
+  if (!match) return false;
+  return match.score[side] + match.cubeValue >= match.length;
 }
 
 /** Fold one finished game into a match: the winner's points

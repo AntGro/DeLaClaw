@@ -50,6 +50,7 @@ import {
   BG_BAR, BG_OFF, legalPlays, applyStep, botChoosePlay, botOffersDouble,
   botTakesDouble, openingRoll, replayTranscript, stepsToNotation, notationToSteps, CUBE_MAX,
   combinedFromPlays, matchCrawfordPending, cubeMatchContext, applyBgGameToMatch,
+  cubeAlreadyDecidesMatch,
 } from './backgammon.js';
 
 export const GAMES_STATE_KEY = 'games_state';
@@ -579,13 +580,17 @@ function bgResetTable() {
 function bgLive() { const v = bgView(); return !!v && v.status === 'playing'; }
 
 /** Can this side offer a double right now? (Before its roll, cube
- *  below the cap, cube centred or already theirs — and never in
- *  the Crawford game, where the cube is dead.) */
+ *  below the cap, cube centred or already theirs — never in the
+ *  Crawford game, where the cube is dead, and never when the
+ *  standing cube already decides the match for this side: score
+ *  + cube reaching the length makes the offer a no-op, the same
+ *  cubeAlreadyDecidesMatch rule the bot's offer reads.) */
 function bgCanOffer(side) {
   const v = bgView();
   if (!v || v.status !== 'playing' || v.crawford || v.pendingOffer || v.pendingDice) return false;
   if (v.turn !== side || v.cube.value >= CUBE_MAX) return false;
-  return v.cube.owner === 'c' || v.cube.owner === side;
+  if (v.cube.owner !== 'c' && v.cube.owner !== side) return false;
+  return !cubeAlreadyDecidesMatch(cubeMatchContext(bgMatch(), v.cube.value), side);
 }
 
 /** The legal next steps from the working position: the step at
@@ -1436,7 +1441,7 @@ function bgBoardHtml() {
   // moves nothing — the phone board-top stays put across a turn.
   const turnActions = (canRoll || canDouble) ? `<div class="bg-board-actions">
             ${canRoll ? `<button type="button" class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll">${esc(t('games.bg_roll'))}</button>` : ''}
-            ${canDouble ? `<button type="button" class="btn bg-board-action" data-action="games-bg-double">${esc(t('games.bg_double'))}</button>` : ''}
+            ${canDouble ? `<button type="button" class="btn bg-board-action" data-action="games-bg-double" aria-label="${esc(t('games.bg_double'))}" title="${esc(t('games.bg_double'))}">×2</button>` : ''}
           </div>` : '';
   return `${head}
     <div class="chess-layout">

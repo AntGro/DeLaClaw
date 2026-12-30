@@ -22564,6 +22564,42 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(base.lo === 0.70 && base.hi === 0.90 && base.take === 0.24, 'the base Hard thresholds stand');
   });
 
+  test('games bg: a cube that already decides the match is never doubled; an overshoot folds whole', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // The predicate, on the cubeMatchContext shape.
+    assert(bg.cubeAlreadyDecidesMatch(null, 'w') === false, 'no match: never dead');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 0, b: 0 }, length: 11, cubeValue: 8 }, 'w') === false,
+      'race to 11 at cube 8: doubling to 16 is live');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 0, b: 0 }, length: 11, cubeValue: 16 }, 'w') === true,
+      'race to 11 at cube 16: the standing cube already decides the match');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 3, b: 0 }, length: 11, cubeValue: 8 }, 'w') === true,
+      '3 + 8 reaches 11: dead for the side that holds the points');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 3, b: 0 }, length: 11, cubeValue: 8 }, 'b') === false,
+      '...and live for the side still short of the length');
+    // The bot, holding the clear-lead position M (p≈0.75, an
+    // in-window offer at Hard), doubles at cube 8 and passes at
+    // cube 16 in the same race to 11.
+    const M = bg.startBgState(); M.board[12] = 0; M.board[15] = 5;
+    assert(bg.botOffersDouble(M, 'b', 3, Math.random, { score: { w: 0, b: 0 }, length: 11, cubeValue: 8 }) === true,
+      'cube 8 in a race to 11: the lead still doubles (to 16)');
+    assert(bg.botOffersDouble(M, 'b', 3, Math.random, { score: { w: 0, b: 0 }, length: 11, cubeValue: 16 }) === false,
+      'cube 16 in a race to 11: no offer, however good the position');
+    // The pane's gate reads the same predicate, and the on-board
+    // double button wears ×2 with the word kept as its name.
+    const games = jsFiles['games.js'];
+    assert(games.includes('return !cubeAlreadyDecidesMatch(cubeMatchContext(bgMatch(), v.cube.value), side);'),
+      'bgCanOffer suppresses the dead double for the player as for the bot');
+    assert(games.includes('data-action="games-bg-double" aria-label="${esc(t(\'games.bg_double\'))}"')
+      && games.includes('>×2</button>'),
+      'the double button shows ×2 and keeps the localized word as its aria-label');
+    // Overshoot: a gammon at cube 16 (32 points) in a race to 11
+    // folds whole — scoresheet-style, uncapped — and ends the match.
+    let m = { id: 'm2', length: 11, score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    m = bg.applyBgGameToMatch(m, 'w', 32);
+    assert(m.over === true && m.winner === 'w' && m.score.w === 32 && m.score.b === 0 && m.gamesPlayed === 1,
+      'the full 32 points land in the score and end the match');
+  });
+
   test('games bg: combined (sum-of-the-dice) moves — the ambiguity matrix', async () => {
     const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
     const lone = (mut, offW = 14, offB = 15) => {

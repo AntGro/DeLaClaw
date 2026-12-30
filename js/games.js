@@ -1427,9 +1427,20 @@ function bgBoardHtml() {
     : v.cube.owner === 'c' ? t('games.bg_cube_centered', v.cube.value)
     : v.cube.owner === 'w' ? t('games.bg_cube_yours', v.cube.value)
     : t('games.bg_cube_bots', v.cube.value, MASCOT_NAME);
+  // The turn's primary actions live on the board: Roll — and
+  // Double, while an offer is legal — float in the empty central
+  // field of the player's half, the zone the dice take once
+  // rolled, clear of the bar, the cube and every point. They
+  // render only while usable (never as disabled ghosts) and the
+  // cluster is absolutely positioned, so its coming and going
+  // moves nothing — the phone board-top stays put across a turn.
+  const turnActions = (canRoll || canDouble) ? `<div class="bg-board-actions">
+            ${canRoll ? `<button type="button" class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll">${esc(t('games.bg_roll'))}</button>` : ''}
+            ${canDouble ? `<button type="button" class="btn bg-board-action" data-action="games-bg-double">${esc(t('games.bg_double'))}</button>` : ''}
+          </div>` : '';
   return `${head}
     <div class="chess-layout">
-      <div class="chess-board-wrap">${bgBoardSvg()}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
+      <div class="chess-board-wrap bg-board-wrap">${bgBoardSvg()}${turnActions}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
       <div class="chess-side">
         ${bgMatchCardHtml()}
         <div class="bg-opp-card">${mascotAvatarHtml(30)}<div class="bg-opp-meta"><span class="bg-opp-name">${esc(MASCOT_NAME)}</span><span class="bg-opp-sub">${esc(t('games.bg_opponent_sub'))}</span></div></div>
@@ -1440,11 +1451,7 @@ function bgBoardHtml() {
           </div>
           <p class="bg-cube-line">${lucideIcon('box', 14, 'currentColor')} ${esc(cubeText)}</p>
           <div class="chess-actions">
-            <button type="button" class="btn" data-action="games-bg-roll"${canRoll ? '' : ' disabled'}>${lucideIcon('dices', 14, 'currentColor')} ${esc(t('games.bg_roll'))}</button>
-            ${v.crawford ? '' : `<button type="button" class="btn" data-action="games-bg-double"${canDouble ? '' : ' disabled'}>${lucideIcon('chevrons-up', 14, 'currentColor')} ${esc(t('games.bg_double'))}</button>`}
             <button type="button" class="btn" data-action="games-bg-undo-turn"${_bgWork && _bgWork.steps.length && !_bgAnimating ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.bg_undo_turn'))}</button>
-          </div>
-          <div class="chess-actions">
             <button type="button" class="btn" data-action="games-bg-resign"${myTurn && !_bgWork ? '' : ' disabled'}>${lucideIcon('flag', 14, 'currentColor')} ${esc(t('games.resign'))}</button>
           </div>
         </div>

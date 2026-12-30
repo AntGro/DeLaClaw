@@ -22358,6 +22358,22 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the Bauhaus board styles exist');
   });
 
+  test('games bg: Roll and Double ride the board, not the side column', async () => {
+    const games = jsFiles['games.js'];
+    // The primary turn actions render as an overlay cluster
+    // inside the board wrap, only while usable (canRoll /
+    // canDouble) — never as disabled buttons below the board.
+    assert(games.includes('bg-board-actions') && games.includes('chess-board-wrap bg-board-wrap'),
+      'the board wrap carries the on-board action cluster');
+    assert(games.includes('class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll"')
+      && games.includes('class="btn bg-board-action" data-action="games-bg-double"'),
+      'Roll and Double are the cluster’s buttons, on their standing delegation actions');
+    assert(!games.includes('data-action="games-bg-roll"${canRoll') && !games.includes('data-action="games-bg-double"${canDouble'),
+      'no disabled Roll/Double remain in the side controls');
+    assert(styleCss.includes('.bg-board-actions{position:absolute'),
+      'the cluster is absolutely positioned — its coming and going shifts no layout');
+  });
+
   test('games: Bauhaus chess — the backgammon palette and classic-silhouette pieces', async () => {
     if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };

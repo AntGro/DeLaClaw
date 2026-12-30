@@ -3018,6 +3018,24 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 /* ── Games: switcher + backgammon (Bauhaus board) ── */
 .games-switch{margin:0 0 14px}
 .bg-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px}
+.bg-board-wrap{position:relative}
+/* The turn's primary actions float on the board itself, in the
+   empty central field of the player's half — the dice zone,
+   nudged right of its centre (x 468/632, y 220/440 of the
+   board's own geometry) so the cluster clears the bar, the
+   centred cube and the permanent five-stacks flanking the half
+   (the 6-points at its left edge, the tray at its right).
+   Styled against the board's fixed Bauhaus scheme, which is
+   the same in both app themes: Roll in the board red, Double
+   in the board black, both edged in the off-white so they lift
+   off the field. Absolutely positioned: appearing and
+   disappearing shifts no layout. The cluster box itself takes
+   no clicks — only the buttons do. */
+.bg-board-actions{position:absolute;left:74.1%;top:50%;transform:translate(-50%,-50%);display:flex;gap:5px;z-index:2;pointer-events:none}
+.bg-board-action{pointer-events:auto;min-height:44px;display:inline-flex;align-items:center;padding:0 7px;font-size:.8rem;font-weight:600;white-space:nowrap;background:#20232a;color:#f7f2e7;border:2px solid #f7f2e7;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.bg-board-action-roll{background:#c1272d}
+.bg-board-action:hover{color:#f7f2e7;border-color:#f7f2e7}
+.bg-board-action:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .bg-hit{cursor:pointer}
 .bg-hit:focus{outline:none;stroke:var(--accent);stroke-width:3px;fill:color-mix(in srgb,var(--accent) 14%,transparent)}
 .bg-count{font-size:13px;font-weight:700}

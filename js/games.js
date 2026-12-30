@@ -50,7 +50,7 @@ import {
   BG_BAR, BG_OFF, legalPlays, applyStep, botChoosePlay, botOffersDouble,
   botTakesDouble, openingRoll, replayTranscript, stepsToNotation, notationToSteps, CUBE_MAX,
   combinedFromPlays, matchCrawfordPending, cubeMatchContext, applyBgGameToMatch,
-  cubeAlreadyDecidesMatch,
+  cubeAlreadyDecidesMatch, bgRaceAutoEligible,
 } from './backgammon.js';
 import {
   replayTarot, tarotLegalPlays, tarotBotPlay, tarotApplyPlay, tarotResolveTrick,
@@ -581,9 +581,11 @@ function appendBgEvent(ev) {
   const view = replayTranscript(g.events);
   if (!view) { g.events.pop(); console.warn('games bg: event rejected by replay:', ev); return; }
   _session.bgView = view;
+  if (view.status === 'over') _bgAuto = false;   // auto-play ends with the game
   recordBgStatsOnce();
   saveGames();
   refreshGamesPane();
+  maybeBgAuto();
 }
 
 // Working state for the turn being played right now — never
@@ -596,6 +598,11 @@ let _bgWork = null;          // { dice, base, state, plays, steps }
 let _bgSel = null;           // selected source: slot index | BG_BAR | null
 let _bgThinking = false;
 let _bgTimer = null;
+let _bgAuto = false;         // race auto-play on/off — session state
+                             // only, never written to the blob: a
+                             // reload mid-race restores the game
+                             // with auto-play off
+let _bgAutoTimer = null;     // the auto turn's pre-glide beat
 let _bgShownDice = null;     // { dice, side } — the last roll, for the board
 let _bgFocusCell = 'bar';    // roving-focus cell key for the bg board
 let _bgMatchLength = 5;      // the match chooser's standing selection
@@ -660,8 +667,10 @@ function bgPlaySteps(side, baseState, steps, perStepMs, onDone) {
 function bgResetTable() {
   clearBgTimer();
   if (_bgAnimTimer) { clearTimeout(_bgAnimTimer); _bgAnimTimer = null; }
+  if (_bgAutoTimer) { clearTimeout(_bgAutoTimer); _bgAutoTimer = null; }
   _bgAnim = null; _bgAnimating = false; _bgThinking = false;
   _bgWork = null; _bgSel = null; _bgShownDice = null;
+  _bgAuto = false;
 }
 
 function bgLive() { const v = bgView(); return !!v && v.status === 'playing'; }
@@ -840,10 +849,88 @@ function bgBotRollAndPlay() {
   }, 450);
 }
 
+// ── Race auto-play ─────────────────────────────────────────────
+// Once the position is a pure race (bgRaceAutoEligible in the
+// engine: every player checker home or borne off, the bar empty,
+// no foe checker inside the player's home board and the armies
+// separated for good, so no hit is possible again), the player
+// may hand their remaining turns to the engine. Each auto turn
+// rolls and plays at Hard through the same botChoosePlay the
+// opponent uses, at the same visible pace as his turns, and
+// commits as an ordinary transcript turn — after the fact an
+// auto-played race is indistinguishable from a manual one. The
+// cube stays manual: auto-play never offers a double, and
+// Clawderlos's offer pauses it behind the cube modal — an accept
+// resumes it if the race still holds, a refuse ends the game
+// anyway. Eligibility is re-checked before every auto turn and
+// leaving the race switches the mode off; it also ends by
+// itself when the game does (appendBgEvent). While it runs, the
+// board input is locked exactly as during Clawderlos's turn.
+
+/** Kick the next auto turn if one is due. Called after every
+ *  committed event (appendBgEvent) and on entry; every other
+ *  state — his turn, a pending offer, a turn in flight — simply
+ *  waits for the next commit to call back in. */
+function maybeBgAuto() {
+  if (!_bgAuto) return;
+  const v = bgView();
+  if (!v || v.status !== 'playing') { _bgAuto = false; return; }
+  if (!bgRaceAutoEligible(v.state)) { _bgAuto = false; refreshGamesPane(); return; }
+  if (v.pendingOffer || v.turn !== 'w' || _bgWork || _bgThinking || _bgAnimating) return;
+  scheduleBg(() => bgAutoRollAndPlay());
+}
+
+/** One auto turn for the player: roll, choose at Hard, glide,
+ *  commit — bgBotRollAndPlay's shape with the sides swapped. */
+function bgAutoRollAndPlay() {
+  if (!_bgAuto) return;                    // stopped during the beat
+  const v = bgView();
+  if (!bgLive() || v.turn !== 'w' || v.pendingOffer || _bgWork) return;
+  if (!bgRaceAutoEligible(v.state)) { _bgAuto = false; refreshGamesPane(); return; }
+  const g = bgGame();
+  const dice = v.pendingDice || [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+  _bgShownDice = { dice, side: 'w' };
+  _bgThinking = true;
+  refreshGamesPane();
+  const play = botChoosePlay(v.state, 'w', dice, 3);
+  const gameId = g.id;
+  _bgAutoTimer = setTimeout(() => {
+    _bgAutoTimer = null;
+    if (!bgLive() || bgView().turn !== 'w' || bgGame()?.id !== gameId) { _bgThinking = false; refreshGamesPane(); return; }
+    const perStep = play.steps.length
+      ? Math.min(BG_STEP_MS, Math.max(110, Math.floor(1300 / play.steps.length)))
+      : BG_STEP_MS;
+    bgPlaySteps('w', bgView().state, play.steps, perStep, () => {
+      _bgThinking = false;
+      if (!bgLive() || bgView().turn !== 'w' || bgGame()?.id !== gameId) { refreshGamesPane(); return; }
+      appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('w', play.steps)}`);
+      maybeScheduleBgBot();
+    });
+  }, 450);
+}
+
+export function gamesBgAuto() {
+  if (!_session || _bgAuto || !bgLive() || _bgWork) return;
+  if (!bgRaceAutoEligible(bgView().state)) return;
+  _bgAuto = true;
+  refreshGamesPane();
+  maybeBgAuto();
+}
+
+export function gamesBgAutoStop() {
+  if (!_bgAuto) return;
+  _bgAuto = false;
+  // Stopping governs the turns not yet begun: a turn already
+  // gliding finishes and commits, as Clawderlos's turn does; a
+  // turn still in its pre-glide beat is cancelled outright.
+  if (_bgAutoTimer) { clearTimeout(_bgAutoTimer); _bgAutoTimer = null; _bgThinking = false; }
+  refreshGamesPane();
+}
+
 // ── The player's actions ─────────────────────────────────────────
 
 export function gamesBgRoll() {
-  if (!_session || _bgThinking || _bgAnimating || _bgWork || !bgLive()) return;
+  if (!_session || _bgAuto || _bgThinking || _bgAnimating || _bgWork || !bgLive()) return;
   const v = bgView();
   if (v.turn !== 'w' || v.pendingOffer) return;
   const dice = v.pendingDice || [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
@@ -851,7 +938,7 @@ export function gamesBgRoll() {
 }
 
 export function gamesBgPoint(target) {
-  if (!_session || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;
+  if (!_session || _bgAuto || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;
   const slot = target === 'bar' ? BG_BAR : target === 'off' ? BG_OFF : Number(target);
   _bgFocusCell = target === 'bar' || target === 'off' ? target : slot;
   const options = bgNextSteps();
@@ -914,7 +1001,7 @@ export function gamesBgUndoTurn() {
 }
 
 export function gamesBgDouble() {
-  if (!_session || _bgThinking || _bgAnimating || _bgWork || !bgCanOffer('w')) return;
+  if (!_session || _bgAuto || _bgThinking || _bgAnimating || _bgWork || !bgCanOffer('w')) return;
   appendBgEvent('D');
   scheduleBg(() => bgBotAnswerOffer());
 }
@@ -1501,6 +1588,7 @@ function bgStatusText() {
   if (!v) return '';
   if (v.status === 'over') return bgResultText(v);
   if (v.pendingOffer) return v.turn === 'b' ? t('games.bg_cube_offer_pending') : t('games.bg_cube_your_offer');
+  if (_bgAuto) return t('games.bg_auto_status');
   if (_bgThinking) return t('games.bg_bot_thinking', MASCOT_NAME);
   if (v.turn === 'b') return t('games.bg_turn_bot', MASCOT_NAME);
   if (_bgWork) return t('games.bg_turn_you_move');
@@ -1645,6 +1733,14 @@ function bgBoardHtml() {
   // outside the exact states the old below-board button allowed.
   // Its tap opens a confirm (gamesBgResign), never the result.
   const resignFlag = bgLive() ? `<button type="button" class="bg-board-resign" data-action="games-bg-resign" aria-label="${esc(t('games.bg_concede'))}" title="${esc(t('games.bg_concede'))}"${myTurn && !_bgWork && !_bgAnimating ? '' : ' disabled'}><span class="bg-board-resign-chip">${lucideIcon('flag', 16, 'currentColor')}</span></button>` : '';
+  // Race auto-play rides the controls row under the board: the
+  // entry button while the position is a pure race and no turn
+  // is under way, the Stop button for as long as the mode runs.
+  const autoBtn = _bgAuto
+    ? `<button type="button" class="btn" data-action="games-bg-auto-stop">${lucideIcon('square', 14, 'currentColor')} ${esc(t('games.bg_auto_stop'))}</button>`
+    : (bgLive() && !_bgWork && bgRaceAutoEligible(v.state))
+      ? `<button type="button" class="btn" data-action="games-bg-auto">${lucideIcon('fast-forward', 14, 'currentColor')} ${esc(t('games.bg_auto_play'))}</button>`
+      : '';
   return `${head}
     <div class="chess-layout">
       <div class="chess-board-wrap bg-board-wrap">${bgBoardSvg()}${turnActions}${resignFlag}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
@@ -1658,6 +1754,7 @@ function bgBoardHtml() {
           </div>
           <p class="bg-cube-line">${lucideIcon('box', 14, 'currentColor')} ${esc(cubeText)}</p>
           <div class="chess-actions">
+            ${autoBtn}
             <button type="button" class="btn" data-action="games-bg-undo-turn"${_bgWork && _bgWork.steps.length && !_bgAnimating ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.bg_undo_turn'))}</button>
           </div>
         </div>
@@ -3025,6 +3122,8 @@ window.gamesSwitch = gamesSwitch;
 window.gamesBgRoll = gamesBgRoll;
 window.gamesBgPoint = gamesBgPoint;
 window.gamesBgUndoTurn = gamesBgUndoTurn;
+window.gamesBgAuto = gamesBgAuto;
+window.gamesBgAutoStop = gamesBgAutoStop;
 window.gamesBgDouble = gamesBgDouble;
 window.gamesBgCubeResponse = gamesBgCubeResponse;
 window.gamesBgNew = gamesBgNew;

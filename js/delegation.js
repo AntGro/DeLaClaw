@@ -459,6 +459,8 @@
       case 'games-bg-roll': callWindow('gamesBgRoll', []); break;
       case 'games-bg-point': callWindow('gamesBgPoint', [el.dataset.pt]); break;
       case 'games-bg-undo-turn': callWindow('gamesBgUndoTurn', []); break;
+      case 'games-bg-auto': callWindow('gamesBgAuto', []); break;
+      case 'games-bg-auto-stop': callWindow('gamesBgAutoStop', []); break;
       case 'games-bg-double': callWindow('gamesBgDouble', []); break;
       case 'games-bg-cube-accept': callWindow('gamesBgCubeResponse', [true]); break;
       case 'games-bg-cube-refuse': callWindow('gamesBgCubeResponse', [false]); break;

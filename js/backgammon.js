@@ -374,6 +374,33 @@ export function applyBgGameToMatch(match, winner, points) {
   return next;
 }
 
+// ── Race auto-play ─────────────────────────────────────────────
+// The pane may offer to play the player's remaining turns itself
+// once the game has become a pure race: no hit is possible any
+// more, so what is left is dice and bear-off arithmetic.
+// Eligibility is exact, and stricter than "no contact" alone:
+//   (a) every player checker is in the player's home board
+//       (slots 0–5) or borne off;
+//   (b) no checker of either side is on the bar — a bar checker
+//       re-enters in the foe's home board, where contact lives
+//       again;
+//   (c) no foe checker stands inside the player's home board,
+//       and the armies are strictly separated — every foe
+//       checker on a higher slot than every player checker, so
+//       neither side, moving its own way (the player down, the
+//       foe up), can ever land on the other again.
+export function bgRaceAutoEligible(state) {
+  if (state.bar.w > 0 || state.bar.b > 0) return false;
+  for (let i = 6; i < 24; i++) if (state.board[i] > 0) return false;
+  for (let i = 0; i <= 5; i++) if (state.board[i] < 0) return false;
+  let maxW = -1, minB = 24;
+  for (let i = 0; i < 24; i++) {
+    if (state.board[i] > 0 && i > maxW) maxW = i;
+    if (state.board[i] < 0 && i < minB) minB = i;
+  }
+  return maxW < minB;
+}
+
 /** Choose the bot's play for a roll. Hard takes the best
  *  evaluation; Normal blurs it with noise; Easy blurs it a lot
  *  and sometimes just picks any legal play. */

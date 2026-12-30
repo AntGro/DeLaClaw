@@ -22863,8 +22863,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'a glide frame draws the moved checker under a SMIL transform, as the chess slide does');
     assert(games.includes('const state = anim ? anim.frame : _bgWork ? _bgWork.state : v.state'),
       'the board paints the animation frame while a glide runs and the true state otherwise');
-    assert(games.includes('if (!_session || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;'),
-      'input is locked while a checker glides');
+    assert(games.includes('if (!_session || _bgAuto || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;'),
+      'input is locked while a checker glides — and while race auto-play runs');
     assert(games.includes("appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('b', play.steps)}`)"),
       'Clawderlos’s turn commits to the transcript when the glides settle — the record is unchanged by the animation');
   });
@@ -22888,6 +22888,74 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const games = jsFiles['games.js'];
     assert(games.includes('bgTargetSlots(bgNextSteps(), _bgSel)'),
       'the board paints its step dots through the scoped helper');
+  });
+
+  test('games bg: race auto-play eligibility — the pure-race predicate', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const mk = (wSlots, bSlots, bar = { w: 0, b: 0 }, off = { w: 0, b: 0 }) => {
+      const st = { board: new Array(24).fill(0), bar: { ...bar }, off: { ...off } };
+      for (const [slot, n] of Object.entries(wSlots)) st.board[Number(slot)] = n;
+      for (const [slot, n] of Object.entries(bSlots)) st.board[Number(slot)] = -n;
+      return st;
+    };
+    // Antoine's shape: the player all home or off, Clawderlos's
+    // remaining checkers on points 17 / 20 / 24 (slots 16 / 19 /
+    // 23), the bar empty — a pure race.
+    assert(bg.bgRaceAutoEligible(mk({ 0: 3, 2: 4, 5: 2 }, { 16: 1, 19: 2, 23: 2 }, { w: 0, b: 0 }, { w: 6, b: 10 })) === true,
+      'the separated race is eligible');
+    assert(bg.bgRaceAutoEligible(mk({ 0: 2, 1: 3 }, { 6: 2, 19: 2 }, { w: 0, b: 0 }, { w: 10, b: 11 })) === true,
+      'a foe checker just past the home board keeps the race pure — it moves away, never back');
+    // Each disqualifier on its own.
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3, 9: 1 }, { 16: 2 })),
+      'a player checker outside the home board disqualifies');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3 }, { 16: 2 }, { w: 1, b: 0 }, { w: 11, b: 13 })),
+      'a player checker on the bar disqualifies');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3 }, { 16: 2 }, { w: 0, b: 1 }, { w: 12, b: 12 })),
+      'a Clawderlos checker on the bar disqualifies — it re-enters in the player’s home board');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3, 5: 2 }, { 3: 1, 19: 2 })),
+      'a Clawderlos checker inside the home board disqualifies');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 2, 1: 1 }, { 4: 1, 20: 2 })),
+      'the home-board clause disqualifies even a foe checker beyond every player checker inside it');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 2, 5: 2 }, { 4: 1, 20: 2 })),
+      'interleaved armies disqualify');
+    assert(!bg.bgRaceAutoEligible(bg.startBgState()),
+      'the start position is no race');
+  });
+
+  test('games bg: race auto-play takes the Hard choice, and the wiring holds', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // A staged race: two exact bear-offs end the game, and Hard's
+    // evaluation (borne-off checkers dominate) picks them over
+    // any in-board shuffle.
+    const st = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 13, b: 13 } };
+    st.board[5] = 1; st.board[4] = 1; st.board[19] = -2;
+    assert(bg.bgRaceAutoEligible(st), 'the staged position is a pure race');
+    const play = bg.botChoosePlay(st, 'w', [6, 5], 3, () => 0.5);
+    assert(play.steps.length === 2 && play.steps.every(s => s.to === bg.BG_OFF),
+      'the Hard choice bears both checkers off');
+    assert(bg.bgOutcome(play.state)?.winner === 'w', 'the Hard choice ends the game');
+    const bestEval = Math.max(...bg.legalPlays(st, 'w', [6, 5]).map(p => bg.evaluateBg(p.state, 'w')));
+    assert(bg.evaluateBg(play.state, 'w') === bestEval,
+      'the Hard choice is the evaluation argmax over the legal plays — the surface auto-play drives');
+    const games = jsFiles['games.js'];
+    assert(games.includes("botChoosePlay(v.state, 'w', dice, 3)"),
+      'the auto turn chooses through botChoosePlay at Hard with the player as self');
+    assert(games.includes('bgRaceAutoEligible(v.state)') && games.includes('bgRaceAutoEligible(bgView().state)'),
+      'the pane gates both the offer and every auto turn on the engine predicate');
+    assert(games.includes('data-action="games-bg-auto"') && games.includes('data-action="games-bg-auto-stop"'),
+      'the entry and Stop buttons render in the controls row');
+    assert(games.includes("t('games.bg_auto_status')"),
+      'the status line names the mode while it runs');
+    assert(games.includes('let _bgAuto = false;') && !games.includes('bgAuto: _bgAuto'),
+      'auto-play is module session state — it never enters the saved blob');
+    const delegation = jsFiles['delegation.js'];
+    assert(delegation.includes("case 'games-bg-auto'") && delegation.includes("case 'games-bg-auto-stop'"),
+      'delegation routes both auto-play actions');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['bg_auto_play:', 'bg_auto_stop:', 'bg_auto_status:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert(jsFiles['icons.js'].includes("'fast-forward':"), 'the entry button wears the Lucide fast-forward icon');
   });
 
   test('games: per-game deep links — #groups/games/<game> routes and stays current', async () => {

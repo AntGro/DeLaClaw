@@ -13388,8 +13388,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(mainSrc.includes("!parseDeepLink(window.location.hash)"),
         'the login gate must not replaceState #login over a deep-link hash');
-      assert(mainSrc.includes('switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH)'),
-        'the initial switchView must skip its hash sync when the hash is a deep link or the Tips view link');
+      assert(mainSrc.includes('switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH || !!parseGamesHash(location.hash))'),
+        'the initial switchView must skip its hash sync when the hash is a deep link, the Tips view link or a per-game view link');
       assert(mainSrc.includes('switchView(view, true);'),
         'navigateToItem must keep the deep-link hash instead of replacing it with #<view>');
     });
@@ -22343,7 +22343,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the Bauhaus board styles exist');
   });
 
-  test('games: Bauhaus chess — the backgammon palette and Hartwig glyph pieces', async () => {
+  test('games: Bauhaus chess — the backgammon palette and classic-silhouette pieces', async () => {
     if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
     if (!globalThis.window) globalThis.window = globalThis;
@@ -22357,25 +22357,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'last-move is the Bauhaus yellow, selection the Bauhaus red');
     assert(!styleCss.includes('#f0d9b5') && !styleCss.includes('#b58863'),
       'the classic wood palette is gone');
-    // Hartwig glyphs: the form encodes the movement, and each
-    // piece reads distinctly from its neighbours.
+    // The pieces are the classic silhouettes in the Bauhaus
+    // execution — flat single-fill geometry, straight lines and
+    // circles/arcs only — each identifiable by its outline.
     const pawn = g.pieceShapes('P', 'w'), rook = g.pieceShapes('R', 'w'),
       knight = g.pieceShapes('N', 'w'), bishop = g.pieceShapes('B', 'w'),
       queen = g.pieceShapes('Q', 'w'), king = g.pieceShapes('K', 'w');
-    assert(pawn.includes('<circle') && !pawn.includes('<rect') && !pawn.includes('<path'),
-      'the pawn is a bare small circle');
-    assert(rook.includes('<rect') && rook.includes('M22.5 16v13M16 22.5h13'),
-      'the rook is a square with a plus');
-    assert(bishop.includes('rotate(45 22.5 22.5)') && !bishop.includes('<rect') && !bishop.includes('<circle'),
-      'the bishop is a bare X — a rotated plus outline, nothing enclosing it');
-    assert(knight.includes('M14 9.5h11.5V24H35.5v11.5H14Z'), 'the knight is an L');
-    assert(queen.includes('<circle') && queen.includes('fill="#191919"'),
-      'the queen is a circle carrying the star in the detail tone');
-    assert((queen.match(/L/g) || []).length >= 15, 'the queen’s star has eight points (16 vertices)');
-    assert(king.includes('<rect') && king.includes('M15.5 15.5l14 14M29.5 15.5l-14 14') && king.includes('r="2.8"'),
-      'the king is a square with an X and a centre dot — not the rook’s plus, not the bishop’s bare X');
-    assert(g.pieceShapes('Q', 'b').includes('fill="#f7f2e7"'),
-      'the black queen’s star takes the light detail tone');
+    assert(pawn.includes('<circle cx="22.5" cy="13" r="5.8"') && pawn.includes('<rect x="13" y="33.5"'),
+      'the pawn is a ball head on a collar and base');
+    assert((rook.match(/V9\.5/g) || []).length >= 3 && rook.includes('<rect x="12.8" y="33"'),
+      'the rook is a crenellated battlement on a base');
+    assert(knight.includes('L23.8 6.8') && knight.includes('C30.5 16.5') && knight.includes('<circle cx="20.3" cy="16.8"'),
+      'the knight is a horse head in profile — ear, curved mane, eye — facing left');
+    assert(bishop.includes('A8.6 13.2') && bishop.includes('M19.2 18.8L25.8 26.4') && bishop.includes('<circle cx="22.5" cy="7.4"'),
+      'the bishop is a mitre (two arcs) with the diagonal cut and a ball tip');
+    assert((queen.match(/<circle/g) || []).length === 6 && queen.includes('L22.5 10.8'),
+      'the queen is a five-point coronet with an orb on every point and a jewel');
+    assert(king.includes('M21.2 3.2h2.6v3.2h3.2') && king.includes('L22.5 15.5') && !queen.includes('M21.2 3.2'),
+      'the king is a crown topped with a cross — the cross is his alone');
+    assert(g.pieceShapes('B', 'b').includes('stroke="#f7f2e7"'),
+      'the black bishop’s cut takes the light detail tone');
     // The move markers read on both square colours: Bauhaus red
     // with an off-white edge, for the dot and the capture ring,
     // on the chess board and the backgammon board alike.
@@ -22429,9 +22430,209 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(hl.bar.has('bottom') && !hl.bar.has('top'),
       'the hit marks the bar’s bottom half, where the player’s checker landed');
     const games = jsFiles['games.js'];
-    assert(games.includes('const hl = !_bgWork && v.status === \'playing\' ? lastBotMoveHighlight(bgGame().events) : null'),
-      'the pane derives the highlight from the transcript and drops it the moment a working turn exists (the player has rolled)');
+    assert(games.includes('const hl = !_bgWork && !anim && v.status === \'playing\' ? lastBotMoveHighlight(bgGame().events) : null'),
+      'the pane derives the highlight from the transcript and drops it the moment a working turn exists (the player has rolled) or a glide is running');
     assert(games.includes('bg-lastmove-wash'), 'the marked points wear the yellow wash');
+  });
+
+  test('games bg: match play — score folds in, Crawford fires exactly once, the cube returns', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // A race to 5, folded game by game through the pure helper
+    // the pane's exactly-once recorder uses.
+    let m = { id: 'm1', length: 5, score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    assert(bg.matchCrawfordPending(m) === false, 'nobody near the length: no Crawford');
+    m = bg.applyBgGameToMatch(m, 'w', 2);                       // gammon: 2–0
+    m = bg.applyBgGameToMatch(m, 'b', 1);                       // 2–1
+    assert(m.score.w === 2 && m.score.b === 1 && m.gamesPlayed === 2 && !m.over,
+      'points land in the match score, game by game');
+    m = bg.applyBgGameToMatch(m, 'w', 2);                       // 4–1: w is one away
+    assert(bg.matchCrawfordPending(m) === true,
+      'the first reach of one-away makes the NEXT game the Crawford game');
+    // The pane spends the Crawford use when that game starts.
+    m = { ...m, crawfordUsed: true };
+    assert(bg.matchCrawfordPending(m) === false, 'Crawford is once per match — spent is spent');
+    m = bg.applyBgGameToMatch(m, 'b', 1);                       // the Crawford game itself: 4–2
+    assert(bg.matchCrawfordPending(m) === false && !m.over,
+      'after Crawford the cube is simply back — no second Crawford at the same score');
+    m = bg.applyBgGameToMatch(m, 'w', 1);                       // 5–2: match
+    assert(m.over === true && m.winner === 'w', 'reaching the length ends the match');
+    assert(bg.applyBgGameToMatch(m, 'b', 3) === m, 'a finished match does not fold further games');
+    // The Crawford game on the transcript: marked, cube dead.
+    const crawfordGame = bg.replayTranscript(['C', 'o21', '21:24>22,8>7']);
+    assert(crawfordGame && crawfordGame.crawford === true && crawfordGame.status === 'playing',
+      'a leading C marks the Crawford game');
+    assert(bg.replayTranscript(['C', 'o21', '21:24>22,8>7', 'D']) === null,
+      'a double offered in the Crawford game invalidates the transcript');
+    assert(bg.replayTranscript(['o21', 'C']) === null, 'C is legal only as the first event');
+    assert(bg.replayTranscript(['o21', '21:24>22,8>7']).crawford === false,
+      'an unmarked game is not Crawford');
+  });
+
+  test('games bg: the cube model bends with the match score', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const start = bg.startBgState();
+    // The trailer against a leader at match point doubles at the
+    // first chance: an even position is an offer at floor 0.50.
+    const trailer = { score: { w: 4, b: 0 }, length: 5, cubeValue: 1 };
+    assert(bg.botOffersDouble(start, 'b', 3) === false, 'money play: no offer from even');
+    assert(bg.botOffersDouble(start, 'b', 3, Math.random, trailer) === true,
+      'trailing to a match-point leader: the even position is a double');
+    // The leader at match point never offers — a single already
+    // wins the match. Position M: b stands at p≈0.75.
+    const M = bg.startBgState(); M.board[12] = 0; M.board[15] = 5;
+    assert(bg.winProbability(M, 'b') > 0.7 && bg.winProbability(M, 'b') < 0.9,
+      'position M is a clear but not certain lead for b');
+    assert(bg.botOffersDouble(M, 'b', 3) === true, 'money play: the lead is an offer');
+    assert(bg.botOffersDouble(M, 'b', 3, Math.random, { score: { w: 0, b: 4 }, length: 5, cubeValue: 1 }) === false,
+      'at match point the same lead is never offered');
+    // The free drop: at match point, a take needs a clear
+    // favourite. Position F: p(w)≈0.33 — a money take, a match drop.
+    const F = bg.startBgState(); F.board[11] = 0; F.board[13] = -5;
+    assert(bg.botTakesDouble(F, 'w', 3) === true, 'money play: p≈0.33 is a take');
+    assert(bg.botTakesDouble(F, 'w', 3, { score: { w: 4, b: 2 }, length: 5, cubeValue: 1 }) === false,
+      'at match point, with the refusal costing nothing, p≈0.33 is a drop');
+    // But a refusal that hands over the match is no refusal at
+    // all. Position G: p(w)≈0.19 — a money drop.
+    const G = bg.startBgState(); G.board[11] = 0; G.board[14] = -5; G.board[12] = 0; G.board[13] = 5;
+    assert(bg.botTakesDouble(G, 'w', 3) === false, 'money play: p≈0.19 is a drop');
+    assert(bg.botTakesDouble(G, 'w', 3, { score: { w: 2, b: 4 }, length: 5, cubeValue: 1 }) === true,
+      'when refusing concedes the match, p≈0.19 is a take');
+    // The threshold table itself: base values unchanged without a match.
+    const base = bg.cubeThresholds(3, 'w', null);
+    assert(base.lo === 0.70 && base.hi === 0.90 && base.take === 0.24, 'the base Hard thresholds stand');
+  });
+
+  test('games bg: combined (sum-of-the-dice) moves — the ambiguity matrix', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const lone = (mut, offW = 14, offB = 15) => {
+      const board = new Array(24).fill(0);
+      mut(board);
+      return { board, bar: { w: 0, b: 0 }, off: { w: offW, b: offB } };
+    };
+    const offered = (state, dice) => bg.combinedFromPlays(bg.legalPlays(state, 'w', dice), 0);
+    // Unique and clean: the start position's 3-1 builder — one
+    // order is blocked by the made point on 11, the other runs.
+    const startComb = offered(bg.startBgState(), [3, 1]);
+    assert(startComb.has('12>8') && startComb.get('12>8').steps.map(s => `${s.from}>${s.to}`).join(',') === '12>9,9>8',
+      'the start 3-1 offers 12>8 as one move through 9');
+    // Both orders legal through different intermediates: ambiguous.
+    assert(!offered(lone(b => { b[10] = 1; }), [3, 2]).has('10>5'),
+      'two paths through different intermediates: not offered');
+    // A hit on one of the two paths poisons the destination.
+    assert(!offered(lone(b => { b[10] = 1; b[7] = -1; }), [3, 2]).has('10>5'),
+      'a capture on one path: not offered, though a clean path exists');
+    // A hit on the only path: the capture stays manual.
+    const onlyHit = lone(b => { b[10] = 1; b[7] = -1; b[8] = -2; });
+    assert(bg.legalPlays(onlyHit, 'w', [3, 2]).some(p => p.steps.some(s => s.hit)),
+      'the staged position really has its hitting play');
+    assert(!offered(onlyHit, [3, 2]).has('10>5'), 'a capture on the only path: not offered');
+    // Both intermediates blocked: no two-step sequence exists.
+    assert(!offered(lone(b => { b[10] = 1; b[7] = -2; b[8] = -2; }), [3, 2]).has('10>5'),
+      'blocked intermediates: not offered');
+    // One order blocked, the surviving path clean and unique: offered.
+    assert(offered(lone(b => { b[10] = 1; b[7] = -2; }), [3, 2]).has('10>5'),
+      'one surviving clean path: offered');
+    // Doubles pair through the same code path.
+    assert(offered(lone(b => { b[10] = 1; }), [2, 2]).has('10>6'),
+      'a doubles pair offers the two-step sum');
+    // Bear-off as the second step, unique because the other
+    // order's intermediate is blocked.
+    const bearOff = offered(lone(b => { b[4] = 1; b[1] = -2; }, 14, 13), [3, 2]);
+    assert(bearOff.has('4>-1') && bearOff.get('4>-1').steps[1].to === bg.BG_OFF,
+      'a bear-off sum is offered when its path is the only one');
+  });
+
+  test('games bg: match-era blobs — migration abandons the old single game, stats carry', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const opening = ['o21'];
+    // A pre-match blob: a game in progress, no bgMatch key at all.
+    const legacy = g.parseGamesBlob(JSON.stringify({
+      backgammon: { id: 'bold', level: 3, events: opening },
+      bgStats: { byLevel: { '3': { played: 4, won: 3, lost: 1, points: 7 } }, countedId: 'bold-done' },
+    }));
+    assert(legacy.bgGame === null && legacy.bgMatch === null,
+      'the pre-match in-progress game is abandoned cleanly — dropped, never counted');
+    assert(legacy.bgStats.byLevel['3'].played === 4 && legacy.bgStats.byLevel['3'].points === 7
+      && legacy.bgStats.countedId === 'bold-done',
+      'the accumulated game record carries into the match era untouched');
+    assert(legacy.bgStats.matches.played === 0 && legacy.bgStats.countedMatchId === null,
+      'the matches record starts empty');
+    // A match-era blob restores both halves of the match.
+    const match = { id: 'm42', length: 5, score: { w: 3, b: 1 }, crawfordUsed: true, gamesPlayed: 3, over: false, winner: null };
+    const era = g.parseGamesBlob(JSON.stringify({
+      backgammon: { id: 'bg42', level: 2, matchId: 'm42', events: opening },
+      bgMatch: match,
+      bgStats: { matches: { played: 2, won: 1, lost: 1 }, countedMatchId: 'm7' },
+    }));
+    assert(era.bgMatch && era.bgMatch.id === 'm42' && era.bgMatch.score.w === 3 && era.bgMatch.crawfordUsed === true,
+      'the match restores with its score and its spent Crawford');
+    assert(era.bgGame && era.bgGame.matchId === 'm42' && era.bgView && era.bgView.turn === 'w',
+      'the match’s current game restores with it');
+    assert(era.bgStats.matches.played === 2 && era.bgStats.countedMatchId === 'm7',
+      'the matches record restores');
+    // A game that does not belong to the stored match is stale.
+    const stale = g.parseGamesBlob(JSON.stringify({
+      backgammon: { id: 'bgx', level: 2, matchId: 'mother', events: opening },
+      bgMatch: match,
+    }));
+    assert(stale.bgGame === null && stale.bgMatch && stale.bgMatch.id === 'm42',
+      'a game from another match drops, leaving the between-games state');
+    // A malformed match degrades to no match, never a crash.
+    const broken = g.parseGamesBlob(JSON.stringify({ backgammon: null, bgMatch: { length: 99 } }));
+    assert(broken.bgMatch === null && broken.bgGame === null, 'a malformed match degrades to the chooser');
+  });
+
+  test('games bg: animation is presentation — glides derive from the step, the transcript stays the truth', () => {
+    const games = jsFiles['games.js'];
+    assert(games.includes('function bgPlaySteps(') && games.includes('bgReducedMotion()'),
+      'steps glide through one driver, with reduced motion landing them at once');
+    assert(games.includes('<animateTransform') && games.includes('bgAnimDisc'),
+      'a glide frame draws the moved checker under a SMIL transform, as the chess slide does');
+    assert(games.includes('const state = anim ? anim.frame : _bgWork ? _bgWork.state : v.state'),
+      'the board paints the animation frame while a glide runs and the true state otherwise');
+    assert(games.includes('if (!_session || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;'),
+      'input is locked while a checker glides');
+    assert(games.includes("appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('b', play.steps)}`)"),
+      'Clawderlos’s turn commits to the transcript when the glides settle — the record is unchanged by the animation');
+  });
+
+  test('games: per-game deep links — #groups/games/<game> routes and stays current', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    assert(g.parseGamesHash('#groups/games/chess') === 'chess' && g.parseGamesHash('#groups/games/backgammon') === 'backgammon',
+      'both game hashes parse to their game');
+    assert(g.parseGamesHash('#groups/tips') === null && g.parseGamesHash('#groups/games') === null
+      && g.parseGamesHash('#groups/games/poker') === null && g.parseGamesHash('') === null,
+      'nothing else is a game hash — the tips route and the bare subview keep their own meanings');
+    assert(g.gamesHashFor('chess') === '#groups/games/chess' && g.gamesHashFor('backgammon') === '#groups/games/backgammon',
+      'each game names its hash');
+    const games = jsFiles['games.js'];
+    assert(games.includes('syncGamesHash(which)') && games.includes('history.replaceState(null, \'\', want)'),
+      'switching games rewrites the hash in place, the tips way');
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes('export function openAnnounceGame(game)') && groups.includes("selectGroup(ANNOUNCE_GROUP_ID, { subview: 'games' })"),
+      'groups lands a game link on the Games subview with the game named at selection time');
+    assert(groups.includes("subview === 'games' ? gamesHashFor(gamesActiveGame())"),
+      'entering the Games subview addresses the standing game');
+    const main = jsFiles['main.js'];
+    assert(main.includes('parseGamesHash(window.location.hash)') && main.includes('!!parseGamesHash(location.hash)'),
+      'the gate preserves a game hash and the startup switch keeps it');
+    assert(main.includes('navigateToAnnounceGame(gamesHashTarget)') && main.includes('navigateToAnnounceGame(gamesLinkTarget)'),
+      'hashchange and the markdown-link click both route a game hash');
+    const utils = jsFiles['utils.js'];
+    assert(utils.includes('(groups\\/games\\/(?:chess|backgammon))'),
+      'renderMd linkifies the per-game view links like the Tips link');
+    const delegation = jsFiles['delegation.js'];
+    for (const a of ['games-bg-match-length', 'games-bg-match-start', 'games-bg-next-game', 'games-bg-new-match', 'games-bg-abandon']) {
+      assert(delegation.includes(`case '${a}'`), `delegation routes ${a}`);
+    }
+    assert(games.includes('gamesBgMatchStart') && games.includes('gamesBgNextGame') && games.includes('gamesBgAbandon'),
+      'the match actions are wired in the pane');
   });
 
   test('games: the phone head cannot change height with the status text', () => {

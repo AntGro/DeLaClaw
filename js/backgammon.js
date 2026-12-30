@@ -255,21 +255,100 @@ export function winProbability(state, side) {
 //   Normal: offer at p in [0.68, 0.92]; take at q >= 0.27
 //   Easy:   loose both ways — offers from p >= 0.60 half the time
 //           it could, takes down to q >= 0.15 (it hates folding)
+//
+// In a match the thresholds bend with the score (a simplified,
+// documented adjustment — full match-equity tables are out of
+// scope). `match` is { score: {w, b}, length, cubeValue } read
+// from the deciding side's perspective:
+//   decider 1-away (at match point): never offer — a single-game
+//     win already takes the match, so the cube can only give the
+//     opponent a way back in.
+//   opponent 1-away: offer floor drops to 0.50 — a lost game ends
+//     the match anyway, so doubling is free upside (this is the
+//     post-Crawford trailer double, and it holds pre-Crawford too).
+//   trailing by 3+: offer floor −0.05, take point −0.03 (earlier
+//     doubles, lighter takes); leading by 3+: floor +0.03, take
+//     point +0.02 (protect the lead).
+//   a refusal that hands the opponent the match (their score +
+//     the current cube value reaches the length): take point
+//     drops to 0.05 — take almost anything rather than concede.
+//   decider 1-away and the refusal does NOT end the match: take
+//     point rises to 0.45 — the "free drop": only take clear
+//     favourites, the next game still has you at match point.
+// With no match (null) the base table applies unchanged.
 
 export const CUBE_MAX = 64;
 
-export function botOffersDouble(state, side, level, rng = Math.random) {
-  const p = winProbability(state, side);
-  if (level === 1) return p >= 0.60 && rng() < 0.5;
-  if (level === 3) return p >= 0.70 && p <= 0.90;
-  return p >= 0.68 && p <= 0.92;
+export function cubeThresholds(level, side, match) {
+  let th = level === 1 ? { lo: 0.60, hi: 1.01, take: 0.15 }
+    : level === 3 ? { lo: 0.70, hi: 0.90, take: 0.24 }
+    : { lo: 0.68, hi: 0.92, take: 0.27 };
+  if (!match) return th;
+  th = { ...th };
+  const self = match.score[side], foe = match.score[otherSide(side)];
+  const awaySelf = match.length - self, awayFoe = match.length - foe;
+  if (awaySelf <= 1) th.lo = Infinity;
+  else if (awayFoe <= 1) th.lo = Math.min(th.lo, 0.50);
+  else if (foe - self >= 3) th.lo -= 0.05;
+  else if (self - foe >= 3) th.lo += 0.03;
+  if (foe + match.cubeValue >= match.length) th.take = 0.05;
+  else if (awaySelf <= 1) th.take = Math.max(th.take, 0.45);
+  else if (foe - self >= 3) th.take -= 0.03;
+  else if (self - foe >= 3) th.take += 0.02;
+  return th;
 }
 
-export function botTakesDouble(state, side, level) {
-  const q = winProbability(state, side);
-  if (level === 1) return q >= 0.15;
-  if (level === 3) return q >= 0.24;
-  return q >= 0.27;
+export function botOffersDouble(state, side, level, rng = Math.random, match = null) {
+  const { lo, hi } = cubeThresholds(level, side, match);
+  if (!Number.isFinite(lo)) return false;
+  const p = winProbability(state, side);
+  if (level === 1) return p >= lo && rng() < 0.5;
+  return p >= lo && p <= hi;
+}
+
+export function botTakesDouble(state, side, level, match = null) {
+  const { take } = cubeThresholds(level, side, match);
+  return winProbability(state, side) >= take;
+}
+
+// ── Match play ───────────────────────────────────────────────────
+// A match is a race to `length` points; games inside it score
+// into match.score. The Crawford rule: the first time a player
+// reaches one point from winning, the NEXT game is played with
+// the cube dead. It applies once per match — the caller marks
+// crawfordUsed when that game starts, so later games at the same
+// score play with a live cube again (post-Crawford). No Holland
+// rule, no Jacoby, no beavers.
+
+/** Is the game about to start the match's Crawford game? Pure
+ *  score arithmetic: unused Crawford + either side exactly one
+ *  point from the length. */
+export function matchCrawfordPending(match) {
+  if (!match || match.crawfordUsed || match.over) return false;
+  return match.length - match.score.w === 1 || match.length - match.score.b === 1;
+}
+
+/** The cube-decision context for one side, from a match record
+ *  and the cube's current value (the stake a refusal concedes). */
+export function cubeMatchContext(match, cubeValue) {
+  if (!match || match.over) return null;
+  return { score: { ...match.score }, length: match.length, cubeValue };
+}
+
+/** Fold one finished game into a match: the winner's points
+ *  land in the score, the game counts, and reaching the length
+ *  ends the match. Pure — returns the next match record (the
+ *  same one, untouched, when the match is already over). */
+export function applyBgGameToMatch(match, winner, points) {
+  if (!match || match.over) return match;
+  const next = { ...match, score: { ...match.score } };
+  next.score[winner] += points;
+  next.gamesPlayed += 1;
+  if (next.score.w >= next.length || next.score.b >= next.length) {
+    next.over = true;
+    next.winner = next.score.w >= next.length ? 'w' : 'b';
+  }
+  return next;
 }
 
 /** Choose the bot's play for a roll. Hard takes the best
@@ -288,8 +367,50 @@ export function botChoosePlay(state, side, dice, level, rng = Math.random) {
   return best;
 }
 
+// ── Combined (sum-of-the-dice) moves ─────────────────────────────
+/** Two-step pairs inside the legal plays that may be offered as
+ *  ONE move to the sum of the dice, under the unambiguity rule:
+ *  from the position the plays are walked at `depth`, a pair
+ *  (steps[depth], steps[depth+1]) moving the SAME checker twice
+ *  (the second step starts where the first landed) qualifies for
+ *  its (from, to) when it is the ONLY distinct two-step sequence
+ *  reaching that destination from that source — two dice orders
+ *  through different intermediate points are two sequences, so
+ *  the destination stays step-by-step — and the one sequence
+ *  captures nothing on either landing: a capture on ANY path to
+ *  the destination (including a second, hitting path beside a
+ *  clean one) keeps the move manual, so the capture choice
+ *  stays the player's. A bear-off as the second step qualifies
+ *  on the same terms (it never captures); a bear-off can never
+ *  be the first step, since nothing continues after it.
+ *  Returns a Map keyed `${from}>${to}` → { steps: [s1, s2] }. */
+export function combinedFromPlays(plays, depth) {
+  const byDest = new Map();   // destKey → Map(seqKey → pair)
+  for (const play of plays) {
+    const s1 = play.steps[depth], s2 = play.steps[depth + 1];
+    if (!s1 || !s2) continue;
+    if (s2.from !== s1.to) continue;                    // the same checker moves on
+    const destKey = `${s1.from}>${s2.to}`;
+    const seqKey = `${s1.from}>${s1.to}>${s2.to}`;
+    if (!byDest.has(destKey)) byDest.set(destKey, new Map());
+    byDest.get(destKey).set(seqKey, { steps: [s1, s2] });
+  }
+  const out = new Map();
+  for (const [destKey, seqs] of byDest) {
+    if (seqs.size !== 1) continue;                      // two paths: ambiguous
+    const pair = [...seqs.values()][0];
+    if (pair.steps[0].hit || pair.steps[1].hit) continue; // a capture: manual
+    out.set(destKey, pair);
+  }
+  return out;
+}
+
 // ── Transcript: opening, turns, cube events ──────────────────────
 // Events (strings, stored as an array on the game record):
+//   C                the Crawford game of a match — legal only as
+//                    the very first event; the cube is dead for
+//                    the whole game (a D anywhere after it makes
+//                    the transcript invalid)
 //   o<a><b>          opening roll-off: a is 'w''s die, b is 'b''s;
 //                    the higher die's side moves first, playing
 //                    those two dice as the first roll (they can
@@ -350,8 +471,14 @@ export function replayTranscript(events) {
   let pendingOffer = false;
   let status = 'opening';      // opening → playing → over
   let winner = null, points = 0, kind = null;
+  // A leading 'C' marks the match's Crawford game: the cube is
+  // dead, so any double offered in it invalidates the transcript.
+  let crawford = false;
+  let first = 0;
+  if (events[0] === 'C') { crawford = true; first = 1; }
   try {
-    for (const ev of events) {
+    for (let ei = first; ei < events.length; ei++) {
+      const ev = events[ei];
       if (typeof ev !== 'string') return null;
       if (status === 'over') return null;              // nothing after the end
       if (ev.startsWith('o')) {
@@ -365,6 +492,7 @@ export function replayTranscript(events) {
       }
       if (turn === null) return null;
       if (ev === 'D') {
+        if (crawford) return null;                     // no cube in the Crawford game
         if (pendingOffer || pendingDice || cube.value >= CUBE_MAX) return null;
         if (cube.owner !== 'c' && cube.owner !== turn) return null;
         pendingOffer = true;
@@ -406,5 +534,5 @@ export function replayTranscript(events) {
     }
   } catch { return null; }
   if (turn === null) return null;
-  return { state, cube, turn, pendingDice, pendingOffer, status, winner, points, kind };
+  return { state, cube, turn, pendingDice, pendingOffer, status, winner, points, kind, crawford };
 }

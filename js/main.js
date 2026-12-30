@@ -26,7 +26,8 @@ import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPoin
 import { renderCalendar, rerenderOpenCalendarDayPanel } from './calendar.js';
 import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts } from './flashcards.js';
 import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
-import { renderGroups, rerenderSharedIndex, refreshSharedIndex, initGroupConversation, syncGroupConversation, updateGroupUnreadCounts, openAnnounceTips, ANNOUNCE_TIPS_HASH } from './groups.js';
+import { renderGroups, rerenderSharedIndex, refreshSharedIndex, initGroupConversation, syncGroupConversation, updateGroupUnreadCounts, openAnnounceTips, openAnnounceGame, ANNOUNCE_TIPS_HASH } from './groups.js';
+import { parseGamesHash } from './games.js';
 import { setPrivacyHooks, clearReveals, hasPrivacyReveals } from './privacy.js';
 import { renderPrivacyGateSettings } from './privacy-gate.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
@@ -377,7 +378,7 @@ function initGate() {
   // login/demo entry (a cold-pasted link otherwise dies here). The Tips
   // view link (#groups/tips) survives on the same terms.
   if (window.location.hash !== '#setup' && !parseDeepLink(window.location.hash)
-    && window.location.hash !== ANNOUNCE_TIPS_HASH) {
+    && window.location.hash !== ANNOUNCE_TIPS_HASH && !parseGamesHash(window.location.hash)) {
     history.replaceState(null, '', '#login');
     showHero();
   }
@@ -1195,7 +1196,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     const firstVisible = getVisibleTabs()[0];
     savedView = firstVisible ? firstVisible.key : 'welcome';
   }
-  switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH);
+  switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH || !!parseGamesHash(location.hash));
   // A deep-link hash must survive this switchView: its hash sync would
   // otherwise replace #type/id with #<view> before handleStartupDeepLink
   // (after data load) reads it, so a cold-pasted link would never navigate.
@@ -1218,6 +1219,11 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     if (settingsModal?.classList.contains('visible')) closeSettings();
     if (hash === ANNOUNCE_TIPS_HASH) {
       navigateToAnnounceTips();
+      return;
+    }
+    const gamesHashTarget = parseGamesHash(hash);
+    if (gamesHashTarget) {
+      navigateToAnnounceGame(gamesHashTarget);
       return;
     }
     const deepLink = parseDeepLink(hash);
@@ -3898,10 +3904,24 @@ function navigateToAnnounceTips() {
   openAnnounceTips();
 }
 
+/** A per-game view link (#groups/games/<game>): land on the
+ *  Groups tab with the announcements group open on the Games
+ *  subview showing that game. The hash is kept, as for Tips. */
+function navigateToAnnounceGame(game) {
+  if (state.currentView !== 'groups') switchView('groups', true);
+  openAnnounceGame(game);
+}
+
 function handleStartupDeepLink() {
   // The Tips view link, on startup as on hashchange
   if (location.hash === ANNOUNCE_TIPS_HASH) {
     navigateToAnnounceTips();
+    return;
+  }
+  // A per-game view link, on startup as on hashchange
+  const gamesHashTarget = parseGamesHash(location.hash);
+  if (gamesHashTarget) {
+    navigateToAnnounceGame(gamesHashTarget);
     return;
   }
   // Settings deep link on startup
@@ -3933,6 +3953,13 @@ document.addEventListener('click', (e) => {
     if (val === 'groups/tips') {
       history.pushState(null, '', '#' + val);
       navigateToAnnounceTips();
+      return;
+    }
+    // A per-game view link rides the same anchor shape.
+    const gamesLinkTarget = parseGamesHash('#' + val);
+    if (gamesLinkTarget) {
+      history.pushState(null, '', '#' + val);
+      navigateToAnnounceGame(gamesLinkTarget);
       return;
     }
     const parts = val.split('/');

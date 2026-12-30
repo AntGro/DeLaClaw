@@ -465,6 +465,11 @@
       case 'games-bg-new': callWindow('gamesBgNew', []); break;
       case 'games-bg-level': callWindow('gamesBgLevel', [el.dataset.level]); break;
       case 'games-bg-resign': callWindow('gamesBgResign', []); break;
+      case 'games-bg-match-length': callWindow('gamesBgMatchLength', [el.dataset.length]); break;
+      case 'games-bg-match-start': callWindow('gamesBgMatchStart', []); break;
+      case 'games-bg-next-game': callWindow('gamesBgNextGame', []); break;
+      case 'games-bg-new-match': callWindow('gamesBgNewMatch', []); break;
+      case 'games-bg-abandon': callWindow('gamesBgAbandon', []); break;
       case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
       case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
       case 'groups-message-reply': callWindow('groupsMessageReply', [el.dataset.groupId, el.dataset.messageId]); break;

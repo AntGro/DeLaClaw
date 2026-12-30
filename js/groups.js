@@ -12,7 +12,7 @@ import { ROUTING_TYPES, sharedItemOrigin, isOwnSharedItem, matchRoutingRule, rul
 import { bucketPickerTriggerHtml, openBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor, replyExcerpt } from './group-messages.js';
 import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, tipInlineHtml, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
-import { gamesHtml, initGamesPane } from './games.js';
+import { gamesHtml, initGamesPane, gamesSwitch, gamesHashFor, gamesActiveGame, parseGamesHash } from './games.js';
 import { updateScrollEdgeShadows } from './item-utils.js';
 
 // ── Pure groups helpers ──
@@ -1716,14 +1716,16 @@ export function groupsAnnounceSubview(subview) {
   _announceSubview = subview;
   if (subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
   if (selectedGroupId === ANNOUNCE_GROUP_ID) selectGroup(ANNOUNCE_GROUP_ID);
-  // The Tips subview owns a URL: keep it current as the reader
-  // moves between the two subviews, the way switchSettingsPane
-  // syncs #settings/<pane>. Only the two group hashes are ever
-  // rewritten — any other hash (an item deep link, #setup) is
-  // left exactly as it stands.
+  // The Tips subview and each game own a URL: keep it current as
+  // the reader moves between the subviews, the way
+  // switchSettingsPane syncs #settings/<pane>. Only the group
+  // view hashes are ever rewritten — any other hash (an item
+  // deep link, #setup) is left exactly as it stands.
   if (selectedGroupId === ANNOUNCE_GROUP_ID
-    && (location.hash === ANNOUNCE_TIPS_HASH || location.hash === '#groups')) {
-    const want = subview === 'tips' ? ANNOUNCE_TIPS_HASH : '#groups';
+    && (location.hash === ANNOUNCE_TIPS_HASH || location.hash === '#groups' || parseGamesHash(location.hash))) {
+    const want = subview === 'tips' ? ANNOUNCE_TIPS_HASH
+      : subview === 'games' ? gamesHashFor(gamesActiveGame())
+      : '#groups';
     if (location.hash !== want) history.replaceState(null, '', want);
   }
 }
@@ -1737,6 +1739,18 @@ export function groupsAnnounceSubview(subview) {
  *  only when the Announcements pane itself opens. */
 export function openAnnounceTips() {
   selectGroup(ANNOUNCE_GROUP_ID, { subview: 'tips' });
+}
+
+/** Land on one game — the #groups/games/<game> deep link's
+ *  destination (main.js routes the hash here, as for Tips). The
+ *  game is chosen before the selection renders the pane, and
+ *  the subview is named at selection time, so neither the
+ *  standing game nor the unread flip can pull the landing
+ *  elsewhere. */
+export function openAnnounceGame(game) {
+  if (game !== 'chess' && game !== 'backgammon') return;
+  gamesSwitch(game);
+  selectGroup(ANNOUNCE_GROUP_ID, { subview: 'games' });
 }
 
 export function groupsTipStep(dir) {

@@ -3029,6 +3029,16 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .bg-cube-line{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin:0 0 10px}
 .bg-cube-head{display:flex;align-items:center;gap:10px}
 .bg-cube-head h2{margin:0}
+.bg-combined-sum{font-size:9px;font-weight:800;fill:#f7f2e7}
+.bg-match-wrap{max-width:520px;display:flex;flex-direction:column;gap:16px}
+.bg-match-card{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.bg-match-wrap .bg-match-card{margin-bottom:0}
+.bg-match-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.bg-match-score{font-weight:800;font-size:1rem}
+.bg-match-race{font-size:.82rem;color:var(--muted);font-weight:600}
+.bg-match-crawford{margin:0;font-size:.85rem;font-weight:700;color:var(--chess-select,#c1272d)}
+.bg-match-beat{margin:0;font-size:.88rem}
+.bg-match-card .chess-control-group{margin:2px 0}
 
 .chess-promo-choices{display:flex;gap:10px;justify-content:center;margin:14px 0 6px;}
 .chess-promo-btn{width:64px;height:64px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--chess-sq-dark);cursor:pointer;}

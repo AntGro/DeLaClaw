@@ -39,7 +39,7 @@
 
 import state from './state.js';
 import { t } from './i18n.js';
-import { esc, showToast } from './utils.js';
+import { esc, showToast, showConfirmAction } from './utils.js';
 import { lucideIcon } from './icons.js';
 import { MASCOT_NAME, mascotAvatarHtml } from './announcements.js';
 import {
@@ -49,6 +49,7 @@ import {
 import {
   BG_BAR, BG_OFF, legalPlays, applyStep, botChoosePlay, botOffersDouble,
   botTakesDouble, openingRoll, replayTranscript, stepsToNotation, notationToSteps, CUBE_MAX,
+  combinedFromPlays, matchCrawfordPending, cubeMatchContext, applyBgGameToMatch,
 } from './backgammon.js';
 
 export const GAMES_STATE_KEY = 'games_state';
@@ -63,34 +64,80 @@ const MOVE_ANIM_MS = 180;
 //            winner: 'player'|'bot'|null },
 //   stats: { byLevel: { '1': {played,won,lost,drawn}, … },
 //            countedId: <the game id already in the stats> },
-//   backgammon: { id, level: 1|2|3, events: [<transcript strings>] },
+//   backgammon: { id, level: 1|2|3, matchId, events: [<transcript>] } | null,
+//   bgMatch: { id, length: 3|5|7|11, score: {w, b}, crawfordUsed,
+//              gamesPlayed, over, winner } | null,
 //   bgStats: { byLevel: { '1': {played,won,lost,points}, … },
+//              matches: { played, won, lost }, countedMatchId,
 //              countedId: <the game id already in the stats> } }
 // The backgammon section is additive: a blob written before it
 // existed parses with a fresh backgammon game, and the chess
 // section's shape is untouched. A backgammon game is stored as
 // its transcript (js/backgammon.js) — dice, steps and cube events
 // — and its position, cube and result are derived by replay.
+//
+// Backgammon is match play: a match is a race to its length and
+// the games inside it score into it (see the match block below).
+// A blob written before matches existed has no bgMatch key at
+// all: its in-progress single game is abandoned cleanly (never
+// counted) and its accumulated stats carry over untouched.
 
 function freshStats() {
   return { byLevel: { '1': { played: 0, won: 0, lost: 0, drawn: 0 }, '2': { played: 0, won: 0, lost: 0, drawn: 0 }, '3': { played: 0, won: 0, lost: 0, drawn: 0 } }, countedId: null };
 }
 
 function freshBgStats() {
-  return { byLevel: { '1': { played: 0, won: 0, lost: 0, points: 0 }, '2': { played: 0, won: 0, lost: 0, points: 0 }, '3': { played: 0, won: 0, lost: 0, points: 0 } }, countedId: null };
+  return {
+    byLevel: { '1': { played: 0, won: 0, lost: 0, points: 0 }, '2': { played: 0, won: 0, lost: 0, points: 0 }, '3': { played: 0, won: 0, lost: 0, points: 0 } },
+    matches: { played: 0, won: 0, lost: 0 }, countedMatchId: null, countedId: null,
+  };
 }
 
-function newBgGame(level = 2) {
+export const BG_MATCH_LENGTHS = [3, 5, 7, 11];
+
+function newBgMatch(length, idSuffix = '') {
+  return {
+    id: `m${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}${idSuffix}`,
+    length, score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null,
+  };
+}
+
+/** Validate a stored match record; anything malformed degrades
+ *  to null (no match), never a crash. */
+function reviveBgMatch(record) {
+  if (!record || typeof record !== 'object') return null;
+  if (!BG_MATCH_LENGTHS.includes(record.length)) return null;
+  const score = record.score;
+  if (!score || !Number.isFinite(score.w) || !Number.isFinite(score.b)) return null;
+  return {
+    id: typeof record.id === 'string' && record.id ? record.id : newBgMatch(record.length).id,
+    length: record.length,
+    score: { w: Math.max(0, Math.floor(score.w)), b: Math.max(0, Math.floor(score.b)) },
+    crawfordUsed: record.crawfordUsed === true,
+    gamesPlayed: Number.isFinite(record.gamesPlayed) ? Math.max(0, Math.floor(record.gamesPlayed)) : 0,
+    over: record.over === true,
+    winner: record.winner === 'w' || record.winner === 'b' ? record.winner : null,
+  };
+}
+
+/** A fresh game inside a match. When the match's Crawford game
+ *  is due it starts here: the match's one Crawford use is spent
+ *  at game start (so the state is consistent mid-game) and the
+ *  transcript carries the leading 'C' that kills the cube. */
+function newBgGame(level = 2, match = null) {
   const opening = openingRoll();
+  const crawford = match ? matchCrawfordPending(match) : false;
+  if (crawford) match.crawfordUsed = true;
   return {
     id: `b${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`,
     level,
-    events: [`o${opening.dice[0]}${opening.dice[1]}`],
+    matchId: match ? match.id : null,
+    events: [...(crawford ? ['C'] : []), `o${opening.dice[0]}${opening.dice[1]}`],
   };
 }
 
 /** Replay a stored backgammon record; a malformed one degrades
- *  to a fresh game, never a crash (same rule as chess). */
+ *  to no game, never a crash (same rule as chess). */
 function reviveBgGame(record) {
   if (!record || typeof record !== 'object' || !Array.isArray(record.events)) return null;
   const level = [1, 2, 3].includes(record.level) ? record.level : 2;
@@ -99,6 +146,7 @@ function reviveBgGame(record) {
   const game = {
     id: typeof record.id === 'string' && record.id ? record.id : newBgGame(level).id,
     level,
+    matchId: typeof record.matchId === 'string' ? record.matchId : null,
     events: record.events.slice(),
   };
   return { game, view };
@@ -144,12 +192,26 @@ export function parseGamesBlob(value) {
   if (typeof value === 'string') {
     try { parsed = JSON.parse(value); } catch { parsed = null; }
   }
-  const session = { game: null, position: null, stats: freshStats(), bgGame: null, bgView: null, bgStats: freshBgStats() };
+  const session = { game: null, position: null, stats: freshStats(), bgGame: null, bgView: null, bgMatch: null, bgStats: freshBgStats() };
   if (parsed && typeof parsed === 'object') {
     const revived = reviveGame(parsed.chess);
     if (revived) { session.game = revived.game; session.position = revived.position; }
-    const bgRevived = reviveBgGame(parsed.backgammon);
-    if (bgRevived) { session.bgGame = bgRevived.game; session.bgView = bgRevived.view; }
+    // Match-era blobs carry the bgMatch key (possibly null). A
+    // blob without it predates match play: its in-progress single
+    // game is abandoned cleanly — dropped here, never counted —
+    // while its stats (parsed below) carry over untouched.
+    if (Object.prototype.hasOwnProperty.call(parsed, 'bgMatch')) {
+      session.bgMatch = reviveBgMatch(parsed.bgMatch);
+      const bgRevived = reviveBgGame(parsed.backgammon);
+      if (bgRevived) { session.bgGame = bgRevived.game; session.bgView = bgRevived.view; }
+      // A game that does not belong to the stored match is stale
+      // (the match was abandoned around it): drop it, leaving the
+      // between-games state.
+      if (session.bgGame && session.bgMatch && session.bgGame.matchId !== session.bgMatch.id) {
+        session.bgGame = null; session.bgView = null;
+      }
+      if (session.bgGame && !session.bgMatch) { session.bgGame = null; session.bgView = null; }
+    }
     const bgByLevel = parsed.bgStats?.byLevel;
     if (bgByLevel && typeof bgByLevel === 'object') {
       for (const lvl of ['1', '2', '3']) {
@@ -164,6 +226,14 @@ export function parseGamesBlob(value) {
       }
     }
     if (typeof parsed.bgStats?.countedId === 'string') session.bgStats.countedId = parsed.bgStats.countedId;
+    const matchesLine = parsed.bgStats?.matches;
+    if (matchesLine && typeof matchesLine === 'object') {
+      for (const k of ['played', 'won', 'lost']) {
+        const n = Number(matchesLine[k]);
+        if (Number.isFinite(n) && n >= 0) session.bgStats.matches[k] = Math.floor(n);
+      }
+    }
+    if (typeof parsed.bgStats?.countedMatchId === 'string') session.bgStats.countedMatchId = parsed.bgStats.countedMatchId;
     const byLevel = parsed.stats?.byLevel;
     if (byLevel && typeof byLevel === 'object') {
       for (const lvl of ['1', '2', '3']) {
@@ -181,11 +251,8 @@ export function parseGamesBlob(value) {
     session.game = newGame();
     session.position = startState();
   }
-  if (!session.bgGame) {
-    const fresh = newBgGame();
-    session.bgGame = fresh;
-    session.bgView = replayTranscript(fresh.events);
-  }
+  // No stored backgammon game is a state, not an error: no match
+  // (the pane shows the match chooser) or a match between games.
   return session;
 }
 
@@ -220,6 +287,7 @@ function ensureGamesState() {
       } catch (e) { console.warn('games state load:', e); }
       _session = loaded || parseGamesBlob(null);
       _loadPromise = null;
+      if (_session.bgGame) _bgPendingLevel = _session.bgGame.level;
       if (recordBgStatsOnce()) saveGames();
       refreshGamesPane();
       maybeScheduleBot();
@@ -232,7 +300,7 @@ function ensureGamesState() {
 
 function saveGames() {
   if (!_session || state.readOnlyMode) return;
-  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats, backgammon: _session.bgGame, bgStats: _session.bgStats });
+  const blob = JSON.stringify({ chess: _session.game, stats: _session.stats, backgammon: _session.bgGame, bgMatch: _session.bgMatch, bgStats: _session.bgStats });
   try {
     if (state.demoMode) {
       localStorage.setItem(GAMES_LS_KEY, blob);
@@ -363,15 +431,38 @@ function recordStatsOnce() {
 // fire-and-forget. The doubling cube is a first-class part of the
 // game: offers go through the modal when Clawderlos offers, and
 // his accept/refuse decisions use the engine's equity model.
-// Single games only in v1 — no Crawford rule, no match play; the
-// stats keep a cumulative point score instead.
+//
+// Backgammon is MATCH play: a match is a race to a chosen length
+// (3 / 5 / 7 / 11, default 5) and games play back-to-back inside
+// it, scoring into the match score. The Crawford rule applies —
+// the first game played after a player first reaches one point
+// from the length runs with the cube dead, once per match; after
+// it the cube returns (post-Crawford). No Holland rule, no
+// Jacoby, no beavers. Clawderlos's cube thresholds bend with the
+// match score (cubeThresholds in js/backgammon.js); the player's
+// own offers stay manual. The stats keep the per-level game
+// record (with the cumulative net points) and gain a matches
+// record alongside it, each counted exactly once per id.
 
 function bgGame() { return _session?.bgGame; }
 function bgView() { return _session?.bgView; }
+function bgMatch() { return _session?.bgMatch; }
+
+/** The score context for Clawderlos's cube decisions right now:
+ *  the live match plus the stake a refusal would concede. */
+function bgCubeCtx() {
+  const m = bgMatch(), v = bgView();
+  if (!m || !v) return null;
+  return cubeMatchContext(m, v.cube.value);
+}
 
 /** Record a finished backgammon game in the stats, at most once
- *  per game id (the countedId guard, as for chess). Returns true
- *  when it counted, so the load path can persist the catch-up. */
+ *  per game id (the countedId guard, as for chess). The match
+ *  bookkeeping rides the same exactly-once transition: the
+ *  game's points land in the match score, and a match that ends
+ *  with this game is counted in the matches record under its own
+ *  countedMatchId. Returns true when it counted, so the load
+ *  path can persist the catch-up. */
 function recordBgStatsOnce() {
   const g = bgGame(), v = bgView(), stats = _session?.bgStats;
   if (!g || !v || v.status !== 'over' || stats.countedId === g.id) return false;
@@ -380,6 +471,16 @@ function recordBgStatsOnce() {
   if (v.winner === 'w') { line.won += 1; line.points += v.points; }
   else { line.lost += 1; line.points -= v.points; }
   stats.countedId = g.id;
+  const m = bgMatch();
+  if (m && !m.over && g.matchId === m.id) {
+    _session.bgMatch = applyBgGameToMatch(m, v.winner, v.points);
+    const after = _session.bgMatch;
+    if (after.over && stats.countedMatchId !== after.id) {
+      stats.matches.played += 1;
+      if (after.winner === 'w') stats.matches.won += 1; else stats.matches.lost += 1;
+      stats.countedMatchId = after.id;
+    }
+  }
   return true;
 }
 
@@ -409,16 +510,80 @@ let _bgThinking = false;
 let _bgTimer = null;
 let _bgShownDice = null;     // { dice, side } — the last roll, for the board
 let _bgFocusCell = 'bar';    // roving-focus cell key for the bg board
+let _bgMatchLength = 5;      // the match chooser's standing selection
+let _bgPendingLevel = 2;     // the difficulty the next match starts at
 
 function clearBgTimer() { if (_bgTimer) { clearTimeout(_bgTimer); _bgTimer = null; } }
+
+// ── Checker animation ────────────────────────────────────────────
+// A move glides: each step is painted once as a frame (the
+// position AFTER the step, with the moved checker — and a hit
+// victim — drawn at its origin under a SMIL glide to its
+// landing), held for the step's duration, then the next step's
+// frame replaces it. Presentation only, exactly like the chess
+// slide: the transcript and the working turn are the truth, the
+// final frame is always the true state, and a repaint mid-glide
+// re-derives the same frame from _bgAnim, so nothing can strand
+// a checker. Input is locked while a glide runs. Reduced motion
+// skips the glide entirely — steps land instantly.
+
+const BG_STEP_MS = 180;
+
+let _bgAnim = null;          // { before, step, side, frame, dur, spentDies }
+let _bgAnimating = false;
+let _bgAnimTimer = null;
+
+function bgReducedMotion() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+/** Glide `steps` for `side` from `baseState`, one frame per
+ *  step, then call onDone. With reduced motion (or no steps) the
+ *  steps land at once and onDone runs immediately. */
+function bgPlaySteps(side, baseState, steps, perStepMs, onDone) {
+  if (!steps.length || bgReducedMotion()) { if (onDone) onDone(); return; }
+  _bgAnimating = true;
+  let i = 0;
+  let cur = baseState;
+  const tick = () => {
+    if (i >= steps.length) {
+      _bgAnim = null; _bgAnimating = false;
+      refreshGamesPane();
+      if (onDone) onDone();
+      return;
+    }
+    const step = steps[i];
+    _bgAnim = {
+      before: cur, step, side,
+      frame: applyStep(cur, side, step),
+      dur: perStepMs,
+      spentDies: steps.slice(0, i).map(s => s.die),
+    };
+    cur = _bgAnim.frame;
+    i += 1;
+    refreshGamesPane();
+    _bgAnimTimer = setTimeout(() => { _bgAnim = null; tick(); }, perStepMs);
+  };
+  tick();
+}
+
+/** Stop any running glide and clear the table's transient state
+ *  (timers, working turn, selection) — the match actions' reset. */
+function bgResetTable() {
+  clearBgTimer();
+  if (_bgAnimTimer) { clearTimeout(_bgAnimTimer); _bgAnimTimer = null; }
+  _bgAnim = null; _bgAnimating = false; _bgThinking = false;
+  _bgWork = null; _bgSel = null; _bgShownDice = null;
+}
 
 function bgLive() { const v = bgView(); return !!v && v.status === 'playing'; }
 
 /** Can this side offer a double right now? (Before its roll, cube
- *  below the cap, cube centred or already theirs.) */
+ *  below the cap, cube centred or already theirs — and never in
+ *  the Crawford game, where the cube is dead.) */
 function bgCanOffer(side) {
   const v = bgView();
-  if (!v || v.status !== 'playing' || v.pendingOffer || v.pendingDice) return false;
+  if (!v || v.status !== 'playing' || v.crawford || v.pendingOffer || v.pendingDice) return false;
   if (v.turn !== side || v.cube.value >= CUBE_MAX) return false;
   return v.cube.owner === 'c' || v.cube.owner === side;
 }
@@ -438,6 +603,27 @@ function bgNextSteps() {
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(step);
+  }
+  return out;
+}
+
+/** The combined (sum-of-the-dice) moves on offer for the
+ *  selected source: destination slot → the two-step pair that
+ *  lands there in one tap. Built from the working turn's plays
+ *  under the engine's unambiguity rule (combinedFromPlays), and
+ *  a destination a single step already reaches from this source
+ *  is left to that step — the direct bear-off in particular
+ *  keeps its one-tap meaning. */
+function bgCombinedTargets() {
+  if (!_bgWork || _bgSel === null) return new Map();
+  const depth = _bgWork.steps.length;
+  const singleTos = new Set(bgNextSteps().filter(s => s.from === _bgSel).map(s => s.to));
+  const out = new Map();
+  for (const pair of combinedFromPlays(_bgWork.plays, depth).values()) {
+    if (pair.steps[0].from !== _bgSel) continue;
+    const to = pair.steps[1].to;
+    if (singleTos.has(to)) continue;
+    out.set(to, pair);
   }
   return out;
 }
@@ -509,7 +695,7 @@ function scheduleBg(fn) {
 function bgBotAnswerOffer() {
   if (!bgLive() || !bgView().pendingOffer || bgView().turn !== 'w') return;
   const g = bgGame();
-  if (botTakesDouble(bgView().state, 'b', g.level)) {
+  if (botTakesDouble(bgView().state, 'b', g.level, bgCubeCtx())) {
     appendBgEvent('A');
     showToast(t('games.bg_cube_bot_accepts', bgView().cube.value), 'success');
   } else {
@@ -522,7 +708,7 @@ function bgBotRollAndPlay() {
   const v = bgView();
   if (!bgLive() || v.turn !== 'b' || v.pendingOffer) return;
   const g = bgGame();
-  if (bgCanOffer('b') && botOffersDouble(v.state, 'b', g.level)) {
+  if (bgCanOffer('b') && botOffersDouble(v.state, 'b', g.level, Math.random, bgCubeCtx())) {
     appendBgEvent('D');
     if (_activeGame === 'backgammon') openBgCubeModal();
     return;
@@ -532,18 +718,29 @@ function bgBotRollAndPlay() {
   _bgThinking = true;
   refreshGamesPane();
   const play = botChoosePlay(v.state, 'b', dice, g.level);
+  const gameId = g.id;
   _bgTimer = setTimeout(() => {
     _bgTimer = null;
-    _bgThinking = false;
-    if (!bgLive() || bgView().turn !== 'b') { refreshGamesPane(); return; }
-    appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('b', play.steps)}`);
+    if (!bgLive() || bgView().turn !== 'b' || bgGame()?.id !== gameId) { _bgThinking = false; refreshGamesPane(); return; }
+    // His steps glide one by one — the per-step time shrinks as
+    // the turn grows, so a whole turn lands in about a second —
+    // and the turn commits to the transcript only when the last
+    // glide settles.
+    const perStep = play.steps.length
+      ? Math.min(BG_STEP_MS, Math.max(110, Math.floor(1300 / play.steps.length)))
+      : BG_STEP_MS;
+    bgPlaySteps('b', bgView().state, play.steps, perStep, () => {
+      _bgThinking = false;
+      if (!bgLive() || bgView().turn !== 'b' || bgGame()?.id !== gameId) { refreshGamesPane(); return; }
+      appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('b', play.steps)}`);
+    });
   }, 450);
 }
 
 // ── The player's actions ─────────────────────────────────────────
 
 export function gamesBgRoll() {
-  if (!_session || _bgThinking || _bgWork || !bgLive()) return;
+  if (!_session || _bgThinking || _bgAnimating || _bgWork || !bgLive()) return;
   const v = bgView();
   if (v.turn !== 'w' || v.pendingOffer) return;
   const dice = v.pendingDice || [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
@@ -551,13 +748,34 @@ export function gamesBgRoll() {
 }
 
 export function gamesBgPoint(target) {
-  if (!_session || _bgThinking || !bgLive() || !_bgWork) return;
+  if (!_session || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;
   const slot = target === 'bar' ? BG_BAR : target === 'off' ? BG_OFF : Number(target);
   _bgFocusCell = target === 'bar' || target === 'off' ? target : slot;
   const options = bgNextSteps();
   if (_bgSel !== null) {
+    // A combined destination first: one tap plays both dice
+    // through the intermediate point, as a single glide chain —
+    // and the turn's Undo still restores the whole turn.
+    const pair = bgCombinedTargets().get(slot);
+    if (pair) {
+      const before = _bgWork.state;
+      const depth = _bgWork.steps.length;
+      _bgWork.plays = _bgWork.plays.filter(p => {
+        const a = p.steps[depth], b = p.steps[depth + 1];
+        return a && b && a.from === pair.steps[0].from && a.to === pair.steps[0].to
+          && b.from === pair.steps[1].from && b.to === pair.steps[1].to;
+      });
+      _bgWork.steps = [..._bgWork.steps, pair.steps[0], pair.steps[1]];
+      _bgWork.state = applyStep(applyStep(_bgWork.state, 'w', pair.steps[0]), 'w', pair.steps[1]);
+      _bgSel = null;
+      bgPlaySteps('w', before, pair.steps, BG_STEP_MS, () => {
+        if (_bgWork && !bgNextSteps().length) bgCommitWork();
+      });
+      return;
+    }
     const step = options.find(s => s.from === _bgSel && s.to === slot);
     if (step) {
+      const before = _bgWork.state;
       _bgWork.plays = _bgWork.plays.filter(p => {
         const st = p.steps[_bgWork.steps.length];
         return st && st.from === step.from && st.to === step.to;
@@ -565,18 +783,21 @@ export function gamesBgPoint(target) {
       _bgWork.steps = [..._bgWork.steps, step];
       _bgWork.state = applyStep(_bgWork.state, 'w', step);
       _bgSel = null;
-      refreshGamesPane();
-      if (!bgNextSteps().length) bgCommitWork();
+      bgPlaySteps('w', before, [step], BG_STEP_MS, () => {
+        if (_bgWork && !bgNextSteps().length) bgCommitWork();
+      });
       return;
     }
   }
-  // (Re)select a source that starts at least one legal step.
+  // (Re)select a source that starts at least one legal step —
+  // a combined move's first step is one, so combined sources
+  // select through the same test.
   _bgSel = options.some(s => s.from === slot) ? slot : null;
   refreshGamesPane();
 }
 
 export function gamesBgUndoTurn() {
-  if (!_bgWork || !bgView()) return;
+  if (!_bgWork || !bgView() || _bgAnimating) return;
   const v = bgView();
   _bgWork = {
     dice: _bgWork.dice,
@@ -590,7 +811,7 @@ export function gamesBgUndoTurn() {
 }
 
 export function gamesBgDouble() {
-  if (!_session || _bgThinking || _bgWork || !bgCanOffer('w')) return;
+  if (!_session || _bgThinking || _bgAnimating || _bgWork || !bgCanOffer('w')) return;
   appendBgEvent('D');
   scheduleBg(() => bgBotAnswerOffer());
 }
@@ -602,24 +823,86 @@ export function gamesBgCubeResponse(accept) {
   if (accept) maybeScheduleBgBot();
 }
 
-export function gamesBgNew() {
+/** Clear the match (and its current game) back to the chooser.
+ *  Nothing is counted by leaving: finished games already landed
+ *  in the record when they finished, an unfinished game and an
+ *  unfinished match count nothing. */
+function bgClearMatch() {
+  bgResetTable();
+  closeBgCubeModal();
+  _session.bgMatch = null;
+  _session.bgGame = null;
+  _session.bgView = null;
+  saveGames();
+  refreshGamesPane();
+}
+
+export function gamesBgNewMatch() {
   if (!_session || actionLocked()) return;
-  clearBgTimer(); _bgThinking = false;
-  _bgWork = null; _bgSel = null; _bgShownDice = null;
-  _session.bgGame = newBgGame(bgGame().level);
+  bgClearMatch();
+}
+
+export function gamesBgNew() {
+  // The pre-match "new game" restart: in match play its meaning
+  // is the new-match reset — back to the chooser, nothing counted.
+  gamesBgNewMatch();
+}
+
+export function gamesBgMatchLength(length) {
+  if (!_session) return;
+  const len = Number(length);
+  if (!BG_MATCH_LENGTHS.includes(len)) return;
+  _bgMatchLength = len;
+  refreshGamesPane();
+}
+
+export function gamesBgMatchStart() {
+  if (!_session || actionLocked()) return;
+  bgResetTable();
+  const match = newBgMatch(_bgMatchLength);
+  _session.bgMatch = match;
+  _session.bgGame = newBgGame(_bgPendingLevel, match);
   _session.bgView = replayTranscript(_session.bgGame.events);
   saveGames();
   refreshGamesPane();
   maybeScheduleBgBot();
 }
 
+export function gamesBgNextGame() {
+  if (!_session || actionLocked()) return;
+  const m = bgMatch();
+  if (!m || m.over) return;
+  const v = bgView();
+  if (bgGame() && v && v.status !== 'over') return;   // a game is still running
+  bgResetTable();
+  _session.bgGame = newBgGame(bgGame()?.level ?? _bgPendingLevel, m);
+  _session.bgView = replayTranscript(_session.bgGame.events);
+  saveGames();
+  refreshGamesPane();
+  maybeScheduleBgBot();
+}
+
+export function gamesBgAbandon() {
+  if (!_session || !bgMatch()) return;
+  showConfirmAction(t('games.bg_match_abandon_title'), t('games.bg_match_abandon_msg'), () => bgClearMatch());
+}
+
 export function gamesBgLevel(level) {
   if (!_session) return;
   const lvl = Number(level);
-  if (![1, 2, 3].includes(lvl) || lvl === bgGame().level) return;
-  clearBgTimer(); _bgThinking = false;
-  _bgWork = null; _bgSel = null; _bgShownDice = null;
-  _session.bgGame = newBgGame(lvl);
+  if (![1, 2, 3].includes(lvl)) return;
+  const m = bgMatch();
+  const current = bgGame()?.level ?? _bgPendingLevel;
+  _bgPendingLevel = lvl;
+  if (!m) { refreshGamesPane(); return; }
+  if (lvl === current) return;
+  // Difficulty is the match's opponent: changing it mid-match
+  // starts a fresh match at the new level, same length — the
+  // abandoned match counts nothing, as an abandoned game never did.
+  bgResetTable();
+  const match = newBgMatch(m.length);
+  _session.bgMatch = match;
+  _session.bgGame = newBgGame(lvl, match);
   _session.bgView = replayTranscript(_session.bgGame.events);
   saveGames();
   refreshGamesPane();
@@ -629,7 +912,7 @@ export function gamesBgLevel(level) {
 export function gamesBgResign() {
   if (!_session || actionLocked() || !bgLive()) return;
   const v = bgView();
-  if (v.turn !== 'w' || v.pendingOffer || _bgWork) return;
+  if (v.turn !== 'w' || v.pendingOffer || _bgWork || _bgAnimating) return;
   clearBgTimer(); _bgThinking = false;
   appendBgEvent('S');
 }
@@ -692,20 +975,60 @@ function bgCheckerDisc(cx, cy, r, side, count) {
   return disc + label;
 }
 
-function bgPointCheckers(state, slot, top) {
-  const v = state.board[slot];
-  if (!v) return '';
-  const side = v > 0 ? 'w' : 'b';
-  const n = Math.abs(v);
-  const col = top ? slot - 12 : 11 - slot;
-  const cx = bgColX(col) + 22;
+/** How many checkers of `side` sit on a stack (a point, the bar
+ *  or the borne-off tray). */
+function bgStackCount(state, side, key) {
+  if (key === BG_BAR) return state.bar[side];
+  if (key === BG_OFF) return state.off[side];
+  const v = state.board[key] * (side === 'w' ? 1 : -1);
+  return v > 0 ? v : 0;
+}
+
+/** The centre and radius of the k-th checker (0-based, from the
+ *  stack's base) on a stack in the given state — one geometry
+ *  for the static board and the glide frames alike, so an
+ *  animated checker lands exactly where the static one sits. */
+function bgStackXY(state, side, key, k) {
+  if (key === BG_BAR) return { cx: 301, cy: side === 'b' ? 31 + k * 41 : 409 - k * 41, r: 13 };
+  if (key === BG_OFF) return { cx: 601, cy: side === 'b' ? 16 + k * 11 + 4.5 : 415 - k * 11 + 4.5, r: 12 };
+  const n = Math.abs(state.board[key]);
   const step = n <= 5 ? 41 : 160 / n;
+  const top = key >= 12;
+  const col = top ? key - 12 : 11 - key;
+  return { cx: bgColX(col) + 22, cy: top ? 31 + k * step : 409 - k * step, r: 20 };
+}
+
+/** Every checker disc on the points and the bar, as SVG — the
+ *  borne-off tray keeps its stacked-rect rendering in the board
+ *  builder. `skip` names discs (side|key|k) to leave out: the
+ *  animation layer draws those itself, mid-glide. */
+function bgCheckerItems(state, skip) {
   const parts = [];
-  for (let k = 0; k < n; k++) {
-    const cy = top ? 31 + k * step : 409 - k * step;
-    parts.push(bgCheckerDisc(cx, cy, 20, side, k === n - 1 ? n : 0));
+  const pushDisc = (side, key, k, count) => {
+    if (skip && skip.has(`${side}|${key}|${k}`)) return;
+    const { cx, cy, r } = bgStackXY(state, side, key, k);
+    parts.push(bgCheckerDisc(cx, cy, r, side, count || 0));
+  };
+  for (let slot = 0; slot < 24; slot++) {
+    const v = state.board[slot];
+    if (!v) continue;
+    const side = v > 0 ? 'w' : 'b';
+    const n = Math.abs(v);
+    for (let k = 0; k < n; k++) pushDisc(side, slot, k, k === n - 1 ? n : 0);
+  }
+  for (const side of ['b', 'w']) {
+    for (let k = 0; k < state.bar[side]; k++) pushDisc(side, BG_BAR, k, 0);
   }
   return parts.join('');
+}
+
+/** One checker mid-glide: drawn at its landing spot in the frame
+ *  state, under a SMIL transform that starts it at its origin in
+ *  the before state and settles it home — the chess slide's
+ *  mechanism, on the shared stack geometry. */
+function bgAnimDisc(frame, side, key, k, fromXY, dur, count) {
+  const { cx, cy, r } = bgStackXY(frame, side, key, k);
+  return `<g><animateTransform attributeName="transform" type="translate" values="${(fromXY.cx - cx).toFixed(1)} ${(fromXY.cy - cy).toFixed(1)};0 0" keyTimes="0;1" dur="${dur}ms" fill="freeze"/>${bgCheckerDisc(cx, cy, r, side, count || 0)}</g>`;
 }
 
 /** One face per USE of the roll: a normal roll is two uses, a
@@ -821,19 +1144,30 @@ export function bgCellAriaLabel(key, state) {
   else label = t('games.bg_point_empty', point);
   if (_bgSel === slot) label += `, ${t('games.sq_selected')}`;
   if (_bgWork && bgNextSteps().some(st => st.to === slot)) label += `, ${t('games.sq_target')}`;
+  if (_bgWork && _bgSel !== null && bgCombinedTargets().has(slot)) label += `, ${t('games.bg_target_combined')}`;
   return label;
 }
 
 function bgBoardSvg() {
   const v = bgView();
-  const state = _bgWork ? _bgWork.state : v.state;
+  // The display state: an animation frame while a glide runs,
+  // else the working turn's state, else the transcript's.
+  const anim = _bgAnim;
+  const state = anim ? anim.frame : _bgWork ? _bgWork.state : v.state;
   // Clawderlos's latest turn stays marked until the player rolls
   // (a working turn existing is exactly "the player has rolled").
-  const hl = !_bgWork && v.status === 'playing' ? lastBotMoveHighlight(bgGame().events) : null;
+  const hl = !_bgWork && !anim && v.status === 'playing' ? lastBotMoveHighlight(bgGame().events) : null;
   const parts = [];
   parts.push(`<rect x="0" y="0" width="632" height="440" fill="#191919"/>`);
   parts.push(`<rect x="10" y="10" width="612" height="420" fill="${BG_FIELD}"/>`);
-  const targets = _bgWork ? new Set(bgNextSteps().map(st => st.to)) : new Set();
+  const targets = _bgWork && !anim ? new Set(bgNextSteps().map(st => st.to)) : new Set();
+  const combined = _bgWork && !anim ? bgCombinedTargets() : new Map();
+  const dotAt = (slot) => {
+    const top = slot >= 12;
+    const x = bgColX(top ? slot - 12 : 11 - slot);
+    const cy = top ? 31 + Math.min(Math.abs(state.board[slot]), 5) * 41 : 409 - Math.min(Math.abs(state.board[slot]), 5) * 41;
+    return { cx: x + 22, cy: top ? Math.min(cy, 196) : Math.max(cy, 244) };
+  };
   // Points (triangles), then the checkers on them.
   for (let col = 0; col < 12; col++) {
     const x = bgColX(col);
@@ -849,48 +1183,92 @@ function bgBoardSvg() {
           ? `<path class="bg-lastmove-wash" data-hl="${slot}" d="M${x} 10 L${x + 44} 10 L${x + 22} 182 Z" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`
           : `<path class="bg-lastmove-wash" data-hl="${slot}" d="M${x} 430 L${x + 44} 430 L${x + 22} 258 Z" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`);
       }
-      if (_bgSel === slot) {
+      if (_bgSel === slot && !anim) {
         parts.push(`<rect x="${x + 1}" y="${top ? 11 : 259}" width="42" height="170" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
       }
       if (targets.has(slot)) {
-        const cy = top ? 31 + Math.min(Math.abs(state.board[slot]), 5) * 41 : 409 - Math.min(Math.abs(state.board[slot]), 5) * 41;
-        parts.push(`<circle cx="${x + 22}" cy="${top ? Math.min(cy, 196) : Math.max(cy, 244)}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+        const { cx, cy } = dotAt(slot);
+        parts.push(`<circle cx="${cx}" cy="${cy}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+      }
+      if (combined.has(slot)) {
+        // A combined (both-dice) landing: the same red dot,
+        // ringed in the Bauhaus yellow and badged with the sum,
+        // so it reads as a different offer from a single step.
+        const { cx, cy } = dotAt(slot);
+        const sum = combined.get(slot).steps[0].die + combined.get(slot).steps[1].die;
+        parts.push(`<circle class="bg-combined-ring" cx="${cx}" cy="${cy}" r="13.5" fill="none" stroke="${BG_YELLOW}" stroke-width="2.5" pointer-events="none"/>`);
+        parts.push(`<circle cx="${cx}" cy="${cy}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+        parts.push(`<g class="bg-combined-badge" pointer-events="none"><circle cx="${cx + 12}" cy="${cy - 12}" r="7.5" fill="${BG_BLACK}"/><text x="${cx + 12}" y="${cy - 8.8}" text-anchor="middle" class="bg-combined-sum">${sum}</text></g>`);
       }
     }
   }
-  for (let slot = 0; slot < 24; slot++) parts.push(bgPointCheckers(state, slot, slot >= 12));
-  // Bar (yellow) and its checkers.
+  // Bar (yellow) and the borne-off tray (blue) — their checkers
+  // are drawn with the points' by the items pass below.
   parts.push(`<rect x="286" y="10" width="30" height="420" fill="${BG_YELLOW}"/>`);
-  for (let k = 0; k < state.bar.b; k++) parts.push(bgCheckerDisc(301, 31 + k * 41, 13, 'b', 0));
-  for (let k = 0; k < state.bar.w; k++) parts.push(bgCheckerDisc(301, 409 - k * 41, 13, 'w', 0));
+  parts.push(`<rect x="580" y="10" width="42" height="420" fill="${BG_BLUE}"/>`);
+  if (hl && hl.slots.has(BG_OFF)) parts.push(`<rect class="bg-lastmove-wash" data-hl="off" x="580" y="10" width="42" height="205" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`);
+  // The checkers, with the animation layer's discs held out.
+  const skip = new Set();
+  let animHtml = '';
+  if (anim) {
+    const { before, step, side } = anim;
+    const foe = side === 'w' ? 'b' : 'w';
+    const destK = bgStackCount(state, side, step.to) - 1;
+    skip.add(`${side}|${step.to}|${destK}`);
+    const fromXY = bgStackXY(before, side, step.from, bgStackCount(before, side, step.from) - 1);
+    const destCount = step.to === BG_OFF ? 0 : Math.abs(state.board[step.to]);
+    animHtml += bgAnimDisc(state, side, step.to, destK, fromXY, anim.dur, destCount);
+    if (step.hit) {
+      // The victim glides to the bar in the same beat.
+      const barK = state.bar[foe] - 1;
+      skip.add(`${foe}|${BG_BAR}|${barK}`);
+      animHtml += bgAnimDisc(state, foe, BG_BAR, barK, bgStackXY(before, foe, step.to, 0), anim.dur, 0);
+    }
+  }
+  parts.push(bgCheckerItems(state, skip));
   // The bar is yellow already, so his turn's touch on it is
   // marked with a red outline on the half it touched: the top
   // half when he entered from it, the bottom when he hit a blot.
   if (hl && hl.bar.has('top')) parts.push(`<rect class="bg-lastmove-wash" data-hl="bar-top" x="288" y="12" width="26" height="200" fill="none" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>`);
   if (hl && hl.bar.has('bottom')) parts.push(`<rect class="bg-lastmove-wash" data-hl="bar-bottom" x="288" y="228" width="26" height="200" fill="none" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>`);
-  if (_bgSel === BG_BAR) parts.push(`<rect x="287" y="240" width="28" height="189" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
-  // Borne-off tray (blue): bot's checkers banked at the top, the
-  // player's at the bottom, drawn as stacked flat discs.
-  parts.push(`<rect x="580" y="10" width="42" height="420" fill="${BG_BLUE}"/>`);
-  if (hl && hl.slots.has(BG_OFF)) parts.push(`<rect class="bg-lastmove-wash" data-hl="off" x="580" y="10" width="42" height="205" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`);
-  for (let k = 0; k < state.off.b; k++) parts.push(`<rect x="586" y="${16 + k * 11}" width="30" height="9" rx="4" fill="#17171a" stroke="#f7f2e7" stroke-width="1"/>`);
-  for (let k = 0; k < state.off.w; k++) parts.push(`<rect x="586" y="${415 - k * 11}" width="30" height="9" rx="4" fill="#f7f2e7" stroke="#191919" stroke-width="1"/>`);
+  if (_bgSel === BG_BAR && !anim) parts.push(`<rect x="287" y="240" width="28" height="189" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
+  // Borne-off stacks: flat rects banked in the tray, the bot's
+  // at the top, the player's at the bottom. A checker gliding
+  // into the tray is drawn by the animation layer, so its rect
+  // waits for the settled frame.
+  const offShown = (side) => state.off[side] - (anim && anim.step.to === BG_OFF && anim.side === side ? 1 : 0);
+  for (let k = 0; k < offShown('b'); k++) parts.push(`<rect x="586" y="${16 + k * 11}" width="30" height="9" rx="4" fill="#17171a" stroke="#f7f2e7" stroke-width="1"/>`);
+  for (let k = 0; k < offShown('w'); k++) parts.push(`<rect x="586" y="${415 - k * 11}" width="30" height="9" rx="4" fill="#f7f2e7" stroke="#191919" stroke-width="1"/>`);
   if (targets.has(BG_OFF)) parts.push(`<circle cx="601" cy="330" r="10" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+  if (combined.has(BG_OFF)) {
+    const sum = combined.get(BG_OFF).steps[0].die + combined.get(BG_OFF).steps[1].die;
+    parts.push(`<circle class="bg-combined-ring" cx="601" cy="330" r="14" fill="none" stroke="${BG_YELLOW}" stroke-width="2.5" pointer-events="none"/>`);
+    parts.push(`<circle cx="601" cy="330" r="10" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
+    parts.push(`<g class="bg-combined-badge" pointer-events="none"><circle cx="613" cy="318" r="7.5" fill="${BG_BLACK}"/><text x="613" y="321.2" text-anchor="middle" class="bg-combined-sum">${sum}</text></g>`);
+  }
   // The doubling cube rides the bar: centre when unowned, the
   // owner's end of the bar otherwise. Its face shows the stake.
+  // In the Crawford game it is dead: greyed, struck through, and
+  // never offered by either side.
   const cubeY = v.cube.owner === 'c' ? 202 : v.cube.owner === 'w' ? 330 : 74;
-  parts.push(`<g><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g>`);
+  if (v.crawford) {
+    parts.push(`<g class="bg-cube-inert" opacity="0.35"><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g><line x1="285" y1="${cubeY + 33}" x2="317" y2="${cubeY + 3}" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>`);
+  } else {
+    parts.push(`<g><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g>`);
+  }
+  if (animHtml) parts.push(animHtml);
   // Dice: the last roll, centred on the mover's side of the
   // field, one face per use with the spent uses dimmed. The
   // spent state derives from the live turn, never a side
   // counter: the working turn's steps name the dice they
-  // consumed; while Clawderlos is mid-play his roll is all
-  // active (his play lands whole); once a turn has committed,
+  // consumed; while Clawderlos plays, the dice his completed
+  // glides have consumed read spent; once a turn has committed,
   // no use of the shown roll is active any more.
   if (_bgShownDice) {
     const { dice, side } = _bgShownDice;
     let spentDice = 'all';
-    if (_bgWork && side === 'w') spentDice = _bgWork.steps.map(s => s.die);
+    if (anim && anim.side === side) spentDice = anim.spentDies;
+    else if (_bgWork && side === 'w') spentDice = _bgWork.steps.map(s => s.die);
     else if (_bgThinking && v.turn === side) spentDice = [];
     parts.push(bgDiceSvg(diceUseStates(dice, spentDice), side));
   }
@@ -909,15 +1287,20 @@ function bgBoardSvg() {
   return `<svg class="bg-board" viewBox="0 0 632 440" role="grid" aria-label="${esc(t('games.bg_board_label'))}" aria-describedby="bgBoardHelp">${parts.join('')}</svg>`;
 }
 
+/** A finished game's result line, shared by the status and the
+ *  match card's between-games beat. */
+function bgResultText(v) {
+  if (v.kind === 'resigned') return t('games.bg_resigned', MASCOT_NAME, v.points);
+  if (v.kind === 'double-refused') return v.winner === 'w' ? t('games.bg_refused_you', v.points) : t('games.bg_refused_bot', MASCOT_NAME, v.points);
+  const key = `games.bg_${v.winner === 'w' ? 'won' : 'lost'}_${v.kind}`;
+  return v.winner === 'w' ? t(key, v.points) : t(key, MASCOT_NAME, v.points);
+}
+
 function bgStatusText() {
+  if (_session && !bgMatch()) return t('games.bg_match_start_prompt');
   const v = bgView();
   if (!v) return '';
-  if (v.status === 'over') {
-    if (v.kind === 'resigned') return t('games.bg_resigned', MASCOT_NAME, v.points);
-    if (v.kind === 'double-refused') return v.winner === 'w' ? t('games.bg_refused_you', v.points) : t('games.bg_refused_bot', MASCOT_NAME, v.points);
-    const key = `games.bg_${v.winner === 'w' ? 'won' : 'lost'}_${v.kind}`;
-    return v.winner === 'w' ? t(key, v.points) : t(key, MASCOT_NAME, v.points);
-  }
+  if (v.status === 'over') return bgResultText(v);
   if (v.pendingOffer) return v.turn === 'b' ? t('games.bg_cube_offer_pending') : t('games.bg_cube_your_offer');
   if (_bgThinking) return t('games.bg_bot_thinking', MASCOT_NAME);
   if (v.turn === 'b') return t('games.bg_turn_bot', MASCOT_NAME);
@@ -950,7 +1333,7 @@ function bgMovesHtml() {
 }
 
 function bgStatsHtml() {
-  const { byLevel } = _session.bgStats;
+  const { byLevel, matches } = _session.bgStats;
   const total = { played: 0, won: 0, lost: 0, points: 0 };
   const rows = [];
   for (const lvl of ['1', '2', '3']) {
@@ -958,30 +1341,97 @@ function bgStatsHtml() {
     for (const k of Object.keys(total)) total[k] += s[k];
     if (s.played) rows.push(`<p class="chess-stats-line">${esc(t('games.bg_stats_level_line', t(`games.level_${lvl}`), s.played, s.won, s.lost, s.points))}</p>`);
   }
-  if (!rows.length) return '';
+  if (!rows.length && !matches.played) return '';
   return `<div class="chess-stats">
     <h4 class="chess-stats-title">${esc(t('games.bg_stats_title', MASCOT_NAME))}</h4>
     ${rows.join('')}
     ${rows.length > 1 ? `<p class="chess-stats-line chess-stats-total">${esc(t('games.bg_stats_total_line', total.played, total.won, total.lost, total.points))}</p>` : ''}
+    ${matches.played ? `<p class="chess-stats-line">${esc(t('games.bg_match_stats_line', matches.played, matches.won, matches.lost))}</p>` : ''}
   </div>`;
 }
 
+/** The match card: the chooser when no match is running (race
+ *  length + difficulty + start), and the score card while one
+ *  is — score, race, the Crawford mark on a live Crawford game,
+ *  the between-games beat with its Next game button, the match
+ *  result with New match, and the abandon control. */
+function bgMatchCardHtml() {
+  const m = bgMatch();
+  if (!m) {
+    return `<div class="bg-match-card">
+      <div class="chess-control-group">
+        <span class="chess-control-label">${esc(t('games.bg_match_length'))}</span>
+        <div class="page-filters chess-seg">${BG_MATCH_LENGTHS.map(len => segBtn('games-bg-match-length', 'length', String(len), _bgMatchLength === len, String(len))).join('')}</div>
+      </div>
+      <div class="chess-control-group">
+        <span class="chess-control-label">${esc(t('games.difficulty'))}</span>
+        <div class="page-filters chess-seg">${[1, 2, 3].map(l => segBtn('games-bg-level', 'level', String(l), _bgPendingLevel === l, t(`games.level_${l}`))).join('')}</div>
+      </div>
+      <div class="chess-actions">
+        <button type="button" class="btn" data-action="games-bg-match-start">${lucideIcon('play', 14, 'currentColor')} ${esc(t('games.bg_match_start'))}</button>
+      </div>
+    </div>`;
+  }
+  const v = bgView();
+  const liveGame = v && v.status === 'playing';
+  let inner = `<div class="bg-match-top">
+      <span class="bg-match-score">${esc(t('games.bg_match_score', m.score.w, m.score.b, MASCOT_NAME))}</span>
+      <span class="bg-match-race">${esc(t('games.bg_match_race', m.length))}${liveGame ? ` · ${esc(t('games.bg_match_game_n', m.gamesPlayed + 1))}` : ''}</span>
+    </div>`;
+  if (liveGame && v.crawford) {
+    inner += `<p class="bg-match-crawford">${esc(t('games.bg_match_crawford'))}</p>`;
+  }
+  if (m.over) {
+    inner += `<p class="bg-match-beat">${esc(m.winner === 'w'
+      ? t('games.bg_match_won', m.score.w, m.score.b)
+      : t('games.bg_match_lost', MASCOT_NAME, m.score.b, m.score.w))}</p>
+      <div class="chess-actions">
+        <button type="button" class="btn" data-action="games-bg-new-match">${lucideIcon('rotate-ccw', 14, 'currentColor')} ${esc(t('games.bg_match_new'))}</button>
+      </div>`;
+  } else if (!liveGame) {
+    // Between games: the result beat — the finished game's own
+    // result, then the match score it produced — and the way
+    // into the next one.
+    inner += `${v ? `<p class="bg-match-beat">${esc(bgResultText(v))} ${esc(t('games.bg_match_beat_score', m.score.w, m.score.b, m.length))}</p>` : ''}
+      <div class="chess-actions">
+        <button type="button" class="btn" data-action="games-bg-next-game">${lucideIcon('play', 14, 'currentColor')} ${esc(t('games.bg_match_next'))}</button>
+        <button type="button" class="btn" data-action="games-bg-abandon">${lucideIcon('x', 14, 'currentColor')} ${esc(t('games.bg_match_abandon'))}</button>
+      </div>`;
+  } else {
+    inner += `<div class="chess-actions">
+        <button type="button" class="btn" data-action="games-bg-abandon">${lucideIcon('x', 14, 'currentColor')} ${esc(t('games.bg_match_abandon'))}</button>
+      </div>`;
+  }
+  return `<div class="bg-match-card">${inner}</div>`;
+}
+
 function bgBoardHtml() {
-  const g = bgGame(), v = bgView();
-  const myTurn = bgLive() && v.turn === 'w' && !v.pendingOffer;
-  const canRoll = myTurn && !_bgWork && !_bgThinking;
-  const canDouble = myTurn && !_bgWork && !_bgThinking && bgCanOffer('w');
-  const cubeText = v.cube.owner === 'c' ? t('games.bg_cube_centered', v.cube.value)
-    : v.cube.owner === 'w' ? t('games.bg_cube_yours', v.cube.value)
-    : t('games.bg_cube_bots', v.cube.value, MASCOT_NAME);
-  return `
+  const head = `
     <div class="chess-head">
       <h3 class="chess-title">${lucideIcon('dices', 18, 'currentColor')} ${esc(t('games.backgammon'))}</h3>
       <p class="chess-status" role="status">${esc(bgStatusText())}</p>
-    </div>
+    </div>`;
+  if (!bgMatch()) {
+    return `${head}<div class="bg-match-wrap">${bgMatchCardHtml()}${bgStatsHtml()}</div>`;
+  }
+  const g = bgGame(), v = bgView();
+  if (!g || !v) {
+    // A match between games with no finished game on the table
+    // (a stale game dropped at load): the card alone carries it.
+    return `${head}<div class="bg-match-wrap">${bgMatchCardHtml()}${bgStatsHtml()}</div>`;
+  }
+  const myTurn = bgLive() && v.turn === 'w' && !v.pendingOffer;
+  const canRoll = myTurn && !_bgWork && !_bgThinking && !_bgAnimating;
+  const canDouble = myTurn && !_bgWork && !_bgThinking && !_bgAnimating && bgCanOffer('w');
+  const cubeText = v.crawford ? t('games.bg_cube_dead')
+    : v.cube.owner === 'c' ? t('games.bg_cube_centered', v.cube.value)
+    : v.cube.owner === 'w' ? t('games.bg_cube_yours', v.cube.value)
+    : t('games.bg_cube_bots', v.cube.value, MASCOT_NAME);
+  return `${head}
     <div class="chess-layout">
       <div class="chess-board-wrap">${bgBoardSvg()}<p class="chess-sr-only" id="bgBoardHelp">${esc(t('games.bg_help'))}</p></div>
       <div class="chess-side">
+        ${bgMatchCardHtml()}
         <div class="bg-opp-card">${mascotAvatarHtml(30)}<div class="bg-opp-meta"><span class="bg-opp-name">${esc(MASCOT_NAME)}</span><span class="bg-opp-sub">${esc(t('games.bg_opponent_sub'))}</span></div></div>
         <div class="chess-controls">
           <div class="chess-control-group">
@@ -991,11 +1441,10 @@ function bgBoardHtml() {
           <p class="bg-cube-line">${lucideIcon('box', 14, 'currentColor')} ${esc(cubeText)}</p>
           <div class="chess-actions">
             <button type="button" class="btn" data-action="games-bg-roll"${canRoll ? '' : ' disabled'}>${lucideIcon('dices', 14, 'currentColor')} ${esc(t('games.bg_roll'))}</button>
-            <button type="button" class="btn" data-action="games-bg-double"${canDouble ? '' : ' disabled'}>${lucideIcon('chevrons-up', 14, 'currentColor')} ${esc(t('games.bg_double'))}</button>
-            <button type="button" class="btn" data-action="games-bg-undo-turn"${_bgWork && _bgWork.steps.length ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.bg_undo_turn'))}</button>
+            ${v.crawford ? '' : `<button type="button" class="btn" data-action="games-bg-double"${canDouble ? '' : ' disabled'}>${lucideIcon('chevrons-up', 14, 'currentColor')} ${esc(t('games.bg_double'))}</button>`}
+            <button type="button" class="btn" data-action="games-bg-undo-turn"${_bgWork && _bgWork.steps.length && !_bgAnimating ? '' : ' disabled'}>${lucideIcon('undo-2', 14, 'currentColor')} ${esc(t('games.bg_undo_turn'))}</button>
           </div>
           <div class="chess-actions">
-            <button type="button" class="btn" data-action="games-bg-new">${lucideIcon('rotate-ccw', 14, 'currentColor')} ${esc(t('games.new_game'))}</button>
             <button type="button" class="btn" data-action="games-bg-resign"${myTurn && !_bgWork ? '' : ' disabled'}>${lucideIcon('flag', 14, 'currentColor')} ${esc(t('games.resign'))}</button>
           </div>
         </div>
@@ -1008,61 +1457,60 @@ function bgBoardHtml() {
 // ── Pieces ───────────────────────────────────────────────────────
 // One SVG rendering for the whole board (requirement: every visual
 // element is SVG — squares, highlights, dots, rings and pieces).
-// The pieces follow Josef Hartwig's Bauhaus chess set (1922):
-// flat geometric glyphs in a 45×45 space whose form encodes the
-// movement — a pawn is a small circle; a rook a square with a
-// plus (it moves in straight lines); a bishop a bare X (it moves
-// on diagonals); a knight an L; a queen a circle carrying an
-// eight-point star (straight × diagonal); a king a square with
-// an X and a centre dot, distinct from both the rook's
-// square-plus and the bishop's unenclosed X. One fill per side
-// with the contrasting tone for stroke and detail, in the
-// backgammon board's tones: off-white against near-black.
+// The pieces are the classic silhouettes — a pawn's ball head on
+// its collar, the rook's battlements, the knight's horse head in
+// profile, the bishop's mitre with its diagonal cut, the queen's
+// coronet, the king's crown under a cross — drawn the Bauhaus
+// way: flat single-fill geometry in a 45×45 space, straight
+// lines and perfect circles/arcs only, no gradients or shading.
+// (They began as Josef Hartwig's 1922 form-encodes-movement
+// glyphs; recognisability won, the execution stayed.) One fill
+// per side with the contrasting tone for stroke and detail, in
+// the backgammon board's tones: off-white against near-black.
 
 const PIECE_FILL = { w: '#f7f2e7', b: '#17171a' };
 const PIECE_STROKE = { w: '#191919', b: '#f7f2e7' };
 const PIECE_DETAIL = { w: '#191919', b: '#f7f2e7' };
 
-/** The outline of a plus centred on (c, c): arm half-extent e,
- *  arm half-width hw. The bishop's X is this outline rotated. */
-function plusPath(c, e, hw) {
-  const p = [
-    [c - hw, c - e], [c + hw, c - e], [c + hw, c - hw], [c + e, c - hw],
-    [c + e, c + hw], [c + hw, c + hw], [c + hw, c + e], [c - hw, c + e],
-    [c - hw, c + hw], [c - e, c + hw], [c - e, c - hw], [c - hw, c - hw],
-  ];
-  return `M${p.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
-}
-
-/** An eight-point star centred on (c, c) — the queen's mark:
- *  alternating outer and inner radii, first point straight up. */
-function starPath(c, rOuter, rInner) {
-  const pts = [];
-  for (let i = 0; i < 16; i++) {
-    const r = i % 2 === 0 ? rOuter : rInner;
-    const a = (Math.PI / 8) * i - Math.PI / 2;
-    pts.push(`${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`);
-  }
-  return `M${pts.join('L')}Z`;
-}
-
 export function pieceShapes(kind, color) {
   const d = PIECE_DETAIL[color];
   const detail = `fill="none" stroke="${d}" stroke-linecap="round"`;
   switch (kind) {
-    case 'P': return `<circle cx="22.5" cy="22.5" r="9"/>`;
+    case 'P': return `
+      <circle cx="22.5" cy="13" r="5.8"/>
+      <path d="M16 20.5h13l1.8 4.6H14.2Z"/>
+      <path d="M18.6 25.1h7.8l1.7 8.4H16.9Z"/>
+      <rect x="13" y="33.5" width="19" height="4.2" rx="1.8"/>`;
     case 'R': return `
-      <rect x="10.5" y="10.5" width="24" height="24"/>
-      <path d="M22.5 16v13M16 22.5h13" ${detail} stroke-width="3.2"/>`;
-    case 'N': return `<path d="M14 9.5h11.5V24H35.5v11.5H14Z"/>`;
-    case 'B': return `<path d="${plusPath(22.5, 13.5, 3.75)}" transform="rotate(45 22.5 22.5)"/>`;
+      <path d="M14.8 33L15.5 13.8V9.5h3.4v3.6h1.9V9.5h3.4v3.6h1.9V9.5h3.4v4.3L30.2 33Z"/>
+      <path d="M16.4 18h12.2" ${detail} stroke-width="1.8"/>
+      <rect x="12.8" y="33" width="19.4" height="4.4" rx="1.8"/>`;
+    case 'N': return `
+      <path d="M15.5 37.5L14.8 29.5L11.5 25.2L12.2 19.2L16.4 15.8L17.2 10.2L20.6 12.6L23.8 6.8L25.8 12.8C30.5 16.5 32.8 21.5 33.2 27.5L33.6 37.5Z"/>
+      <path d="M25.2 14.6C28.8 18.2 30.6 22.6 30.9 27.8" ${detail} stroke-width="1.8"/>
+      <circle cx="20.3" cy="16.8" r="1.7" fill="${d}" stroke="none"/>
+      <circle cx="14.4" cy="21.6" r="1.1" fill="${d}" stroke="none"/>`;
+    case 'B': return `
+      <circle cx="22.5" cy="7.4" r="2.6"/>
+      <path d="M22.5 10.8A8.6 13.2 0 1 0 22.5 31.2A8.6 13.2 0 1 0 22.5 10.8Z"/>
+      <path d="M19.2 18.8L25.8 26.4" ${detail} stroke-width="2.8"/>
+      <rect x="14.6" y="30.6" width="15.8" height="3.6" rx="1.7"/>
+      <rect x="12.8" y="34.2" width="19.4" height="4" rx="1.8"/>`;
     case 'Q': return `
-      <circle cx="22.5" cy="22.5" r="14.5"/>
-      <path d="${starPath(22.5, 10, 4.4)}" fill="${d}" stroke="none"/>`;
+      <path d="M12.6 31.5L10.8 14.5L13.8 19.5L16.8 12.8L19.6 17.8L22.5 10.8L25.4 17.8L28.2 12.8L31.2 19.5L34.2 14.5L32.4 31.5Z"/>
+      <circle cx="10.8" cy="12" r="1.9"/>
+      <circle cx="16.8" cy="10.3" r="1.9"/>
+      <circle cx="22.5" cy="8.3" r="1.9"/>
+      <circle cx="28.2" cy="10.3" r="1.9"/>
+      <circle cx="34.2" cy="12" r="1.9"/>
+      <circle cx="22.5" cy="25" r="2" fill="${d}" stroke="none"/>
+      <rect x="11.8" y="31.5" width="21.4" height="4.2" rx="1.8"/>`;
     case 'K': return `
-      <rect x="9.5" y="9.5" width="26" height="26"/>
-      <path d="M15.5 15.5l14 14M29.5 15.5l-14 14" ${detail} stroke-width="3"/>
-      <circle cx="22.5" cy="22.5" r="2.8" fill="${d}" stroke="none"/>`;
+      <path d="M21.2 3.2h2.6v3.2h3.2v2.6h-3.2v3.4h-2.6V9H18V6.4h3.2Z"/>
+      <rect x="21.3" y="12.4" width="2.4" height="3.2"/>
+      <path d="M13 31.5L11.8 16L18.5 21.5L22.5 15.5L26.5 21.5L33.2 16L32 31.5Z"/>
+      <circle cx="22.5" cy="25.5" r="2" fill="${d}" stroke="none"/>
+      <rect x="12" y="31.5" width="21" height="4.2" rx="1.8"/>`;
     default: return '';
   }
 }
@@ -1235,8 +1683,38 @@ function segBtn(action, dataKey, dataVal, current, label) {
 // switching loses neither.
 let _activeGame = 'chess';
 
+// Each game has its own URL, in the #groups/tips shape: the
+// Groups view's hash plus the subview plus the game. main.js
+// routes a cold load or a hashchange on one of these here (via
+// groups.js's openAnnounceGame), and gamesSwitch keeps the hash
+// current as the player moves between the games.
+export const GAMES_CHESS_HASH = '#groups/games/chess';
+export const GAMES_BG_HASH = '#groups/games/backgammon';
+
+export function gamesHashFor(which) {
+  return which === 'backgammon' ? GAMES_BG_HASH : GAMES_CHESS_HASH;
+}
+
+export function parseGamesHash(hash) {
+  return hash === GAMES_CHESS_HASH ? 'chess' : hash === GAMES_BG_HASH ? 'backgammon' : null;
+}
+
+export function gamesActiveGame() { return _activeGame; }
+
+/** Keep the per-game URL current — only the group view hashes
+ *  are ever rewritten, exactly the set the Tips link rewrites. */
+function syncGamesHash(which) {
+  const hash = window.location?.hash;
+  if (!hash) return;
+  if (hash === '#groups' || hash === '#groups/tips' || parseGamesHash(hash)) {
+    const want = gamesHashFor(which);
+    if (hash !== want) history.replaceState(null, '', want);
+  }
+}
+
 export function gamesSwitch(which) {
   if (which !== 'chess' && which !== 'backgammon') return;
+  syncGamesHash(which);
   if (_activeGame === which) return;
   _activeGame = which;
   refreshGamesPane();
@@ -1660,3 +2138,8 @@ window.gamesBgCubeResponse = gamesBgCubeResponse;
 window.gamesBgNew = gamesBgNew;
 window.gamesBgLevel = gamesBgLevel;
 window.gamesBgResign = gamesBgResign;
+window.gamesBgMatchLength = gamesBgMatchLength;
+window.gamesBgMatchStart = gamesBgMatchStart;
+window.gamesBgNextGame = gamesBgNextGame;
+window.gamesBgNewMatch = gamesBgNewMatch;
+window.gamesBgAbandon = gamesBgAbandon;

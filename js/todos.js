@@ -1,16 +1,17 @@
 import { lucideIcon } from './icons.js';
 import state, { TODO_MAX_LEN, GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, SHARED_CATEGORY_COLOR } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress } from './utils.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, formatSnoozeUntil, truncateWithShowMore, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress, itemCopyText } from './utils.js';
 import { isDateOnly, isDueOverdue, isDueSoon, compareDueDates, dropInvalidDateOnly, nextSaturdayStr, parseLocalDate, toDateStr } from './calendar-pure.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, orderKeyOf, compareOrderKeys } from './sections-pure.js';
-import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
+import { cleanupDragArtifacts, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, scrollToAndHighlight, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml, addPositionBtn } from './item-utils.js';
+import { bucketAddPosition, addPositionSortOrder } from './add-position-pure.js';
 import { t, getLang } from './i18n.js';
 import { sharedBadge, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 import { mountBucketPicker, bucketNodeOption, bucketRootOption, closeBucketPicker } from './bucket-picker.js';
-import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
+import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName, copyContentGated } from './privacy.js';
 import { createRefreshGate } from './refresh-cooldown.js';
 
 // ===================================================================
@@ -706,6 +707,11 @@ function renderCategoryCard(catId) {
   const bucketMasked = isMasked(todoNodePrivacyChain(catId));
   const privacyBtn = cat.is_protected ? '' : privacyActionBtn('todo_categories', cat, 'todo-cat-shortname-btn');
 
+  // Same protection rule as privacy: a protected row's add_position
+  // could never stick (the Local _upd trigger aborts the write), so
+  // protected categories carry no entry either.
+  const addPosBtn = cat.is_protected ? '' : addPositionBtn(cat, 'top', 'toggle-todo-add-position', `data-category="${esc(catId)}"`, 'todo-cat-shortname-btn');
+
   const addRow = isSharedDeck ? '' : `<div class="todo-cat-add">
       <textarea placeholder="${t('todos.add_todo_placeholder')}" maxlength="${TODO_MAX_LEN}" class="todo-cat-input" data-category="${esc(catId)}" data-priority="normal" data-action="add-todo-to-category" rows="1" style="resize:none;overflow:hidden;"></textarea>
       <button class="todo-add-priority-btn" data-action="open-quick-add-priority-picker" title="${esc(t('todos.set_priority'))}">${lucideIcon('circle-off', 16, 'var(--muted)')}</button>
@@ -725,7 +731,7 @@ function renderCategoryCard(catId) {
         </div>
       </div>
       <div class="todo-cat-header-actions">
-        ${overflowActionsHtml([shareAllBtn, shortnameBtn, copyLinkBtn, privacyBtn, deleteBtn])}
+        ${overflowActionsHtml([shareAllBtn, shortnameBtn, copyLinkBtn, privacyBtn, addPosBtn, deleteBtn])}
       </div>
     </div>
     ${addRow}
@@ -771,6 +777,7 @@ function todoActionsHtml(td, opts = {}) {
     ${isShared && !td.done && !_myCreatedSharedIds.has(td.shared_id) ? `<button data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
     ${canAttach && !td.done ? `<button data-action="attach-to-todo" data-id="${esc(td.id)}" title="${t('todos.attach_file')}" aria-label="${t('todos.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
     <button data-action="copy-item-link" data-link-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
+    <button data-action="copy-item-content" data-content-type="todo" data-id="${esc(td.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("copy",16)}</button>
     ${privacyActionBtn('todos', td)}
     ${editBtn}
     <button data-action="delete-todo" data-id="${esc(td.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
@@ -1152,9 +1159,11 @@ async function addTodoToCategory(inputEl) {
   const deadline = inputEl.dataset.deadline || '';
 
   const pendingTodos = allTodos.filter(t => !t.done && catIdForTodo(t) === catId);
-  const minOrder = pendingTodos.length > 0 ? Math.min(...pendingTodos.map(t => t.sort_order || 0)) - 1 : 0;
+  // The category's add_position decides the landing spot; TODOs
+  // default to the top (the historic min − 1) when the row has none.
+  const sortOrder = addPositionSortOrder(pendingTodos, bucketAddPosition(cat, 'top'));
 
-  const newTodo = { text, priority, category: cat?.name ?? '', category_id: catId, sort_order: minOrder };
+  const newTodo = { text, priority, category: cat?.name ?? '', category_id: catId, sort_order: sortOrder };
   if (deadline) newTodo.due_date = deadline;
   const { error } = await state.db.from('todos').insert(newTodo);
   if (error) { showToast(t('toast.failed_to_add') + ': ' + error.message, 'error'); return; }
@@ -1170,6 +1179,32 @@ async function addTodoToCategory(inputEl) {
   showToast(t('toast.added'), 'success');
   await refreshTodos();
 }
+
+// ── Category add position (header kebab): flip where quick-adds land ──
+const _pendingAddPosition = new Set();
+
+async function toggleTodoAddPosition(catId, btnEl) {
+  if (!catId || _pendingAddPosition.has(catId)) return;
+  const cat = _todoCatMap.get(catId);
+  if (!cat || cat.is_protected || isSectionRow(cat)) return;
+  _pendingAddPosition.add(catId);
+  const btn = btnEl instanceof HTMLElement ? btnEl : null;
+  if (btn) { btn.disabled = true; btn.classList.add('is-pending'); btn.setAttribute('aria-busy', 'true'); }
+  try {
+    const next = bucketAddPosition(cat, 'top') === 'top' ? 'bottom' : 'top';
+    const { error } = await state.db.from('todo_categories').update({ add_position: next }).eq('id', catId);
+    if (error) throw error;
+    cat.add_position = next;
+    showToast(t(next === 'top' ? 'common.add_position_top' : 'common.add_position_bottom'), 'success');
+    await refreshTodos();
+  } catch (e) {
+    showToast(t('toast.failed_to_update') + ': ' + (e.message || e), 'error');
+  } finally {
+    _pendingAddPosition.delete(catId);
+    if (btn) { btn.disabled = false; btn.classList.remove('is-pending'); btn.removeAttribute('aria-busy'); }
+  }
+}
+window.toggleTodoAddPosition = toggleTodoAddPosition;
 
 const _pendingTodoToggles = new Set();
 
@@ -2282,7 +2317,9 @@ async function shareTodoFromAdd(btn) {
     (async () => {
       const sharedId = crypto.randomUUID();
       const pendingTodos = allTodos.filter(t => !t.done && catIdForTodo(t) === catId);
-      const minOrder = pendingTodos.length > 0 ? Math.min(...pendingTodos.map(t => t.sort_order || 0)) - 1 : 0;
+      // Same quick-add row, so the pointer lands where the category's
+      // add_position puts a plain quick-add.
+      const minOrder = addPositionSortOrder(pendingTodos, bucketAddPosition(cat, 'top'));
 
       // Stage the shared item in memory first: this marks the created intent
       // and the dirty type, so the poll skips it and the orphan-pointer
@@ -2403,6 +2440,9 @@ const todoAttachments = createAttachmentQueue({
 // otherwise be masked out of existence while the upload runs.
 function todoAttachmentPending(id) { return todoAttachments.pendingFor(id); }
 window.attachToTodo = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!await revealPrivacy(privacyKey('todos', id), { rerender: false, masked: todo ? isMasked(todoPrivacyChain(todo)) : true })) return; return todoAttachments.attach(id, el); };
+// Copying content is gated exactly like attaching: a masked item
+// must unlock before its real text can leave the app.
+window.copyTodoContent = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!todo) return; await copyContentGated({ key: privacyKey('todos', id), masked: isMasked(todoPrivacyChain(todo)), text: itemCopyText(todo.text, todo.note) }); };
 window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
 window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
 window.retryTodoAttachment = (id, fileId, el) => todoAttachments.retry(id, fileId, el);

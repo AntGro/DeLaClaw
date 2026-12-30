@@ -3598,12 +3598,19 @@ window.switchView = switchView;
 // 350ms fallback) so it cannot toggle or activate whatever sits under
 // the finger in the newly shown tab.
 //
-// Two surfaces scope the gesture to themselves (swipeScope, decided
+// Three surfaces scope the gesture to themselves (swipeScope, decided
 // from where the swipe STARTED): on the calendar the swipe navigates
-// the calendar by its current period instead of switching tabs, and
-// on an announcements tip card it steps to the previous / next tip
-// (clamped at both ends, like the card's own step buttons). A scoped
-// swipe is consumed here: the tab never also switches.
+// the calendar by its current period instead of switching tabs, on
+// an announcements tip card it steps to the previous / next tip
+// (clamped at both ends, like the card's own step buttons), and on a
+// conversation message bubble the swipe is the bubble's own — the
+// swipe-to-reply drag, which groups.js runs itself (finger-follow,
+// threshold, snap-back); this handler only yields it. A scoped
+// swipe is consumed here: the tab never also switches. A start
+// anywhere else in the conversation pane — the composer, the log's
+// gaps, the headers — is not on a bubble and keeps the tab
+// behaviour, and the announcements pane's bubbles (no data-group-id
+// on their section) are not conversation bubbles either.
 //
 // Every swipe-initiated change is animated: the calendar period
 // slides (calendarNavAnimated), the tip card slides (groupsTipStep),
@@ -3660,6 +3667,7 @@ if (isTouchDevice()) {
     // runs — a scoped surface consumes the gesture, anything else
     // falls through to the tab switch below.
     const inGrid = !!(startTarget.closest && startTarget.closest('#calendarGrid'));
+    const startMessage = startTarget.closest && startTarget.closest('.groups-message');
     const scope = swipeScope({
       // Inside the grid AND on (or just beside) the rendered
       // content: the grid's empty tail below a short month is tab
@@ -3668,6 +3676,12 @@ if (isTouchDevice()) {
         ? true
         : swipeStartInRect(startX, startY, startCalRect)),
       tip: !!(startTarget.closest && startTarget.closest('.groups-tip-card')),
+      // A conversation bubble: inside the real conversation's
+      // section (the one carrying a group id) and not the
+      // announcements pane, whose bubbles wear the same class but
+      // answer nothing.
+      message: !!(startMessage && startMessage.closest('.groups-conversation[data-group-id]')
+        && !startMessage.closest('.groups-announce-conversation')),
     });
     // Swallow the trailing click of this gesture: after the action,
     // the click would otherwise land on whatever sits under the
@@ -3691,6 +3705,14 @@ if (isTouchDevice()) {
     }
     if (scope === 'tip' && typeof window.groupsTipStep === 'function') {
       window.groupsTipStep(dir === 'next' ? 1 : -1);
+      return;
+    }
+    if (scope === 'message') {
+      // The bubble owns the gesture end to end: groups.js has been
+      // running the drag since the claim (follow, gutter, snap-back)
+      // and spends or drops the reply aim at its own touchend. The
+      // tab never also switches — the click swallow above is this
+      // handler's only part in it.
       return;
     }
     const tabs = getVisibleTabs();

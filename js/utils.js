@@ -992,15 +992,18 @@ function swipeDirection(dx, dy, dtMs) {
   if (Math.abs(dx) <= Math.abs(dy) * SWIPE_MIN_RATIO) return null;
   return dx < 0 ? 'next' : 'prev';
 }
-// Scoped swipes: two surfaces own horizontal navigation themselves —
-// the calendar grid (previous / next period) and an announcements tip
-// card (previous / next tip). A swipe that STARTS on one of them
+// Scoped swipes: three surfaces own horizontal navigation themselves —
+// the calendar grid (previous / next period), an announcements tip
+// card (previous / next tip), and a conversation message bubble
+// (swipe-to-reply: the drag is the bubble's, run by groups.js, and
+// the tab never also switches). A swipe that STARTS on one of them
 // belongs to it; anything else falls through to tab switching. The
 // caller passes plain booleans describing the start target's
-// ancestors, so the decision stays testable without a DOM. The two
-// scopes are disjoint subtrees (calendar view vs groups view), so
-// the order below is a tie-break that never actually ties.
-function swipeScope({ calendar = false, tip = false } = {}) {
+// ancestors, so the decision stays testable without a DOM. The three
+// scopes are disjoint subtrees, so the order below is a tie-break
+// that never actually ties.
+function swipeScope({ calendar = false, tip = false, message = false } = {}) {
+  if (message) return 'message';
   if (tip) return 'tip';
   if (calendar) return 'calendar';
   return 'tab';
@@ -1072,6 +1075,40 @@ function parseDeepLink(hash) {
   return { type, id };
 }
 
+/**
+ * The one clipboard write: the async API first, a hidden textarea +
+ * execCommand where it is unavailable or refuses (non-secure
+ * context, denied permission). Resolves true when the text landed.
+ * Every copy feature goes through here — the deep link, the list
+ * JSON export, the item content copy — so the fallback exists once.
+ */
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { return !!document.execCommand('copy'); }
+    catch { return false; }
+    finally { document.body.removeChild(ta); }
+  }
+}
+
+/**
+ * An item's content as plain text for the clipboard: the text as it
+ * reads on screen, then the note under it when there is one. No ids,
+ * no metadata — the copy is the content, nothing else.
+ */
+function itemCopyText(text, note) {
+  const body = text ?? '';
+  return note && String(note).trim() ? `${body}\n${note}` : body;
+}
+
 /** Copy an item's deep link to clipboard and show toast */
 function copyItemLink(type, id, btnEl) {
   const base = location.origin + location.pathname;
@@ -1083,21 +1120,22 @@ function copyItemLink(type, id, btnEl) {
     btnEl.classList.add('copy-link-done');
     setTimeout(() => btnEl.classList.remove('copy-link-done'), 2000);
   };
-  navigator.clipboard.writeText(url).then(() => {
-    showToast(t('common.link_copied'), 'success');
-    animateBtn();
-  }).catch(() => {
-    const ta = document.createElement('textarea');
-    ta.value = url;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
+  copyTextToClipboard(url).then(() => {
     showToast(t('common.link_copied'), 'success');
     animateBtn();
   });
+}
+
+/**
+ * Copy an item's content (the row-action counterpart of
+ * copyItemLink): the surface modules own the item, its privacy chain
+ * and its payload, so this only routes by type to the surface's own
+ * handler — each of which runs the privacy gate before copying
+ * (privacy.js copyContentGated).
+ */
+function copyItemContent(type, id, el) {
+  const fn = { todo: window.copyTodoContent, listitem: window.copyListItemContent, habit: window.copyHabitContent }[type];
+  if (typeof fn === 'function') return fn(id, el);
 }
 
 /** Scroll to an item element and apply the highlight animation */
@@ -1204,7 +1242,7 @@ export {
   isEditing, interactionInProgress, balanceGrid, applySectionGrid, fetchAll,
   isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, isDesktopLike, swipeDirection, swipeScope, swipeStartInRect, SWIPE_CONTENT_MARGIN,
   backfillCategoryColors, nextPaletteColor, onColorFor,
-  parseDeepLink, copyItemLink, highlightItem, DEEP_LINK_TYPE_MAP,
+  parseDeepLink, copyItemLink, copyItemContent, copyTextToClipboard, itemCopyText, highlightItem, DEEP_LINK_TYPE_MAP,
   autoResizeTextarea,
   snapshotTextInputs, restoreTextInputs,
 };
@@ -1217,3 +1255,4 @@ window.executeConfirmAction = executeConfirmAction;
 window.expandMeta = expandMeta;
 window.collapseMeta = collapseMeta;
 window.copyItemLink = copyItemLink;
+window.copyItemContent = copyItemContent;

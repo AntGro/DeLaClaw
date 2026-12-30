@@ -810,4 +810,24 @@ export const DRIVE_MIGRATIONS = {
       if (typeof row.wording !== 'string' && row.wording !== null) row.wording = null;
     }
   },
+
+  '2.43.0': async (store) => {
+    // 2.43.0: per-bucket quick-add landing spot — lists and
+    // todo_categories rows gain `add_position` ('top' / 'bottom';
+    // missing or null means the surface default, js/add-position-pure.js).
+    // Drive rows need no column added, so this only scrubs a value the
+    // app cannot mean, the 2.32.305 privacy pattern: anything present
+    // that isn't 'top' or 'bottom' becomes null. Missing stays
+    // missing, so an untouched account's rows don't change at all,
+    // and a sparse store is skipped rather than thrown on.
+    for (const table of ['lists', 'todo_categories']) {
+      const rows = Array.isArray(store[table]) ? store[table] : [];
+      for (const row of rows) {
+        if (!row || !('add_position' in row)) continue;
+        if (row.add_position !== 'top' && row.add_position !== 'bottom' && row.add_position !== null) {
+          row.add_position = null;
+        }
+      }
+    }
+  },
 };

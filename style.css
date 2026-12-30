@@ -2771,7 +2771,7 @@ body.groups-conversation-open .site-footer{display:none;}
 body.groups-conversation-open .groups-detail{display:flex;flex-direction:column;}
 body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-shrink:0;}
 .groups-conversation{max-width:700px;margin:0 auto;width:100%;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;}
-.groups-messages-log{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:3px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;--edge-pad-top:14px;--edge-pad-bottom:14px;--edge-pad-x:14px;}
+.groups-messages-log{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:3px;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;--edge-pad-top:14px;--edge-pad-bottom:14px;--edge-pad-x:14px;}
 /* A short log sits at the end it will grow from; the auto margin
    collapses to nothing once the history outgrows the card, where
    justify-content:flex-end would push the top out of scroll reach.
@@ -2782,7 +2782,18 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-messages-kept{margin:0;text-align:center;font-size:.74rem;color:var(--muted);}
 .groups-messages-day{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.74rem;font-weight:600;margin:14px 0 6px;}
 .groups-messages-day::before,.groups-messages-day::after{content:'';flex:1;border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent);}
-.groups-message{display:flex;gap:8px;min-width:0;align-items:flex-end;}
+.groups-message{display:flex;gap:8px;min-width:0;align-items:flex-end;position:relative;}
+/* Swipe-to-reply lives on the conversation's rows only: pan-y hands
+   vertical travel to the log's scroll natively and leaves every
+   horizontal move to the drag, which the angle lock arbitrates. */
+.groups-conversation .groups-message{touch-action:pan-y;}
+/* The gutter the drag reveals: a quiet circle behind the bubble's
+   column, filled by the drag's own progress (groups.js drives its
+   opacity and scale), accent-filled once the release would aim. */
+.groups-message-reply-gutter{position:absolute;left:42px;top:50%;transform:translateY(-50%) scale(.6);width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--text) 12%,transparent);color:var(--muted);opacity:0;pointer-events:none;}
+.groups-message.is-mine .groups-message-reply-gutter{left:6px;}
+.groups-message-reply-gutter.is-armed{background:var(--accent);color:#fff;}
+.groups-message-main.is-snapping{transition:transform .25s cubic-bezier(.25,.1,.25,1);}
 .groups-message.is-run-first{margin-top:10px;}
 .groups-message.is-mine{justify-content:flex-end;}
 .groups-message .sharing-avatar{flex-shrink:0;}
@@ -2823,6 +2834,24 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-message-state.is-failed{color:var(--red);}
 .groups-message-retry{display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:.74rem;font-weight:600;color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 35%,transparent);border-radius:999px;padding:2px 9px;cursor:pointer;}
 .groups-message-retry:disabled{opacity:.5;cursor:default;}
+/* The quote a reply carries: a compact block at the bubble's head —
+   the quoted author, then their words on one line, the accent edge
+   marking it as borrowed speech. It is a button because it goes
+   somewhere: the original, when the original is still in the log. */
+.groups-message-quote{display:block;width:100%;box-sizing:border-box;text-align:left;font:inherit;background:color-mix(in srgb,var(--accent) 9%,transparent);border:none;border-left:3px solid var(--accent);border-radius:6px;padding:5px 8px;margin:0 0 6px;cursor:pointer;min-width:0;}
+.groups-message-quote:hover{background:color-mix(in srgb,var(--accent) 15%,transparent);}
+.groups-message-quote-author{display:block;font-size:.76rem;font-weight:650;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.groups-message-quote-text{display:block;font-size:.8rem;line-height:1.35;color:color-mix(in srgb,var(--text) 72%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+/* A tapped quote flashes its original: two soft pulses of the accent
+   ring, then the bubble is an ordinary bubble again. */
+.groups-message.is-highlight .groups-message-bubble{animation:groups-quote-flash 1s ease-in-out 2;}
+@keyframes groups-quote-flash{
+  0%,100%{box-shadow:0 0 0 0 transparent;}
+  50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 55%,transparent);}
+}
+@media (prefers-reduced-motion: reduce){
+  .groups-message.is-highlight .groups-message-bubble{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 55%,transparent);}
+}
 .groups-message-seen{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:.74rem;color:var(--muted);min-height:18px;margin-top:6px;}
 .groups-message-seen:empty{display:none;}
 .groups-message-seen-btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:.74rem;color:var(--muted);background:transparent;border:none;padding:4px 6px;margin:-4px -6px;border-radius:8px;cursor:pointer;max-width:100%;text-align:right;}
@@ -2848,6 +2877,13 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-message-send{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;background:var(--accent);border-color:var(--accent);color:#fff;}
 .groups-message-send:disabled{opacity:.45;cursor:default;}
 .groups-composer-note{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:.78rem;color:var(--muted);}
+/* The reply aim, above the input: who is being answered and the
+   words the send will quote, with the cancel at the row's end. */
+.groups-composer-reply{display:flex;align-items:center;gap:8px;background:color-mix(in srgb,var(--accent) 8%,transparent);border-left:3px solid var(--accent);border-radius:6px;padding:5px 6px 5px 9px;margin:0 0 8px;}
+.groups-composer-reply-main{flex:1;min-width:0;display:flex;flex-direction:column;}
+.groups-composer-reply-label{font-size:.76rem;font-weight:650;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.groups-composer-reply-excerpt{font-size:.8rem;line-height:1.35;color:color-mix(in srgb,var(--text) 72%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.groups-composer-reply-cancel{flex-shrink:0;}
 .groups-message-counter{margin:4px 2px 0;}
 .groups-messages-new{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 8px);display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:.78rem;font-weight:600;color:#fff;background:var(--accent);border:none;border-radius:999px;padding:6px 13px;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.2);white-space:nowrap;}
 .groups-messages-new[hidden]{display:none;}
@@ -2925,6 +2961,7 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-tip-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 6px;}
 .groups-tip-title{font-size:1rem;margin:0;}
 .groups-tip-text{font-size:.9rem;line-height:1.55;color:var(--text);margin:0 0 14px;}
+.groups-tip-text .lucide-icon{vertical-align:-2px;}
 .groups-tip-seen{display:flex;align-items:center;gap:8px;font-size:.88rem;cursor:pointer;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);}
 .groups-tip-seen input{width:17px;height:17px;accent-color:var(--accent);flex-shrink:0;cursor:pointer;}
 .groups-tip-seen input:disabled{cursor:default;}

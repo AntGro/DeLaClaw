@@ -1480,6 +1480,10 @@ test('Swipe navigation: swipeScope routes a swipe by where it started', () => {
   assert(swipeScope({ calendar: false, tip: false }) === 'tab', 'explicit non-scope still switches tabs');
   assert(swipeScope({ calendar: true, tip: true }) === 'tip',
     'the scopes are disjoint subtrees; the tip tie-break only documents the order');
+  assert(swipeScope({ message: true }) === 'message',
+    'a swipe starting on a conversation bubble belongs to the bubble (swipe-to-reply)');
+  assert(swipeScope({ message: true, tip: true, calendar: true }) === 'message',
+    'the scopes are disjoint subtrees; the message tie-break only documents the order');
 });
 
 test('Swipe navigation: the calendar scope is the rendered content box plus a margin', () => {
@@ -3200,6 +3204,116 @@ test('list JSON export mirrors the active search filter', async () => {
   assert(wouldGate(full), 'unfiltered export of masked content still routes through the reveal gate');
   const fullBucket = resolveFor('')('b5');
   assert(fullBucket.value.length === 5, 'unfiltered bucket export carries every item');
+});
+
+// ===================================================================
+// 25e2. Item content copy — payload, privacy gate, wiring
+// ===================================================================
+test('itemCopyText composes the clipboard payload from text and note only', () => {
+  const utils = jsFiles['utils.js'];
+  const start = utils.indexOf('function itemCopyText');
+  const end = utils.indexOf('/** Copy an item\'s deep link', start);
+  assert(start !== -1 && end > start, 'itemCopyText not found in utils.js');
+  const itemCopyText = new Function(`${utils.slice(start, end)}; return itemCopyText;`)();
+  assert(itemCopyText('Buy milk', null) === 'Buy milk', 'text only when there is no note');
+  assert(itemCopyText('Buy milk', '') === 'Buy milk', 'an empty note adds nothing');
+  assert(itemCopyText('Buy milk', '   ') === 'Buy milk', 'a whitespace-only note adds nothing');
+  assert(itemCopyText('Buy milk', 'Oat, not cow') === 'Buy milk\nOat, not cow',
+    'the note follows the text after one line break');
+  assert(itemCopyText(null, null) === '', 'missing fields compose to an empty payload');
+  assert(!/id|sort|created/.test(itemCopyText('x', 'y')), 'no ids or metadata in the payload shape');
+});
+
+test('copyContentGated copies nothing when the privacy gate refuses', async () => {
+  const privacy = jsFiles['privacy.js'];
+  const start = privacy.indexOf('const _pendingContentCopies');
+  const end = privacy.indexOf('// The gate re-locking clears', start);
+  assert(start !== -1 && end > start, 'copyContentGated block not found in privacy.js');
+  const block = privacy.slice(start, end).replace('export async function copyContentGated', 'async function copyContentGated');
+  const make = (revealResult) => {
+    const calls = { reveal: [], clipboard: [], toasts: [] };
+    let releaseReveal;
+    const revealPrivacy = (key, opts) => {
+      calls.reveal.push([key, opts]);
+      if (revealResult === 'hang') return new Promise(res => { releaseReveal = () => res(true); });
+      return Promise.resolve(revealResult);
+    };
+    const copyContentGated = new Function('revealPrivacy', 'copyTextToClipboard', 'showToast', 't',
+      `${block}; return copyContentGated;`)(
+      revealPrivacy,
+      async (text) => { calls.clipboard.push(text); return true; },
+      (msg, kind) => { calls.toasts.push([msg, kind]); },
+      (k) => k);
+    return { calls, copyContentGated, release: () => releaseReveal && releaseReveal() };
+  };
+
+  // Masked + refusal: the gate is consulted with the item's key and
+  // its masked verdict, and nothing reaches the clipboard or a toast.
+  const refused = make(false);
+  assert(await refused.copyContentGated({ key: 'list_items:i1', masked: true, text: 'secret' }) === false,
+    'a refused copy resolves false');
+  assert(refused.calls.reveal.length === 1 && refused.calls.reveal[0][0] === 'list_items:i1'
+    && refused.calls.reveal[0][1].masked === true && refused.calls.reveal[0][1].rerender === false,
+    'a masked copy goes through revealPrivacy with rerender off');
+  assert(refused.calls.clipboard.length === 0, 'a refused copy writes nothing to the clipboard');
+  assert(refused.calls.toasts.length === 0, 'a refused copy shows no toast');
+
+  // Masked + pass: the real text is copied and the success toast fires.
+  const passed = make(true);
+  assert(await passed.copyContentGated({ key: 'todos:t1', masked: true, text: 'a\nb' }) === true,
+    'an unlocked copy resolves true');
+  assert(passed.calls.clipboard.join() === 'a\nb', 'the clipboard receives the exact payload');
+  assert(passed.calls.toasts.length === 1 && passed.calls.toasts[0][0] === 'common.copied'
+    && passed.calls.toasts[0][1] === 'success', 'the Copied toast fires once');
+
+  // Visible: no gate prompt (masked false) and the copy is direct.
+  const visible = make(true);
+  assert(await visible.copyContentGated({ key: 'habits:h1', masked: false, text: 'Run' }) === true,
+    'a visible copy resolves true');
+  assert(visible.calls.reveal[0][1].masked === false, 'a visible item passes masked:false to the gate');
+  assert(visible.calls.clipboard.join() === 'Run', 'a visible item copies directly');
+
+  // One copy per item at a time: a second call while the first is
+  // still at the gate is dropped, not queued.
+  const busy = make('hang');
+  const first = busy.copyContentGated({ key: 'todos:t9', masked: true, text: 'x' });
+  assert(await busy.copyContentGated({ key: 'todos:t9', masked: true, text: 'x' }) === false,
+    'a concurrent copy of the same item is dropped');
+  busy.release();
+  assert(await first === true && busy.calls.clipboard.length === 1, 'the first copy lands exactly once');
+});
+
+test('item content copy is wired into every item row cluster and delegation', () => {
+  const btn = (type) => `data-action="copy-item-content" data-content-type="${type}"`;
+  assert(jsFiles['todos.js'].includes(btn('todo')), 'the TODO actions cluster carries the copy-content button');
+  assert(jsFiles['habits.js'].includes(btn('habit')), 'the habit actions cluster carries the copy-content button');
+  assert(jsFiles['lists.js'].includes(btn('listitem')), 'the list item row carries the copy-content button');
+  assert((jsFiles['welcome.js'].match(/data-action="copy-item-content"/g) || []).length === 2,
+    'the Welcome focus rows (TODO + habit) carry it too');
+  for (const f of ['todos.js', 'lists.js', 'habits.js']) {
+    assert(jsFiles[f].includes('copyContentGated({'), `${f}: the handler runs the gated copy`);
+    assert(jsFiles[f].includes("t('common.copy_content')"), `${f}: the button label comes from i18n`);
+  }
+  assert(jsFiles['todos.js'].includes('window.copyTodoContent = async'), 'todos expose their copy handler');
+  assert(jsFiles['lists.js'].includes('window.copyListItemContent = async'), 'lists expose their copy handler');
+  assert(jsFiles['habits.js'].includes('window.copyHabitContent = async'), 'habits expose their copy handler');
+  assert(jsFiles['utils.js'].includes('window.copyItemContent = copyItemContent'),
+    'utils exposes the type dispatcher delegation calls');
+  const delegation = jsFiles['delegation.js'];
+  assert(delegation.includes("case 'copy-item-content': callWindow('copyItemContent', [el.dataset.contentType, getId(el), el]);"),
+    'delegation routes copy-item-content by content type');
+  const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
+  assert(allowed.includes("'copy-item-content': 1"), 'copying content is allowed in read-only mode, like copy link');
+  // One clipboard implementation: the fallback lives in utils only,
+  // and the list JSON export delegates to it instead of its own copy.
+  assert((jsFiles['utils.js'].match(/execCommand\('copy'\)/g) || []).length === 1,
+    'the textarea fallback exists once, in copyTextToClipboard');
+  assert(!jsFiles['lists.js'].includes('execCommand'), 'lists.js has no clipboard implementation of its own');
+  assert(jsFiles['lists.js'].includes('await copyTextToClipboard(text);'),
+    'copyListJsonText delegates to the shared clipboard helper');
+  for (const label of ['Copy content', 'Copier le contenu', 'Copiar contenido']) {
+    assert(jsFiles['i18n.js'].includes(`copy_content: '${label}'`), `i18n carries the button label: ${label}`);
+  }
 });
 
 // ===================================================================
@@ -12439,6 +12553,203 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db.close();
     });
 
+    // ===================================================================
+    // PER-BUCKET ADD POSITION (2.43.0) — the pure half, the column, the
+    // migration, and the two surfaces' wiring. Habits and Memory are
+    // excluded by design: due-date order and the review queue leave
+    // nothing for a landing spot to decide.
+    // ===================================================================
+    test('add position: pure helpers resolve the setting and the landing sort', async () => {
+      const ap = await import(pathToFileURL(path.join(JS_DIR, 'add-position-pure.js')).href);
+      assert(ap.normalizeAddPosition('top') === 'top' && ap.normalizeAddPosition('bottom') === 'bottom',
+        'the two explicit positions pass through');
+      for (const v of [null, undefined, '', 'TOP', 'inherit', 0, {}]) {
+        assert(ap.normalizeAddPosition(v) === null, 'anything else must read as unset');
+      }
+      assert(ap.bucketAddPosition({ add_position: 'top' }, 'bottom') === 'top',
+        'a set bucket wins over the surface default');
+      assert(ap.bucketAddPosition({}, 'bottom') === 'bottom' && ap.bucketAddPosition(null, 'top') === 'top',
+        'an unset bucket falls back to the surface default');
+      assert(ap.bucketAddPosition({ add_position: 'sideways' }, 'bottom') === 'bottom',
+        'a value the app cannot mean falls back too');
+
+      const items = [{ sort_order: 3 }, { sort_order: -2 }, { sort_order: 7 }, {}];
+      assert(ap.addPositionSortOrder(items, 'top') === -3, 'top lands one below the current minimum');
+      assert(ap.addPositionSortOrder(items, 'bottom') === 8, 'bottom lands one above the current maximum');
+      assert(ap.addPositionSortOrder([], 'top') === 0 && ap.addPositionSortOrder([], 'bottom') === 0,
+        'an empty bucket starts at 0 either way');
+      // The defaults reproduce the historic formulas exactly on a
+      // non-empty bucket: Lists appended max + 1, TODOs prepended min − 1.
+      const orders = items.map(i => i.sort_order || 0);
+      assert(ap.addPositionSortOrder(items, 'bottom') === Math.max(...orders) + 1,
+        'bottom is the historic Lists append');
+      assert(ap.addPositionSortOrder(items, 'top') === Math.min(...orders) - 1,
+        'top is the historic TODO prepend');
+    });
+
+    test('add position: column and migration 2.43.0 on both backends, excluded surfaces untouched', async () => {
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      for (const table of ['lists', 'todo_categories']) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(start >= 0, `schema.sql missing ${table}`);
+        const ddl = schema.slice(start, schema.indexOf(');', start));
+        assert(/\n {2}add_position TEXT,/.test(ddl), `${table} must carry a nullable add_position column`);
+        assert(!/add_position TEXT[^,\n]*CHECK/.test(ddl) && !ddl.includes('add_position TEXT DEFAULT'),
+          `${table}.add_position must not carry a CHECK or a default — NULL is the surface default`);
+      }
+      for (const table of ['habit_categories', 'flashcard_decks']) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(!schema.slice(start, schema.indexOf(');', start)).includes('add_position'),
+          `${table} is not manually ordered, so it gets no add_position column`);
+      }
+      const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(local.includes("'2.43.0':"), 'local migrations must include 2.43.0');
+      assert(local.includes('ALTER TABLE lists ADD COLUMN add_position TEXT;')
+        && local.includes('ALTER TABLE todo_categories ADD COLUMN add_position TEXT;'),
+        'the local migration must add add_position to both bucket tables');
+      assert(!/2\.43\.0[\s\S]*?UPDATE (lists|todo_categories)/.test(local),
+        'no backfill — NULL already means the historic behaviour');
+      const driveSrc = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+      assert(driveSrc.includes("'2.43.0':"), 'drive migrations must include 2.43.0');
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/add-position-pure.js'"),
+        'sw.js precache must include add-position-pure.js, or the PWA won\'t boot offline');
+
+      const { DRIVE_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+      const store = {
+        lists: [
+          { id: 'keep-top', add_position: 'top' },
+          { id: 'keep-bottom', add_position: 'bottom' },
+          { id: 'keep-null', add_position: null },
+          { id: 'scrub-word', add_position: 'middle' },
+          { id: 'scrub-number', add_position: 1 },
+          { id: 'missing', name: 'no key at all' },
+        ],
+        todo_categories: [{ id: 'c1', add_position: 'bottom' }, { id: 'c2', add_position: 'up' }],
+        settings: [{ key: 'schema_version', value: '2.42.0' }],
+      };
+      await DRIVE_MIGRATIONS['2.43.0'](store);
+      const listsById = Object.fromEntries(store.lists.map(r => [r.id, r]));
+      assert(listsById['keep-top'].add_position === 'top' && listsById['keep-bottom'].add_position === 'bottom',
+        'real settings survive the Drive migration');
+      assert(listsById['keep-null'].add_position === null, 'an explicit null stays null');
+      assert(listsById['scrub-word'].add_position === null && listsById['scrub-number'].add_position === null,
+        'values the app cannot mean scrub to null, which is how it read them anyway');
+      assert(!('add_position' in listsById.missing), 'missing stays missing');
+      assert(store.todo_categories[0].add_position === 'bottom' && store.todo_categories[1].add_position === null,
+        'todo_categories scrub the same way');
+      assert(store.settings[0].value === '2.42.0', 'the migration must never touch schema_version');
+      await DRIVE_MIGRATIONS['2.43.0']({});
+      await DRIVE_MIGRATIONS['2.43.0']({ lists: null, todo_categories: 'nope' });
+
+      let Database;
+      try {
+        ({ Database } = await import('bun:sqlite'));
+      } catch {
+        console.log('  (skip: bun:sqlite unavailable for the local half of 2.43.0)');
+        return;
+      }
+      const { LOCAL_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'local-migrations.js')).href);
+      const db = new Database(':memory:');
+      db.exec('CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT);');
+      db.exec('CREATE TABLE todo_categories (id TEXT PRIMARY KEY, name TEXT);');
+      db.exec("INSERT INTO lists VALUES ('l1', 'keep me');");
+      db.exec(LOCAL_MIGRATIONS['2.43.0']);
+      for (const table of ['lists', 'todo_categories']) {
+        const col = db.prepare(`PRAGMA table_info(${table})`).all().find(c => c.name === 'add_position');
+        assert(col && col.type === 'TEXT' && col.notnull === 0 && col.dflt_value === null,
+          `${table}.add_position must be nullable TEXT with no default`);
+      }
+      const row = db.prepare("SELECT name, add_position FROM lists WHERE id = 'l1'").get();
+      assert(row.name === 'keep me' && row.add_position === null,
+        'existing rows keep their data and start on the surface default');
+      db.close();
+    });
+
+    test('add position: quick-add wiring on Lists and TODOs, nowhere else', () => {
+      const listsSrc = fs.readFileSync(path.join(JS_DIR, 'lists.js'), 'utf-8');
+      const todosSrc = fs.readFileSync(path.join(JS_DIR, 'todos.js'), 'utf-8');
+      const habitsSrc = fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8');
+      const flashSrc = fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8');
+      const delegationSrc = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+      // Each quick-add reads its bucket's setting with its own historic
+      // default: Lists bottom, TODOs top. Share-from-add is the same
+      // quick-add row, so its pointer lands by the same rule.
+      assert(listsSrc.includes("bucketAddPosition(listRow, 'bottom')"),
+        'lists quick-add must read the bucket setting with the bottom default');
+      assert(listsSrc.includes("bucketAddPosition(listObj, 'bottom')"),
+        'lists share-from-add must land by the same rule');
+      assert(todosSrc.includes("bucketAddPosition(cat, 'top')"),
+        'todos quick-add (and share-from-add) must read the category setting with the top default');
+      assert((todosSrc.match(/addPositionSortOrder\(pendingTodos, bucketAddPosition\(cat, 'top'\)\)/g) || []).length === 2,
+        'both todos creation paths — quick-add and share-from-add — must use the rule');
+      // The header entry on both surfaces; TODOs skip protected rows,
+      // whose add_position could never stick (the privacy rule).
+      assert(listsSrc.includes("addPositionBtn(list, 'bottom', 'toggle-list-add-position'"),
+        'the lists bucket header must carry the add-position entry');
+      assert(todosSrc.includes("cat.is_protected ? '' : addPositionBtn(cat, 'top', 'toggle-todo-add-position'"),
+        'the todos header entry must skip protected categories');
+      // The flips write the bucket row through the adapter, behind a
+      // per-bucket pending set (AGENTS 1.2).
+      assert(listsSrc.includes("from('lists').update({ add_position: next })") && listsSrc.includes('_pendingAddPosition'),
+        'the lists flip must update the row behind the pending set');
+      assert(todosSrc.includes("from('todo_categories').update({ add_position: next })") && todosSrc.includes('_pendingAddPosition'),
+        'the todos flip must update the row behind the pending set');
+      assert(delegationSrc.includes("case 'toggle-list-add-position': callWindow('toggleListAddPosition'")
+        && delegationSrc.includes("case 'toggle-todo-add-position': callWindow('toggleTodoAddPosition'"),
+        'delegation must route both header actions');
+      // Excluded surfaces grow nothing.
+      assert(!habitsSrc.includes('add_position') && !habitsSrc.includes('addPosition'),
+        'habits are ordered by due date — no add-position setting');
+      assert(!flashSrc.includes('add_position') && !flashSrc.includes('addPosition'),
+        'flashcards are ordered by the review queue — no add-position setting');
+      // Both labels exist in all three languages.
+      const i18nSrc = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
+      assert((i18nSrc.match(/add_position_top:/g) || []).length === 3
+        && (i18nSrc.match(/add_position_bottom:/g) || []).length === 3,
+        'add_position labels must exist in EN, FR and ES');
+    });
+
+    test('add position: the field round-trips through backup restore paths', async () => {
+      const { createDemoAdapter } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'js', 'adapters', 'demo.js')).href);
+      const { materializeDemoCategories } =
+        await import(pathToFileURL(path.join(JS_DIR, 'demo-categories.js')).href);
+      // Backup exports whole rows (BACKUP_TABLES in main.js enumerates
+      // both bucket tables), so the field rides with no list to update;
+      // what has to be proven is that the restore paths keep it.
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      const backupTables = mainSrc.slice(mainSrc.indexOf('const BACKUP_TABLES'), mainSrc.indexOf('];', mainSrc.indexOf('const BACKUP_TABLES')));
+      assert(backupTables.includes("'lists'") && backupTables.includes("'todo_categories'"),
+        'backup must enumerate both bucket tables');
+
+      const adapter = createDemoAdapter({
+        lists: [{ id: 'l1', name: 'A', add_position: 'top' }, { id: 'l2', name: 'B' }],
+        todo_categories: [{ id: 'c1', name: 'Work', kind: 'bucket', parent_id: null, add_position: 'bottom' }],
+        settings: [],
+      });
+      const { data: lists } = await adapter.from('lists').select('*');
+      assert(lists.find(r => r.id === 'l1').add_position === 'top',
+        'a restored list keeps its setting');
+      assert(!('add_position' in lists.find(r => r.id === 'l2')),
+        'a restored list without the field stays without it — absent is the default');
+      const { error } = await adapter.from('lists').update({ add_position: 'bottom' }).eq('id', 'l2');
+      assert(!error, 'the flip write must succeed on the demo adapter');
+      const { data: flipped } = await adapter.from('lists').select('add_position').eq('id', 'l2').single();
+      assert(flipped.add_position === 'bottom', 'the flipped value reads back');
+
+      // Category tables are reinstated verbatim on a demo restore
+      // (materializeDemoCategories, preserve path) — the field rides.
+      const store = { todo_categories: [], habit_categories: [], flashcard_decks: [] };
+      materializeDemoCategories(store, {
+        todo_categories: [{ id: 'bk-c1', name: 'Work', kind: 'bucket', parent_id: null, sort_order: 0, add_position: 'top' }],
+      }, { preserveTables: ['todo_categories', 'habit_categories', 'flashcard_decks'] });
+      assert(store.todo_categories.find(r => r.id === 'bk-c1')?.add_position === 'top',
+        'a restored category keeps its setting through materialization');
+    });
+
     test('server: a fresh database is stamped current, not replayed from 1.0.0', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf-8');
       // schema.sql builds a fresh database at today's shape. Stamping it
@@ -20506,6 +20817,50 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(retried2.status === 'sent' && retried2.sent_at === failed2.sent_at,
       'back to joined, the author retries and it lands, same send time');
 
+    // Replies: the quote snapshot rides the reply itself — target id,
+    // author identity, a bounded one-line excerpt — frozen at send,
+    // so the original's fate cannot touch it.
+    clock = T(12);
+    const target = await other.sendMessage('g', '  multi\nline   words ' + 'y'.repeat(200));
+    const reply = await self.sendMessage('g', 'answering you', {
+      reply: { id: target.id, author_id: target.author_id, author_name: target.author_name, excerpt: gm.replyExcerpt(target.text) },
+    });
+    assert(reply.reply_to?.id === target.id && reply.reply_to.author_id === 'other'
+      && reply.reply_to.excerpt.length === gm.REPLY_EXCERPT_MAX && !reply.reply_to.excerpt.includes('\n'),
+      'a reply stores the target id, its author and a bounded one-line excerpt');
+    assert(gm.replyExcerpt('  a\n\n b\t c ') === 'a b c', 'the excerpt collapses whitespace to one line');
+    const plain = await self.sendMessage('g', 'no quote here');
+    assert(!('reply_to' in plain), 'a message without a reply carries no reply_to at all');
+    const crafted = await self.sendMessage('g', 'crafted', { reply: { id: 42, excerpt: 'x'.repeat(900) } });
+    assert(!('reply_to' in crafted), 'a non-string target id drops the reference, never the message');
+    const fat = await self.sendMessage('g', 'fat excerpt',
+      { reply: { id: target.id, author_id: 'other', author_name: 'Other', excerpt: 'z'.repeat(900) } });
+    assert(fat.reply_to.excerpt.length === gm.REPLY_EXCERPT_MAX, 'a smuggled excerpt is re-bounded at the send gate');
+    // The sanitize gate on read: a valid reference survives (excerpt
+    // re-bounded), a malformed one is dropped and the row stands.
+    const [keptRef] = gm.sanitizeMessages([{ ...row('s1', 'other', 13),
+      reply_to: { id: 'm3', author_id: 'creator', author_name: 'Creator', excerpt: 'q'.repeat(300) } }]);
+    assert(keptRef.reply_to?.id === 'm3' && keptRef.reply_to.excerpt.length === gm.REPLY_EXCERPT_MAX,
+      'a downloaded reply reference survives sanitize, excerpt re-bounded');
+    const [droppedRef] = gm.sanitizeMessages([{ ...row('s2', 'other', 13), reply_to: { author_id: 'creator' } }]);
+    assert(!('reply_to' in droppedRef) && droppedRef.id === 's2',
+      'a downloaded reference without an id is dropped, the row stands');
+    // The original is deleted; the quote is untouched.
+    await other.deleteMessage('g', target.id);
+    assert(self.getMessages('g').find(m => m.id === reply.id).reply_to.excerpt === reply.reply_to.excerpt,
+      'deleting the original leaves the reply\'s snapshot intact');
+    // A failed reply send retries with its reference still on the row.
+    failFlush = true;
+    const failErr = await errOf(self.sendMessage('g', 'reply that fails',
+      { reply: { id: 'm3', author_id: 'creator', author_name: 'Creator', excerpt: 'words' } }));
+    failFlush = false;
+    const failedReply = self.getMessages('g').find(m => m.id === failErr.messageId);
+    assert(failedReply.status === 'failed' && failedReply.reply_to?.id === 'm3',
+      'a failed reply keeps its reference while it waits');
+    const retriedReply = await self.retryMessage('g', failErr.messageId);
+    assert(retriedReply.status === 'sent' && retriedReply.reply_to?.id === 'm3',
+      'the retry carries the same reference, no second telling');
+
     // Delete: author or creator, hard, no tombstone; failure restores.
     assert((await errOf(other.deleteMessage('g', 'fixed')))?.code === 'message_forbidden',
       'a third member cannot delete my message');
@@ -20903,6 +21258,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
     assert(allowed.includes("'groups-messages-jump': 1") && !allowed.includes('groups-message-send')
       && !allowed.includes('groups-message-delete'), 'read-only may jump, never write');
+    // Replies: the button rides the one actions row (hover-revealed
+    // with edit and delete on desktop), the aim is a bar painted in
+    // place over the composer — never a wholesale composer repaint —
+    // and the bubble renders the stored snapshot, excerpt escaped.
+    for (const action of ['groups-message-reply', 'groups-message-reply-cancel', 'groups-message-quote-jump']) {
+      assert(delegation.includes(`'${action}'`), `delegation routes ${action}`);
+    }
+    assert(allowed.includes("'groups-message-quote-jump': 1") && !allowed.includes("'groups-message-reply': 1")
+      && !allowed.includes('groups-message-reply-cancel'), 'read-only may jump to a quote, never aim one');
+    assert(groups.includes("lucideIcon('reply'") && groups.includes('groups-message-quote')
+      && groups.includes('esc(message.reply_to.excerpt)') && groups.includes('_quoteAuthorName')
+      && groups.includes('_replyBarHtml') && groups.includes('_paintReplyBar')
+      && groups.includes('...(reply ? { reply } : {})') && groups.includes('groupsMessageQuoteJump'),
+      'reply button, snapshot quote, composer bar and jump are all wired');
+    assert(groups.includes('groups-message-reply-gutter') && groups.includes('REPLY_SWIPE_THRESHOLD_PX = 64')
+      && groups.includes('_onBubbleTouchMove') && groups.includes("closest('.groups-conversation[data-group-id]')")
+      && jsFiles['main.js'].includes("scope === 'message'") && jsFiles['utils.js'].includes('message = false'),
+      'swipe-to-reply: the bubble drag, its gutter, and the one swipe decision yielding the bubble scope');
+    assert(styleCss.includes('.groups-conversation .groups-message{touch-action:pan-y;}'),
+      'conversation rows hand vertical travel to the scroll and keep horizontal travel for the drag');
     assert(groups.includes('state.readOnlyMode') && groups.includes('messages_read_only'),
       'the composer says read-only instead of failing on send');
     const convCode = groups.slice(groups.indexOf('// ── Conversation ──'), groups.indexOf('/** Switch the detail subview'));
@@ -20951,7 +21326,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const src = jsFiles['announcements.js'];
     assert(!src.includes('fetch(') && !src.includes('XMLHttpRequest') && !src.includes('WebSocket'),
       'announcements ship with the app — no network read, ever');
-    assert(m.ANNOUNCEMENTS.length >= 1 && m.TIPS.length === 4, 'the first announcement and the four first tips');
+    assert(m.ANNOUNCEMENTS.length >= 1 && m.TIPS.length === 5, 'the first announcement and the five first tips');
     for (const a of m.ANNOUNCEMENTS) {
       assert(a.id && a.sent_at && !Number.isNaN(Date.parse(a.sent_at)), 'announcement: stable id and a release-date stamp');
       for (const lang of ['en', 'fr', 'es']) assert(a.text[lang]?.length > 20, `announcement text in ${lang}`);
@@ -20965,9 +21340,59 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       for (const lang of ['en', 'fr', 'es']) {
         assert(tip.title[lang] && tip.text[lang], `tip ${tip.id} speaks ${lang}`);
       }
-      assert(['drag', 'link', 'itemdrag', 'birthday'].includes(tip.scene), `tip ${tip.id} names a drawn scene`);
+      assert(['drag', 'link', 'itemdrag', 'birthday', 'privacy'].includes(tip.scene), `tip ${tip.id} names a drawn scene`);
     }
-    assert(m.TIPS[0].id === 'drag-buckets' && m.TIPS[1].id === 'markdown-link' && m.TIPS[2].id === 'drag-items' && m.TIPS[3].id === 'add-birthday', 'the four decided tips, in order');
+    assert(m.TIPS[0].id === 'drag-buckets' && m.TIPS[1].id === 'markdown-link' && m.TIPS[2].id === 'drag-items' && m.TIPS[3].id === 'add-birthday' && m.TIPS[4].id === 'hide-and-biometrics', 'the five decided tips, in order');
+    // Tip bodies are short structured blocks, never one blob:
+    // the privacy tip — the longest — splits into its three
+    // blocks (hide, reveal, guard) in every language, and the
+    // card renders each blank-line block as its own paragraph.
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(m.TIPS[4].text[lang].split('\n\n').length === 3,
+        `tip hide-and-biometrics: three blocks in ${lang}`);
+    }
+    // The privacy tip's blocks carry the structure subset: a
+    // numbered bold lead-in and one inline icon token each, in
+    // every language. The other four tips carry no markers at
+    // all, so the subset leaves their rendered HTML unchanged.
+    const tipIcons = await import(pathToFileURL(path.join(JS_DIR, 'icons.js')).href);
+    const iconFor = name => tipIcons.lucideIcon(name, 15, 'currentColor');
+    const leadIcons = ['eye-off', 'eye', 'lock'];
+    for (const lang of ['en', 'fr', 'es']) {
+      m.TIPS[4].text[lang].split('\n\n').forEach((block, i) => {
+        assert(block.startsWith(`**${i + 1}. `) && block.includes(`[icon:${leadIcons[i]}]`),
+          `tip hide-and-biometrics: block ${i + 1} leads with its number, bold and icon in ${lang}`);
+      });
+    }
+    for (const tip of m.TIPS.slice(0, 4)) {
+      for (const lang of ['en', 'fr', 'es']) {
+        assert(!tip.text[lang].includes('**') && !tip.text[lang].includes('[icon:'),
+          `tip ${tip.id} carries no structure markers in ${lang} — its card renders as before`);
+        assert(m.tipInlineHtml(tip.text[lang], iconFor) === tip.text[lang],
+          `tip ${tip.id}: marker-free text passes tipInlineHtml unchanged in ${lang}`);
+      }
+    }
+    // tipInlineHtml parses on ESCAPED text: bold pairs become
+    // <strong>, an unmatched ** stays literal, escaped HTML stays
+    // escaped (the parser opens no way back to live markup), and
+    // an icon token renders only for a glyph the resolver knows.
+    assert(m.tipInlineHtml('a **bold** b', iconFor) === 'a <strong>bold</strong> b',
+      'tipInlineHtml: a bold pair becomes <strong>');
+    assert(m.tipInlineHtml('a ** b', iconFor) === 'a ** b',
+      'tipInlineHtml: a stray ** stays literal');
+    assert(m.tipInlineHtml('**a** and **', iconFor) === '<strong>a</strong> and **',
+      'tipInlineHtml: a trailing unmatched ** stays literal');
+    assert(m.tipInlineHtml('&lt;b&gt;not markup&lt;/b&gt;', iconFor) === '&lt;b&gt;not markup&lt;/b&gt;',
+      'tipInlineHtml: escaped HTML stays escaped — no live markup out');
+    const eyeOffHtml = m.tipInlineHtml('x [icon:eye-off] y', iconFor);
+    assert(eyeOffHtml.includes('<svg') && eyeOffHtml.includes(tipIcons.LUCIDE_PATHS['eye-off'].slice(0, 40)) && !eyeOffHtml.includes('[icon:'),
+      'tipInlineHtml: [icon:eye-off] renders the real eye-off glyph from icons.js');
+    assert(m.tipInlineHtml('x [icon:no-such-glyph] y', iconFor) === 'x [icon:no-such-glyph] y',
+      'tipInlineHtml: an unknown glyph name stays literal, never vanishes');
+    assert(m.tipInlineHtml('**1. Hide [icon:eye-off]**', iconFor).startsWith('<strong>1. Hide <svg'),
+      'tipInlineHtml: an icon token inside a bold span still renders');
+    assert(jsFiles['groups.js'].includes('tipInlineHtml(esc(block)'),
+      'groups.js: tip blocks are escaped BEFORE the structure subset parses them');
     // The first announcement invites the reader to the tips, in
     // every language, through the Tips view's own URL.
     for (const lang of ['en', 'fr', 'es']) {
@@ -21007,10 +21432,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(m.unreadAnnounceCount('welcome-1') === m.ANNOUNCEMENTS.length - 1, 'the cursor counts what follows it');
     assert(m.unreadAnnounceCount('ghost') === m.ANNOUNCEMENTS.length, 'an unknown cursor unreads all');
     // Tips: unseen first, seen after, standing order inside each side.
-    assert(JSON.stringify(m.orderedTips([]).map(t => t.id)) === '["drag-buckets","markdown-link","drag-items","add-birthday"]', 'all unseen: bundled order');
-    assert(JSON.stringify(m.orderedTips(['drag-buckets']).map(t => t.id)) === '["markdown-link","drag-items","add-birthday","drag-buckets"]',
+    assert(JSON.stringify(m.orderedTips([]).map(t => t.id)) === '["drag-buckets","markdown-link","drag-items","add-birthday","hide-and-biometrics"]', 'all unseen: bundled order');
+    assert(JSON.stringify(m.orderedTips(['drag-buckets']).map(t => t.id)) === '["markdown-link","drag-items","add-birthday","hide-and-biometrics","drag-buckets"]',
       'a seen tip steps behind the unseen ones');
-    assert(m.unseenTipCount(['drag-buckets']) === 3 && m.unseenTipCount(['drag-buckets', 'markdown-link', 'drag-items', 'add-birthday']) === 0,
+    assert(m.unseenTipCount(['drag-buckets']) === 4 && m.unseenTipCount(['drag-buckets', 'markdown-link', 'drag-items', 'add-birthday', 'hide-and-biometrics']) === 0,
       'the unseen count is the pill');
     // The settings round-trip, against a fake personal db: one key,
     // one blob — the same store the routing rules use.
@@ -21100,8 +21525,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // is cut, to the zone the tip's action plays in), so the
       // window height is per-scene while the frame inside it is
       // one and the same phone.
-      const phoneCrops = { drag: '0 0 300 491', link: '0 0 300 281', itemdrag: '0 0 300 375', birthday: '0 0 300 419' };
-      for (const s of ['drag', 'link', 'itemdrag', 'birthday']) {
+      const phoneCrops = { drag: '0 0 300 491', link: '0 0 300 281', itemdrag: '0 0 300 375', birthday: '0 0 300 419', privacy: '0 0 300 379' };
+      for (const s of ['drag', 'link', 'itemdrag', 'birthday', 'privacy']) {
         const ph = m.tipSceneSvg(s, 'phone', labels);
         assert(ph.includes(`viewBox="${phoneCrops[s]}"`)
           && ph.includes('stroke="#000" stroke-width="2.18"')
@@ -21149,6 +21574,45 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(bday.includes('<animate attributeName="x" calcMode="discrete"')
         && !bday.includes('calcMode="linear"'),
         `birthday scene (${variant}): the name cursor steps with its letters`);
+      // The privacy scene: the Work bucket whole — its header
+      // overflow (Copy link, Privacy on screen, Delete), the
+      // three-state popover with the app's own hints, the masked
+      // rendering (the fixed dots and the eye, the item's words
+      // gone from the frame's text), the gate-enabling beat (the
+      // header menu's Settings row, the Settings sheet on
+      // General with the gate group — its label, hint and Turn
+      // on button, then the On line — and the gate-on toast),
+      // and the platform's prompt, twice: enrolment over the
+      // sheet, then the reveal.
+      const priv = m.tipSceneSvg('privacy', variant, labels);
+      assert(priv.includes('groups-tip-scene-' + variant) && priv.includes('••••••••')
+        && priv.includes('Privacy on screen') && priv.includes('Hidden')
+        && priv.includes('Mask the content until you reveal it')
+        && priv.includes('Copy link') && priv.includes('Face ID')
+        && priv.includes('Prepare slides for the standup')
+        && priv.includes('class="ts-anim"') && priv.includes('class="ts-static"'),
+        `privacy scene (${variant}): overflow, popover, masked dots and the biometric prompt`);
+      assert(priv.includes('Toggle theme') && priv.includes('Settings') && priv.includes('Disconnect')
+        && priv.includes('BIOMETRIC GATE FOR HIDDEN ITEMS')
+        && priv.includes('Turn on for this device') && priv.includes('Remove credential')
+        && priv.includes('Biometric gate on for this device')
+        && (priv.split('Face ID').length - 1) >= 3,
+        `privacy scene (${variant}): the Settings beat — header menu, gate group off and on, enrolment and reveal prompts`);
+      // The phone Settings sheet follows the real ≤540px layout:
+      // the container at 92vw of the screen, its nav row clipped
+      // at the sheet's inner edge (the real row scrolls inside
+      // the padding box) — a longer language's later tabs cut
+      // inside the sheet, never at the phone's outer edge.
+      if (variant === 'phone') {
+        assert(priv.includes('x="15.68"') && priv.includes('width="268.64"')
+          && priv.includes('clipPath id="ppSetNav"') && priv.includes('clip-path="url(#ppSetNav)"'),
+          'privacy scene (phone): the Settings sheet at 92vw, its nav row clipped inside the sheet');
+      }
+      // The privacy scene plays on fades alone — nothing in it
+      // translates — so its loop is animate-only, still SMIL on a
+      // loop with the reduced-motion still alongside.
+      assert(priv.includes('repeatCount="indefinite"') && !priv.includes('animateTransform'),
+        `privacy scene (${variant}): a fade-only SMIL loop`);
       // The scenes play: pure SMIL on a loop (the README gallery
       // technique), each carrying a still for reduced-motion readers,
       // which the stylesheet swaps in.
@@ -21299,6 +21763,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(pane.includes('groups-messages-log') && pane.includes('announce_read_only') && !pane.includes('textarea')
       && !pane.includes('groupsMessageSend') && !pane.includes('data-action="groups-message-send"'),
       'the log and a read-only notice — no composer, no send path');
+    const annMsg = groups.slice(groups.indexOf('function _announceMessageHtml'), groups.indexOf('function announceLogHtml'));
+    assert(!annMsg.includes('groups-message-reply') && !annMsg.includes('groups-message-quote'),
+      'announcement bubbles carry no reply affordance and no quote');
     // The pane is a reading pane, not a chat: its log top-anchors and
     // opening it lands at the top, while the shared log rule (pinned
     // in the conversation test above) keeps real conversations

@@ -53,7 +53,7 @@
     'navigate-to-todo-section': 1, 'navigate-to-habit-section': 1, 'navigate-to-list-section': 1,
     'toggle-section-chips': 1, 'open-actions-menu': 1,
     'navigate-to-flash-deck': 1, 'navigate-to-flash-section': 1, 'open-habit-history': 1,
-    'copy-item-link': 1, 'export-list-json-copy': 1, 'export-list-json-download': 1,
+    'copy-item-link': 1, 'copy-item-content': 1, 'export-list-json-copy': 1, 'export-list-json-download': 1,
     'show-todo-general-card': 1, 'calendar-prev': 1, 'calendar-next': 1, 'calendar-today': 1,
     'welcome-cal-nav': 1, 'welcome-cal-today': 1,
     'toggle-calendar-filter': 1, 'open-welcome-birthday': 1, 'set-calendar-view': 1,
@@ -61,7 +61,7 @@
     'open-calendar-day': 1, 'calendar-day-nav': 1, 'toggle-calendar-add': 1, 'navigate-to-list': 1,
     'sharing-copy-code': 1, 'sharing-copy-link': 1, 'sharing-copy-member-code': 1,
     'sharing-copy-member-link': 1, 'sharing-copy-code-value': 1, 'sharing-copy-link-value': 1,
-    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'groups-subview': 1, 'groups-messages-jump': 1, 'groups-message-seen': 1, 'welcome-open-habit-history': 1,
+    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'groups-subview': 1, 'groups-messages-jump': 1, 'groups-message-seen': 1, 'groups-message-quote-jump': 1, 'welcome-open-habit-history': 1,
     'groups-announce-subview': 1, 'groups-tip-step': 1, 'groups-tip-goto': 1,
     'scroll-to-welcome-bucket': 1, 'go-to-practice': 1, 'go-to-revise': 1,
     'expand-meta': 1, 'privacy-reveal': 1, 'collapse-meta': 1, 'dismiss-schema-banner': 1,
@@ -170,6 +170,7 @@
       case 'add-todo-to-category': break; // textarea only — creation handled on Enter keydown, not click
       case 'add-todo-from-add-row': { var inp = el.closest('.todo-cat-add')?.querySelector('.todo-cat-input'); if (inp) callWindow('addTodoToCategory', [inp]); } break;
       case 'share-todo-from-add': callWindow('shareTodoFromAdd', [el]); break;
+      case 'toggle-todo-add-position': callWindow('toggleTodoAddPosition', [getCat(el), el]); break;
       case 'share-existing-todo': callWindow('shareExistingTodo', [getId(el), el]); break;
       case 'bulk-share-todo-category': callWindow('bulkShareTodoCategory', [el.dataset.category, el]); break;
       case 'unshare-todo': callWindow('unshareTodo', [getId(el), el]); break;
@@ -310,6 +311,7 @@
       case 'continue-text-same-text': callWindow('continueTextSameText', []); break;
       case 'continue-free-practice': callWindow('continueFreePractice', []); break;
       case 'copy-item-link': callWindow('copyItemLink', [el.dataset.linkType, getId(el), el]); break;
+      case 'copy-item-content': callWindow('copyItemContent', [el.dataset.contentType, getId(el), el]); break;
       case 'open-add-birthday': callWindow('closeCalendarAddMenu', []); callWindow('openAddBirthdayModal', [el.dataset.date]); break;
       case 'handle-avatar-click': callWindow('handleAvatarClick', [getId(el)]); break;
       case 'calendar-prev': callWindow('calendarNav', [-1]); break;
@@ -384,6 +386,7 @@
       case 'delete-list-section': callWindow('deleteListSection', [el.dataset.listId||el.dataset.id||getId(el)]); break;
       case 'open-edit-list': callWindow('openEditListModal', [getId(el)]); break;
       case 'delete-list': callWindow('deleteList', [getId(el)]); break;
+      case 'toggle-list-add-position': callWindow('toggleListAddPosition', [getId(el), el]); break;
       case 'export-list-json-copy': callWindow('exportListJsonCopy', [getId(el)]); break;
       case 'export-list-json-download': callWindow('exportListJsonDownload', [getId(el)]); break;
       case 'quick-add-list-item': callWindow('quickAddListItem', [el.dataset.listId||getId(el)]); break;
@@ -446,6 +449,9 @@
       case 'groups-tip-goto': callWindow('groupsTipGoto', [el.dataset.index]); break;
       case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
       case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
+      case 'groups-message-reply': callWindow('groupsMessageReply', [el.dataset.groupId, el.dataset.messageId]); break;
+      case 'groups-message-reply-cancel': callWindow('groupsMessageReplyCancel', []); break;
+      case 'groups-message-quote-jump': callWindow('groupsMessageQuoteJump', [el.dataset.groupId, el.dataset.messageId]); break;
       case 'groups-message-retry': callWindow('groupsMessageRetry', [el.dataset.groupId, el.dataset.messageId, el]); break;
       case 'groups-message-edit': callWindow('groupsMessageEdit', [el.dataset.groupId, el.dataset.messageId]); break;
       case 'groups-message-edit-save': callWindow('groupsMessageEditSave', [el.dataset.groupId, el.dataset.messageId, el]); break;

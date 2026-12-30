@@ -1,6 +1,6 @@
 import { lucideIcon } from './icons.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY as SHARED_CAT_CONST, SHARED_CATEGORY_COLOR } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress } from './utils.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, fetchAll, backfillCategoryColors, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress, itemCopyText } from './utils.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, pathLabelOf, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, orderKeyOf, compareOrderKeys } from './sections-pure.js';
 import { initItemHoverDelay, initItemDragDrop, scrollToAndHighlight, inlineEditText, initNavBtnReorder, bulkSortOrder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { t, getLang } from './i18n.js';
@@ -10,7 +10,7 @@ import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey }
 import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 import { mountBucketPicker, bucketNodeOption, bucketRootOption, closeBucketPicker } from './bucket-picker.js';
-import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName } from './privacy.js';
+import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, bucketDisplayName, copyContentGated } from './privacy.js';
 import { createRefreshGate } from './refresh-cooldown.js';
 
 // ===================================================================
@@ -1511,6 +1511,7 @@ function habitActionsHtml(habit, opts = {}) {
     ${isShared && !isDraft && !_myCreatedSharedHabitIds.has(habit.shared_id) ? `<button data-action="copy-habit-to-personal" data-id="${esc(habit.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon("copy",16)}</button>` : ''}
     ${canAttach ? `<button data-action="attach-to-habit" data-id="${esc(habit.id)}" title="${t('habits.attach_file')}" aria-label="${t('habits.attach_file')}">${lucideIcon("paperclip",16)}</button>` : ''}
     <button data-action="copy-item-link" data-link-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon("link",16)}</button>
+    <button data-action="copy-item-content" data-content-type="habit" data-id="${esc(habit.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon("copy",16)}</button>
     ${privacyActionBtn('habits', habit)}
     ${editBtn}
     <button data-action="delete-habit" data-id="${esc(habit.id)}" title="${t('common.delete')}">${lucideIcon("trash-2",16)}</button>
@@ -2994,6 +2995,10 @@ const habitAttachments = createAttachmentQueue({
 // otherwise be masked out of existence while the upload runs.
 function habitAttachmentPending(id) { return habitAttachments.pendingFor(id); }
 window.attachToHabit = async (id, el) => { const habit = state.allHabits.find(h => h.id === id); if (!await revealPrivacy(privacyKey('habits', id), { rerender: false, masked: habit ? isMasked(habitPrivacyChain(habit)) : true })) return; return habitAttachments.attach(id, el); };
+// Copying content is gated exactly like attaching: a masked habit
+// must unlock before its real name can leave the app. A habit's
+// content is its name — habits carry no note field.
+window.copyHabitContent = async (id, el) => { const habit = state.allHabits.find(h => h.id === id); if (!habit) return; await copyContentGated({ key: privacyKey('habits', id), masked: isMasked(habitPrivacyChain(habit)), text: itemCopyText(habit.name, null) }); };
 window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el);
 window.cancelHabitAttachment = (id, fileId, el) => habitAttachments.cancel(id, fileId, el);
 window.retryHabitAttachment = (id, fileId, el) => habitAttachments.retry(id, fileId, el);

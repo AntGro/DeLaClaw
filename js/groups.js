@@ -1,6 +1,6 @@
 import { lucideIcon } from './icons.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, SHARED_CATEGORY_COLOR, ALL_TABS } from './state.js';
-import { esc, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, renderMd, applySectionGrid, onColorFor, interactionInProgress, autoResizeTextarea, isDesktopLike } from './utils.js';
+import { esc, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, renderMd, applySectionGrid, onColorFor, interactionInProgress, autoResizeTextarea, isDesktopLike, isTouchDevice } from './utils.js';
 import { createRefreshGate } from './refresh-cooldown.js';
 import { t, getLang } from './i18n.js';
 import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isHabitSnoozed, todoDueState, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
@@ -10,8 +10,8 @@ import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacy
 import { resolveSharedPointers } from './shared-pointers.js';
 import { ROUTING_TYPES, sharedItemOrigin, isOwnSharedItem, matchRoutingRule, ruleMatchesOrigin, validRoutingTarget, loadRoutingRules, saveRoutingRules, sortCursors } from './shared-routing.js';
 import { bucketPickerTriggerHtml, openBucketPicker, closeBucketPicker } from './bucket-picker.js';
-import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor } from './group-messages.js';
-import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
+import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor, replyExcerpt } from './group-messages.js';
+import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, tipInlineHtml, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
 import { updateScrollEdgeShadows } from './item-utils.js';
 
 // ── Pure groups helpers ──
@@ -1127,6 +1127,8 @@ const _sendPending = new Set();     // groupIds whose send has not staged yet
 const _messagePending = new Set();  // message ids with a retry/edit/delete in flight
 let _conversationMe = null;         // { groupId, member } — resolved with the pane
 let _editingMessage = null;         // { groupId, messageId, text }
+let _replyTo = null;                // { groupId, id, author_id, author_name, excerpt } — the quote the next send carries
+let _quoteFlashTimer = null;        // the tap-a-quote highlight's off switch
 let _logRefreshHeld = false;
 let _pollingGroupId = null;
 let _renderedMessageIds = new Set();
@@ -1256,6 +1258,41 @@ export function groupsMessageSeen(groupId) {
   document.getElementById('app').appendChild(overlay);
 }
 
+/** A quoted author's name, resolved exactly like a bubble's byline:
+ *  the roster name while they are a member, the send-time snapshot
+ *  (or the former-member label) after they have gone. */
+function _quoteAuthorName(group, ref) {
+  const member = visibleMembers(group).find(m => m.member_id === ref.author_id);
+  return member ? memberLabel(member) : (ref.author_name || t('groups.routing_former_member'));
+}
+
+/** The composer's reply bar: who is being answered, the excerpt the
+ *  send will quote, and the way out. It lives inside the composer
+ *  wrap, above the input row — in flow, like the composer itself. */
+function _replyBarHtml(group) {
+  if (!_replyTo || _replyTo.groupId !== group.id || !_canWrite(group)) return '';
+  return `<div class="groups-composer-reply">
+      <span class="groups-composer-reply-main">
+        <span class="groups-composer-reply-label">${esc(t('groups.messages_reply_to', _quoteAuthorName(group, _replyTo)))}</span>
+        <span class="groups-composer-reply-excerpt">${esc(_replyTo.excerpt)}</span>
+      </span>
+      <button type="button" class="groups-message-action groups-composer-reply-cancel" data-action="groups-message-reply-cancel" title="${esc(t('groups.messages_reply_cancel'))}" aria-label="${esc(t('groups.messages_reply_cancel'))}">${lucideIcon('x', 14, 'currentColor')}</button>
+    </div>`;
+}
+
+/** Repaint just the reply bar inside the standing composer — the
+ *  composer is never repainted wholesale (a poll must not reach the
+ *  draft, its focus or its caret), so aiming or dropping a reply
+ *  touches this one strip and nothing else. */
+function _paintReplyBar() {
+  const wrap = document.querySelector('#groupsView .groups-composer-wrap');
+  const group = _conversationGroup();
+  if (!wrap || !group) return;
+  wrap.querySelector('.groups-composer-reply')?.remove();
+  const html = _replyBarHtml(group);
+  if (html) wrap.querySelector('.groups-composer')?.insertAdjacentHTML('beforebegin', html);
+}
+
 function _messageHtml(group, message, run = { first: true, last: true }) {
   const me = _myMember(group);
   const mine = !!me && message.author_id === me.member_id;
@@ -1269,10 +1306,24 @@ function _messageHtml(group, message, run = { first: true, last: true }) {
   const canWrite = _canWrite(group);
   const isCreator = !!me && (me.role === 'creator' || me.role === 'owner');
   const editing = _editingMessage?.groupId === group.id && _editingMessage.messageId === message.id;
-  const actions = canWrite && !editing && (mine || isCreator) ? `<span class="groups-message-actions">
+  // Reply is everyone's action — any message in the log can be
+  // answered — where edit stays the author's and delete the author's
+  // or the creator's. All three ride the one actions row, so the
+  // hover reveal on desktop covers reply with the rest.
+  const actions = canWrite && !editing ? `<span class="groups-message-actions">
+      <button type="button" class="groups-message-action" data-action="groups-message-reply" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('groups.messages_reply'))}" aria-label="${esc(t('groups.messages_reply'))}">${lucideIcon('reply', 14, 'currentColor')}</button>
       ${mine && message.status !== 'failed' ? `<button type="button" class="groups-message-action" data-action="groups-message-edit" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">${lucideIcon('pencil', 14, 'currentColor')}</button>` : ''}
-      <button type="button" class="groups-message-action" data-action="groups-message-delete" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14, 'currentColor')}</button>
+      ${mine || isCreator ? `<button type="button" class="groups-message-action" data-action="groups-message-delete" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14, 'currentColor')}</button>` : ''}
     </span>` : '';
+  // The quote a reply carries: the stored snapshot, never a fresh
+  // read of the original — the author resolves like a byline (roster
+  // name while a member, the snapshot after), the words are the
+  // excerpt as sent, escaped plain text. Tapping it jumps to the
+  // original when the original is still in the log.
+  const quote = message.reply_to ? `<button type="button" class="groups-message-quote" data-action="groups-message-quote-jump" data-group-id="${esc(group.id)}" data-message-id="${esc(message.reply_to.id)}">
+        <span class="groups-message-quote-author">${esc(_quoteAuthorName(group, message.reply_to))}</span>
+        <span class="groups-message-quote-text">${esc(message.reply_to.excerpt)}</span>
+      </button>` : '';
   const body = editing ? `<div class="groups-message-editor">
       <textarea class="groups-message-edit-input" data-action="groups-message-edit-input" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" rows="2">${esc(_editingMessage.text)}</textarea>
       <span class="groups-message-editor-btns">
@@ -1294,10 +1345,12 @@ function _messageHtml(group, message, run = { first: true, last: true }) {
         ${member ? '' : `<span class="groups-message-former">${t('groups.routing_former_member')}</span>`}
       </div>` : '';
   return `<article class="groups-message${mine ? ' is-mine' : ''}${run.first ? ' is-run-first' : ''}${run.last ? ' is-run-last' : ''}${message.status === 'failed' ? ' is-failed' : ''}" data-message-id="${esc(message.id)}">
+    <span class="groups-message-reply-gutter" aria-hidden="true">${lucideIcon('reply', 15, 'currentColor')}</span>
     ${mine ? '' : run.first ? avatar : '<span class="groups-message-avatar-spacer" aria-hidden="true"></span>'}
     <div class="groups-message-main">
       ${byline}
       <div class="groups-message-bubble">
+        ${quote}
         ${body}
         <div class="groups-message-foot">
           <time class="groups-message-time" datetime="${esc(message.sent_at)}">${esc(time)}</time>
@@ -1346,6 +1399,7 @@ function _composerHtml(group) {
   return `<div class="groups-composer-wrap">
     <button type="button" class="groups-messages-new" data-action="groups-messages-jump" hidden></button>
     ${note ? `<p class="groups-composer-note">${lucideIcon('eye', 13, 'currentColor')} ${esc(note)}</p>` : ''}
+    ${_replyBarHtml(group)}
     <div class="groups-composer">
       <textarea class="groups-message-input" data-action="groups-message-composer" data-group-id="${esc(group.id)}" rows="1" placeholder="${esc(t('groups.messages_placeholder'))}" aria-label="${esc(t('groups.messages_placeholder'))}"${disabled}>${esc(draft)}</textarea>
       <button type="button" class="btn groups-message-send" data-action="groups-message-send" data-group-id="${esc(group.id)}" aria-label="${esc(t('groups.messages_send'))}" title="${esc(t('groups.messages_send'))}"${disabled || !draft.trim() ? ' disabled' : ''}>${lucideIcon('send', 16, 'currentColor')}</button>
@@ -1509,6 +1563,30 @@ function _tipLabels() {
     // chips do: born 14 Mar 1990, the scene's month is Mar 2027.
     bdayTurns: esc(t('calendar.turns', 37)),
     calEvent: esc(t('groups.tip_scene_cal_event')), calTime: '12:30',
+    // The privacy scene speaks with the app's privacy strings:
+    // the popover's title, states and hints, and the overflow
+    // menu's Copy link / Delete rows. Face ID is the platform's
+    // name for its own prompt — not app text, so no key.
+    privacyTitle: esc(t('privacy.title')),
+    privacyInherit: esc(t('privacy.inherit')), privacyHidden: esc(t('privacy.hidden')),
+    privacyVisible: esc(t('privacy.visible')),
+    privacyInheritHint: esc(t('privacy.inherit_hint')), privacyHiddenHint: esc(t('privacy.hidden_hint')),
+    privacyVisibleHint: esc(t('privacy.visible_hint')),
+    copyLink: esc(t('common.copy_link')), deleteLabel: esc(t('common.delete')),
+    faceId: 'Face ID',
+    // The privacy scene's gate-enabling beat speaks with the
+    // header menu's and Settings' own strings: the menu rows,
+    // the pane title and nav, and the gate group's label, hint,
+    // buttons and on-toast from privacy-gate.js's Settings box.
+    langLabel: esc(t('menu.language')), themeLabel: esc(t('menu.toggle_theme')),
+    settingsLabel: esc(t('menu.settings')), disconnectLabel: esc(t('menu.disconnect')),
+    settingsTitle: esc(t('menu.settings_title')), settingsGeneral: esc(t('menu.settings_general')),
+    settingsData: esc(t('menu.settings_data')), settingsStats: esc(t('menu.settings_stats')),
+    settingsAgents: esc(t('agents.nav')), settingsAccount: esc(t('account.nav')),
+    gateTitle: esc(t('privacy.gate_title')), gateHint: esc(t('privacy.gate_hint')),
+    gateEnable: esc(t('privacy.gate_enable')), gateOn: esc(t('privacy.gate_on')),
+    gateDisable: esc(t('privacy.gate_disable')), gateRemove: esc(t('privacy.gate_remove')),
+    gateEnabled: esc(t('privacy.gate_enabled')),
   };
 }
 
@@ -1535,6 +1613,18 @@ function tipCardHtml() {
   return _tipCardHtmlAt(_tipIndex);
 }
 
+/** A tip's body as paragraphs: the bundled text separates its
+ *  blocks with a blank line, and each block renders as its own
+ *  <p> — a single-block tip renders exactly as it always has.
+ *  Inside a block, tipInlineHtml adds the small structure subset
+ *  (bold lead-ins, [icon:name] tokens resolved against icons.js)
+ *  on the ESCAPED text, so the escape-first discipline holds and
+ *  a block without markers renders byte-identically to before. */
+function tipTextHtml(tip) {
+  return localized(tip.text, getLang()).split('\n\n')
+    .map(block => `<p class="groups-tip-text">${tipInlineHtml(esc(block), name => lucideIcon(name, 15, 'currentColor'))}</p>`).join('');
+}
+
 /** One tip's card, rendered for the given index without touching
  *  _tipIndex — the slide transition needs the outgoing and incoming
  *  cards side by side, each with its own nav state. */
@@ -1552,7 +1642,7 @@ function _tipCardHtmlAt(index) {
       <h3 class="groups-tip-title">${esc(localized(tip.title, getLang()))}</h3>
       ${unseen ? `<span class="groups-tip-new">${esc(unseen === 1 ? t('groups.tip_new_one') : t('groups.tip_new', unseen))}</span>` : ''}
     </div>
-    <p class="groups-tip-text">${esc(localized(tip.text, getLang()))}</p>
+    ${tipTextHtml(tip)}
     <label class="groups-tip-seen">
       <input type="checkbox" data-action="groups-tip-seen" data-tip-id="${esc(tip.id)}"${isSeen ? ' checked' : ''}${state.readOnlyMode ? ' disabled' : ''}>
       <span>${esc(t('groups.tip_seen_label'))}</span>
@@ -1858,7 +1948,7 @@ function _refreshMessagesLog(groupId, { forceBottom = false } = {}) {
 function _onMessagesChanged(groupId) {
   updateGroupUnreadCounts();
   if (!_conversationOpen(groupId)) return;
-  if (_editingMessage?.groupId === groupId) {
+  if (_editingMessage?.groupId === groupId || _bubbleDrag) {
     // The edit under the user's hands wins: the log waits, the pill
     // counts what arrived meanwhile, and closing the edit replays it.
     _logRefreshHeld = true;
@@ -1891,6 +1981,12 @@ function _stopConversationPolling() {
  *  retained 200 included, by decision. */
 export function syncGroupConversation() {
   const group = _groupSubview === 'messages' ? _conversationGroup() : null;
+  // A reply aim belongs to the conversation it was set in: another
+  // group, another subview or another tab drops it. The draft, by
+  // contrast, is per-group session state and survives all three.
+  if (_replyTo && (state.currentView !== 'groups' || !group || _replyTo.groupId !== group.id)) {
+    _replyTo = null;
+  }
   const open = !!group && state.currentView === 'groups'
     && !!document.querySelector(`#groupsView .groups-conversation[data-group-id="${CSS.escape(group.id)}"]`);
   // The layout class lives and dies with the pane: it fills the
@@ -1996,11 +2092,19 @@ export async function groupsMessageSend(groupId) {
   _sendPending.add(groupId);
   if (input) _updateComposerMeta(input);
   const release = () => { _sendPending.delete(groupId); if (input?.isConnected) _updateComposerMeta(input); };
+  // The quote snapshot rides the send; staging is what spends it —
+  // a gate refusal throws before staging and keeps aim and draft
+  // together, a landed or failed send has the reference on its row.
+  const reply = _replyTo?.groupId === groupId
+    ? { id: _replyTo.id, author_id: _replyTo.author_id, author_name: _replyTo.author_name, excerpt: _replyTo.excerpt }
+    : null;
   try {
     await state.sharing.sendMessage(groupId, text, {
       id: crypto.randomUUID(),
+      ...(reply ? { reply } : {}),
       onStaged: () => {
         if (_messageDrafts.get(groupId) === text) _messageDrafts.delete(groupId);
+        if (_replyTo?.groupId === groupId) { _replyTo = null; _paintReplyBar(); }
         if (input?.isConnected && input.value === text) {
           input.value = '';
           autoResizeTextarea(input, 140);
@@ -2013,6 +2117,193 @@ export async function groupsMessageSend(groupId) {
     release();
     _messageErrorToast(err);
   }
+}
+
+/**
+ * Aim the composer at a message. The snapshot is captured now, from
+ * the message as it stands — author identity and a bounded excerpt —
+ * so an edit or a delete landing before the send cannot change the
+ * words the reply quotes. Local state only: setting or dropping the
+ * aim writes nothing, so it needs no guard and never double-fires.
+ * Two gestures land here: the reply button in the message's actions
+ * (the hover row on desktop, the standing row on touch), and the
+ * swipe-to-reply drag below.
+ */
+export function groupsMessageReply(groupId, messageId) {
+  const group = _conversationGroup();
+  if (!group || group.id !== groupId || !_canWrite(group)) return;
+  const message = state.sharing.getMessages(groupId).find(m => m.id === messageId);
+  if (!message) return;
+  _replyTo = {
+    groupId,
+    id: message.id,
+    author_id: message.author_id,
+    author_name: message.author_name || '',
+    excerpt: replyExcerpt(message.text),
+  };
+  _paintReplyBar();
+  document.querySelector('#groupsView .groups-message-input')?.focus();
+}
+
+export function groupsMessageReplyCancel() {
+  if (!_replyTo) return;
+  _replyTo = null;
+  _paintReplyBar();
+}
+
+/**
+ * Tap a quote: go to the original and flash it, when the original
+ * is in the loaded log. Deleted or pruned out of the retained
+ * window, there is nothing to jump to — the tap does nothing and
+ * the snapshot in the bubble still reads as what was answered.
+ */
+export function groupsMessageQuoteJump(groupId, messageId) {
+  const log = _messagesLog();
+  const el = log?.querySelector(`.groups-message[data-message-id="${CSS.escape(messageId)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: _tipReducedMotion() ? 'auto' : 'smooth' });
+  el.classList.remove('is-highlight');
+  void el.offsetWidth; // a second tap on the same quote restarts the flash
+  el.classList.add('is-highlight');
+  clearTimeout(_quoteFlashTimer);
+  _quoteFlashTimer = setTimeout(() => el.classList.remove('is-highlight'), 2000);
+}
+
+// ── Swipe to reply ──
+// A rightward drag on a bubble aims the reply at it. The bubble's
+// column follows the finger 1:1, the reply icon fills in in the
+// gutter behind it — armed, accent-filled, past the threshold —
+// and releasing past the threshold spends the aim; below it the
+// column simply comes home. The gesture is the bubble's own, by
+// the scoped-swipe system's one decision: main.js yields any swipe
+// that STARTS on a conversation bubble (the 'message' scope), so
+// the tab never also switches, while a start anywhere else in the
+// pane — composer, log gaps, headers — keeps the tab behaviour.
+// The peace treaty with the scroll is the angle lock, backed by
+// touch-action: pan-y on the rows: the column claims the touch
+// only once horizontal travel clearly dominates, and a
+// vertical-dominant start is the log's scroll from its first
+// pixel — the bubble never moves and the scroll never stutters.
+const REPLY_SWIPE_CLAIM_PX = 12;      // horizontal travel before the bubble owns the touch
+const REPLY_SWIPE_THRESHOLD_PX = 64;  // travel past which releasing aims the reply
+const REPLY_SWIPE_MAX_PX = 96;        // the column travels no further than the gutter it reveals
+let _bubbleDrag = null; // { article, main, gutter, groupId, messageId, startX, startY, travel, claimed }
+
+/** The bubble a touch may drag, or null: a message article of the
+ *  open, writable conversation — never the announcements pane
+ *  (same article class, no group id on its section), never from an
+ *  editable field inside the bubble (the inline editor). */
+function _bubbleDragTarget(e) {
+  const article = e.target?.closest?.('.groups-message');
+  if (!article || e.target.closest('textarea, input, select, [contenteditable="true"]')) return null;
+  const conv = article.closest('.groups-conversation[data-group-id]');
+  if (!conv || article.closest('.groups-announce-conversation')) return null;
+  const groupId = conv.dataset.groupId;
+  if (!_conversationOpen(groupId)) return null;
+  const group = _conversationGroup();
+  if (!group || group.id !== groupId || !_canWrite(group)) return null;
+  return { article, groupId, messageId: article.dataset.messageId };
+}
+
+function _bubbleDragSnapBack(drag) {
+  const { main, gutter } = drag;
+  drag.article.classList.remove('is-swiping');
+  gutter?.classList.remove('is-armed');
+  if (_tipReducedMotion()) {
+    main.style.transform = '';
+    if (gutter) { gutter.style.opacity = ''; gutter.style.transform = ''; }
+    return;
+  }
+  // The FLIP ease the rest of the app's drags settle with; the
+  // gutter fades on the same clock, then both forget the gesture.
+  main.classList.add('is-snapping');
+  main.style.transform = '';
+  if (gutter) {
+    gutter.style.transition = 'opacity .25s ease, transform .25s ease';
+    gutter.style.opacity = '';
+    gutter.style.transform = '';
+  }
+  setTimeout(() => {
+    main.classList.remove('is-snapping');
+    if (gutter) gutter.style.transition = '';
+  }, 280);
+}
+
+function _onBubbleTouchStart(e) {
+  _bubbleDrag = null;
+  if (e.touches.length !== 1) return;
+  const hit = _bubbleDragTarget(e);
+  if (!hit) return;
+  const t = e.touches[0];
+  _bubbleDrag = {
+    ...hit,
+    main: hit.article.querySelector('.groups-message-main'),
+    gutter: hit.article.querySelector('.groups-message-reply-gutter'),
+    startX: t.clientX, startY: t.clientY, travel: 0, claimed: false,
+  };
+}
+
+/** A repaint held by the drag (a poll arrival mid-gesture) lands
+ *  once the gesture is over, as a held repaint lands when an edit
+ *  closes. */
+function _replayHeldLogRefresh(groupId) {
+  if (!_logRefreshHeld) return;
+  _logRefreshHeld = false;
+  _newMessageCount = 0;
+  if (_conversationOpen(groupId)) _refreshMessagesLog(groupId);
+}
+
+function _onBubbleTouchMove(e) {
+  const drag = _bubbleDrag;
+  if (!drag || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  const dx = t.clientX - drag.startX, dy = t.clientY - drag.startY;
+  if (!drag.claimed) {
+    // Angle lock: vertical dominance before the claim hands the
+    // touch to the scroll for good; clear horizontal dominance
+    // (past the claim distance, past the swipe ratio) claims it.
+    if (Math.abs(dy) > REPLY_SWIPE_CLAIM_PX && Math.abs(dy) >= Math.abs(dx)) {
+      _bubbleDrag = null;
+      _replayHeldLogRefresh(drag.groupId);
+      return;
+    }
+    if (Math.abs(dx) <= REPLY_SWIPE_CLAIM_PX || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+    drag.claimed = true;
+    drag.article.classList.add('is-swiping');
+  }
+  e.preventDefault(); // the claim is the scroll's end for this touch
+  drag.travel = Math.max(0, Math.min(dx, REPLY_SWIPE_MAX_PX));
+  drag.main.style.transform = `translateX(${drag.travel}px)`;
+  if (drag.gutter) {
+    const p = Math.min(1, drag.travel / REPLY_SWIPE_THRESHOLD_PX);
+    drag.gutter.style.opacity = String(p);
+    drag.gutter.style.transform = `translateY(-50%) scale(${0.6 + 0.4 * p})`;
+    drag.gutter.classList.toggle('is-armed', drag.travel >= REPLY_SWIPE_THRESHOLD_PX);
+  }
+}
+
+function _onBubbleTouchEnd() {
+  const drag = _bubbleDrag;
+  if (!drag) return;
+  _bubbleDrag = null;
+  if (drag.claimed) {
+    // The gesture was the bubble's, so its trailing click is not a
+    // tap: swallow it once, the way the tab swipe swallows its own.
+    const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); cleanup(); };
+    const timer = setTimeout(cleanup, 350);
+    function cleanup() { document.removeEventListener('click', swallow, true); clearTimeout(timer); }
+    document.addEventListener('click', swallow, true);
+    if (drag.travel >= REPLY_SWIPE_THRESHOLD_PX) groupsMessageReply(drag.groupId, drag.messageId);
+  }
+  _bubbleDragSnapBack(drag);
+  _replayHeldLogRefresh(drag.groupId);
+}
+
+if (isTouchDevice()) {
+  document.addEventListener('touchstart', _onBubbleTouchStart, { passive: true });
+  document.addEventListener('touchmove', _onBubbleTouchMove, { passive: false });
+  document.addEventListener('touchend', _onBubbleTouchEnd);
+  document.addEventListener('touchcancel', _onBubbleTouchEnd);
 }
 
 export async function groupsMessageRetry(groupId, messageId, el) {
@@ -2364,6 +2655,9 @@ window.groupsOpenSharedItem = groupsOpenSharedItem;
 window.groupsSubview = groupsSubview;
 window.groupsRoutingTarget = groupsRoutingTarget;
 window.groupsMessageSend = groupsMessageSend;
+window.groupsMessageReply = groupsMessageReply;
+window.groupsMessageReplyCancel = groupsMessageReplyCancel;
+window.groupsMessageQuoteJump = groupsMessageQuoteJump;
 window.groupsMessageRetry = groupsMessageRetry;
 window.groupsMessageEdit = groupsMessageEdit;
 window.groupsMessageEditInput = groupsMessageEditInput;

@@ -116,7 +116,9 @@ stay in the feature contracts; this file is the mechanism they share.
   async and every reveal path awaits it — eyes (tabs, Welcome,
   calendar day panel, Group index, bucket/section headers and path
   labels), inline edits, edit modals, habit-completion note edit,
-  attach flows. A refusal resolves false and the caller must not show
+  attach flows, the item content copy and the list JSON export (both
+  carry an item's real text out of the app, so an ungated copy would
+  defeat masking). A refusal resolves false and the caller must not show
   content. Edit paths pass their chain's `isMasked` verdict, so
   editing something visible never prompts; an eye defaults masked.
   Unmasking by setting is gated in `setPrivacy` (`visible`, or

@@ -3329,6 +3329,95 @@ test('item content copy is wired into every item row cluster and delegation', ()
   }
 });
 
+test('copy-content success flashes a check glyph on the clicked button; failure does not', async () => {
+  // The handlers resolve the gate verdict so the dispatcher can tell
+  // a landed copy from a refused or failed one.
+  for (const f of ['todos.js', 'lists.js', 'habits.js']) {
+    assert(jsFiles[f].includes('return copyContentGated({'), `${f}: the copy handler returns the gate verdict`);
+  }
+  const utils = jsFiles['utils.js'];
+  const start = utils.indexOf('const COPY_CONTENT_DONE_MS');
+  const end = utils.indexOf('function highlightItem', start);
+  assert(start !== -1 && end > start, 'copy feedback block not found in utils.js');
+  const block = utils.slice(start, end);
+
+  // A fake button whose single icon svg lives in a mutable slot, so
+  // outerHTML swaps behave like the real DOM replacement.
+  const makeBtn = () => {
+    const original = '<svg class="lucide-icon" width="16" height="16">clipboard-copy</svg>';
+    const slot = { html: original };
+    const classes = new Set();
+    const svg = {
+      getAttribute: (n) => (n === 'width' ? '16' : null),
+      get outerHTML() { return slot.html; },
+      set outerHTML(v) { slot.html = v; },
+    };
+    return {
+      original, slot, classes,
+      isConnected: true,
+      classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+      querySelector: () => svg,
+    };
+  };
+  const build = (handlerResult) => {
+    const timers = [];
+    const fakeSetTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    const lucideIcon = (name, size) => `<svg class="lucide-icon" width="${size}" height="${size}">${name}</svg>`;
+    const windowStub = {
+      copyTodoContent: async () => handlerResult,
+      copyListItemContent: async () => handlerResult,
+      copyHabitContent: async () => handlerResult,
+    };
+    const copyItemContent = new Function('window', 'lucideIcon', 'setTimeout',
+      `${block}; return copyItemContent;`)(windowStub, lucideIcon, fakeSetTimeout);
+    return { copyItemContent, timers };
+  };
+
+  // Success: glyph swaps to clipboard-check under the done class,
+  // and the 1200ms timer restores the original glyph and class.
+  {
+    const { copyItemContent, timers } = build(true);
+    const btn = makeBtn();
+    await copyItemContent('todo', 't1', btn);
+    assert(btn.slot.html.includes('clipboard-check'), 'success swaps the glyph to clipboard-check');
+    assert(btn.classes.has('copy-content-done'), 'success adds the done class');
+    assert(timers.length === 1 && timers[0].ms === 1200, 'the revert is scheduled for 1200ms');
+    timers[0].fn();
+    assert(btn.slot.html === btn.original, 'the timer restores the original glyph');
+    assert(!btn.classes.has('copy-content-done'), 'the timer removes the done class');
+  }
+  // Failure (gate refusal / clipboard failure resolve false): the
+  // button is untouched and no timer is scheduled.
+  {
+    const { copyItemContent, timers } = build(false);
+    const btn = makeBtn();
+    await copyItemContent('todo', 't1', btn);
+    assert(btn.slot.html === btn.original, 'failure leaves the glyph alone');
+    assert(!btn.classes.has('copy-content-done'), 'failure adds no done class');
+    assert(timers.length === 0, 'failure schedules no revert');
+  }
+  // A row that re-rendered mid-window: the stale timer fires against
+  // a detached button without throwing and without restoring into it.
+  {
+    const { copyItemContent, timers } = build(true);
+    const btn = makeBtn();
+    await copyItemContent('listitem', 'i1', btn);
+    btn.isConnected = false;
+    timers[0].fn();
+    assert(btn.slot.html.includes('clipboard-check'), 'a detached button is left as-is by the revert');
+    assert(!btn.classes.has('copy-content-done'), 'the done class is still cleaned up');
+  }
+  // Styling: the done tint is the app success variable, the pop is
+  // keyframed, and reduced motion keeps the swap but drops the pop.
+  const css = fs.readFileSync(STYLE_FILE, 'utf8');
+  assert(css.includes('.copy-content-done { color: var(--green); }'), 'the done tint uses var(--green)');
+  assert(css.includes('@keyframes copy-content-pop'), 'the pop keyframes exist');
+  const rm = css.slice(css.indexOf('.copy-content-done { color: var(--green); }'));
+  assert(/@media \(prefers-reduced-motion: reduce\) \{\s*\.copy-content-done svg \{ animation: none; \}/.test(rm),
+    'reduced motion disables the pop, keeping the glyph swap');
+  assert(jsFiles['icons.js'].includes("'clipboard-check':"), 'icons.js carries the clipboard-check glyph');
+});
+
 // ===================================================================
 // 25f. Shared list add action passes the clicked button element
 // ===================================================================

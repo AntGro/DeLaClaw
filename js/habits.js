@@ -2998,7 +2998,7 @@ window.attachToHabit = async (id, el) => { const habit = state.allHabits.find(h 
 // Copying content is gated exactly like attaching: a masked habit
 // must unlock before its real name can leave the app. A habit's
 // content is its name — habits carry no note field.
-window.copyHabitContent = async (id, el) => { const habit = state.allHabits.find(h => h.id === id); if (!habit) return; await copyContentGated({ key: privacyKey('habits', id), masked: isMasked(habitPrivacyChain(habit)), text: itemCopyText(habit.name, null) }); };
+window.copyHabitContent = async (id, el) => { const habit = state.allHabits.find(h => h.id === id); if (!habit) return; return copyContentGated({ key: privacyKey('habits', id), masked: isMasked(habitPrivacyChain(habit)), text: itemCopyText(habit.name, null) }); };
 window.removeHabitAttachment = (id, fileId, el) => habitAttachments.remove(id, fileId, el);
 window.cancelHabitAttachment = (id, fileId, el) => habitAttachments.cancel(id, fileId, el);
 window.retryHabitAttachment = (id, fileId, el) => habitAttachments.retry(id, fileId, el);

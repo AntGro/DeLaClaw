@@ -1127,15 +1127,46 @@ function copyItemLink(type, id, btnEl) {
 }
 
 /**
+ * Success feedback on the copy-content button itself, beyond the
+ * toast: the glyph swaps to clipboard-check under a success tint for
+ * a beat, then the button restores itself. Display-only — the copy
+ * has already landed by the time this runs. The token keeps a stale
+ * timer from reverting a newer flash on the same element, and a row
+ * that re-rendered mid-window simply takes its detached button with
+ * it: the fresh render draws clipboard-copy, never a stuck check.
+ */
+const COPY_CONTENT_DONE_MS = 1200;
+function flashCopyContentDone(el) {
+  if (!el) return;
+  const svg = el.querySelector('svg.lucide-icon');
+  if (!svg) return;
+  const size = parseInt(svg.getAttribute('width'), 10) || 16;
+  const original = svg.outerHTML;
+  const token = (el._copyDoneToken || 0) + 1;
+  el._copyDoneToken = token;
+  svg.outerHTML = lucideIcon('clipboard-check', size);
+  el.classList.add('copy-content-done');
+  setTimeout(() => {
+    if (el._copyDoneToken !== token) return;
+    el.classList.remove('copy-content-done');
+    if (!el.isConnected) return;
+    const current = el.querySelector('svg.lucide-icon');
+    if (current && current.outerHTML !== original) current.outerHTML = original;
+  }, COPY_CONTENT_DONE_MS);
+}
+
+/**
  * Copy an item's content (the row-action counterpart of
  * copyItemLink): the surface modules own the item, its privacy chain
  * and its payload, so this only routes by type to the surface's own
  * handler — each of which runs the privacy gate before copying
- * (privacy.js copyContentGated).
+ * (privacy.js copyContentGated) and resolves whether the copy
+ * landed, so the clicked button can flash its success glyph.
  */
-function copyItemContent(type, id, el) {
+async function copyItemContent(type, id, el) {
   const fn = { todo: window.copyTodoContent, listitem: window.copyListItemContent, habit: window.copyHabitContent }[type];
-  if (typeof fn === 'function') return fn(id, el);
+  if (typeof fn !== 'function') return;
+  if (await fn(id, el)) flashCopyContentDone(el);
 }
 
 /** Scroll to an item element and apply the highlight animation */

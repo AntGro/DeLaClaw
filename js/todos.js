@@ -2442,7 +2442,7 @@ function todoAttachmentPending(id) { return todoAttachments.pendingFor(id); }
 window.attachToTodo = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!await revealPrivacy(privacyKey('todos', id), { rerender: false, masked: todo ? isMasked(todoPrivacyChain(todo)) : true })) return; return todoAttachments.attach(id, el); };
 // Copying content is gated exactly like attaching: a masked item
 // must unlock before its real text can leave the app.
-window.copyTodoContent = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!todo) return; await copyContentGated({ key: privacyKey('todos', id), masked: isMasked(todoPrivacyChain(todo)), text: itemCopyText(todo.text, todo.note) }); };
+window.copyTodoContent = async (id, el) => { const todo = allTodos.find(x => x.id === id); if (!todo) return; return copyContentGated({ key: privacyKey('todos', id), masked: isMasked(todoPrivacyChain(todo)), text: itemCopyText(todo.text, todo.note) }); };
 window.removeTodoAttachment = (id, fileId, el) => todoAttachments.remove(id, fileId, el);
 window.cancelTodoAttachment = (id, fileId, el) => todoAttachments.cancel(id, fileId, el);
 window.retryTodoAttachment = (id, fileId, el) => todoAttachments.retry(id, fileId, el);

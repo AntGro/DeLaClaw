@@ -2381,7 +2381,7 @@ window.deleteListItem = deleteListItem;
 window.attachToListItem = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!await revealPrivacy(privacyKey('list_items', id), { rerender: false, masked: item ? isMasked(listItemPrivacyChain(item)) : true })) return; return listItemAttachments.attach(id, el); };
 // Copying content is gated exactly like attaching: a masked item
 // must unlock before its real text can leave the app.
-window.copyListItemContent = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!item) return; await copyContentGated({ key: privacyKey('list_items', id), masked: isMasked(listItemPrivacyChain(item)), text: itemCopyText(item.text, item.note) }); };
+window.copyListItemContent = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!item) return; return copyContentGated({ key: privacyKey('list_items', id), masked: isMasked(listItemPrivacyChain(item)), text: itemCopyText(item.text, item.note) }); };
 window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el);
 window.cancelListItemAttachment = (id, pid, el) => listItemAttachments.cancel(id, pid, el);
 window.retryListItemAttachment = (id, pid, el) => listItemAttachments.retry(id, pid, el);

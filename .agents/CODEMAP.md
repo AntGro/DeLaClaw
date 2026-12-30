@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 68 modules (v2.50.5). Total LOC 58101. Do not hand-edit.
+> Generated from 68 modules (v2.50.6). Total LOC 58109. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -32,7 +32,7 @@
 | main | 4311 | daily_visits,settings,todos | agents-ui,backend-logos,birthdays,calendar,calendar-pure,calendar-sync,daily-visits,db,demo,demo-categories,demo-chooser,demo-data,drive,drive-folders,events,flashcards,games,groups,habits,hero,i18n,icons,item-utils,lists,logo,migrations/version-compare,offline-cache,privacy,privacy-gate,rest,sharing,sharing-interface,state,todos,utils,welcome | - | esc:12,guard+pendingSet,window:33 |
 | i18n | 3375 | - |  | agents-ui.js,attachments.js,avatar-crop.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,drive.js,events.js,flashcards.js,games.js,groups.js,habits.js,item-utils.js,lists.js,main.js,offline-cache.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,utils.js,welcome.js | pendingSet |
 | sharing-drive | 3352 | groups,settings | drive-folders,group-messages,i18n,sharing-envelope,sharing-file-reconcile,sharing-interface,sharing-mutation-queue,utils | sharing.js | - |
-| games | 2174 | settings | announcements,backgammon,chess,i18n,icons,state,utils | groups.js,main.js | esc:76,pendingSet,window:22 |
+| games | 2182 | settings | announcements,backgammon,chess,i18n,icons,state,utils | groups.js,main.js | esc:76,pendingSet,window:22 |
 | announcements | 2079 | settings |  | games.js,groups.js | esc:1 |
 | drive | 2067 | - | demo,drive-backup-policy,drive-folders,i18n,migrations/drive-migrations,migrations/version-compare,offline-cache,sharing-file-reconcile | main.js | pendingSet |
 | item-utils | 1842 | - | add-position-pure,db,i18n,icons,state,utils | calendar.js,flashcards.js,groups.js,habits.js,lists.js,main.js,todos.js,welcome.js | esc:2,window:1 |

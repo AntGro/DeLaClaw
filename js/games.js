@@ -889,7 +889,15 @@ export function gamesBgNextGame() {
 
 export function gamesBgAbandon() {
   if (!_session || !bgMatch()) return;
-  showConfirmAction(t('games.bg_match_abandon_title'), t('games.bg_match_abandon_msg'), () => bgClearMatch());
+  // Abandoning a match discards a score, it deletes nothing — the
+  // confirm wears the shared modal's neutral (blue) tone with a
+  // leave icon, never the red delete treatment.
+  showConfirmAction(t('games.bg_match_abandon_title'), t('games.bg_match_abandon_msg'), () => bgClearMatch(), null, {
+    variant: 'neutral',
+    btnText: t('games.bg_match_abandon'),
+    iconSvg: lucideIcon('log-out', 28),
+    btnIconSvg: lucideIcon('log-out', 15, 'currentColor'),
+  });
 }
 
 export function gamesBgLevel(level) {

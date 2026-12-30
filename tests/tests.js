@@ -22530,6 +22530,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'an unmarked game is not Crawford');
   });
 
+  test('games bg: abandoning a match confirms in the neutral tone — never the delete modal', () => {
+    const games = jsFiles['games.js'];
+    const abandon = games.slice(games.indexOf('export function gamesBgAbandon'), games.indexOf('export function gamesBgLevel'));
+    assert(abandon.includes("variant: 'neutral'") && abandon.includes("btnText: t('games.bg_match_abandon')")
+      && abandon.includes("lucideIcon('log-out', 28)") && abandon.includes("lucideIcon('log-out', 15, 'currentColor')"),
+      'the abandon confirm is blue with a leave icon and an Abandon button — abandoning deletes nothing');
+  });
+
   test('games bg: the cube model bends with the match score', async () => {
     const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
     const start = bg.startBgState();

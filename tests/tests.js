@@ -21681,6 +21681,110 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the mark-read write advances the cursor and keeps the seeded seen tips');
   });
 
+  test('chess: perft pins legal move generation', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const start = c.startState();
+    assert(c.perft(start, 1) === 20 && c.perft(start, 2) === 400 && c.perft(start, 3) === 8902,
+      'startpos perft 20 / 400 / 8902');
+    const kiwipete = c.parseFEN('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1');
+    assert(c.perft(kiwipete, 2) === 2039 && c.perft(kiwipete, 3) === 97862,
+      'kiwipete perft(2) 2039, perft(3) 97862 — castling, pins and promotions under load');
+  });
+
+  test('chess: castling through check, en-passant pin, mate, stalemate, draws', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const sansOf = st => c.generateLegalMoves(st).map(m => c.moveToSAN(st, m));
+    // The f2 rook covers f1, the kingside transit square, and
+    // nothing on the queenside: O-O is out, O-O-O stands.
+    const castle = sansOf(c.parseFEN('4k3/8/8/8/8/8/5r2/R3K2R w KQ - 0 1'));
+    assert(!castle.includes('O-O') && castle.includes('O-O-O'),
+      'castling through check is forbidden, the clean side stands');
+    // exd3 e.p. would open the a4–h4 rank onto the black king.
+    const ep = sansOf(c.parseFEN('8/8/8/8/k2Pp2R/8/8/4K3 b - d3 0 1'));
+    assert(!ep.includes('exd3'), 'an en-passant capture that exposes the king is illegal');
+    const mate = c.gameResult(c.replayPgn('1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#'));
+    assert(mate?.type === 'checkmate' && mate.winner === 'w', "scholar's mate is mate, White the winner");
+    assert(c.gameResult(c.parseFEN('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1'))?.type === 'stalemate',
+      'the stalemate position is a stalemate');
+    assert(c.gameResult(c.parseFEN('8/8/4k3/8/8/3NK3/8/8 w - - 0 1'))?.reason === 'material',
+      'king and knight against a bare king is a material draw');
+    assert(c.gameResult(c.parseFEN('4k3/8/8/8/8/8/8/4K2R w K - 100 60'))?.reason === 'fifty',
+      'a hundred half-moves without progress is a fifty-move draw');
+    const rep = c.gameResult(c.replayPgn('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8'));
+    assert(rep?.type === 'draw' && rep.reason === 'repetition', 'the third occurrence of a position is a repetition draw');
+  });
+
+  test('chess: SAN/PGN round-trip and the bot', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const list = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O'];
+    const pgn = c.sanListToPgn(list);
+    assert(JSON.stringify(c.pgnToSanList(pgn)) === JSON.stringify(list),
+      'the movetext round-trips through PGN form');
+    assert(c.toFEN(c.replayPgn(pgn)) === c.toFEN(list.reduce((st, san) => c.applySAN(st, san), c.startState())),
+      'replaying the movetext lands on the played position');
+    const promo = c.replayPgn('1. h4 g5 2. hxg5 h6 3. gxh6 Nf6 4. h7 Rg8 5. h8=Q');
+    assert(promo.board[c.parseSquare('h8')] === 'Q', 'a promotion replays into a queen on h8');
+    const start = c.startState();
+    const legal = c.generateLegalMoves(start);
+    for (const lvl of c.BOT_LEVELS) {
+      const m = c.findBestMove(start, lvl, () => 0.5);
+      assert(m && legal.some(x => x.from === m.from && x.to === m.to && x.promotion === m.promotion),
+        `the level-${lvl} bot always returns a legal move`);
+    }
+    const mateIn1 = c.parseFEN('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+    assert(c.moveToSAN(mateIn1, c.findBestMove(mateIn1, 3)) === 'Qxf7#',
+      'the level-3 bot finds the mate in one');
+  });
+
+  test('games: the saved game is a PGN movetext — the position is derived by replay', async () => {
+    // Browser shims for the view-module chain, same as the i18n test.
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const blob = JSON.stringify({
+      chess: { id: 'gx', pgn: '1. e4 e5 2. Nf3', player: 'w', level: 3, status: 'playing', winner: null, board: ['junk'] },
+      stats: { byLevel: { '3': { played: 2, won: 1, lost: 1, drawn: 0 } }, countedId: 'gold' },
+    });
+    const s = g.parseGamesBlob(blob);
+    assert(s.game.pgn === '1. e4 e5 2. Nf3' && s.game.level === 3, 'the movetext and the scalars survive the round-trip');
+    assert(c.toFEN(s.position) === c.toFEN(c.replayPgn('1. e4 e5 2. Nf3')),
+      'the position is the replay of the movetext — a stored board field is ignored, never the source of truth');
+    assert(s.stats.byLevel['3'].played === 2 && s.stats.countedId === 'gold',
+      'the per-level stats and the counted-game id survive');
+    const resigned = g.parseGamesBlob(JSON.stringify({
+      chess: { id: 'gy', pgn: '1. e4', player: 'b', level: 1, status: 'resigned', winner: 'bot' }, stats: null,
+    }));
+    assert(resigned.game.status === 'resigned' && resigned.game.winner === 'bot' && resigned.game.player === 'b',
+      'a resignation is taken on the record’s word — the position cannot prove it');
+    const bad = g.parseGamesBlob('{"chess":{"pgn":"1. e4 bogus"}}');
+    assert(bad.game.pgn === '' && bad.game.status === 'playing',
+      'a malformed movetext degrades to a fresh game, never a crash');
+    assert(g.parseGamesBlob(null).game.status === 'playing', 'no blob is a fresh game');
+  });
+
+  test('games: wiring — the chip lives only on the announcements group', () => {
+    const groups = jsFiles['groups.js'];
+    const announceStart = groups.indexOf('function announceSubviewHtml');
+    const groupStart = groups.indexOf('function groupSubviewHtml');
+    assert(announceStart >= 0 && groupStart > announceStart, 'both subview renderers exist');
+    const announceSrc = groups.slice(announceStart, groupStart);
+    const groupEnd = groups.indexOf('\nfunction ', groupStart + 1);
+    const groupSrc = groups.slice(groupStart, groupEnd > 0 ? groupEnd : groupStart + 3000);
+    assert(announceSrc.includes("'games'") && announceSrc.includes('groups.subview_games'),
+      'the announcements chip row carries Games as its third subview');
+    assert(!groupSrc.includes('subview_games'), 'real groups keep their subviews — no Games chip there');
+    const games = jsFiles['games.js'];
+    assert(games.includes("GAMES_STATE_KEY = 'games_state'") && games.includes('claw_cc_games_state'),
+      'the game + stats blob is personal state: a settings key, localStorage in demo');
+    assert(games.includes('recordStatsOnce') && games.includes('countedId === g.id'),
+      'a finished game is counted exactly once — the counted id guards reloads and re-renders');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/chess.js'") && sw.includes("'js/games.js'"),
+      'both new modules ride the service-worker precache — the game is playable offline');
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads
@@ -21742,22 +21846,23 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the tip toggle surfaces a failed save and repaints from the reverted state');
   });
 
-  test('announcements UI: pinned synthetic group, two subviews, no composer', () => {
+  test('announcements UI: pinned synthetic group, three subviews, no composer', () => {
     const groups = jsFiles['groups.js'], delegation = jsFiles['delegation.js'];
     // Pinned first in every sidebar the tab paints, demo included.
     assert(groups.includes('announceListItemHtml(announceSelected)') && groups.includes('const listHtml = announceListItemHtml(announceSelected)'),
       'the announcements row leads both sidebar builders');
     assert(groups.includes("activeMode === 'demo'") && groups.indexOf('announceListItemHtml(announceSelected)') < groups.indexOf("activeMode === 'demo'") + 4000,
       'demo paints it too');
-    // Two subviews of its own — and selecting it never asks the
+    // Three subviews of its own — and selecting it never asks the
     // sharing adapter for anything.
     const sel = groups.slice(groups.indexOf('if (groupId === ANNOUNCE_GROUP_ID)'), groups.indexOf('// A row wearing an unread count'));
     assert(sel.includes('announceDetailHtml()') && !sel.includes('getAllGroups') && !sel.includes('getMessages')
       && !sel.includes('detailPaneHtml'), 'selection renders bundled content, no group-file loading');
     assert(groups.includes("['announcements', 'megaphone', 'groups.announce_subview']")
       && groups.includes("['tips', 'lightbulb', 'groups.subview_tips']")
-      && groups.includes("!['announcements', 'tips'].includes(subview)"),
-      'Announcements and Tips, nothing else');
+      && groups.includes("['games', 'gamepad-2', 'groups.subview_games']")
+      && groups.includes("!['announcements', 'tips', 'games'].includes(subview)"),
+      'Announcements, Tips and Games, nothing else');
     // The pane borrows the messaging UI and has no way to write.
     const pane = groups.slice(groups.indexOf('function announceConversationHtml'), groups.indexOf('function announceSubviewHtml'));
     assert(pane.includes('groups-messages-log') && pane.includes('announce_read_only') && !pane.includes('textarea')

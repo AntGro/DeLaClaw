@@ -5285,6 +5285,21 @@ test('sw.js JS precache list matches source modules, with demo data explicit', (
   assert(stale.length === 0, `sw.js has stale JS precache entries: ${stale.join(', ')}`);
 });
 
+test('sw-register reloads only on a SW update, never on first install', () => {
+  const src = fs.readFileSync(path.join(JS_DIR, 'sw-register.js'), 'utf-8');
+  // The controller snapshot must be taken before register() — after
+  // controllerchange the page is always controlled, so a later check
+  // cannot tell a first install from an update taking over.
+  const snapIdx = src.indexOf('hadController = !!navigator.serviceWorker.controller');
+  const regIdx = src.indexOf("register('sw.js')");
+  assert(snapIdx !== -1 && regIdx !== -1 && snapIdx < regIdx,
+    'sw-register.js must snapshot navigator.serviceWorker.controller before register()');
+  assert(src.includes('if (!hadController) return;'),
+    'sw-register.js controllerchange handler must skip the reload on first install');
+  assert(src.includes('if (reg) reg.update();'),
+    'sw-register.js must guard reg.update() — registration may resolve without one');
+});
+
 test('Drive sharing invite code encodes folder id in DLC1 envelope', () => {
   const content = fs.readFileSync(path.join(JS_DIR, 'sharing-drive.js'), 'utf-8');
   assert(content.includes("b: 'googledrive'"), 'sharing-drive.js missing googledrive invite-code envelope');

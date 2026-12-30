@@ -157,7 +157,7 @@ The demo adapter's in-memory engine — which Drive also runs on — mirrors the
 
 The precache (`PRECACHE_URLS`) includes all static assets. The `CACHE_VERSION` string is updated automatically by the pre-commit hook from the `VERSION` file (format: `dlc-X.Y.Z`).
 
-On install, the SW calls `skipWaiting()`. On activate, it purges old caches and calls `clients.claim()`. The page listens for `controllerchange` events and reloads automatically when a new SW takes over.
+On install, the SW calls `skipWaiting()`. On activate, it purges old caches and calls `clients.claim()`. The page reloads automatically when an updated SW takes over — but not on the very first install, where the page already runs the code it just fetched and a reload would interrupt the user (e.g. entering the demo from a shared link).
 
 ## Version management
 

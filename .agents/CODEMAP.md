@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 68 modules (v2.50.0). Total LOC 58031. Do not hand-edit.
+> Generated from 68 modules (v2.50.1). Total LOC 58040. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -84,8 +84,8 @@
 | drive-folders | 43 | - |  | calendar-sync.js,drive.js,main.js,sharing-drive.js | - |
 | pending-next-due | 32 | - |  | habits.js | - |
 | bootstrap | 26 | - |  | - | - |
+| sw-register | 25 | - |  | - | - |
 | backend-logos | 23 | - |  | main.js,sharing-ui.js | - |
-| sw-register | 16 | - |  | - | - |
 | version | 3 | - |  | utils.js | - |
 
 ## Tables → used by

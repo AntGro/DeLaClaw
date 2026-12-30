@@ -27,6 +27,14 @@
 // Play is never blocked, never interrupted and never nagged; the
 // game continues in memory and that session's retention is simply
 // not promised.
+//
+// The board is keyboard-operable as well as tappable: it renders
+// as an ARIA grid — one focusable cell per square under a roving
+// tabindex, arrow keys walking the displayed orientation, Enter
+// driving the very same square activation a tap does — with a
+// spoken name per square (coordinate + occupant) and the turn
+// status carried on a live region, so a full game is playable
+// without a pointer.
 
 import state from './state.js';
 import { t } from './i18n.js';
@@ -217,6 +225,8 @@ let _botTimer = null;
 let _lastMove = null;        // { from, to } for the highlight
 let _animFrom = null;        // the slide's origin square, consumed by one render
 let _actionAt = 0;           // double-fire lock for the control buttons
+let _focusSq = -1;           // the roving-tabindex square (keyboard focus position)
+let _boardHadFocus = false;  // the board held focus across the last repaint
 
 function game() { return _session?.game; }
 function position() { return _session?.position; }
@@ -347,13 +357,64 @@ function displayXY(sq, player) {
   return player === 'w' ? { dx: file, dy: 7 - rank } : { dx: 7 - file, dy: rank };
 }
 
+// ── Keyboard model ───────────────────────────────────────────────
+// The board is an ARIA grid: ranks are rows, the hit rect of each
+// square is a gridcell carrying the square's spoken name, and a
+// roving tabindex parks Tab on one cell — arrow keys then walk
+// the DISPLAYED orientation (screen-left is always file-1, for
+// Black as for White) and clamp at the edges. Enter and Space
+// activate the focused square through gamesChessSquare, the same
+// function a pointer tap lands on; Escape clears the selection.
+
+const PIECE_NAME_KEY = { P: 'pawn', N: 'knight', B: 'bishop', R: 'rook', Q: 'queen', K: 'king' };
+
+/** A square's accessible name: coordinate + occupant, with the
+ *  selection and legal-target states appended while they hold. */
+export function squareAriaLabel(sq, board, selected = -1, targets = null) {
+  const name = squareName(sq);
+  const piece = board ? board[sq] : null;
+  let label;
+  if (piece) {
+    const color = piece === piece.toUpperCase() ? 'w' : 'b';
+    label = t('games.sq_piece', name,
+      t(`games.sq_color_${color}`),
+      t(`games.piece_${PIECE_NAME_KEY[piece.toUpperCase()]}`));
+  } else {
+    label = t('games.sq_empty', name);
+  }
+  if (sq === selected) label += `, ${t('games.sq_selected')}`;
+  if (targets && targets.has(sq)) label += `, ${t('games.sq_target')}`;
+  return label;
+}
+
+/** One arrow-key step from a square, in displayed space, clamped
+ *  at the board's edges — no wrap. */
+export function nextFocusSquare(sq, dxStep, dyStep, player) {
+  const { dx, dy } = displayXY(sq, player);
+  const nx = Math.min(7, Math.max(0, dx + dxStep));
+  const ny = Math.min(7, Math.max(0, dy + dyStep));
+  const file = player === 'w' ? nx : 7 - nx;
+  const rank = player === 'w' ? 7 - ny : ny;
+  return rank * 8 + file;
+}
+
+/** Where the roving tabindex sits: the tracked focus square, or
+ *  the player's king square before the board was ever focused. */
+function effectiveFocusSq(player, pos) {
+  if (_focusSq >= 0 && _focusSq < 64) return _focusSq;
+  const king = pos ? pos.board.indexOf(player === 'w' ? 'K' : 'k') : -1;
+  return king >= 0 ? king : (player === 'w' ? 0 : 63);
+}
+
 function boardSvg() {
   const g = game(), pos = position();
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const checkSq = pos && inCheck(pos) ? pos.board.indexOf(pos.turn === 'w' ? 'K' : 'k') : -1;
   const targetTos = new Set(_targets.map(m => m.to));
-  const parts = [];
+  const focusSq = effectiveFocusSq(g.player, pos);
+  const rows = [];
   for (let dy = 0; dy < 8; dy++) {
+    const parts = [];
     for (let dx = 0; dx < 8; dx++) {
       const file = g.player === 'w' ? dx : 7 - dx;
       const rank = g.player === 'w' ? 7 - dy : dy;
@@ -387,10 +448,11 @@ function boardSvg() {
       const coordFill = `var(${light ? '--chess-sq-dark' : '--chess-sq-light'})`;
       if (dx === 0) parts.push(`<text x="${x + 3}" y="${y + 11}" class="chess-coord" style="fill:${coordFill}" pointer-events="none">${rank + 1}</text>`);
       if (dy === 7) parts.push(`<text x="${x + 40}" y="${y + 46}" class="chess-coord" style="fill:${coordFill}" pointer-events="none">${'abcdefgh'[file]}</text>`);
-      parts.push(`<rect class="chess-hit" x="${x}" y="${y}" width="50" height="50" fill="transparent" data-action="games-chess-square" data-sq="${sq}"><title>${squareName(sq)}</title></rect>`);
+      parts.push(`<rect class="chess-hit" x="${x}" y="${y}" width="50" height="50" fill="transparent" role="gridcell" tabindex="${sq === focusSq ? '0' : '-1'}" aria-selected="${sq === _selected ? 'true' : 'false'}" aria-label="${esc(squareAriaLabel(sq, pos.board, _selected, targetTos))}" data-action="games-chess-square" data-sq="${sq}"><title>${squareName(sq)}</title></rect>`);
     }
+    rows.push(`<g role="row">${parts.join('')}</g>`);
   }
-  return `<svg class="chess-board" viewBox="0 0 400 400" role="img" aria-label="${esc(t('games.board_label'))}">${parts.join('')}</svg>`;
+  return `<svg class="chess-board" viewBox="0 0 400 400" role="grid" aria-label="${esc(t('games.board_label'))}" aria-describedby="chessBoardHelp">${rows.join('')}</svg>`;
 }
 
 function statusText() {
@@ -458,7 +520,7 @@ function gamesBoardHtml() {
       <p class="chess-status" role="status">${esc(statusText())}</p>
     </div>
     <div class="chess-layout">
-      <div class="chess-board-wrap">${boardSvg()}</div>
+      <div class="chess-board-wrap">${boardSvg()}<p class="chess-sr-only" id="chessBoardHelp">${esc(t('games.board_help'))}</p></div>
       <div class="chess-side">
         <div class="chess-controls">
           <div class="chess-control-group">
@@ -490,9 +552,26 @@ export function gamesHtml() {
 function refreshGamesPane() {
   const el = document.querySelector('#groupsView .groups-games');
   if (!el) return;
+  // Captured before the repaint: replacing the pane's DOM blurs
+  // the focused cell (its focusout lands while the node is still
+  // connected), which would clear the flag the restore below
+  // reads — so the restore works from this snapshot, and the
+  // focusin of the restored cell re-arms the flag itself.
+  const hadFocus = _boardHadFocus;
   el.innerHTML = gamesInnerHtml();
   const moves = el.querySelector('.chess-moves');
   if (moves) moves.scrollTop = moves.scrollHeight;
+  // The repaint drops keyboard focus to <body>: hand it back to
+  // the roving square, unless the promotion modal is up — focus
+  // belongs to the modal then.
+  if (hadFocus && !document.getElementById('gamesPromoModal')) focusBoardSquare();
+}
+
+/** Focus the roving square's cell in the painted board. */
+function focusBoardSquare() {
+  if (_focusSq < 0) return;
+  const cell = document.querySelector(`#groupsView .chess-hit[data-sq="${_focusSq}"]`);
+  if (cell) cell.focus({ preventScroll: true });
 }
 
 /** Called by groups.js when the Games subview is painted: settle
@@ -507,6 +586,7 @@ export function initGamesPane() {
 export function gamesChessSquare(sqIndex) {
   if (!_session || !live() || _thinking || !playerTurn() || _promo) return;
   const sq = Number(sqIndex);
+  _focusSq = sq; // pointer and keyboard share one focus position
   const pos = position();
   if (_selected >= 0) {
     const move = _targets.find(m => m.to === sq);
@@ -543,6 +623,9 @@ function openPromoModal() {
     </div>
   </div>`;
   document.getElementById('app').appendChild(overlay);
+  // A keyboard-driven promotion lands focus on the first choice;
+  // either way out, focus returns to the board (promote/cancel).
+  if (_boardHadFocus) overlay.querySelector('.chess-promo-btn')?.focus();
 }
 
 export function gamesChessPromote(promo) {
@@ -551,12 +634,16 @@ export function gamesChessPromote(promo) {
   const move = generateLegalMoves(position()).find(m =>
     m.from === _promo.from && m.to === _promo.to && m.promotion === promo);
   _promo = null;
+  _focusSq = move ? move.to : _focusSq;
   if (move) commitMove(move, false);
   else refreshGamesPane();
+  // Focus returns to the board via refreshGamesPane's restore —
+  // the modal is gone by the time it runs.
 }
 
 export function gamesChessPromoCancel() {
   document.getElementById('gamesPromoModal')?.remove();
+  if (_promo) _focusSq = _promo.from;
   _promo = null;
   _selected = -1; _targets = [];
   refreshGamesPane();
@@ -575,7 +662,7 @@ export function gamesChessNew() {
   const g = game();
   _session.game = newGame(g.player, g.level);
   _session.position = startState();
-  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null;
+  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null; _focusSq = -1; // a fresh game re-homes the roving focus to the king square
   saveGames();
   refreshGamesPane();
   maybeScheduleBot();
@@ -634,7 +721,7 @@ export function gamesChessSide(side) {
   clearBotTimer(); _thinking = false;
   _session.game = newGame(side, g.level);
   _session.position = startState();
-  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null;
+  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null; _focusSq = -1; // a fresh game re-homes the roving focus to the king square
   saveGames();
   refreshGamesPane();
   maybeScheduleBot();
@@ -649,11 +736,80 @@ export function gamesChessLevel(level) {
   clearBotTimer(); _thinking = false;
   _session.game = newGame(g.player, lvl);
   _session.position = startState();
-  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null;
+  _selected = -1; _targets = []; _promo = null; _lastMove = null; _animFrom = null; _focusSq = -1; // a fresh game re-homes the roving focus to the king square
   saveGames();
   refreshGamesPane();
   maybeScheduleBot();
 }
+
+// ── Keyboard play ────────────────────────────────────────────────
+// Registered like the other modules' own keyboard handlers (the
+// bucket picker's, the kebab menu's): delegation owns the clicks,
+// and this listener only speaks when the event target is a board
+// cell. Alt+arrows stay with the global tab shortcut — the
+// modifier check keeps hands off them.
+
+function syncRovingTabindex() {
+  document.querySelectorAll('#groupsView .chess-hit').forEach(cell => {
+    cell.setAttribute('tabindex', Number(cell.dataset.sq) === _focusSq ? '0' : '-1');
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  const cell = e.target;
+  if (!cell || !cell.classList || !cell.classList.contains('chess-hit')) return;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const g = game();
+  if (!g) return;
+  const sq = Number(cell.dataset.sq);
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    gamesChessSquare(sq);
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (_selected >= 0) {
+      e.preventDefault();
+      _selected = -1; _targets = [];
+      refreshGamesPane();
+    }
+    return;
+  }
+  let next = -1;
+  if (e.key === 'ArrowLeft') next = nextFocusSquare(sq, -1, 0, g.player);
+  else if (e.key === 'ArrowRight') next = nextFocusSquare(sq, 1, 0, g.player);
+  else if (e.key === 'ArrowUp') next = nextFocusSquare(sq, 0, -1, g.player);
+  else if (e.key === 'ArrowDown') next = nextFocusSquare(sq, 0, 1, g.player);
+  else if (e.key === 'Home') next = nextFocusSquare(sq, -7, 0, g.player);
+  else if (e.key === 'End') next = nextFocusSquare(sq, 7, 0, g.player);
+  else return;
+  e.preventDefault();
+  _focusSq = next;
+  const target = document.querySelector(`#groupsView .chess-hit[data-sq="${next}"]`);
+  if (target) target.focus({ preventScroll: true });
+  syncRovingTabindex();
+});
+
+document.addEventListener('focusin', (e) => {
+  if (e.target && e.target.classList && e.target.classList.contains('chess-hit')) {
+    _boardHadFocus = true;
+    _focusSq = Number(e.target.dataset.sq);
+    return;
+  }
+  // Focus arrived from a cell but landed elsewhere (and no
+  // promotion modal is borrowing it): the board no longer holds it.
+  const rel = e.relatedTarget;
+  if (rel && rel.classList && rel.classList.contains('chess-hit')
+    && !document.getElementById('gamesPromoModal')) _boardHadFocus = false;
+});
+
+document.addEventListener('focusout', (e) => {
+  if (!e.target || !e.target.classList || !e.target.classList.contains('chess-hit')) return;
+  if (!e.target.isConnected) return; // a repaint removed the cell — refreshGamesPane restores focus
+  if (document.getElementById('gamesPromoModal')) return; // the modal holds focus for the board
+  const rel = e.relatedTarget;
+  if (!rel || !rel.classList || !rel.classList.contains('chess-hit')) _boardHadFocus = false;
+});
 
 window.gamesChessSquare = gamesChessSquare;
 window.gamesChessNew = gamesChessNew;

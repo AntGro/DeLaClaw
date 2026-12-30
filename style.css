@@ -2991,6 +2991,8 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .chess-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--chess-sq-dark);}
 .chess-coord{font-size:9px;font-weight:700;}
 .chess-hit{cursor:pointer;}
+.chess-hit:focus{outline:none;stroke:var(--accent);stroke-width:3px;fill:color-mix(in srgb,var(--accent) 22%,transparent);}
+.chess-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
 .chess-side{flex:1 1 220px;min-width:200px;display:flex;flex-direction:column;gap:16px;}
 .chess-controls{display:flex;flex-direction:column;gap:10px;}
 .chess-control-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}

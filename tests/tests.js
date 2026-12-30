@@ -21971,6 +21971,60 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'saveGames hands Drive writes to the serialised queue');
   });
 
+  test('games: the board is keyboard-operable — grid cells, spoken names, roving focus', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    const board = c.startState().board;
+    const sq = name => c.parseSquare(name);
+    // Spoken names: coordinate + occupant, in the UI language.
+    i18n.setLang('en');
+    assert(g.squareAriaLabel(sq('e2'), board) === 'e2 — white pawn', 'a white pawn names itself');
+    assert(g.squareAriaLabel(sq('e7'), board) === 'e7 — black pawn', 'a black pawn names itself');
+    assert(g.squareAriaLabel(sq('a1'), board) === 'a1 — white rook', 'the rook names itself');
+    assert(g.squareAriaLabel(sq('e4'), board) === 'e4 — empty', 'an empty square says so');
+    assert(g.squareAriaLabel(sq('e2'), board, sq('e2')).endsWith(', selected'),
+      'the selected square carries its state');
+    assert(g.squareAriaLabel(sq('e4'), board, sq('e2'), new Set([sq('e4'), sq('e3')])).endsWith(', legal move'),
+      'a legal target carries its state');
+    i18n.setLang('fr');
+    assert(g.squareAriaLabel(sq('e2'), board) === 'e2 — pion des Blancs', 'the name follows the language (FR)');
+    assert(g.squareAriaLabel(sq('d8'), board) === 'd8 — dame des Noirs', 'the queen names herself (FR)');
+    i18n.setLang('es');
+    assert(g.squareAriaLabel(sq('e2'), board) === 'e2 — peón de las blancas', 'the name follows the language (ES)');
+    i18n.setLang('en');
+    // Arrow steps walk the DISPLAYED orientation and clamp.
+    assert(g.nextFocusSquare(sq('e2'), 1, 0, 'w') === sq('f2'), 'right steps a file up for White');
+    assert(g.nextFocusSquare(sq('e2'), 0, -1, 'w') === sq('e3'), 'up steps a rank up for White');
+    assert(g.nextFocusSquare(sq('a1'), -1, 0, 'w') === sq('a1'), 'left clamps at the edge');
+    assert(g.nextFocusSquare(sq('a1'), 0, 1, 'w') === sq('a1'), 'down clamps at the edge');
+    assert(g.nextFocusSquare(sq('e8'), 0, -1, 'b') === sq('e7'), 'up on screen steps a rank DOWN for Black');
+    assert(g.nextFocusSquare(sq('e8'), -1, 0, 'b') === sq('f8'), 'left on screen steps a file UP for Black');
+    assert(g.nextFocusSquare(sq('h8'), -1, 0, 'b') === sq('h8'), 'the Black corner clamps too (h8 is screen-left when flipped)');
+    assert(g.nextFocusSquare(sq('a8'), 1, 0, 'b') === sq('a8'), 'and a8 clamps on the right for Black');
+    // The rendering + wiring pins: grid roles, one tab stop, the
+    // keydown path onto the same activation a tap uses.
+    const games = jsFiles['games.js'];
+    assert(games.includes('role="grid"') && games.includes('role="row"') && games.includes('role="gridcell"'),
+      'the board renders as a grid of rows and cells');
+    assert(!games.includes('role="img"'), 'the board is no longer a passive image');
+    assert(games.includes("tabindex=\"${sq === focusSq ? '0' : '-1'}\""),
+      'a roving tabindex parks Tab on the focus square only');
+    assert(games.includes('aria-selected="${sq === _selected'), 'cells expose the selection state');
+    assert(games.includes("class=\"chess-status\" role=\"status\""), 'the turn status stays a live region');
+    assert(games.includes("addEventListener('keydown'") && games.includes('gamesChessSquare(sq)'),
+      'the keyboard handler activates squares through gamesChessSquare — one path for pointer and keys');
+    assert(games.includes('aria-describedby="chessBoardHelp"') && games.includes("t('games.board_help')"),
+      'the grid describes its keyboard help text');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['piece_pawn:', 'piece_knight:', 'piece_bishop:', 'piece_rook:', 'piece_queen:', 'piece_king:', 'sq_piece:', 'sq_empty:', 'board_help:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `i18n.js: games.${key.slice(0, -1)} must exist in EN/FR/ES`);
+    }
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads

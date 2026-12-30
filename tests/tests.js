@@ -21887,6 +21887,90 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'both new modules ride the service-worker precache — the game is playable offline');
   });
 
+  test('chess: the repetition key counts the en-passant square only when the capture is legal', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    // The pinned-ep position from the legality test above: exd3 e.p.
+    // opens the a4–h4 rank onto the black king, so no legal ep
+    // capture exists — the position's identity must be the one the
+    // same placement carries with no ep square at all (FIDE 9.2).
+    const pinned = c.parseFEN('8/8/8/8/k2Pp2R/8/8/4K3 b - d3 0 1');
+    const pinnedBare = c.parseFEN('8/8/8/8/k2Pp2R/8/8/4K3 b - - 0 1');
+    assert(c.positionKey(pinned) === c.positionKey(pinnedBare),
+      'an ep square whose only capture is illegal is normalised away');
+    assert(!c.positionKey(pinned).endsWith('d3'), 'the key carries no ep square');
+    // A genuinely legal ep capture keeps the square in the key.
+    const open = c.parseFEN('4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 1');
+    const openBare = c.parseFEN('4k3/8/8/3Pp3/8/8/8/4K3 w - - 0 1');
+    assert(c.positionKey(open) !== c.positionKey(openBare) && c.positionKey(open).endsWith('e6'),
+      'a legal ep capture keeps the ep square in the key');
+  });
+
+  test('games: a finished game cannot be undone — the gate and the control agree', () => {
+    // Behavioural coverage lives in the browser harness (the
+    // module's session is a singleton other tests may have loaded,
+    // so the suite pins the gate here instead): the undo action
+    // refuses a finished game, and the control's enabled state is
+    // computed from the same live() condition, so the button
+    // disables rather than silently no-opping. Before the fix the
+    // undo reopened a finished game while recordStatsOnce had
+    // already counted it — and countedId then refused to record
+    // the replayed finish, stranding the stale result.
+    const games = jsFiles['games.js'];
+    assert(games.includes('|| !live() || !sans().length'),
+      'gamesChessUndo refuses a finished game');
+    assert(games.includes('const canUndo = live() && sans().length > 0 && !_thinking'),
+      'the Undo control disables on a finished game');
+    assert(games.includes("g.status = 'playing'; g.winner = null;"),
+      'the reopening assignment remains for live-game undo only');
+  });
+
+  test('games: Drive saves are serialised and coalesced — the newest blob wins', async () => {
+    // The save queue is an injectable factory, so this drives it
+    // with a fake write whose promises resolve by hand — no shared
+    // globals, nothing for neighbouring tests to trip over.
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const writes = [];
+    let stored = null, overlapped = false, inFlight = 0;
+    const write = (value) => {
+      if (inFlight > 0) overlapped = true;
+      inFlight++;
+      return new Promise((resolve, reject) => {
+        writes.push({
+          value,
+          resolve: () => { inFlight--; stored = value; resolve({ error: null }); },
+          reject: (e) => { inFlight--; reject(e); },
+        });
+      });
+    };
+    const queue = g.createSaveQueue(write);
+    const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    // Three saves while the first write is in flight: only that
+    // write has gone out; the other two queue behind it.
+    queue('a'); queue('b'); queue('c');
+    assert(writes.length === 1 && writes[0].value === 'a' && !overlapped,
+      'only the first write is in flight — the rest queue behind it');
+    writes[0].resolve(); await flush();
+    // The queued saves coalesced: one follow-up write, carrying
+    // the newest value, never the middle one.
+    assert(writes.length === 2 && writes[1].value === 'c',
+      'the queued saves coalesced into a single follow-up write with the newest value');
+    writes[1].resolve(); await flush();
+    assert(stored === 'c' && !overlapped,
+      'the stored value is the newest, and no two writes ever overlapped');
+    // A rejected write does not break the queue.
+    queue('d');
+    assert(writes.length === 3, 'a later save starts a new write once the queue is idle');
+    writes[2].reject(new Error('offline')); await flush();
+    queue('e');
+    assert(writes.length === 4, 'the queue survives a rejected write — the next save still goes out');
+    writes[3].resolve(); await flush();
+    assert(stored === 'e', 'the post-failure save lands');
+    // And the module wires its own Drive saves through the queue.
+    const games = jsFiles['games.js'];
+    assert(games.includes('const queueGamesSave = createSaveQueue(') && games.includes('queueGamesSave(blob)'),
+      'saveGames hands Drive writes to the serialised queue');
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads

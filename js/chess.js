@@ -78,10 +78,20 @@ export function toFEN(state) {
 /** The repetition identity of a position: placement, side to move,
  *  castling rights and the en-passant square — but the ep square
  *  only counts when an ep capture is actually legal (FIDE 9.2), so
- *  it is normalised away when no pawn can take it. */
+ *  it is normalised away when no pawn can take it. Legality is the
+ *  real test, not pseudo-legality: the capture is played out and
+ *  the capturing side's king must not be left in check (an ep
+ *  capture can open a rank or file onto its own king), using the
+ *  same king-safety filter as generateLegalMoves. The shallow
+ *  application keeps this out of the history bookkeeping, so the
+ *  key never recurses into itself. */
 export function positionKey(state) {
   let ep = state.ep;
-  if (ep >= 0 && !generatePseudoMoves(state).some(m => m.ep)) ep = -1;
+  if (ep >= 0 && !generatePseudoMoves(state).some(m => {
+    if (!m.ep) return false;
+    const next = applyMoveShallow(state, m);
+    return !isAttacked(next, kingSquare(next, state.turn), next.turn);
+  })) ep = -1;
   const placement = toFEN({ ...state, ep: -1 }).split(' ')[0];
   return `${placement} ${state.turn} ${state.castling || '-'} ${ep >= 0 ? squareName(ep) : '-'}`;
 }

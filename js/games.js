@@ -124,9 +124,11 @@ export function parseGamesBlob(value) {
 // touched before the load settles yields to the stored one — the
 // pane only becomes interactive once painted from a settled load,
 // so this is a beat, not a race). Saves are fire-and-forget: the
-// whole blob, every change, errors caught and logged — retention
-// is best-effort (see the header), so nothing here ever throws
-// into the UI, and read-only mode writes nothing at all.
+// whole blob, errors caught and logged, Drive writes serialised
+// through a pump so the stored blob converges on the newest state
+// — retention is best-effort (see the header), so nothing here
+// ever throws into the UI, and read-only mode writes nothing at
+// all.
 
 let _session = null;
 let _loadPromise = null;
@@ -162,14 +164,48 @@ function saveGames() {
     if (state.demoMode) {
       localStorage.setItem(GAMES_LS_KEY, blob);
     } else if (state.db) {
-      state.db.from('settings').upsert(
-        { key: GAMES_STATE_KEY, value: blob, updated_at: new Date().toISOString() },
-        { onConflict: 'key' })
-        .then(({ error }) => { if (error) console.warn('games state save:', error); })
-        .catch(e => console.warn('games state save:', e));
+      queueGamesSave(blob);
     }
   } catch (e) { console.warn('games state save:', e); }
 }
+
+/** A serialised, coalescing writer for the Drive path: one write
+ *  in flight at a time, each waiting for the previous to settle,
+ *  and values queued behind it collapsing to the newest — fired
+ *  unchained, two whole-blob upserts could land out of order and
+ *  let an older snapshot overwrite a newer one. Still
+ *  fire-and-forget for the caller and still best-effort: a failed
+ *  write is logged and the queue moves on to whatever queued
+ *  behind it. Exported for the suite, which drives it with a fake
+ *  write whose promises resolve by hand. */
+export function createSaveQueue(write) {
+  let inFlight = false;
+  let pending = null;
+  const pump = () => {
+    if (inFlight || pending == null) return;
+    const value = pending;
+    pending = null;
+    inFlight = true;
+    let result;
+    try {
+      result = write(value);
+    } catch (e) {
+      console.warn('games state save:', e);
+      inFlight = false;
+      pump();
+      return;
+    }
+    Promise.resolve(result)
+      .then(({ error } = {}) => { if (error) console.warn('games state save:', error); })
+      .catch(e => console.warn('games state save:', e))
+      .then(() => { inFlight = false; pump(); });
+  };
+  return (value) => { pending = value; pump(); };
+}
+
+const queueGamesSave = createSaveQueue(blob => state.db.from('settings').upsert(
+  { key: GAMES_STATE_KEY, value: blob, updated_at: new Date().toISOString() },
+  { onConflict: 'key' }));
 
 // ── Play session (view state, never stored) ─────────────────────
 
@@ -415,7 +451,7 @@ function gamesInnerHtml() {
 
 function gamesBoardHtml() {
   const g = game();
-  const canUndo = sans().length > 0 && !_thinking;
+  const canUndo = live() && sans().length > 0 && !_thinking;
   return `
     <div class="chess-head">
       <h3 class="chess-title">${lucideIcon('bot', 18, 'currentColor')} ${esc(t('games.chess'))}</h3>
@@ -546,7 +582,11 @@ export function gamesChessNew() {
 }
 
 export function gamesChessUndo() {
-  if (!_session || actionLocked() || _thinking || !sans().length) return;
+  // Live games only: a finished game stays as it finished until a
+  // new game replaces it. Reopening one would strand the result
+  // already counted in the stats — countedId names this game, so
+  // the replayed finish could never be recorded in its place.
+  if (!_session || actionLocked() || _thinking || !live() || !sans().length) return;
   clearBotTimer();
   const list = sans();
   // Take back to the start of the player's last turn: two plies

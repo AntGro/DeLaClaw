@@ -48,7 +48,7 @@ import {
 } from './chess.js';
 import {
   BG_BAR, BG_OFF, legalPlays, applyStep, botChoosePlay, botOffersDouble,
-  botTakesDouble, openingRoll, replayTranscript, stepsToNotation, CUBE_MAX,
+  botTakesDouble, openingRoll, replayTranscript, stepsToNotation, notationToSteps, CUBE_MAX,
 } from './backgammon.js';
 
 export const GAMES_STATE_KEY = 'games_state';
@@ -708,16 +708,75 @@ function bgPointCheckers(state, slot, top) {
   return parts.join('');
 }
 
-function bgDiceSvg(dice, side, x, y) {
+/** One face per USE of the roll: a normal roll is two uses, a
+ *  double is four uses of the same value. Each use is marked
+ *  spent once a step has consumed a die of its value — spentDice
+ *  is the list of consumed die values, or 'all' when the roll's
+ *  turn is over and no use is active any more. Pure: the caller
+ *  derives spentDice from the live turn state (the working turn's
+ *  steps), never from a counter kept beside it. */
+export function diceUseStates(dice, spentDice) {
+  const uses = dice[0] === dice[1] ? [dice[0], dice[0], dice[0], dice[0]] : [dice[0], dice[1]];
+  const spent = spentDice === 'all' ? uses.slice() : (spentDice || []).slice();
+  return uses.map(value => {
+    const i = spent.indexOf(value);
+    if (i < 0) return { value, spent: false };
+    spent.splice(i, 1);
+    return { value, spent: true };
+  });
+}
+
+function bgDiceSvg(entries, side) {
   const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
   const pipXY = i => [9 + (i % 3) * 9, 9 + Math.floor(i / 3) * 9];
-  return dice.map((d, i) => {
-    const dx = x + i * 44;
-    const face = side === 'w' ? '#f7f2e7' : '#17171a';
-    const pip = side === 'w' ? '#191919' : '#f7f2e7';
-    const pips = PIPS[d].map(p => { const [px, py] = pipXY(p); return `<circle cx="${dx + px}" cy="${y + py}" r="3.4" fill="${pip}"/>`; }).join('');
-    return `<g><rect x="${dx}" y="${y}" width="36" height="36" rx="7" fill="${face}" stroke="#191919" stroke-width="1.6"/>${pips}</g>`;
+  const n = entries.length;
+  const size = n > 2 ? 30 : 36;                    // four faces of a double sit smaller
+  const pitch = size + (n > 2 ? 7 : 8);
+  const total = size + (n - 1) * pitch;
+  const x0 = (side === 'w' ? 448 : 148) - total / 2;   // centred on the mover's half
+  const y = 220 - size / 2;
+  const face = side === 'w' ? '#f7f2e7' : '#17171a';
+  const pip = side === 'w' ? '#191919' : '#f7f2e7';
+  return entries.map((e, i) => {
+    const dx = x0 + i * pitch;
+    const pips = PIPS[e.value].map(p => { const [px, py] = pipXY(p); return `<circle cx="${px}" cy="${py}" r="3.4" fill="${pip}"/>`; }).join('');
+    return `<g class="bg-die${e.spent ? ' bg-die-spent' : ''}"${e.spent ? ' opacity="0.32"' : ''} transform="translate(${dx} ${y}) scale(${size / 36})"><rect width="36" height="36" rx="7" fill="${face}" stroke="#191919" stroke-width="1.6"/>${pips}</g>`;
   }).join('');
+}
+
+/** The highlight of Clawderlos's latest turn, derived from the
+ *  transcript alone (so a reload restores it): when the last
+ *  played turn was his, the points he moved from and to, the tray
+ *  when he bore a checker off, and the bar halves his turn
+ *  touched — the top half when he entered from the bar, the
+ *  bottom half when one of his steps hit a player blot onto it.
+ *  Returns { slots: Set<slot|BG_OFF>, bar: Set<'top'|'bottom'> }
+ *  or null when the last played turn was the player's (or none). */
+export function lastBotMoveHighlight(events) {
+  let turn = null, lastIdx = -1, lastSide = null;
+  events.forEach((ev, i) => {
+    if (typeof ev !== 'string') return;
+    if (ev.startsWith('o')) { turn = ev[1] > ev[2] ? 'w' : 'b'; return; }
+    if (/^[1-6][1-6]:/.test(ev)) { lastIdx = i; lastSide = turn; turn = turn === 'w' ? 'b' : 'w'; }
+  });
+  if (lastIdx < 0 || lastSide !== 'b') return null;
+  const steps = notationToSteps('b', events[lastIdx].slice(3));
+  if (!steps.length) return null;
+  const slots = new Set();
+  const bar = new Set();
+  // Replay to just before that turn, then walk its steps: a step
+  // landing on a lone white checker (board value +1) is a hit.
+  const before = replayTranscript(events.slice(0, lastIdx));
+  let st = before ? before.state : null;
+  for (const s of steps) {
+    if (s.from === BG_BAR) bar.add('top'); else slots.add(s.from);
+    if (s.to === BG_OFF) slots.add(BG_OFF); else slots.add(s.to);
+    if (st) {
+      if (s.to !== BG_OFF && st.board[s.to] === 1) bar.add('bottom');
+      st = applyStep(st, 'b', s);
+    }
+  }
+  return { slots, bar };
 }
 
 /** The focusable cells of the bg board, in displayed order:
@@ -768,6 +827,9 @@ export function bgCellAriaLabel(key, state) {
 function bgBoardSvg() {
   const v = bgView();
   const state = _bgWork ? _bgWork.state : v.state;
+  // Clawderlos's latest turn stays marked until the player rolls
+  // (a working turn existing is exactly "the player has rolled").
+  const hl = !_bgWork && v.status === 'playing' ? lastBotMoveHighlight(bgGame().events) : null;
   const parts = [];
   parts.push(`<rect x="0" y="0" width="632" height="440" fill="#191919"/>`);
   parts.push(`<rect x="10" y="10" width="612" height="420" fill="${BG_FIELD}"/>`);
@@ -782,12 +844,17 @@ function bgBoardSvg() {
         ? `<path d="M${x} 10 L${x + 44} 10 L${x + 22} 182 Z" fill="${fill}"/>`
         : `<path d="M${x} 430 L${x + 44} 430 L${x + 22} 258 Z" fill="${fill}"/>`;
       parts.push(tri);
+      if (hl && hl.slots.has(slot)) {
+        parts.push(top
+          ? `<path class="bg-lastmove-wash" data-hl="${slot}" d="M${x} 10 L${x + 44} 10 L${x + 22} 182 Z" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`
+          : `<path class="bg-lastmove-wash" data-hl="${slot}" d="M${x} 430 L${x + 44} 430 L${x + 22} 258 Z" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`);
+      }
       if (_bgSel === slot) {
         parts.push(`<rect x="${x + 1}" y="${top ? 11 : 259}" width="42" height="170" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
       }
       if (targets.has(slot)) {
         const cy = top ? 31 + Math.min(Math.abs(state.board[slot]), 5) * 41 : 409 - Math.min(Math.abs(state.board[slot]), 5) * 41;
-        parts.push(`<circle cx="${x + 22}" cy="${top ? Math.min(cy, 196) : Math.max(cy, 244)}" r="9" style="fill:var(--chess-dot)" pointer-events="none"/>`);
+        parts.push(`<circle cx="${x + 22}" cy="${top ? Math.min(cy, 196) : Math.max(cy, 244)}" r="9" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
       }
     }
   }
@@ -796,21 +863,36 @@ function bgBoardSvg() {
   parts.push(`<rect x="286" y="10" width="30" height="420" fill="${BG_YELLOW}"/>`);
   for (let k = 0; k < state.bar.b; k++) parts.push(bgCheckerDisc(301, 31 + k * 41, 13, 'b', 0));
   for (let k = 0; k < state.bar.w; k++) parts.push(bgCheckerDisc(301, 409 - k * 41, 13, 'w', 0));
+  // The bar is yellow already, so his turn's touch on it is
+  // marked with a red outline on the half it touched: the top
+  // half when he entered from it, the bottom when he hit a blot.
+  if (hl && hl.bar.has('top')) parts.push(`<rect class="bg-lastmove-wash" data-hl="bar-top" x="288" y="12" width="26" height="200" fill="none" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>`);
+  if (hl && hl.bar.has('bottom')) parts.push(`<rect class="bg-lastmove-wash" data-hl="bar-bottom" x="288" y="228" width="26" height="200" fill="none" stroke="${BG_RED}" stroke-width="3" pointer-events="none"/>`);
   if (_bgSel === BG_BAR) parts.push(`<rect x="287" y="240" width="28" height="189" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
   // Borne-off tray (blue): bot's checkers banked at the top, the
   // player's at the bottom, drawn as stacked flat discs.
   parts.push(`<rect x="580" y="10" width="42" height="420" fill="${BG_BLUE}"/>`);
+  if (hl && hl.slots.has(BG_OFF)) parts.push(`<rect class="bg-lastmove-wash" data-hl="off" x="580" y="10" width="42" height="205" fill="${BG_YELLOW}" opacity="0.5" pointer-events="none"/>`);
   for (let k = 0; k < state.off.b; k++) parts.push(`<rect x="586" y="${16 + k * 11}" width="30" height="9" rx="4" fill="#17171a" stroke="#f7f2e7" stroke-width="1"/>`);
   for (let k = 0; k < state.off.w; k++) parts.push(`<rect x="586" y="${415 - k * 11}" width="30" height="9" rx="4" fill="#f7f2e7" stroke="#191919" stroke-width="1"/>`);
-  if (targets.has(BG_OFF)) parts.push(`<circle cx="601" cy="330" r="10" style="fill:var(--chess-dot)" pointer-events="none"/>`);
+  if (targets.has(BG_OFF)) parts.push(`<circle cx="601" cy="330" r="10" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
   // The doubling cube rides the bar: centre when unowned, the
   // owner's end of the bar otherwise. Its face shows the stake.
   const cubeY = v.cube.owner === 'c' ? 202 : v.cube.owner === 'w' ? 330 : 74;
   parts.push(`<g><rect x="283" y="${cubeY}" width="36" height="36" rx="6" fill="#f7f2e7" stroke="#191919" stroke-width="2"/><text x="301" y="${cubeY + 24}" text-anchor="middle" class="bg-cube-num">${v.cube.value}</text></g>`);
-  // Dice: the last roll, on the mover's side of the field.
+  // Dice: the last roll, centred on the mover's side of the
+  // field, one face per use with the spent uses dimmed. The
+  // spent state derives from the live turn, never a side
+  // counter: the working turn's steps name the dice they
+  // consumed; while Clawderlos is mid-play his roll is all
+  // active (his play lands whole); once a turn has committed,
+  // no use of the shown roll is active any more.
   if (_bgShownDice) {
     const { dice, side } = _bgShownDice;
-    parts.push(bgDiceSvg(dice, side, side === 'w' ? 452 : 108, 202));
+    let spentDice = 'all';
+    if (_bgWork && side === 'w') spentDice = _bgWork.steps.map(s => s.die);
+    else if (_bgThinking && v.turn === side) spentDice = [];
+    parts.push(bgDiceSvg(diceUseStates(dice, spentDice), side));
   }
   // Hit cells (keyboard + pointer share them).
   for (const cell of BG_CELLS) {
@@ -926,50 +1008,61 @@ function bgBoardHtml() {
 // ── Pieces ───────────────────────────────────────────────────────
 // One SVG rendering for the whole board (requirement: every visual
 // element is SVG — squares, highlights, dots, rings and pieces).
-// Pieces are compact path groups in a 45×45 space, drawn in the
-// classic two-tone treatment: near-white or near-black fill, the
-// opposite tone for the detail strokes. No glyphs, no images.
+// The pieces follow Josef Hartwig's Bauhaus chess set (1922):
+// flat geometric glyphs in a 45×45 space whose form encodes the
+// movement — a pawn is a small circle; a rook a square with a
+// plus (it moves in straight lines); a bishop a bare X (it moves
+// on diagonals); a knight an L; a queen a circle carrying an
+// eight-point star (straight × diagonal); a king a square with
+// an X and a centre dot, distinct from both the rook's
+// square-plus and the bishop's unenclosed X. One fill per side
+// with the contrasting tone for stroke and detail, in the
+// backgammon board's tones: off-white against near-black.
 
-const PIECE_FILL = { w: '#fafafa', b: '#26262b' };
-const PIECE_STROKE = { w: '#1c1c1e', b: '#0a0a0c' };
-const PIECE_DETAIL = { w: '#1c1c1e', b: '#d9d9de' };
+const PIECE_FILL = { w: '#f7f2e7', b: '#17171a' };
+const PIECE_STROKE = { w: '#191919', b: '#f7f2e7' };
+const PIECE_DETAIL = { w: '#191919', b: '#f7f2e7' };
 
-function pieceShapes(kind, color) {
+/** The outline of a plus centred on (c, c): arm half-extent e,
+ *  arm half-width hw. The bishop's X is this outline rotated. */
+function plusPath(c, e, hw) {
+  const p = [
+    [c - hw, c - e], [c + hw, c - e], [c + hw, c - hw], [c + e, c - hw],
+    [c + e, c + hw], [c + hw, c + hw], [c + hw, c + e], [c - hw, c + e],
+    [c - hw, c + hw], [c - e, c + hw], [c - e, c - hw], [c - hw, c - hw],
+  ];
+  return `M${p.map(([x, y]) => `${x} ${y}`).join('L')}Z`;
+}
+
+/** An eight-point star centred on (c, c) — the queen's mark:
+ *  alternating outer and inner radii, first point straight up. */
+function starPath(c, rOuter, rInner) {
+  const pts = [];
+  for (let i = 0; i < 16; i++) {
+    const r = i % 2 === 0 ? rOuter : rInner;
+    const a = (Math.PI / 8) * i - Math.PI / 2;
+    pts.push(`${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`);
+  }
+  return `M${pts.join('L')}Z`;
+}
+
+export function pieceShapes(kind, color) {
   const d = PIECE_DETAIL[color];
-  const detail = `fill="none" stroke="${d}" stroke-width="1.4"`;
+  const detail = `fill="none" stroke="${d}" stroke-linecap="round"`;
   switch (kind) {
-    case 'P': return `
-      <circle cx="22.5" cy="12.8" r="5.1"/>
-      <path d="M16.9 20.9h11.2l-1.5 3.5h-8.2z"/>
-      <path d="M19.1 24.4c-.7 3.2-2.1 5.4-4.1 7.1h14.9c-2-1.7-3.4-3.9-4.1-7.1z"/>
-      <path d="M12.9 31.5h19.2l1.6 4.3H11.3z"/>`;
+    case 'P': return `<circle cx="22.5" cy="22.5" r="9"/>`;
     case 'R': return `
-      <path d="M14 9.5h17V15h-3.2v-2.8h-3.9V15h-2.8v-2.8h-3.9V15H14z"/>
-      <path d="M17.2 15h10.6l-1.1 11.2c-.2 1.9.4 3.2 1.6 4.3H16.7c1.2-1.1 1.8-2.4 1.6-4.3z"/>
-      <path d="M13.6 30.5h17.8l1.8 4.5H11.8z"/>`;
-    case 'N': return `
-      <path d="M10.6 24.6l1-6.4 4.9-7.4 3.4-4.6 3.1 4.2c4 2.5 7.4 8 8.4 14.6l.1 10.5H15.2l.7-6.9-3-2z"/>
-      <circle cx="19.6" cy="15.2" r="1.15" fill="${d}" stroke="none"/>
-      <path d="M11.2 21.2l4.4 1" ${detail}/>`;
-
-    case 'B': return `
-      <circle cx="22.5" cy="4.9" r="1.9"/>
-      <path d="M22.5 6.8c3.9 3.5 7.1 7.5 7.1 11.5 0 3.3-2 5.6-4.5 6.4.9.8 1.4 1.9 1.4 3.1H18.5c0-1.2.5-2.3 1.4-3.1-2.5-.8-4.5-3.1-4.5-6.4 0-4 3.2-8 7.1-11.5z"/>
-      <path d="M22.5 11.5v6.6M19.9 14.8h5.2" ${detail}/>
-      <path d="M16.4 27.8h12.2l1.6 3.2H14.8z"/>
-      <path d="M12.9 31.5h19.2l1.6 4.3H11.3z"/>`;
+      <rect x="10.5" y="10.5" width="24" height="24"/>
+      <path d="M22.5 16v13M16 22.5h13" ${detail} stroke-width="3.2"/>`;
+    case 'N': return `<path d="M14 9.5h11.5V24H35.5v11.5H14Z"/>`;
+    case 'B': return `<path d="${plusPath(22.5, 13.5, 3.75)}" transform="rotate(45 22.5 22.5)"/>`;
     case 'Q': return `
-      <circle cx="8.6" cy="12.6" r="1.6"/><circle cx="17.4" cy="11" r="1.6"/><circle cx="27.6" cy="11" r="1.6"/><circle cx="36.4" cy="12.6" r="1.6"/>
-      <path d="M10.6 27.2L8.8 14.5l5.4 4.7 3.4-6.4 4.9 5.6 4.9-5.6 3.4 6.4 5.4-4.7-1.8 12.7z"/>
-      <path d="M15.2 23.6h14.6" ${detail}/>
-      <path d="M13.4 27.2h18.2l1.2 3.1H12.2z"/>
-      <path d="M11.6 30.3h21.8l1.5 4.2H10.1z"/>`;
+      <circle cx="22.5" cy="22.5" r="14.5"/>
+      <path d="${starPath(22.5, 10, 4.4)}" fill="${d}" stroke="none"/>`;
     case 'K': return `
-      <path d="M21.3 2.4h2.4v2.3h2.3v2.4h-2.3v3h-2.4v-3H19V4.7h2.3z"/>
-      <path d="M12.6 28.6c0-6.1 2-10.2 4.6-12.7 1.7 2.7 3.5 4.1 5.3 4.1s3.6-1.4 5.3-4.1c2.6 2.5 4.6 6.6 4.6 12.7z"/>
-      <path d="M22.5 17v9.6M17.6 19.4c1.2 1.7 2.9 2.6 4.9 2.6s3.7-.9 4.9-2.6" ${detail}/>
-      <path d="M14.4 28.6h16.2l1.4 3.2H13z"/>
-      <path d="M11.9 31.8h21.2l1.6 4H10.3z"/>`;
+      <rect x="9.5" y="9.5" width="26" height="26"/>
+      <path d="M15.5 15.5l14 14M29.5 15.5l-14 14" ${detail} stroke-width="3"/>
+      <circle cx="22.5" cy="22.5" r="2.8" fill="${d}" stroke="none"/>`;
     default: return '';
   }
 }
@@ -1062,7 +1155,7 @@ function boardSvg() {
         parts.push(`<rect x="${x}" y="${y}" width="50" height="50" style="fill:var(--chess-check)" pointer-events="none"/>`);
       }
       if (sq === _selected) {
-        parts.push(`<rect x="${x + 1.5}" y="${y + 1.5}" width="47" height="47" fill="none" style="stroke:var(--accent)" stroke-width="3" pointer-events="none"/>`);
+        parts.push(`<rect x="${x + 1.5}" y="${y + 1.5}" width="47" height="47" fill="none" style="stroke:var(--chess-select)" stroke-width="3" pointer-events="none"/>`);
       }
       const piece = pos.board[sq];
       if (piece) {
@@ -1072,9 +1165,12 @@ function boardSvg() {
       }
       if (targetTos.has(sq)) {
         if (pos.board[sq]) {
-          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="21" fill="none" style="stroke:var(--chess-ring)" stroke-width="4" pointer-events="none"/>`);
+          // Capture ring: Bauhaus red on an off-white under-ring,
+          // so it reads on the light and the dark squares alike.
+          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="21" fill="none" style="stroke:var(--chess-ring-edge)" stroke-width="7" pointer-events="none"/>`);
+          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="21" fill="none" style="stroke:var(--chess-ring)" stroke-width="3.5" pointer-events="none"/>`);
         } else {
-          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="8" style="fill:var(--chess-dot)" pointer-events="none"/>`);
+          parts.push(`<circle cx="${x + 25}" cy="${y + 25}" r="8" style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)" stroke-width="2" pointer-events="none"/>`);
         }
       }
       // Coordinates on the edge squares, in the opposing square tone.

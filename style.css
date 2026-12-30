@@ -2982,7 +2982,7 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
    flip with the theme; the frame and everything around the board
    use the app's own surfaces. */
 .groups-games{padding:4px 2px 8px;}
-.chess-board,.chess-promo-btn{--chess-sq-light:#f0d9b5;--chess-sq-dark:#b58863;--chess-lastmove:rgba(246,246,105,.45);--chess-check:rgba(229,72,77,.6);--chess-dot:rgba(20,20,20,.18);--chess-ring:rgba(20,20,20,.3);}
+.chess-board,.chess-promo-btn{--chess-sq-light:#efe7d3;--chess-sq-dark:#20232a;--chess-lastmove:rgba(242,183,5,.42);--chess-check:rgba(193,39,45,.55);--chess-dot:#c1272d;--chess-dot-edge:#f7f2e7;--chess-ring:#c1272d;--chess-ring-edge:#f7f2e7;--chess-select:#c1272d;}
 .chess-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 12px;}
 .chess-title{display:flex;align-items:center;gap:7px;font-size:1rem;margin:0;}
 .chess-status{margin:0;font-size:.9rem;color:var(--muted);font-weight:600;}
@@ -3035,6 +3035,8 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .chess-promo-btn:hover{border-color:var(--accent);}
 .chess-promo-piece{display:block;width:100%;height:100%;}
 @media (max-width:700px){
+  .chess-head{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;}
+  .chess-status{min-height:38px;}
   .chess-layout{flex-direction:column;}
   .chess-board-wrap{flex:none;width:100%;}
   .chess-side{flex:none;width:100%;}

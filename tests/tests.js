@@ -22343,6 +22343,108 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the Bauhaus board styles exist');
   });
 
+  test('games: Bauhaus chess — the backgammon palette and Hartwig glyph pieces', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // The board wears the backgammon board's Bauhaus tones in
+    // both themes: warm off-white lights, near-black darks, the
+    // yellow last-move wash and red for selection and check.
+    assert(styleCss.includes('--chess-sq-light:#efe7d3') && styleCss.includes('--chess-sq-dark:#20232a'),
+      'the chess squares are the Bauhaus off-white and near-black');
+    assert(styleCss.includes('--chess-lastmove:rgba(242,183,5,.42)') && styleCss.includes('--chess-select:#c1272d'),
+      'last-move is the Bauhaus yellow, selection the Bauhaus red');
+    assert(!styleCss.includes('#f0d9b5') && !styleCss.includes('#b58863'),
+      'the classic wood palette is gone');
+    // Hartwig glyphs: the form encodes the movement, and each
+    // piece reads distinctly from its neighbours.
+    const pawn = g.pieceShapes('P', 'w'), rook = g.pieceShapes('R', 'w'),
+      knight = g.pieceShapes('N', 'w'), bishop = g.pieceShapes('B', 'w'),
+      queen = g.pieceShapes('Q', 'w'), king = g.pieceShapes('K', 'w');
+    assert(pawn.includes('<circle') && !pawn.includes('<rect') && !pawn.includes('<path'),
+      'the pawn is a bare small circle');
+    assert(rook.includes('<rect') && rook.includes('M22.5 16v13M16 22.5h13'),
+      'the rook is a square with a plus');
+    assert(bishop.includes('rotate(45 22.5 22.5)') && !bishop.includes('<rect') && !bishop.includes('<circle'),
+      'the bishop is a bare X — a rotated plus outline, nothing enclosing it');
+    assert(knight.includes('M14 9.5h11.5V24H35.5v11.5H14Z'), 'the knight is an L');
+    assert(queen.includes('<circle') && queen.includes('fill="#191919"'),
+      'the queen is a circle carrying the star in the detail tone');
+    assert((queen.match(/L/g) || []).length >= 15, 'the queen’s star has eight points (16 vertices)');
+    assert(king.includes('<rect') && king.includes('M15.5 15.5l14 14M29.5 15.5l-14 14') && king.includes('r="2.8"'),
+      'the king is a square with an X and a centre dot — not the rook’s plus, not the bishop’s bare X');
+    assert(g.pieceShapes('Q', 'b').includes('fill="#f7f2e7"'),
+      'the black queen’s star takes the light detail tone');
+    // The move markers read on both square colours: Bauhaus red
+    // with an off-white edge, for the dot and the capture ring,
+    // on the chess board and the backgammon board alike.
+    const games = jsFiles['games.js'];
+    assert(games.includes('style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)"'),
+      'the chess move dot is red with a contrasting outline');
+    assert(games.includes('style="stroke:var(--chess-ring-edge)"') && games.includes('style="stroke:var(--chess-ring)"'),
+      'the capture ring is red on an off-white under-ring');
+    assert((games.match(/style="fill:var\(--chess-dot\);stroke:var\(--chess-dot-edge\)"/g) || []).length >= 3,
+      'the backgammon target markers wear the same outlined red dot');
+    assert(styleCss.includes('--chess-dot:#c1272d') && styleCss.includes('--chess-dot-edge:#f7f2e7'),
+      'the dot palette is the Bauhaus red with an off-white edge');
+  });
+
+  test('games bg: dice faces track the turn — one face per use, spent uses dimmed', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const states = (dice, spent) => g.diceUseStates(dice, spent).map(e => `${e.value}${e.spent ? 'x' : ''}`).join(' ');
+    assert(states([3, 1], []) === '3 1', 'a fresh roll: both dice active');
+    assert(states([3, 1], [3]) === '3x 1', 'playing the 3 spends exactly the 3');
+    assert(states([3, 1], [1, 3]) === '3x 1x', 'both played: both spent');
+    assert(states([4, 4], []) === '4 4 4 4', 'a double is four uses of the same value');
+    assert(states([4, 4], [4, 4]) === '4x 4x 4 4', 'a double ticks its uses off one by one');
+    assert(states([4, 4], 'all') === '4x 4x 4x 4x', 'a committed turn leaves no use active');
+    assert(states([2, 5], 'all') === '2x 5x', 'a committed normal roll is fully spent');
+    const games = jsFiles['games.js'];
+    assert(games.includes("spentDice = _bgWork.steps.map(s => s.die)"),
+      'the spent state derives from the working turn’s steps — no parallel counter');
+    assert(games.includes('bg-die-spent'), 'spent faces render dimmed');
+  });
+
+  test('games bg: Clawderlos’s last turn is highlighted from the transcript alone', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    assert(g.lastBotMoveHighlight(['o21']) === null, 'no played turn yet: no highlight');
+    assert(g.lastBotMoveHighlight(['o21', '21:24>22,8>7']) === null,
+      'the last turn was the player’s: no highlight');
+    // His 6-1: slot 0 → 6 (hitting the blot the player’s 8>7 left
+    // on slot 6) and slot 18 → 19.
+    const events = ['o21', '21:24>22,8>7', '61:24>18,6>5'];
+    assert(bg.replayTranscript(events) !== null, 'the staged transcript is a legal game');
+    const hl = g.lastBotMoveHighlight(events);
+    assert(hl !== null, 'his turn is the last played: a highlight exists');
+    assert([0, 6, 18, 19].every(s => hl.slots.has(s)) && hl.slots.size === 4,
+      'the from and to points of both his steps are marked');
+    assert(hl.bar.has('bottom') && !hl.bar.has('top'),
+      'the hit marks the bar’s bottom half, where the player’s checker landed');
+    const games = jsFiles['games.js'];
+    assert(games.includes('const hl = !_bgWork && v.status === \'playing\' ? lastBotMoveHighlight(bgGame().events) : null'),
+      'the pane derives the highlight from the transcript and drops it the moment a working turn exists (the player has rolled)');
+    assert(games.includes('bg-lastmove-wash'), 'the marked points wear the yellow wash');
+  });
+
+  test('games: the phone head cannot change height with the status text', () => {
+    // At phone width the Games head stacks and the status line
+    // reserves two lines, so a long pre-roll status and a short
+    // in-turn status occupy the same strip and the board never
+    // jumps when Roll is tapped.
+    assert(styleCss.includes('.chess-status{min-height:38px;}'),
+      'the status reserves its two lines at phone width');
+    assert(styleCss.includes('.chess-head{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;}'),
+      'the head stacks at phone width instead of wrapping beside the title');
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads

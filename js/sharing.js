@@ -25,6 +25,9 @@ import {
   createGroupMessaging, ensureMessageState, sanitizeMessages, sanitizeCursors,
   sortMessages, unreadCount,
 } from './group-messages.js';
+import {
+  createGroupGames, ensureGameState, installGameFile, GAME_FILES, GAME_NAMES,
+} from './group-games.js';
 
 // ── Demo stub ─────────────────────────────────────────────────────
 // Satisfies the full SharingInterface so state.sharing is truthy and
@@ -88,6 +91,10 @@ function createDemoSharingStub(demoGroups = []) {
       messages: sanitizeMessages(seed.messages || []),
       readCursors: sanitizeCursors(seed.readCursors || []),
     });
+    // The game files start pristine, as a fresh group's placeholders
+    // do; uploads settle in memory through the games engine below.
+    ensureGameState(entry);
+    for (const game of GAME_NAMES) installGameFile(entry, game, []);
     entries.set(seed.group.id, entry);
   }
   let listeners = [];
@@ -118,6 +125,24 @@ function createDemoSharingStub(demoGroups = []) {
     'stopMessagePolling']) {
     stub[key] = (...args) => messaging[key](...args);
   }
+  // The games engine over the same seeded entries — no transport, so
+  // an upload runs the same verify-and-append against the installed
+  // record and settles locally. Unseeded, every group is unloaded and
+  // the reads answer null, like the Drive adapter's.
+  const games = createGroupGames({
+    entry: (groupId) => entries.get(groupId) || null,
+    me: async (groupId) => {
+      const e = entries.get(groupId);
+      return e?.group.members?.find(m => m.member_id === e.myMemberId) || null;
+    },
+    myId: (groupId) => entries.get(groupId)?.myMemberId || null,
+    emit,
+  });
+  stub.getGroupGame = (groupId, game) => games.getGroupGame(groupId, game);
+  stub.uploadGroupGame = (groupId, game, next, opts) => games.uploadGroupGame(groupId, game, next, opts);
+  // No transport to poll: a local upload already installed its
+  // record, so a poll never finds a change.
+  stub.pollGroupGame = async () => false;
   if (entries.size) {
     stub.loadAll = async () => stub.getAllGroups();
     stub.getAllGroups = () => [...entries.values()].map(e => e.group);
@@ -233,6 +258,16 @@ function createCachedSharing(blob) {
   stub.startMessagePolling = () => {};
   stub.stopMessagePolling = () => {};
 
+  // Games are not carried in the offline snapshot (the blob holds
+  // items and the conversation only): reads answer the empty state,
+  // exactly a group whose placeholders were never played, and an
+  // upload rejects read-only like every other mutation.
+  stub.getGroupGame = (groupId, game) => ({
+    game, fileKey: GAME_FILES[game], state: 'empty', record: null, view: null,
+    tip: { id: null, length: 0, last: null }, pendingActor: null,
+  });
+  stub.pollGroupGame = async () => false;
+
   const rejectReadOnly = async () => { throw makeReadOnlyError(); };
   for (const key of [
     'createGroup', 'deleteGroup', 'renameGroup', 'setGroupAvatar', 'deleteOwnedGroups', 'leaveJoinedGroups',
@@ -244,6 +279,7 @@ function createCachedSharing(blob) {
     // read too — a cursor this boot cannot publish or persist would
     // only pretend the group was read.
     'sendMessage', 'retryMessage', 'editMessage', 'deleteMessage', 'markMessagesRead',
+    'uploadGroupGame',
   ]) stub[key] = rejectReadOnly;
   return stub;
 }

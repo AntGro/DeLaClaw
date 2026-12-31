@@ -15,7 +15,7 @@
 import state, { SHARED_CATEGORY } from './state.js';
 import { t } from './i18n.js';
 import { lucideIcon } from './icons.js';
-import { esc, showToast } from './utils.js';
+import { esc, showToast, copyTextToClipboard } from './utils.js';
 import {
   normalizePrivacy, privacyKey, privacyChainForNode, isMasked,
   revealPrivacyKey, clearPrivacyReveals, hasPrivacyReveals,
@@ -160,6 +160,36 @@ export async function revealPrivacy(key, { rerender = true, masked = true } = {}
   armRevealTimer();
   if (rerender) _hooks.rerenderCurrent?.();
   return true;
+}
+
+const _pendingContentCopies = new Set();
+
+/**
+ * Copy an item's content to the clipboard behind the same gate as
+ * edit/attach and the list JSON export: when the item is masked, the
+ * copy runs through revealPrivacy first, and a gate refusal copies
+ * nothing and shows nothing copied — an ungated copy would defeat
+ * masking entirely, since the clipboard leaves the app with the real
+ * text. A visible (or already session-revealed) item copies directly.
+ * The pending set makes a double tap one copy (AGENTS 1.2).
+ */
+export async function copyContentGated({ key, masked, text }) {
+  if (!key || _pendingContentCopies.has(key)) return false;
+  _pendingContentCopies.add(key);
+  try {
+    if (!await revealPrivacy(key, { rerender: false, masked })) return false;
+    if (!await copyTextToClipboard(text)) {
+      showToast(t('common.copy_failed'), 'error');
+      return false;
+    }
+    showToast(t('common.copied'), 'success');
+    return true;
+  } catch (e) {
+    console.warn('copyContentGated:', e);
+    return false;
+  } finally {
+    _pendingContentCopies.delete(key);
+  }
 }
 
 // The gate re-locking clears every reveal and repaints, exactly like

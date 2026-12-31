@@ -5,6 +5,7 @@
 import { esc, showToast, isTouchDevice } from './utils.js';
 import { t } from './i18n.js';
 import { lucideIcon } from './icons.js';
+import { bucketAddPosition } from './add-position-pure.js';
 import db from './db.js';
 import state from './state.js';
 
@@ -195,6 +196,21 @@ function compactRowActionsForTouch(item, actions) {
 // Header actions, in priority order: the first two present stay in
 // the header and any extras sit behind one kebab. Hidden buttons keep
 // their original data-action and ids; the shared menu clones them.
+/**
+ * The add-position entry in a bucket header's action set (it lands
+ * in the kebab overflow on both surfaces). The label and icon state
+ * the bucket's CURRENT quick-add landing spot; choosing it flips the
+ * bucket's `add_position` to the other end (js/add-position-pure.js).
+ * `idAttr` carries the caller's own id attribute (data-id on Lists,
+ * data-category on TODOs) so delegation routes it like its siblings.
+ */
+export function addPositionBtn(row, fallback, action, idAttr, cls = '') {
+  const pos = bucketAddPosition(row, fallback);
+  const label = esc(t(pos === 'top' ? 'common.add_position_top' : 'common.add_position_bottom'));
+  const icon = pos === 'top' ? 'arrow-up-to-line' : 'arrow-down-to-line';
+  return `<button type="button" class="${cls}" data-action="${action}" ${idAttr} data-add-position="${pos}" title="${label}" aria-label="${label}">${lucideIcon(icon, 14)}</button>`;
+}
+
 export function overflowActionsHtml(buttons) {
   const present = (buttons || []).filter(Boolean);
   const visible = present.slice(0, 2).join('');

@@ -157,7 +157,7 @@ The demo adapter's in-memory engine — which Drive also runs on — mirrors the
 
 The precache (`PRECACHE_URLS`) includes all static assets. The `CACHE_VERSION` string is updated automatically by the pre-commit hook from the `VERSION` file (format: `dlc-X.Y.Z`).
 
-On install, the SW calls `skipWaiting()`. On activate, it purges old caches and calls `clients.claim()`. The page listens for `controllerchange` events and reloads automatically when a new SW takes over.
+On install, the SW calls `skipWaiting()`. On activate, it purges old caches and calls `clients.claim()`. The page reloads automatically when an updated SW takes over — but not on the very first install, where the page already runs the code it just fetched and a reload would interrupt the user (e.g. entering the demo from a shared link).
 
 ## Version management
 
@@ -208,9 +208,18 @@ js/
   shared-pointers.js       Shared-pointer grace period and duplicate repair
   shared-routing.js        Shared-item routing: origin stamp, personal rules, landing resolver
   sharing-ui.js            Share popovers, badges, join flow, completion modal
-  groups.js                Group tab: Items / Routing / Messages / Members
+  groups.js                Group tab: Items / Routing / Messages / Games / Members
   group-messages.js        Group conversation engine: flat log, gates, read receipts (transport-free)
   announcements.js         The built-in announcements group: bundled announcements and tips, reader state
+  chess.js                 Pure chess: legal moves, SAN/PGN, game results, the opponent's alpha-beta search (quiescence, in-search repetition, node budgets)
+  backgammon.js            Pure backgammon: rules, transcript replay, the opponent's expectimax search and doubling-cube model
+  tarot.js                 Pure tarot (1v1): the full deal over stacks and a hand, trick obligations, bout scoring
+  games.js                 The announcements group's Games subview: solo chess, backgammon and tarot vs Clawderlos, and the board renderers the group panes reuse
+  games-visibility.js      Per-user games-visibility setting: master + per-game toggles, presentation only — records never touched
+  group-games.js           Group games engine: one claimed file per game, verify-and-append uploads, transition judges (transport-free)
+  group-chess.js           Group chess pane; also hosts the games-pane shell the three group games share (switcher, fast loop)
+  group-backgammon.js      Group backgammon pane: composition bound to the roll's flight, Validate/Cancel, race auto-play
+  group-tarot.js           Group tarot pane: one verify-and-append upload per card, concede at the recomputed stake
   bucket-picker.js         Shared bucket picker: colour dots, masked paths, eyes
   agents-ui.js             Settings > Agents pane
   delegation.js            All click/change/input/keydown handling: 4 document-level listeners routing data-action (classic script, no imports)

@@ -105,6 +105,15 @@ function renderMd(text) {
   // the same anchor shape and main.js's deep-link click handler
   // routes it to the Tips pane.
   html = html.replace(/\[([^\]]+)\]\(#(groups\/tips)\)/g, '<a href="#$2" class="deep-link" data-deep-link="$2">$1</a>');
+  // The per-game view links [text](#groups/games/chess) and
+  // [text](#groups/games/backgammon) — same view-address family,
+  // routed by the same click handler to the named game's pane.
+  html = html.replace(/\[([^\]]+)\]\(#(groups\/games\/(?:chess|backgammon|tarot))\)/g, '<a href="#$2" class="deep-link" data-deep-link="$2">$1</a>');
+  // A real group's game link [text](#groups/<groupId>/games/chess)
+  // — the same family one level down, routed to that group's Games
+  // subview. The id segment excludes the reserved words above, so
+  // the solo links can never be captured by this pass.
+  html = html.replace(/\[([^\]]+)\]\(#(groups\/(?!games\/|tips$)[\w-]+\/games\/(?:chess|backgammon|tarot))\)/g, '<a href="#$2" class="deep-link" data-deep-link="$2">$1</a>');
   // Bare URLs (not already in an <a> tag)
   html = html.replace(/(?<!href="|">)(https?:\/\/[^\s<&]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
   html = html.replace(/(?<!href="|"|\/)(www\.[^\s<&]+)/g, '<a href="https://$1" target="_blank" rel="noopener">$1</a>');
@@ -992,15 +1001,18 @@ function swipeDirection(dx, dy, dtMs) {
   if (Math.abs(dx) <= Math.abs(dy) * SWIPE_MIN_RATIO) return null;
   return dx < 0 ? 'next' : 'prev';
 }
-// Scoped swipes: two surfaces own horizontal navigation themselves —
-// the calendar grid (previous / next period) and an announcements tip
-// card (previous / next tip). A swipe that STARTS on one of them
+// Scoped swipes: three surfaces own horizontal navigation themselves —
+// the calendar grid (previous / next period), an announcements tip
+// card (previous / next tip), and a conversation message bubble
+// (swipe-to-reply: the drag is the bubble's, run by groups.js, and
+// the tab never also switches). A swipe that STARTS on one of them
 // belongs to it; anything else falls through to tab switching. The
 // caller passes plain booleans describing the start target's
-// ancestors, so the decision stays testable without a DOM. The two
-// scopes are disjoint subtrees (calendar view vs groups view), so
-// the order below is a tie-break that never actually ties.
-function swipeScope({ calendar = false, tip = false } = {}) {
+// ancestors, so the decision stays testable without a DOM. The three
+// scopes are disjoint subtrees, so the order below is a tie-break
+// that never actually ties.
+function swipeScope({ calendar = false, tip = false, message = false } = {}) {
+  if (message) return 'message';
   if (tip) return 'tip';
   if (calendar) return 'calendar';
   return 'tab';
@@ -1072,6 +1084,63 @@ function parseDeepLink(hash) {
   return { type, id };
 }
 
+const GROUP_GAME_NAMES = ['chess', 'backgammon', 'tarot'];
+
+/** Parse a group-game view link, #groups/<groupId>/games/<game> →
+ *  { groupId, game } or null. A view address in the #groups/tips
+ *  shape, not an item deep link: the solo games live at
+ *  #groups/games/<game>, whose second segment is the reserved word
+ *  'games' itself — never a group id — so the two families can
+ *  never collide. */
+function parseGroupGameHash(hash) {
+  if (!hash || !hash.startsWith('#')) return null;
+  const parts = hash.slice(1).split('/');
+  if (parts.length !== 4 || parts[0] !== 'groups' || parts[2] !== 'games') return null;
+  const [, groupId, , game] = parts;
+  if (!groupId || groupId === 'games' || groupId === 'tips') return null;
+  if (!GROUP_GAME_NAMES.includes(game)) return null;
+  return { groupId, game };
+}
+
+/** The group-game view link for a group and game. */
+function groupGameHash(groupId, game) {
+  return `#groups/${groupId}/games/${game}`;
+}
+
+/**
+ * The one clipboard write: the async API first, a hidden textarea +
+ * execCommand where it is unavailable or refuses (non-secure
+ * context, denied permission). Resolves true when the text landed.
+ * Every copy feature goes through here — the deep link, the list
+ * JSON export, the item content copy — so the fallback exists once.
+ */
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { return !!document.execCommand('copy'); }
+    catch { return false; }
+    finally { document.body.removeChild(ta); }
+  }
+}
+
+/**
+ * An item's content as plain text for the clipboard: the text as it
+ * reads on screen, then the note under it when there is one. No ids,
+ * no metadata — the copy is the content, nothing else.
+ */
+function itemCopyText(text, note) {
+  const body = text ?? '';
+  return note && String(note).trim() ? `${body}\n${note}` : body;
+}
+
 /** Copy an item's deep link to clipboard and show toast */
 function copyItemLink(type, id, btnEl) {
   const base = location.origin + location.pathname;
@@ -1083,21 +1152,53 @@ function copyItemLink(type, id, btnEl) {
     btnEl.classList.add('copy-link-done');
     setTimeout(() => btnEl.classList.remove('copy-link-done'), 2000);
   };
-  navigator.clipboard.writeText(url).then(() => {
-    showToast(t('common.link_copied'), 'success');
-    animateBtn();
-  }).catch(() => {
-    const ta = document.createElement('textarea');
-    ta.value = url;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
+  copyTextToClipboard(url).then(() => {
     showToast(t('common.link_copied'), 'success');
     animateBtn();
   });
+}
+
+/**
+ * Success feedback on the copy-content button itself, beyond the
+ * toast: the glyph swaps to clipboard-check under a success tint for
+ * a beat, then the button restores itself. Display-only — the copy
+ * has already landed by the time this runs. The token keeps a stale
+ * timer from reverting a newer flash on the same element, and a row
+ * that re-rendered mid-window simply takes its detached button with
+ * it: the fresh render draws clipboard-copy, never a stuck check.
+ */
+const COPY_CONTENT_DONE_MS = 1200;
+function flashCopyContentDone(el) {
+  if (!el) return;
+  const svg = el.querySelector('svg.lucide-icon');
+  if (!svg) return;
+  const size = parseInt(svg.getAttribute('width'), 10) || 16;
+  const original = svg.outerHTML;
+  const token = (el._copyDoneToken || 0) + 1;
+  el._copyDoneToken = token;
+  svg.outerHTML = lucideIcon('clipboard-check', size);
+  el.classList.add('copy-content-done');
+  setTimeout(() => {
+    if (el._copyDoneToken !== token) return;
+    el.classList.remove('copy-content-done');
+    if (!el.isConnected) return;
+    const current = el.querySelector('svg.lucide-icon');
+    if (current && current.outerHTML !== original) current.outerHTML = original;
+  }, COPY_CONTENT_DONE_MS);
+}
+
+/**
+ * Copy an item's content (the row-action counterpart of
+ * copyItemLink): the surface modules own the item, its privacy chain
+ * and its payload, so this only routes by type to the surface's own
+ * handler — each of which runs the privacy gate before copying
+ * (privacy.js copyContentGated) and resolves whether the copy
+ * landed, so the clicked button can flash its success glyph.
+ */
+async function copyItemContent(type, id, el) {
+  const fn = { todo: window.copyTodoContent, listitem: window.copyListItemContent, habit: window.copyHabitContent }[type];
+  if (typeof fn !== 'function') return;
+  if (await fn(id, el)) flashCopyContentDone(el);
 }
 
 /** Scroll to an item element and apply the highlight animation */
@@ -1204,7 +1305,7 @@ export {
   isEditing, interactionInProgress, balanceGrid, applySectionGrid, fetchAll,
   isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, isDesktopLike, swipeDirection, swipeScope, swipeStartInRect, SWIPE_CONTENT_MARGIN,
   backfillCategoryColors, nextPaletteColor, onColorFor,
-  parseDeepLink, copyItemLink, highlightItem, DEEP_LINK_TYPE_MAP,
+  parseDeepLink, parseGroupGameHash, groupGameHash, copyItemLink, copyItemContent, copyTextToClipboard, itemCopyText, highlightItem, DEEP_LINK_TYPE_MAP,
   autoResizeTextarea,
   snapshotTextInputs, restoreTextInputs,
 };
@@ -1217,3 +1318,4 @@ window.executeConfirmAction = executeConfirmAction;
 window.expandMeta = expandMeta;
 window.collapseMeta = collapseMeta;
 window.copyItemLink = copyItemLink;
+window.copyItemContent = copyItemContent;

@@ -32,6 +32,7 @@
   - [ADR 0011 — Announcements as bundled content](adrs/0011-announcements-as-bundled-content.md)
   - [ADR 0012 — Group avatars inline](adrs/0012-group-avatars-inline-in-group-json.md)
   - [ADR 0013 — Biometric privacy gate](adrs/0013-biometric-privacy-gate-local-webauthn.md)
+  - [ADR 0014 — Group games, one file per game](adrs/0014-group-games-one-file-per-game.md)
 - **Legal**
   - [Privacy](privacy.md)
   - [Attributions](attributions.md)

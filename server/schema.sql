@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 -- (js/privacy-pure.js). Deliberately no CHECK constraint: the Demo
 -- adapter's validateRow rejects NULL for any constrained column, and
 -- normalizePrivacy already treats every other value as inherit.
+-- Per-bucket quick-add landing spot: lists and todo_categories also
+-- carry a nullable `add_position` TEXT ('top' / 'bottom'; NULL means
+-- the surface default — bottom on Lists, top on TODOs;
+-- js/add-position-pure.js). No CHECK constraint, same reasoning.
 CREATE TABLE IF NOT EXISTS todo_categories (
   id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
   name TEXT NOT NULL,
@@ -45,6 +49,7 @@ CREATE TABLE IF NOT EXISTS todo_categories (
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
   privacy TEXT,
+  add_position TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
@@ -297,6 +302,7 @@ CREATE TABLE IF NOT EXISTS lists (
   kind TEXT DEFAULT 'bucket',
   parent_id TEXT,
   privacy TEXT,
+  add_position TEXT,
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))

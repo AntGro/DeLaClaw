@@ -1,15 +1,16 @@
 import { lucideIcon } from './icons.js';
 import state, { LIST_NOTE_MAX_LEN, MAX_META_DISPLAY, SHARED_CATEGORY_COLOR } from './state.js';
-import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, truncateWithShowMore, fetchAll, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress } from './utils.js';
+import { esc, escQ, renderMd, showToast, showConfirmAction, balanceGrid, applySectionGrid, truncateWithShowMore, fetchAll, nextPaletteColor, onColorFor, autoResizeTextarea, snapshotTextInputs, restoreTextInputs, interactionInProgress, copyTextToClipboard, itemCopyText } from './utils.js';
 import { isSectionRow, normalizeSectionFields, parseSectionPath, buildSectionTree, descendantsOf, descendantBucketIds, siblingNameTaken, planNodeMove, runBucketToSectionMigration, starBucketCarriedFields } from './sections-pure.js';
-import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
+import { cleanupDragArtifacts, scrollToAndHighlight, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, inlineEditText, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, snapshotRows, animateRowsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml, addPositionBtn } from './item-utils.js';
+import { bucketAddPosition, addPositionSortOrder } from './add-position-pure.js';
 import { t } from './i18n.js';
 import { sharedBadge, assigneeDots, openSharePopover } from './sharing-ui.js';
 import { deferredOwnShareKeys, repairDuplicateSharedPointers, sharedPointerKey } from './shared-pointers.js';
 import { createRoutingResolver, originStamp } from './shared-routing.js';
 import { normalizeAttachments, serializeAttachments, ownAttachmentFiles, myAttachmentUploaderId, trashOwnItemAttachments, trashBatchItemAttachments, shareAttachmentsWithGroup, rollbackAttachmentGrants, attachmentsHtml, createAttachmentQueue } from './attachments.js';
 import { mountBucketPicker, bucketNodeOption, bucketRootOption, closeBucketPicker } from './bucket-picker.js';
-import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy } from './privacy.js';
+import { privacyChainForItem, privacyChainForNode, isMasked, privacyMaskHtml, privacyEyeBtn, privacyActionBtn, privacyPathLabel, revealPrivacy, privacyKey, PRIVACY_MASK, normalizePrivacy, copyContentGated } from './privacy.js';
 import { createRefreshGate } from './refresh-cooldown.js';
 
 // ===================================================================
@@ -552,6 +553,7 @@ function renderListCard(list, items, idx) {
         `<button class="archive-project-btn" data-action="export-list-json-copy" data-id="${esc(list.id)}" title="${t('lists.export_json_copy')}">${lucideIcon('copy', 14)}</button>`,
         `<button class="archive-project-btn" data-action="export-list-json-download" data-id="${esc(list.id)}" title="${t('lists.export_json_download')}">${lucideIcon('download', 14)}</button>`,
         privacyActionBtn('lists', list, 'archive-project-btn'),
+        addPositionBtn(list, 'bottom', 'toggle-list-add-position', `data-id="${esc(list.id)}"`, 'archive-project-btn'),
         `<button class="todo-cat-delete-btn" data-action="delete-list" data-id="${esc(list.id)}" title="${t('common.delete')}">${lucideIcon('trash-2', 16)}</button>`,
       ])}</div>`;
 
@@ -624,6 +626,7 @@ function renderListItem(item) {
         ${isShared && !_myCreatedSharedListItemIds.has(item.shared_id) ? `<button data-action="copy-list-item-to-personal" data-id="${esc(item.id)}" title="${t('sharing.copy_to_personal')}">${lucideIcon('copy', 14)}</button>` : ''}
         ${canAttach ? `<button data-action="attach-to-list-item" data-id="${esc(item.id)}" title="${t('lists.attach_file')}" aria-label="${t('lists.attach_file')}">${lucideIcon('paperclip', 14)}</button>` : ''}
         <button data-action="copy-item-link" data-link-type="listitem" data-id="${esc(item.id)}" title="${t('common.copy_link')}" aria-label="${t('common.copy_link')}">${lucideIcon('link', 14)}</button>
+        <button data-action="copy-item-content" data-content-type="listitem" data-id="${esc(item.id)}" title="${t('common.copy_content')}" aria-label="${t('common.copy_content')}">${lucideIcon('clipboard-copy', 14)}</button>
         ${privacyActionBtn('list_items', item)}
         <button data-action="edit-list-item-inline" data-id="${esc(item.id)}" title="Edit">${lucideIcon('pencil', 14)}</button>
         <button data-action="delete-list-item" data-id="${esc(item.id)}" title="Delete">${lucideIcon('trash-2', 14)}</button>
@@ -1010,12 +1013,15 @@ async function quickAddListItem(inputEl, listId) {
   inputToUse.disabled = true;
 
   const items = (state.allListItems || []).filter(i => i.list_id === actualListId);
-  const maxOrder = items.reduce((m, i) => Math.max(m, i.sort_order || 0), 0);
+  const listRow = (state.allLists || []).find(l => l.id === actualListId);
+  // The bucket's add_position decides the landing spot; Lists default
+  // to the bottom (the historic max + 1) when the row carries none.
+  const sortOrder = addPositionSortOrder(items, bucketAddPosition(listRow, 'bottom'));
 
   const { error } = await state.db.from('list_items').insert({
     list_id: actualListId,
     text,
-    sort_order: maxOrder + 1,
+    sort_order: sortOrder,
   });
 
   // Restore input state
@@ -1029,6 +1035,32 @@ async function quickAddListItem(inputEl, listId) {
   showToast(t('toast.added'), 'success');
   await refreshLists();
 }
+
+// ── Bucket add position (header kebab): flip where quick-adds land ──
+const _pendingAddPosition = new Set();
+
+async function toggleListAddPosition(id, btnEl) {
+  if (!id || _pendingAddPosition.has(id)) return;
+  const list = (state.allLists || []).find(l => l.id === id);
+  if (!list || isSectionRow(list)) return;
+  _pendingAddPosition.add(id);
+  const btn = btnEl instanceof HTMLElement ? btnEl : null;
+  if (btn) { btn.disabled = true; btn.classList.add('is-pending'); btn.setAttribute('aria-busy', 'true'); }
+  try {
+    const next = bucketAddPosition(list, 'bottom') === 'top' ? 'bottom' : 'top';
+    const { error } = await state.db.from('lists').update({ add_position: next }).eq('id', id);
+    if (error) throw error;
+    list.add_position = next;
+    showToast(t(next === 'top' ? 'common.add_position_top' : 'common.add_position_bottom'), 'success');
+    await refreshLists();
+  } catch (e) {
+    showToast(t('toast.failed_to_update') + ': ' + (e.message || e), 'error');
+  } finally {
+    _pendingAddPosition.delete(id);
+    if (btn) { btn.disabled = false; btn.classList.remove('is-pending'); btn.removeAttribute('aria-busy'); }
+  }
+}
+window.toggleListAddPosition = toggleListAddPosition;
 
 const _pendingListItemToggles = new Set();
 
@@ -1790,12 +1822,14 @@ async function shareListItemFromAdd(btn, listId) {
       const presetId = crypto.randomUUID();
 
       // 1. Insert local pointer FIRST (prevents race with syncSharedListItems)
+      // Same quick-add row, so the pointer lands where the bucket's
+      // add_position puts a plain quick-add (positioning is local to
+      // the pointer, exactly like a personal item's sort_order).
       const items = (state.allListItems || []).filter(i => i.list_id === actualListId);
-      const maxOrder = items.reduce((m, i) => Math.max(m, i.sort_order || 0), 0);
       const { error: ptrErr } = await state.db.from('list_items').insert({
         list_id: actualListId,
         text: '',
-        sort_order: maxOrder + 1,
+        sort_order: addPositionSortOrder(items, bucketAddPosition(listObj, 'bottom')),
         shared_id: presetId,
         shared_group_id: groupId,
       });
@@ -2274,17 +2308,7 @@ function resolveListJsonExport(id) {
 }
 
 async function copyListJsonText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
-  }
+  await copyTextToClipboard(text);
 }
 
 function downloadListJson(text, fileName) {
@@ -2355,6 +2379,9 @@ window.deleteListItem = deleteListItem;
 // Attaching is explicit intent too, and the pending chips would
 // otherwise be masked out of existence while the upload runs.
 window.attachToListItem = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!await revealPrivacy(privacyKey('list_items', id), { rerender: false, masked: item ? isMasked(listItemPrivacyChain(item)) : true })) return; return listItemAttachments.attach(id, el); };
+// Copying content is gated exactly like attaching: a masked item
+// must unlock before its real text can leave the app.
+window.copyListItemContent = async (id, el) => { const item = (state.allListItems || []).find(x => x.id === id); if (!item) return; return copyContentGated({ key: privacyKey('list_items', id), masked: isMasked(listItemPrivacyChain(item)), text: itemCopyText(item.text, item.note) }); };
 window.removeListItemAttachment = (id, fid, el) => listItemAttachments.remove(id, fid, el);
 window.cancelListItemAttachment = (id, pid, el) => listItemAttachments.cancel(id, pid, el);
 window.retryListItemAttachment = (id, pid, el) => listItemAttachments.retry(id, pid, el);

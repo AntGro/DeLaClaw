@@ -45,6 +45,17 @@
 //                 updated_at: string } /* read up to (up_to_at, up_to_id) in log
 //                                  order; monotonic per member, merged by max */
 //
+// GroupGameState { game: 'chess'|'backgammon'|'tarot', fileKey: string,
+//                 state: 'empty'|'ok'|'invalid'|'stale-pair',
+//                 record: object|null, /* the canonical game file (js/group-games.js):
+//                                  pair stamp, live game/match, lastGame stub,
+//                                  member-keyed stats — never materialised state */
+//                 view: object|null, /* the live game replayed from its transcript */
+//                 tip: { id: string|null, length: number, last: string|null },
+//                 pendingActor: string|'either'|null } /* the member id allowed
+//                                  to upload next, 'either' between games, null
+//                                  when nobody may (frozen, or another roster's) */
+//
 // Identity invariant:
 // Emails are permission material, not identity. Shared identity is
 // member_id + group-local display_name. Raw emails must not be stored in
@@ -315,6 +326,25 @@ export const SHARING_INTERFACE = {
   pollGroupMessages:        'fn',   // (groupId) => Promise<boolean> — one messages+cursors poll, downloads only a changed file
   startMessagePolling:      'fn',   // (groupId) => void — the open conversation's 4s poll, one group at a time, immediate first tick
   stopMessagePolling:       'fn',   // () => void
+
+  // ── Group games (js/group-games.js) ─────────────────────────
+  // One file per game on the claimed placeholders extra_2 (chess),
+  // extra_3 (backgammon), extra_4 (tarot) — not a SHARING_ITEM_TYPES
+  // entry, like the conversation. Each file is a pair-stamped record
+  // whose transcript is the state (replayed on read) with member-keyed
+  // stats folded in the same upload that ends a game. Writes are
+  // verify-and-append, immediate, never debounced: the caller composes
+  // the whole next record and names the tip it extends; the upload
+  // aborts before writing when the file moved, is another roster's, or
+  // cannot be read, rejecting with a string err.code ('game_tip_moved'
+  // | 'game_not_your_turn' | 'game_pair_mismatch' |
+  // 'game_invalid_remote' | 'game_invalid_local' | 'game_forbidden' |
+  // 'game_group_not_loaded') carrying the installed state as
+  // err.gameState. Event, through onUpdate: 'games-changed'
+  // { groupId, game }.
+  getGroupGame:             'fn',   // (groupId, game) => GroupGameState|null — null for an unloaded group; the read-only cache answers the empty state
+  uploadGroupGame:          'fn',   // (groupId, game, nextRecord, opts?: { baseTip, baseFingerprint }) => Promise<GroupGameState> — one verified write; the read-only cache rejects read_only
+  pollGroupGame:            'fn',   // (groupId, game) => Promise<boolean> — one game file's poll (metadata first, downloads only on change); the Games pane's fast loop drives it, the 15s poll carries the rest
 
   // ── Sync ────────────────────────────────────────────────────
   poll:                     'fn',   // () => Promise<boolean>

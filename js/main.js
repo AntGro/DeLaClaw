@@ -11,7 +11,7 @@ import { wrapWithOfflineCache, loadCacheSnapshot, driveCacheScope, showReadOnlyB
 import { DRIVE_SCOPE_FILE, clearStoredDriveEmail, getStoredDriveEmail } from './adapters/drive.js';
 import { initCalSync, enableCalSync, disableCalSync, getCalSyncPrefs, reconcileAll as reconcileCalendar, reconcileLedger as reconcileCalendarLedger, syncTable as syncCalendarTable, markDirty as markCalDirty, markCategoryRenamed, deleteTypeEvents, pushType as pushCalType, resetCalendar as resetCalendarForImport, CAT_TABLE_TO_ITEM_TABLE } from './calendar-sync.js';
 
-import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection, swipeScope, swipeStartInRect } from './utils.js';
+import { esc, showToast, showConfirmAction, closeConfirmAction, updateFooterStats, renderFooterIdentity, isEditing, fetchAll, isInstalledPWA, deviceClass, isTouchDevice, isMobileUA, parseDeepLink, parseGroupGameHash, highlightItem, DEEP_LINK_TYPE_MAP, swipeDirection, swipeScope, swipeStartInRect } from './utils.js';
 import { initScrollEdgeShadows, suppressContextMenuWhileDragging } from './item-utils.js';
 
 const SETTINGS_PANES = ['general', 'calendar', 'data', 'stats', 'agents', 'account'];
@@ -26,9 +26,11 @@ import { refreshEvents, initEventModals, syncSharedEvents, repairSharedEventPoin
 import { renderCalendar, rerenderOpenCalendarDayPanel } from './calendar.js';
 import { refreshFlashcards, renderFlashcards, initFlashcardModals, getFlashcardCounts } from './flashcards.js';
 import { refreshLists, renderLists, initListModals, syncSharedListItems, repairSharedListItemPointers } from './lists.js';
-import { renderGroups, rerenderSharedIndex, refreshSharedIndex, initGroupConversation, syncGroupConversation, updateGroupUnreadCounts, openAnnounceTips, ANNOUNCE_TIPS_HASH } from './groups.js';
+import { renderGroups, rerenderSharedIndex, refreshSharedIndex, initGroupConversation, syncGroupConversation, updateGroupUnreadCounts, openAnnounceTips, openAnnounceGame, openGroupGame, ANNOUNCE_TIPS_HASH } from './groups.js';
+import { parseGamesHash } from './games.js';
 import { setPrivacyHooks, clearReveals, hasPrivacyReveals } from './privacy.js';
 import { renderPrivacyGateSettings } from './privacy-gate.js';
+import { renderGamesVisibilitySettings } from './games-visibility.js';
 import { VISIT_ROW_ID, toLocalDateString, nextVisitRow } from './daily-visits.js';
 import { isHabitSnoozed } from './calendar-pure.js';
 import './sharing-ui.js'; // side effects: window.* sharing actions
@@ -377,7 +379,8 @@ function initGate() {
   // login/demo entry (a cold-pasted link otherwise dies here). The Tips
   // view link (#groups/tips) survives on the same terms.
   if (window.location.hash !== '#setup' && !parseDeepLink(window.location.hash)
-    && window.location.hash !== ANNOUNCE_TIPS_HASH) {
+    && window.location.hash !== ANNOUNCE_TIPS_HASH && !parseGamesHash(window.location.hash)
+    && !parseGroupGameHash(window.location.hash)) {
     history.replaceState(null, '', '#login');
     showHero();
   }
@@ -1195,7 +1198,7 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     const firstVisible = getVisibleTabs()[0];
     savedView = firstVisible ? firstVisible.key : 'welcome';
   }
-  switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH);
+  switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH || !!parseGamesHash(location.hash) || !!parseGroupGameHash(location.hash));
   // A deep-link hash must survive this switchView: its hash sync would
   // otherwise replace #type/id with #<view> before handleStartupDeepLink
   // (after data load) reads it, so a cold-pasted link would never navigate.
@@ -1218,6 +1221,16 @@ async function connect(url, key, mode = 'googledrive', skipDemoChooser = false, 
     if (settingsModal?.classList.contains('visible')) closeSettings();
     if (hash === ANNOUNCE_TIPS_HASH) {
       navigateToAnnounceTips();
+      return;
+    }
+    const gamesHashTarget = parseGamesHash(hash);
+    if (gamesHashTarget) {
+      navigateToAnnounceGame(gamesHashTarget);
+      return;
+    }
+    const groupGameTarget = parseGroupGameHash(hash);
+    if (groupGameTarget) {
+      navigateToGroupGame(groupGameTarget);
       return;
     }
     const deepLink = parseDeepLink(hash);
@@ -2049,6 +2062,7 @@ function updateStaticLabels() {
   if (settingsPaneStatsTitle) settingsPaneStatsTitle.textContent = t('menu.settings_stats');
   applyAgentsI18n();
   renderPrivacyGateSettings();
+  renderGamesVisibilitySettings();
   // Account pane i18n
   const settingsNavAccountLabel = document.getElementById('settingsNavAccountLabel');
   if (settingsNavAccountLabel) settingsNavAccountLabel.textContent = t('account.nav');
@@ -2374,6 +2388,7 @@ function openSettings(pane) {
   // Init calendar sync toggles
   updateCalSyncUI().catch(() => {});
   renderPrivacyGateSettings();
+  renderGamesVisibilitySettings();
   // Calendar sync click handlers: all handled via delegation.js
   // (data-action="toggle-cal-sync" → window.toggleCalSync,
   //  data-action="toggle-cal-sync-*" → explicit cases calling toggleCalSyncSub)
@@ -3598,12 +3613,19 @@ window.switchView = switchView;
 // 350ms fallback) so it cannot toggle or activate whatever sits under
 // the finger in the newly shown tab.
 //
-// Two surfaces scope the gesture to themselves (swipeScope, decided
+// Three surfaces scope the gesture to themselves (swipeScope, decided
 // from where the swipe STARTED): on the calendar the swipe navigates
-// the calendar by its current period instead of switching tabs, and
-// on an announcements tip card it steps to the previous / next tip
-// (clamped at both ends, like the card's own step buttons). A scoped
-// swipe is consumed here: the tab never also switches.
+// the calendar by its current period instead of switching tabs, on
+// an announcements tip card it steps to the previous / next tip
+// (clamped at both ends, like the card's own step buttons), and on a
+// conversation message bubble the swipe is the bubble's own — the
+// swipe-to-reply drag, which groups.js runs itself (finger-follow,
+// threshold, snap-back); this handler only yields it. A scoped
+// swipe is consumed here: the tab never also switches. A start
+// anywhere else in the conversation pane — the composer, the log's
+// gaps, the headers — is not on a bubble and keeps the tab
+// behaviour, and the announcements pane's bubbles (no data-group-id
+// on their section) are not conversation bubbles either.
 //
 // Every swipe-initiated change is animated: the calendar period
 // slides (calendarNavAnimated), the tip card slides (groupsTipStep),
@@ -3660,6 +3682,7 @@ if (isTouchDevice()) {
     // runs — a scoped surface consumes the gesture, anything else
     // falls through to the tab switch below.
     const inGrid = !!(startTarget.closest && startTarget.closest('#calendarGrid'));
+    const startMessage = startTarget.closest && startTarget.closest('.groups-message');
     const scope = swipeScope({
       // Inside the grid AND on (or just beside) the rendered
       // content: the grid's empty tail below a short month is tab
@@ -3668,6 +3691,12 @@ if (isTouchDevice()) {
         ? true
         : swipeStartInRect(startX, startY, startCalRect)),
       tip: !!(startTarget.closest && startTarget.closest('.groups-tip-card')),
+      // A conversation bubble: inside the real conversation's
+      // section (the one carrying a group id) and not the
+      // announcements pane, whose bubbles wear the same class but
+      // answer nothing.
+      message: !!(startMessage && startMessage.closest('.groups-conversation[data-group-id]')
+        && !startMessage.closest('.groups-announce-conversation')),
     });
     // Swallow the trailing click of this gesture: after the action,
     // the click would otherwise land on whatever sits under the
@@ -3691,6 +3720,14 @@ if (isTouchDevice()) {
     }
     if (scope === 'tip' && typeof window.groupsTipStep === 'function') {
       window.groupsTipStep(dir === 'next' ? 1 : -1);
+      return;
+    }
+    if (scope === 'message') {
+      // The bubble owns the gesture end to end: groups.js has been
+      // running the drag since the claim (follow, gutter, snap-back)
+      // and spends or drops the reply aim at its own touchend. The
+      // tab never also switches — the click swallow above is this
+      // handler's only part in it.
       return;
     }
     const tabs = getVisibleTabs();
@@ -3876,10 +3913,38 @@ function navigateToAnnounceTips() {
   openAnnounceTips();
 }
 
+/** A per-game view link (#groups/games/<game>): land on the
+ *  Groups tab with the announcements group open on the Games
+ *  subview showing that game. The hash is kept, as for Tips. */
+function navigateToAnnounceGame(game) {
+  if (state.currentView !== 'groups') switchView('groups', true);
+  openAnnounceGame(game);
+}
+
+/** A group-game view link (#groups/<groupId>/games/<game>): land
+ *  on the Groups tab with that group open on its Games subview
+ *  showing that game. The hash is kept, as for the solo links. */
+function navigateToGroupGame(target) {
+  if (state.currentView !== 'groups') switchView('groups', true);
+  openGroupGame(target.groupId, target.game);
+}
+
 function handleStartupDeepLink() {
   // The Tips view link, on startup as on hashchange
   if (location.hash === ANNOUNCE_TIPS_HASH) {
     navigateToAnnounceTips();
+    return;
+  }
+  // A per-game view link, on startup as on hashchange
+  const gamesHashTarget = parseGamesHash(location.hash);
+  if (gamesHashTarget) {
+    navigateToAnnounceGame(gamesHashTarget);
+    return;
+  }
+  // A group-game view link, on startup as on hashchange
+  const groupGameTarget = parseGroupGameHash(location.hash);
+  if (groupGameTarget) {
+    navigateToGroupGame(groupGameTarget);
     return;
   }
   // Settings deep link on startup
@@ -3911,6 +3976,20 @@ document.addEventListener('click', (e) => {
     if (val === 'groups/tips') {
       history.pushState(null, '', '#' + val);
       navigateToAnnounceTips();
+      return;
+    }
+    // A per-game view link rides the same anchor shape.
+    const gamesLinkTarget = parseGamesHash('#' + val);
+    if (gamesLinkTarget) {
+      history.pushState(null, '', '#' + val);
+      navigateToAnnounceGame(gamesLinkTarget);
+      return;
+    }
+    // A real group's game link rides it too, one segment deeper.
+    const groupGameLinkTarget = parseGroupGameHash('#' + val);
+    if (groupGameLinkTarget) {
+      history.pushState(null, '', '#' + val);
+      navigateToGroupGame(groupGameLinkTarget);
       return;
     }
     const parts = val.split('/');

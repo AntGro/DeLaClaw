@@ -464,6 +464,8 @@ input,select,button{font-family:inherit;}
 .setting-toggle-text{flex:1;font-size:0.94rem;font-weight:550;}
 .setting-toggle-switch{position:relative;width:36px;height:20px;border-radius:10px;background:var(--border);transition:background 0.2s;flex-shrink:0;}
 .setting-toggle-switch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform 0.2s;}
+.setting-toggle-row.vis-dim{opacity:.55;}
+.setting-toggle-row.vis-child{padding-left:42px;}
 .setting-toggle-row.checked .setting-toggle-switch{background:var(--accent);}
 .setting-toggle-row.checked .setting-toggle-switch::after{transform:translateX(16px);}
 .cal-sync-sub{padding-left:42px;}
@@ -1148,9 +1150,10 @@ button.saving::after{content:'';position:absolute;inset:0;background:linear-grad
    touch of transparency (95% → 88%) deepening as it goes, so white
    keeps ≥3.9:1 in dark and ≥4.9:1 in light over active and inactive
    tab backgrounds alike. */
-.view-tab .tab-badge{position:absolute;top:2px;right:2px;z-index:1;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:linear-gradient(135deg,color-mix(in srgb,color-mix(in srgb,var(--accent) 94%,#000) 95%,transparent),color-mix(in srgb,color-mix(in srgb,var(--accent) 86%,#000) 88%,transparent));color:#fff;font-size:.68rem;font-weight:700;line-height:1;letter-spacing:0;text-transform:none;}
-.view-tab .tab-badge[hidden]{display:none;}
-.view-tab .tab-badge-num{display:block;line-height:1;transform:translateY(1px);}
+.view-tab .tab-badge,.groups-subviews .tab-badge,.groups-group-games .games-switch .tab-badge{position:absolute;z-index:1;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:linear-gradient(135deg,color-mix(in srgb,color-mix(in srgb,var(--accent) 94%,#000) 95%,transparent),color-mix(in srgb,color-mix(in srgb,var(--accent) 86%,#000) 88%,transparent));color:#fff;font-size:.68rem;font-weight:700;line-height:1;letter-spacing:0;text-transform:none;}
+.view-tab .tab-badge{top:2px;right:2px;}
+.view-tab .tab-badge[hidden],.groups-subviews .tab-badge[hidden],.groups-group-games .games-switch .tab-badge[hidden]{display:none;}
+.view-tab .tab-badge-num,.groups-subviews .tab-badge-num,.groups-group-games .games-switch .tab-badge-num{display:block;line-height:1;transform:translateY(1px);}
 .view-tab:hover{background:color-mix(in srgb,currentColor 7%,transparent);}
 .view-tab.active{font-weight:700;background:color-mix(in srgb,currentColor 8%,transparent);box-shadow:none;}
 .view-tab.active::after{content:'';position:absolute;bottom:0;left:20%;right:20%;height:2.5px;background:currentColor;border-radius:2px 2px 0 0;}
@@ -2712,7 +2715,17 @@ a.sharing-drive-link{text-decoration:none;}
   .sharing-group-count-short{display:inline-flex;}
 }
 .groups-subviews{margin:14px 0;}
-.groups-subviews .filter-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;}
+.groups-subviews .filter-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;font-size:.9rem;}
+/* The Messages button's unread chip overlays its corner, like the
+   Group tab's badge: appearing or clearing never moves the row. */
+.groups-subviews .filter-btn{position:relative;}
+.groups-subviews .tab-badge{top:-6px;right:-4px;}
+/* The group pane's switcher buttons wear the same badge on the
+   same corner for a game awaiting the viewer — the solo pane's
+   switcher, which shares the .games-switch shape, is outside
+   .groups-group-games and never badges. */
+.groups-group-games .games-switch .filter-btn{position:relative;}
+.groups-group-games .games-switch .tab-badge{top:-6px;right:-4px;}
 @media (max-width: 560px){
   .groups-subviews .filter-btn{flex:1;justify-content:center;padding:6px 4px;min-height:36px;}
 }
@@ -2771,7 +2784,7 @@ body.groups-conversation-open .site-footer{display:none;}
 body.groups-conversation-open .groups-detail{display:flex;flex-direction:column;}
 body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-shrink:0;}
 .groups-conversation{max-width:700px;margin:0 auto;width:100%;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;}
-.groups-messages-log{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:3px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;--edge-pad-top:14px;--edge-pad-bottom:14px;--edge-pad-x:14px;}
+.groups-messages-log{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:3px;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;--edge-pad-top:14px;--edge-pad-bottom:14px;--edge-pad-x:14px;}
 /* A short log sits at the end it will grow from; the auto margin
    collapses to nothing once the history outgrows the card, where
    justify-content:flex-end would push the top out of scroll reach.
@@ -2782,7 +2795,18 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-messages-kept{margin:0;text-align:center;font-size:.74rem;color:var(--muted);}
 .groups-messages-day{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.74rem;font-weight:600;margin:14px 0 6px;}
 .groups-messages-day::before,.groups-messages-day::after{content:'';flex:1;border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent);}
-.groups-message{display:flex;gap:8px;min-width:0;align-items:flex-end;}
+.groups-message{display:flex;gap:8px;min-width:0;align-items:flex-end;position:relative;}
+/* Swipe-to-reply lives on the conversation's rows only: pan-y hands
+   vertical travel to the log's scroll natively and leaves every
+   horizontal move to the drag, which the angle lock arbitrates. */
+.groups-conversation .groups-message{touch-action:pan-y;}
+/* The gutter the drag reveals: a quiet circle behind the bubble's
+   column, filled by the drag's own progress (groups.js drives its
+   opacity and scale), accent-filled once the release would aim. */
+.groups-message-reply-gutter{position:absolute;left:42px;top:50%;transform:translateY(-50%) scale(.6);width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--text) 12%,transparent);color:var(--muted);opacity:0;pointer-events:none;}
+.groups-message.is-mine .groups-message-reply-gutter{left:6px;}
+.groups-message-reply-gutter.is-armed{background:var(--accent);color:#fff;}
+.groups-message-main.is-snapping{transition:transform .25s cubic-bezier(.25,.1,.25,1);}
 .groups-message.is-run-first{margin-top:10px;}
 .groups-message.is-mine{justify-content:flex-end;}
 .groups-message .sharing-avatar{flex-shrink:0;}
@@ -2823,6 +2847,24 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-message-state.is-failed{color:var(--red);}
 .groups-message-retry{display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:.74rem;font-weight:600;color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 35%,transparent);border-radius:999px;padding:2px 9px;cursor:pointer;}
 .groups-message-retry:disabled{opacity:.5;cursor:default;}
+/* The quote a reply carries: a compact block at the bubble's head —
+   the quoted author, then their words on one line, the accent edge
+   marking it as borrowed speech. It is a button because it goes
+   somewhere: the original, when the original is still in the log. */
+.groups-message-quote{display:block;width:100%;box-sizing:border-box;text-align:left;font:inherit;background:color-mix(in srgb,var(--accent) 9%,transparent);border:none;border-left:3px solid var(--accent);border-radius:6px;padding:5px 8px;margin:0 0 6px;cursor:pointer;min-width:0;}
+.groups-message-quote:hover{background:color-mix(in srgb,var(--accent) 15%,transparent);}
+.groups-message-quote-author{display:block;font-size:.76rem;font-weight:650;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.groups-message-quote-text{display:block;font-size:.8rem;line-height:1.35;color:color-mix(in srgb,var(--text) 72%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+/* A tapped quote flashes its original: two soft pulses of the accent
+   ring, then the bubble is an ordinary bubble again. */
+.groups-message.is-highlight .groups-message-bubble{animation:groups-quote-flash 1s ease-in-out 2;}
+@keyframes groups-quote-flash{
+  0%,100%{box-shadow:0 0 0 0 transparent;}
+  50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 55%,transparent);}
+}
+@media (prefers-reduced-motion: reduce){
+  .groups-message.is-highlight .groups-message-bubble{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 55%,transparent);}
+}
 .groups-message-seen{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:.74rem;color:var(--muted);min-height:18px;margin-top:6px;}
 .groups-message-seen:empty{display:none;}
 .groups-message-seen-btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:.74rem;color:var(--muted);background:transparent;border:none;padding:4px 6px;margin:-4px -6px;border-radius:8px;cursor:pointer;max-width:100%;text-align:right;}
@@ -2848,6 +2890,13 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-message-send{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;background:var(--accent);border-color:var(--accent);color:#fff;}
 .groups-message-send:disabled{opacity:.45;cursor:default;}
 .groups-composer-note{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:.78rem;color:var(--muted);}
+/* The reply aim, above the input: who is being answered and the
+   words the send will quote, with the cancel at the row's end. */
+.groups-composer-reply{display:flex;align-items:center;gap:8px;background:color-mix(in srgb,var(--accent) 8%,transparent);border-left:3px solid var(--accent);border-radius:6px;padding:5px 6px 5px 9px;margin:0 0 8px;}
+.groups-composer-reply-main{flex:1;min-width:0;display:flex;flex-direction:column;}
+.groups-composer-reply-label{font-size:.76rem;font-weight:650;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.groups-composer-reply-excerpt{font-size:.8rem;line-height:1.35;color:color-mix(in srgb,var(--text) 72%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.groups-composer-reply-cancel{flex-shrink:0;}
 .groups-message-counter{margin:4px 2px 0;}
 .groups-messages-new{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 8px);display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:.78rem;font-weight:600;color:#fff;background:var(--accent);border:none;border-radius:999px;padding:6px 13px;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.2);white-space:nowrap;}
 .groups-messages-new[hidden]{display:none;}
@@ -2855,10 +2904,15 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-list-item-unread{flex-shrink:0;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:var(--accent);color:#fff;font-size:.72rem;font-weight:700;}
 .groups-list-item-unread[hidden]{display:none;}
 @media (max-width:560px){
-  /* Four subviews on the phone: the icons stay, shrunk to 12px with a
-     3px gap — labels alone read as plain text. */
-  .groups-subviews{gap:2px;}
-  .groups-subviews .filter-btn{padding:6px 2px;font-size:.78rem;gap:3px;}
+  /* Five subviews on the phone: the icons stay, shrunk to 12px —
+     labels alone read as plain text. The font is the view tabs'
+     .85rem, and it holds the five-label single line at 381px in FR
+     and ES only with the chrome trimmed to the bone: no row gap,
+     1px button padding, a 2px icon gap (measured — ES wraps the row
+     at .86rem at 381px, and at .85rem with any of the trims undone
+     at 384px). */
+  .groups-subviews{gap:0;}
+  .groups-subviews .filter-btn{padding:6px 1px;font-size:.85rem;gap:2px;}
   .groups-subviews .filter-btn svg{width:12px;height:12px;flex-shrink:0;}
   .groups-messages-log{padding:12px 10px;--edge-pad-top:12px;--edge-pad-bottom:12px;--edge-pad-x:10px;}
   .groups-message-action{width:30px;height:30px;}
@@ -2872,6 +2926,8 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
      hidden or clipped. Two-chip rows (announcements) are unchanged:
      one row of two halves. */
   .groups-subviews{display:grid;grid-template-columns:1fr 1fr;}
+  /* The grid keeps the 2px gutters the single-line row gives up. */
+  .groups-subviews{gap:2px;}
 }
 
 /* ── Announcements: the built-in DeLaClaw group ───────────────────
@@ -2925,6 +2981,7 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-tip-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 6px;}
 .groups-tip-title{font-size:1rem;margin:0;}
 .groups-tip-text{font-size:.9rem;line-height:1.55;color:var(--text);margin:0 0 14px;}
+.groups-tip-text .lucide-icon{vertical-align:-2px;}
 .groups-tip-seen{display:flex;align-items:center;gap:8px;font-size:.88rem;cursor:pointer;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);}
 .groups-tip-seen input{width:17px;height:17px;accent-color:var(--accent);flex-shrink:0;cursor:pointer;}
 .groups-tip-seen input:disabled{cursor:default;}
@@ -2936,6 +2993,394 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
 .groups-tip-dot.seen{background:color-mix(in srgb,var(--muted) 45%,transparent);}
 .groups-tip-dot.active{background:var(--accent);border-color:var(--accent);}
 .groups-tip-position{font-size:.78rem;color:var(--muted);white-space:nowrap;}
+
+/* ── Games (announcements group, chess vs the bot) ──────────────
+   The whole board is one SVG: squares, highlights, dots, rings
+   and pieces are SVG elements painted from the variables below.
+   The square pair is the classic fixed scheme — a self-contained
+   board reads the same on either app theme, so the pair does not
+   flip with the theme; the frame and everything around the board
+   use the app's own surfaces.
+   The palette variables are defined on EVERY board root that
+   consumes them (.chess-board and .bg-board alike): a var()
+   referencing an undefined custom property is invalid at
+   computed-value time, so the element paints the SVG default —
+   black fill, no stroke. The backgammon target dots referenced
+   --chess-dot/--chess-dot-edge while scoped out of this rule
+   and rendered black on every point, invisible on the black
+   ones; keep any new board root in this selector. */
+.groups-games{padding:4px 2px 8px;}
+/* The real groups' Games subview (js/group-chess.js) wears the
+   solo pane's components throughout — the rules below are only
+   what it adds: its section padding, the colour line under a
+   player card's name, the creation card and the failed-move bar,
+   and the your-move pill's nowrap on the group rows. */
+.groups-group-games{padding:4px 2px 8px;}
+.chess-player-side{font-size:.82rem;color:var(--muted);font-weight:600;}
+.group-games-note{margin:0;font-size:.9rem;color:var(--muted);}
+.group-games-create{display:flex;flex-direction:column;gap:10px;align-items:flex-start;}
+.group-games-failed{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid color-mix(in srgb,var(--danger,#e74c3c) 55%,var(--border));background:color-mix(in srgb,var(--danger,#e74c3c) 8%,var(--surface));border-radius:10px;padding:8px 12px;font-size:.88rem;}
+.chess-board,.bg-board,.chess-promo-btn,.chess-result{--chess-sq-light:#efe7d3;--chess-sq-dark:#20232a;--chess-lastmove:rgba(242,183,5,.42);--chess-check:rgba(193,39,45,.55);--chess-dot:#c1272d;--chess-dot-edge:#f7f2e7;--chess-ring:#c1272d;--chess-ring-edge:#f7f2e7;--chess-select:#c1272d;}
+.chess-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:6px 0 12px;}
+.chess-title{display:flex;align-items:center;gap:7px;font-size:1rem;margin:0;}
+/* The solo pane's title repeats the game switcher directly
+   above it — the chips name the game, the active one lit — so
+   the solo pane hides it at every width. The ≥1200px grid
+   further down has hidden it on desktop since v2.56.1; this
+   rule extends the same treatment to the stacked layouts
+   below 1200px, where the title's line (plus the head's gap
+   over the status in the phone column) is vertical space the
+   board and the fold can use. Scoped to .groups-games: the
+   real groups' pane (js/group-chess.js, under
+   .groups-group-games) renders the same element and keeps it.
+   The status line — the pane's one role="status" live region
+   — is untouched, and its reserved heights (38px in the phone
+   column, 58px in the desktop grid) still hold the board
+   still when a game ends. */
+.groups-games .chess-title{display:none;}
+.chess-status{margin:0;font-size:.9rem;color:var(--muted);font-weight:600;}
+/* A finished game turns the status element itself into a filled
+   result banner — same element, still the role="status" live
+   region, so the result is announced as it lands and there is
+   never a second status line. Win takes the app's green darkened
+   for the board's off-white text, loss the board's Bauhaus red,
+   draw the board's near-black — the board's fixed palette, so the
+   banner reads identically in both app themes. Its one-line
+   height is the phone status slot's reserved 38px, so at phone
+   widths the board does not move when a game ends; only the
+   longest result strings, wrapping to a second line, take more. */
+.chess-status.chess-result{display:flex;align-items:center;justify-content:center;text-align:center;flex:0 0 100%;box-sizing:border-box;min-height:38px;padding:8px 12px;border-radius:8px;font-size:1rem;font-weight:800;line-height:1.3;color:var(--chess-dot-edge);}
+.chess-result-win{background:color-mix(in srgb,var(--green) 55%,#000);}
+.chess-result-loss{background:var(--chess-select);}
+.chess-result-draw{background:var(--chess-sq-dark);}
+.chess-layout{display:flex;gap:18px;align-items:flex-start;}
+.chess-board-wrap{flex:0 1 440px;min-width:0;}
+.chess-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--chess-sq-dark);}
+.chess-hit{cursor:pointer;}
+.chess-hit:focus{outline:none;stroke:var(--accent);stroke-width:3px;fill:color-mix(in srgb,var(--accent) 22%,transparent);}
+.chess-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.chess-side{flex:1 1 220px;min-width:200px;display:flex;flex-direction:column;gap:16px;}
+.chess-controls{display:flex;flex-direction:column;gap:10px;}
+.chess-player-card{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:8px 12px;}
+.chess-player-main{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.chess-player-name{font-weight:700;font-size:.92rem;}
+.chess-you-avatar{background:var(--surface2);color:var(--muted);}
+.chess-control-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.chess-control-label{font-size:.82rem;color:var(--muted);font-weight:600;min-width:74px;}
+.chess-seg{margin:0;}
+.chess-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;}
+.chess-actions .btn{display:inline-flex;align-items:center;gap:6px;}
+.chess-actions .btn:disabled{opacity:.4;cursor:default;}
+.chess-moves{max-height:264px;overflow-y:auto;border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:8px 12px;}
+.chess-move-row{display:grid;grid-template-columns:34px 1fr 1fr;gap:6px;padding:2px 0;font-size:.88rem;}
+.chess-move-num{color:var(--muted);}
+.chess-move-san{font-variant-numeric:tabular-nums;}
+.chess-move-san.current{font-weight:700;color:var(--accent);}
+.chess-stats{border-top:1px solid var(--border);padding-top:10px;}
+.chess-stats-title{font-size:.85rem;margin:0 0 6px;}
+.chess-stats-line{font-size:.83rem;color:var(--muted);margin:0 0 3px;}
+.chess-stats-total{color:var(--text);font-weight:600;}
+.chess-loading{color:var(--muted);font-size:.9rem;}
+/* ── Games: switcher + backgammon (Bauhaus board) ── */
+.games-switch{margin:0 0 14px}
+.bg-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px}
+/* The wrap is an inline-size container so the on-board action
+   cluster can size itself off the board's width in cqw units
+   (see .bg-board-action) — no JS measurement. */
+.bg-board-wrap{position:relative;container-type:inline-size}
+/* ── Games: tarot (one SVG table, programmatic cards) ── */
+.tarot-board{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:10px}
+.tarot-hit{cursor:pointer}
+.tarot-hit:focus{outline:none;stroke:var(--accent);stroke-width:3px;fill:color-mix(in srgb,var(--accent) 22%,transparent)}
+.tarot-lead-line{font-size:.82rem;color:var(--muted)}
+.tarot-scores{display:flex;flex-direction:column;gap:2px}
+.tarot-score-line{margin:0;font-size:.88rem;font-weight:600;color:var(--text)}
+.tarot-trick-line{color:var(--muted);font-weight:500}
+.tarot-result-detail{margin:0;font-size:.88rem;color:var(--text)}
+/* The turn's primary actions float on the board itself, in the
+   empty central field of the player's half — the dice zone,
+   nudged right of its centre (x 468/632, y 220/440 of the
+   board's own geometry) so the cluster clears the bar, the
+   centred cube and the permanent five-stacks flanking the half
+   (the 6-points at its left edge, the tray at its right).
+   Styled against the board's fixed Bauhaus scheme, which is
+   the same in both app themes: Roll in the board red, Double
+   and Cancel in the board black, Validate in the app's primary
+   blue (--accent) — each edged in the off-white so they lift
+   off the field. Absolutely positioned: appearing and
+   disappearing shifts no layout. The cluster box itself takes
+   no clicks — only the buttons do. */
+.bg-board-actions{position:absolute;left:74.1%;top:50%;transform:translate(-50%,-50%);display:flex;gap:5px;z-index:2;pointer-events:none}
+/* The buttons' height tracks the doubling cube's rendered
+   height as the board scales: the cube's face is 32 of the
+   board's 632 units, so the height is that share of the board
+   wrap's width (cqw, the wrap being the container above),
+   floored at 44px so the phone keeps its touch target (the
+   floor binds until the board is ~869px wide; past it the
+   buttons and the cube stand the same height). The dice
+   inside and the ×2 label scale in the same proportion, off
+   the same unit. The 44px declarations come first as the
+   fallback where cqw is unsupported. */
+.bg-board-action{pointer-events:auto;min-height:44px;height:44px;height:max(44px,5.0633cqw);display:inline-flex;align-items:center;padding:0 7px;font-size:.8rem;font-size:max(.8rem,1.4729cqw);font-weight:600;white-space:nowrap;background:#20232a;color:#f7f2e7;border:2px solid #f7f2e7;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.bg-board-action-roll{background:#c1272d}
+/* Validate is the app's primary action, not a board colour:
+   it wears --accent, the blue of .btn-primary / .dc-btn-primary,
+   in both app themes (the board scheme around it is fixed). */
+.bg-board-action-go{background:var(--accent)}
+/* The composition pair (Cancel, Validate) are icons, not
+   words — a jump-back arrow and a tick — so their buttons are
+   squares at the cluster's own height, the glyph centred and
+   scaled in the same cqw proportion as the dice and the ×2. */
+.bg-board-action-icon{justify-content:center;min-width:44px;min-width:max(44px,5.0633cqw);padding:0}
+.bg-board-action-icon .lucide-icon{width:24px;height:24px;width:max(24px,2.785cqw);height:max(24px,2.785cqw)}
+/* The composition cluster (Cancel, then Validate) anchors in
+   the LEFT dice band instead: while a turn is being composed
+   the mover's dice faces are down in the right band — spent
+   ones dimmed, the rest still to play — and the cluster must
+   not sit on the very information the player is composing
+   with. The left band is empty then (the opponent's dice
+   only land there on their own turn). Roll/Double keep the
+   right band: no dice are down when they are offered. */
+.bg-board-actions-compose{left:24%}
+.bg-roll-dice{display:block;height:34px;height:max(34px,3.9124cqw);width:auto}
+.bg-roll-die{filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
+.bg-board-action:hover{color:#f7f2e7;border-color:#f7f2e7}
+.bg-board-action:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+/* The resign flag: a hit box flush with the board's right
+   edge, vertically centred on the borne-off tray — the tray's
+   middle band is the one stretch no borne-off stack reaches
+   (his bank grows down from y16 to at most y179, the player's
+   up from y424 to at least y261, board units). Like the action
+   cluster, the flag grows with the board in cqw off the wrap,
+   holding the board-unit footprint it has on the phone (where
+   the 44px / 28px floors bind, so small boards are unchanged):
+   the hit box's height is that footprint's 73.6 units
+   (11.6402cqw — y 183 to 257, inside the band), hard-capped at
+   12.5cqw (79 units, y 180.5 to 259.5) so it can never reach a
+   borne-off stack however the proportion is set, and its width
+   caps at 8.2278cqw (52 units) so its left edge stops at the
+   tray's own left edge (unit 580) and never reaches a point —
+   the point discs end at unit 578. The visible chip is the
+   smaller dark box inside the hit area, right-aligned (its
+   right padding scaling with the same unit) so it sits over
+   the tray (and the frame's sliver) at any board scale —
+   never over a point; the board's fixed Bauhaus tones style
+   it, so it reads the same in both app themes. Disabled
+   outside the states resign is allowed in — present, but
+   inert. The plain px declarations come first as the fallback
+   where cqw is unsupported. */
+.bg-board-resign{position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;width:max(44px,8.2278cqw);height:44px;height:max(44px,min(11.6402cqw,12.5cqw));padding:0 2px 0 0;padding:0 max(2px,.5291cqw) 0 0;background:none;border:none;cursor:pointer;z-index:2;display:flex;align-items:center;justify-content:flex-end}
+.bg-board-resign-chip{display:inline-flex;align-items:center;justify-content:center;width:28px;width:max(28px,7.4074cqw);height:28px;height:max(28px,7.4074cqw);background:#20232a;color:#f7f2e7;border:2px solid #f7f2e7;border-radius:7px;border-radius:max(7px,1.8519cqw);box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.bg-board-resign-chip svg{width:16px;height:16px;width:max(16px,4.2328cqw);height:max(16px,4.2328cqw)}
+.bg-board-resign:hover:not(:disabled) .bg-board-resign-chip{border-color:#fff}
+.bg-board-resign:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.bg-board-resign:disabled{cursor:default;opacity:.45}
+.bg-hit{cursor:pointer}
+.bg-hit:focus{outline:none}
+/* Keyboard focus on a bg board cell rings the cell's
+   topmost checker — the .bg-focus-ring the renderer emits
+   as each hit rect's next sibling — never the column:
+   the ring shows only under :focus-visible, so pointer
+   focus paints nothing at all. */
+.bg-focus-ring{display:none}
+.bg-hit:focus-visible + .bg-focus-ring{display:block}
+.bg-count{font-size:13px;font-weight:700}
+.bg-cube-num{font-size:17px;font-weight:800;fill:#191919}
+.bg-opp-card{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.bg-opp-meta{display:flex;flex-direction:column}
+.bg-opp-name{font-weight:700}
+.bg-opp-sub{font-size:12px;color:var(--muted)}
+.bg-cube-line{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin:0 0 10px}
+.bg-cube-head{display:flex;align-items:center;gap:10px}
+.bg-offer-banner{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.bg-offer-banner p{margin:0;font-size:.9rem}
+.bg-offer-title{font-weight:700}
+.bg-combined-sum{font-size:9px;font-weight:800;fill:#f7f2e7}
+.bg-match-wrap{max-width:520px;display:flex;flex-direction:column;gap:16px}
+.bg-match-card{border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.bg-match-wrap .bg-match-card{margin-bottom:0}
+.bg-match-top{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.bg-match-score{font-weight:800;font-size:1rem}
+.bg-match-race{font-size:.82rem;color:var(--muted);font-weight:600}
+.bg-match-crawford{margin:0;font-size:.85rem;font-weight:700;color:var(--chess-select,#c1272d)}
+.bg-match-beat{margin:0;font-size:.88rem}
+.bg-match-card .chess-control-group{margin:2px 0}
+
+.chess-promo-choices{display:flex;gap:10px;justify-content:center;margin:14px 0 6px;}
+.chess-promo-btn{width:64px;height:64px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--chess-sq-dark);cursor:pointer;}
+.chess-promo-btn:hover{border-color:var(--accent);}
+.chess-promo-piece{display:block;width:100%;height:100%;}
+@media (max-width:700px){
+  .chess-head{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;}
+  .chess-status{min-height:38px;}
+  .chess-status.chess-result{flex:0 1 auto;align-self:stretch;}
+  .chess-layout{flex-direction:column;}
+  .chess-board-wrap{flex:none;width:100%;}
+  .chess-side{flex:none;width:100%;}
+  .chess-moves{max-height:180px;}
+}
+/* Backgammon stacked: the actions row (race auto-play's
+   entry/Stop, Undo turn) sat inside the controls, under the
+   match card, the opponent card, the difficulty and the cube
+   line — a scroll away in exactly the race positions the
+   auto-play button exists for (Antoine's tablet screenshots).
+   In the stacked arrangements — this single column, and the
+   ≥1200px stack further down — the row renders directly
+   under the board, above the match card: the controls
+   dissolve (display:contents) so the row can be ordered up
+   the side column, and the offer banner stays first when one
+   stands (an offer and the auto-play entry never coexist;
+   the row an offer leaves standing carries Stop, and follows
+   the banner). The cube line's margins retune for the
+   flattened column: its 10px rhythm against the difficulty
+   group is restored over the side's 16px gap, and its bottom
+   margin yields to that gap. The beside layouts (701–1199px,
+   and ≥1200px past 8/5) never see these rules — their DOM
+   order, the row inside the controls, renders exactly as
+   before. */
+@media (max-width:700px){
+  .groups-games:has(.bg-board-wrap) .chess-controls{display:contents;}
+  .groups-games:has(.bg-board-wrap) .bg-offer-banner{order:-2;}
+  .groups-games:has(.bg-board-wrap) .chess-controls>.chess-actions{order:-1;}
+  .groups-games:has(.bg-board-wrap) .chess-controls>.bg-cube-line{margin:-6px 0 0;}
+}
+/* Laptop and up: the board takes the larger share of the games
+   layout instead of sitting at its 440px basis while the side
+   column sprawls, and the pane head row is gone: the switcher
+   chips directly above already name the game, so the title is
+   redundant here, and the status moves to the top of the side
+   column. The pane becomes a grid — board in the wide column
+   spanning both rows, the status and then the side column
+   stacked in the fixed 380px column beside it (the head and
+   layout wrappers dissolve with display:contents; the DOM, and
+   with it the single role="status" live region, is unchanged,
+   and below 1200px everything renders exactly as before). The
+   status slot reserves one fixed height — 58px, the tallest
+   banner the column can carry (a two-line result in FR/ES) —
+   so the banner landing moves nothing: not the board (it never
+   steps down at game end any more) and not the cards below the
+   status. The chess board (square) and the tarot table
+   (near-square) are also capped by the viewport height: the
+   fixed chrome above the board — app bar, group head and
+   switcher ≈ 243px once the 42px head row (6px margin, 24px
+   line, 12px margin) is reclaimed — and a few px below it, so
+   the whole game, record line included, stays in view without
+   scrolling; when that cap binds, the board centres in its
+   column. The backgammon board is wide and short (632×440),
+   so no height cap binds it: it fills its column outright —
+   except in the stacked arrangement directly below, where the
+   side column moves under it and a height cap does bind.
+   The side column's cap is the board's minus the status slot
+   and the row gap above it (298 + 58 + 14 = 370), and its
+   move list absorbs the difference (min-height:0 lets it
+   shrink and scroll internally), so the record under the list
+   never leaves the viewport on a short laptop screen.
+   Between 701px and 1199px the sizing above is untouched, as
+   is the ≤700px single column. */
+@media (min-width:1200px){
+  .groups-games,.groups-group-games{display:grid;grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:auto 58px auto;column-gap:18px;row-gap:14px;align-items:start;}
+  .games-switch{grid-column:1 / -1;margin-bottom:0;}
+  /* The group pane's explained / frozen / not-yet states are one
+     block under the switcher, not a board layout: they span the
+     grid the board would have split. */
+  .groups-group-games .page-empty-state{grid-column:1 / -1;}
+  .chess-head{display:contents;}
+  .chess-title{display:none;}
+  .chess-status{grid-column:2;grid-row:2;min-height:58px;display:flex;align-items:center;}
+  .chess-status.chess-result{min-height:58px;}
+  .chess-layout{display:contents;}
+  .chess-board-wrap{grid-column:1;grid-row:2 / 4;width:100%;justify-self:center;}
+  .chess-board-wrap:not(.bg-board-wrap){max-width:calc(100dvh - 298px);}
+  .chess-side{grid-column:2;grid-row:3;max-height:calc(100dvh - 370px);}
+  .bg-match-wrap{grid-column:1;grid-row:2 / 4;}
+  .chess-moves{min-height:0;}
+}
+/* Backgammon stacked (Antoine's ask): in a wide-but-not-too-wide
+   window the 380px side column beside the board wastes the pane —
+   at his 1500×1150 the board sat at 776px of a 1178px pane with
+   360px of empty viewport under it while the side column ran long
+   beside it. So the backgammon pane alone (the :has keys on its
+   board wrap; chess and tarot keep the layout above) stacks: the
+   status takes the full-width 58px row, the board the full pane
+   width under it, and the side column flows below the board in
+   the page scroll as a two-column grid of the same blocks in the
+   same order (the offer banner, when one stands, spans the grid's
+   full width as the side's first element). The board is finally
+   height-capped, as the square boards already were: its top sits
+   at 320.6px (the 248.6px of chrome to the status row, the 58px
+   status itself, one 14px row gap), so the cap leaves ~17px
+   under it — height ≤ 100dvh − 338px, width that times 632/440,
+   the board's own aspect; when the cap binds the board centres,
+   as the chess board does. The status row stays a fixed 58px,
+   so a result banner landing still moves the board by 0px.
+   The side column loses its height cap and its move list keeps
+   the standing behaviour: the base 264px cap, scrolling
+   internally. The aspect bound is where stacking stops winning:
+   past 8/5 the viewport is wide enough relative to its height
+   that the beside column (pane − 398px) matches or beats the
+   height-capped stack — at 1920×1080 (16/9) the board already
+   spans 1196px and just fits the fold, and it renders exactly
+   as before; at 8/5 itself (1280×800, 1920×1200) the stack
+   still wins. Below 1200px nothing here applies. */
+@media (min-width:1200px) and (max-aspect-ratio:8/5){
+  .groups-games:has(.bg-board-wrap){grid-template-columns:minmax(0,1fr);grid-template-rows:auto 58px auto auto;}
+  .groups-games:has(.bg-board-wrap) .chess-status{grid-column:1;grid-row:2;}
+  .groups-games:has(.bg-board-wrap) .bg-board-wrap{grid-column:1;grid-row:3;max-width:calc((100dvh - 338px)*1.4364);}
+  .groups-games:has(.bg-board-wrap) .chess-side{grid-column:1;grid-row:4;max-height:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;align-items:start;}
+  .groups-games:has(.bg-board-wrap) .bg-match-card,
+  .groups-games:has(.bg-board-wrap) .bg-opp-card{margin-bottom:0;}
+  .groups-games:has(.bg-board-wrap) .bg-offer-banner{grid-column:1 / -1;margin-bottom:0;}
+  /* The same actions-row reorder as the ≤700px stack (see
+     there), expressed as grid placement: the controls
+     dissolve, the row spans the grid directly under the
+     board — below the banner's row when one stands, else
+     the first row — and the controls' remaining pieces keep
+     their column: difficulty over the cube line in column 1
+     (its margins retuned as in the single column), the move
+     list in column 2, backfilled by the dense flow beside
+     the difficulty, and the record under column 1. */
+  .groups-games:has(.bg-board-wrap) .chess-side{grid-auto-flow:dense;}
+  .groups-games:has(.bg-board-wrap) .chess-controls{display:contents;}
+  .groups-games:has(.bg-board-wrap) .bg-offer-banner{order:-2;}
+  .groups-games:has(.bg-board-wrap) .chess-controls>.chess-actions{grid-column:1 / -1;order:-1;}
+  .groups-games:has(.bg-board-wrap) .chess-controls>.chess-control-group{grid-column:1;}
+  .groups-games:has(.bg-board-wrap) .chess-controls>.bg-cube-line{grid-column:1;margin:-6px 0 0;}
+  .groups-games:has(.bg-board-wrap) .chess-side>.chess-moves{grid-column:2;}
+  .groups-games:has(.bg-board-wrap) .chess-side>.chess-stats{grid-column:1;}
+}
+/* The group backgammon pane takes the same stacked arrangement
+   in the same window: without it, a wide-but-not-too-wide
+   laptop kept the group board in the beside column while the
+   solo board beside it in the app had already stacked — and
+   the cube-offer banner sat at the top of that column instead
+   of under the board, the one position the banner rule exists
+   to avoid (a double decision is a board-reading decision).
+   The scoping keys on the group pane's own board wrap, so
+   group chess (no such wrap) keeps the beside grid, and the
+   geometry is the solo stack's: status full-width on its fixed
+   58px row, the board full pane width under it on the same
+   height cap (its top sits at the same 320.6px — same chrome,
+   same status row), the side column below as a two-column grid.
+   The banner spans the grid's full width as the side's first
+   element — directly under the board, uncovered and unmoved,
+   exactly the solo position; the failed-move bar, when one
+   stands, keeps its place above it. The remaining blocks take
+   the solo rhythm: match card and cube line and the record in
+   column 1, the player cards and the move list in column 2.
+   Below 1200px nothing here applies: the single column already
+   flows the side — banner first — under the board. */
+@media (min-width:1200px) and (max-aspect-ratio:8/5){
+  .groups-group-games:has(.bg-board-wrap){grid-template-columns:minmax(0,1fr);grid-template-rows:auto 58px auto auto;}
+  .groups-group-games:has(.bg-board-wrap) .chess-status{grid-column:1;grid-row:2;}
+  .groups-group-games:has(.bg-board-wrap) .bg-board-wrap{grid-column:1;grid-row:3;max-width:calc((100dvh - 338px)*1.4364);}
+  .groups-group-games:has(.bg-board-wrap) .chess-side{grid-column:1;grid-row:4;max-height:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px;align-items:start;grid-auto-flow:dense;}
+  .groups-group-games:has(.bg-board-wrap) .bg-match-card{margin-bottom:0;}
+  .groups-group-games:has(.bg-board-wrap) .group-games-failed{grid-column:1 / -1;order:-3;}
+  .groups-group-games:has(.bg-board-wrap) .bg-offer-banner{grid-column:1 / -1;margin-bottom:0;order:-2;}
+  .groups-group-games:has(.bg-board-wrap) .bg-cube-line{grid-column:1;}
+  .groups-group-games:has(.bg-board-wrap) .chess-side>.chess-moves{grid-column:2;}
+  .groups-group-games:has(.bg-board-wrap) .chess-side>.chess-stats{grid-column:1;}
+}
 
 
 /* ── Auth prompt modal ────────────────────────────────────────── */
@@ -3003,6 +3448,16 @@ body.groups-conversation-open .groups-detail>*:not(.groups-conversation){flex-sh
   100% { transform: rotate(180deg); color: var(--accent); }
 }
 .copy-link-done { animation: copy-link-done 0.35s ease-out forwards; }
+@keyframes copy-content-pop {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.3); }
+  100% { transform: scale(1); }
+}
+.copy-content-done { color: var(--green); }
+.copy-content-done svg { animation: copy-content-pop 0.3s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .copy-content-done svg { animation: none; }
+}
 [data-action="copy-item-link"]{ color: var(--muted); background:none; border:none; cursor:pointer; }
 a.deep-link { text-decoration: underline; text-decoration-style: dotted; cursor: pointer; }
 

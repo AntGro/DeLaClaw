@@ -54,6 +54,15 @@ export const ANNOUNCEMENTS = [
       es: "Hola, soy la mascota de DeLaClaw. Usaré este espacio para compartir, de vez en cuando, **novedades y consejos**. Gracias por usar la aplicación; espero que te resulte útil. Si quieres apoyar el proyecto, darle una estrella en [GitHub](https://github.com/AntGro/DeLaClaw) es una forma preciosa de hacerlo.\n\nSi eres nuevo por aquí, [echa un vistazo a los consejos](#groups/tips): reúnen algunas pequeñas cosas que la aplicación puede hacer y que es fácil pasar por alto.\n\nPD: puedo escribirte, pero **no puedo ver ni acceder a tus datos**. Esta aplicación está construida con **la privacidad como principio central**.",
     },
   },
+  {
+    id: 'group-games-1',
+    sent_at: '2026-12-31T09:00:00.000Z',
+    text: {
+      en: "**Games have arrived.** In the DeLaClaw group you can now play [chess](#groups/games/chess), [backgammon](#groups/games/backgammon) and [tarot](#groups/games/tarot) **against Clawderlos** — and in a group with **two members**, play them **against each other**, one move at a time, whenever each of you likes.\n\n**Prefer not to see the games?** In Settings → General you can switch games off entirely, or hide just chess, backgammon or tarot. The games then disappear from the DeLaClaw group and from your groups — and your records stay untouched, in case you switch them back on.",
+      fr: "**Les jeux sont arrivés.** Dans le groupe DeLaClaw, vous pouvez désormais jouer aux [échecs](#groups/games/chess), au [backgammon](#groups/games/backgammon) et au [tarot](#groups/games/tarot) **contre Clawderlos** — et dans un groupe de **deux membres**, y jouer **l'un contre l'autre**, coup après coup, quand chacun le souhaite.\n\n**Vous préférez ne pas voir les jeux ?** Dans Réglages → Général, vous pouvez désactiver les jeux entièrement, ou masquer seulement les échecs, le backgammon ou le tarot. Les jeux disparaissent alors du groupe DeLaClaw et de vos groupes — et vos résultats restent intacts, au cas où vous les réactiveriez.",
+      es: "**Han llegado los juegos.** En el grupo DeLaClaw ya puedes jugar al [ajedrez](#groups/games/chess), el [backgammon](#groups/games/backgammon) y el [tarot](#groups/games/tarot) **contra Clawderlos** — y en un grupo de **dos miembros**, jugarlos **el uno contra el otro**, jugada a jugada, cuando cada uno quiera.\n\n**¿Prefieres no ver los juegos?** En Ajustes → General puedes desactivar los juegos por completo, u ocultar solo el ajedrez, el backgammon o el tarot. Los juegos desaparecen entonces del grupo DeLaClaw y de tus grupos, y tus resultados se conservan, por si vuelves a activarlos.",
+    },
+  },
 ];
 
 // ── Bundled tips, in standing order ────────────────────────────────
@@ -118,7 +127,67 @@ export const TIPS = [
       es: 'Los cumpleaños viven ahora en el Calendario: ya no hay una pestaña separada para ellos. Usa el botón + en la parte superior de la página del Calendario y elige Cumpleaños, luego rellena el nombre y la fecha: el cumpleaños aparecerá en rosa en el calendario y volverá cada año. Si abres primero un día, su propio menú + rellena la fecha por ti.',
     },
   },
+  {
+    id: 'hide-and-biometrics',
+    scene: 'privacy',
+    title: {
+      en: 'Hide items and buckets — and guard the reveal',
+      fr: 'Masquer éléments et compartiments — et protéger la révélation',
+      es: 'Oculta elementos y compartimentos — y protege al revelar',
+    },
+    text: {
+      en: '**1. Hide** [icon:eye-off] — In TODOs, Habits and Lists — and for calendar events and birthdays — an item or a whole bucket can be hidden: set Privacy on screen to Hidden, from the item\'s actions or the ⋯ menu on a bucket\'s header. Its words become dots; dates, counts and colours stay, and a hidden bucket hides everything inside it.\n\n**2. Reveal** [icon:eye] — Tap the eye beside the dots and the words come back for a little while.\n\n**3. Guard the reveal** [icon:lock] — Turn on the biometric gate in Settings > General: this device verifies you once to enrol it, and one verification — Face ID, Touch ID, fingerprint or PIN — then opens reveals for 10 minutes. The gate lives on this device only: a lock, not encryption.',
+      fr: '**1. Masquer** [icon:eye-off] — Dans Tâches, Habitudes et Listes — et pour les événements du calendrier et les anniversaires — un élément ou un compartiment entier peut être masqué : réglez Confidentialité à l\'écran sur Masqué, depuis les actions de l\'élément ou le menu ⋯ de l\'en-tête du compartiment. Ses mots deviennent des points ; les dates, les compteurs et les couleurs restent, et un compartiment masqué masque tout ce qu\'il contient.\n\n**2. Révéler** [icon:eye] — Touchez l\'œil à côté des points et les mots reviennent un petit moment.\n\n**3. Protéger la révélation** [icon:lock] — Activez le verrou biométrique dans Paramètres > Général : cet appareil vous vérifie une fois pour l\'enregistrer, puis une vérification — Face ID, Touch ID, empreinte digitale ou code — ouvre les révélations pour 10 minutes. Le verrou vit sur cet appareil seulement : un verrou, pas un chiffrement.',
+      es: '**1. Ocultar** [icon:eye-off] — En Tareas, Hábitos y Listas — y en los eventos del calendario y los cumpleaños — un elemento o un compartimento entero puede ocultarse: pon su Privacidad en pantalla en Oculto, desde las acciones del elemento o el menú ⋯ de la cabecera del compartimento. Sus palabras se vuelven puntos; las fechas, los contadores y los colores se quedan, y un compartimento oculto oculta todo lo que contiene.\n\n**2. Revelar** [icon:eye] — Toca el ojo junto a los puntos y las palabras vuelven por un rato.\n\n**3. Proteger al revelar** [icon:lock] — Activa el bloqueo biométrico en Ajustes > General: este dispositivo te verifica una vez para registrarlo, y una verificación — Face ID, Touch ID, huella o PIN — abre las revelaciones durante 10 minutos. El bloqueo vive solo en este dispositivo: un bloqueo, no un cifrado.',
+    },
+  },
+  {
+    id: 'swipe-tabs',
+    scene: 'swipe',
+    title: {
+      en: 'Swipe to switch tabs',
+      fr: 'Glissez pour changer d\'onglet',
+      es: 'Desliza para cambiar de pestaña',
+    },
+    text: {
+      en: 'On your phone, swipe left or right anywhere on a tab to jump to the next one — no need to reach for the tab bar. The tabs follow your own order, and the swipe wraps around at both ends.\n\nA few surfaces keep the gesture for themselves: on the Calendar it turns the period instead, on a message it starts a reply — and this card steps through the tips with it.',
+      fr: 'Sur votre téléphone, glissez vers la gauche ou la droite n\'importe où sur un onglet pour passer au suivant — sans avoir à viser la barre d\'onglets. Les onglets suivent votre propre ordre, et le glissement boucle aux deux extrémités.\n\nQuelques surfaces gardent le geste pour elles : sur le Calendrier, il tourne la période ; sur un message, il lance une réponse — et cette carte s\'en sert pour passer d\'une astuce à l\'autre.',
+      es: 'En tu teléfono, desliza a la izquierda o a la derecha en cualquier parte de una pestaña para saltar a la siguiente, sin tener que alcanzar la barra de pestañas. Las pestañas siguen tu propio orden, y el gesto da la vuelta en ambos extremos.\n\nAlgunas superficies se quedan el gesto: en el Calendario pasa el periodo, en un mensaje inicia una respuesta, y esta tarjeta lo usa para pasar de un consejo a otro.',
+    },
+  },
+  {
+    id: 'add-event',
+    scene: 'event',
+    title: {
+      en: 'Add an event from the Calendar',
+      fr: 'Ajouter un événement depuis le Calendrier',
+      es: 'Añade un evento desde el Calendario',
+    },
+    text: {
+      en: 'Events live on the Calendar too. Use the + button at the top of the Calendar page and choose Event, then fill in the title and the start and end times — a new event opens timed, 9:00 to 10:00 that day, and the Timed / All day switch at the top of the form makes it span whole days instead. It lands on the grid as a chip showing its start time. If you open a day first, its own + menu fills the date in for you.',
+      fr: 'Les événements vivent aussi dans le Calendrier. Utilisez le bouton + en haut de la page Calendrier et choisissez Événement, puis indiquez le titre et les heures de début et de fin — un nouvel événement s\'ouvre avec des horaires, de 9 h à 10 h ce jour-là, et le sélecteur Avec horaires / Journée entière, en haut du formulaire, le fait couvrir des journées entières. Il apparaît sur la grille en pastille avec son heure de début. Si vous ouvrez d\'abord un jour, son propre menu + remplit la date pour vous.',
+      es: 'Los eventos también viven en el Calendario. Usa el botón + en la parte superior de la página del Calendario y elige Evento, luego rellena el título y las horas de inicio y fin: un evento nuevo se abre con hora, de 9:00 a 10:00 ese día, y el selector Con hora / Todo el día, en la parte superior del formulario, hace que abarque días completos. Aparece en la cuadrícula como una etiqueta con su hora de inicio. Si abres primero un día, su propio menú + rellena la fecha por ti.',
+    },
+  },
 ];
+
+/** The inline structure a tip body may carry, applied to a block
+ *  that has ALREADY been through esc(): **bold** spans and
+ *  [icon:name] tokens naming a Lucide glyph. Parsing after escaping
+ *  is the discipline — the markers are plain characters in the
+ *  escaped text, and the only markup out is the <strong> built here
+ *  and whatever the caller's resolver returns for an icon name, so
+ *  content can never smuggle raw HTML through. An unmatched ** stays
+ *  literal, and a token whose name the resolver doesn't know (it
+ *  returns '') stays literal too: a typo'd glyph name shows as text
+ *  in the card rather than vanishing. iconHtml(name) is the view's
+ *  resolver (groups.js passes lucideIcon, which knows only the
+ *  glyphs js/icons.js defines). A block without markers comes back
+ *  unchanged. */
+export function tipInlineHtml(escapedBlock, iconHtml) {
+  const bolded = String(escapedBlock || '').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return bolded.replace(/\[icon:([a-z0-9-]+)\]/g, (token, name) => iconHtml(name) || token);
+}
 
 /** One language of a bundled per-language field, English by fallback. */
 export function localized(field, lang) {
@@ -335,6 +404,8 @@ const TS_ICONS = {
   calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   'calendar-plus': '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M12 11v6"/><path d="M9 14h6"/>',
   'calendar-days': '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   funnel: '<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/>',
   cake: '<path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"/><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"/><path d="M2 21h20"/><path d="M7 8v3"/><path d="M12 8v3"/><path d="M17 8v3"/><path d="M7 4h.01"/><path d="M12 4h.01"/><path d="M17 4h.01"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
@@ -355,6 +426,26 @@ const TS_ICONS = {
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  'trash-2': '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  // Lucide's scan-face, for the platform's biometric prompt: the
+  // app itself never draws that prompt (the OS presents it), so
+  // icons.js has no glyph to copy — this is Lucide's own path data.
+  'scan-face': '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+  // The header menu's and Settings' glyphs, for the privacy
+  // scene's gate-enabling beat — copied from icons.js like the
+  // rest: the gear on the menu's Settings row and the pane's
+  // General nav, the lock on the gate's enable button, the × on
+  // the sheet, and the sidebar's Data / Stats / Agents icons.
+  settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  'log-out': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  'hard-drive': '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/>',
+  'bar-chart-3': '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
 };
 // Icons are defined once per scene (in the shell's <defs>) and
 // instanced with <use>: the miniature repeats the same glyphs on
@@ -442,40 +533,55 @@ function _bandPath(x, y, w, h, r) {
   return `M ${x + r} ${y} H ${x + w - r} Q ${x + w} ${y} ${x + w} ${y + r} V ${y + h} H ${x} V ${y + r} Q ${x} ${y} ${x + r} ${y} Z`;
 }
 
+/** The desktop header's tab cells, laid out once: _desktopShell
+ *  paints them, and a scene that animates the active tab (the
+ *  swipe scene's tint and underline) reads the same geometry —
+ *  one computation, so an overlay can never drift from the bar
+ *  it rides on. The row flexes as the app's does (svg-kit
+ *  paintChromeShell is the reference): each cell's basis is its
+ *  content — icon, gap, uppercase label at 8px/600 with 1.1px
+ *  letter-spacing — plus padding, and the free space is shared
+ *  equally. Equal fixed cells were the scene's own invention;
+ *  the real header gives CALENDAR a visibly wider cell than
+ *  TODAY. Label width is estimated from its length (≈5px per
+ *  glyph at 8px/600, plus spacing) so the long translations
+ *  (FR "AUJOURD'HUI", "CALENDRIER") centre in their cell too;
+ *  if the bases overflow the row, the cells squeeze
+ *  proportionally instead. Each entry: { key, icon, labelText,
+ *  cellX, cellW, gx } — gx is the icon/label group's left edge. */
+function _desktopTabCells(l) {
+  const tabX0 = 130, tabX1 = 624;
+  const metas = TS_TABS.map(([key, icon, label], i) => {
+    const labelText = (l.tabs[i] || label).toUpperCase();
+    const groupW = 11 + 3 + labelText.length * 5 + (labelText.length - 1) * 1.1;
+    return { key, icon, labelText, groupW, basis: groupW + 16 };
+  });
+  const basisSum = metas.reduce((s, m) => s + m.basis, 0);
+  const share = basisSum < tabX1 - tabX0 ? (tabX1 - tabX0 - basisSum) / metas.length : 0;
+  const squeeze = basisSum < tabX1 - tabX0 ? 1 : (tabX1 - tabX0) / basisSum;
+  let cellX = tabX0;
+  metas.forEach(m => {
+    m.cellW = m.basis * squeeze + share;
+    m.cellX = cellX;
+    m.gx = cellX + (m.cellW - m.groupW) / 2;
+    cellX += m.cellW;
+  });
+  return metas;
+}
+
 /** The desktop window + header + toolbar. Content (chips, cards)
  *  is the scene's own, painted by the caller inside the clip. The
  *  TODOs scenes take the defaults; a scene living on another page
  *  names its own active tab and draws its own toolbar instead. */
 function _desktopShell(uid, l, activeIdx = TS_ACTIVE_TAB, toolbar = true) {
-  // The tab row flexes as the app's does (svg-kit paintChromeShell
-  // is the reference): each cell's basis is its content — icon,
-  // gap, uppercase label at 8px/600 with 1.1px letter-spacing —
-  // plus padding, and the free space is shared equally. Equal
-  // fixed cells were the scene's own invention; the real header
-  // gives CALENDAR a visibly wider cell than TODAY. Label width is
-  // estimated from its length (≈5px per glyph at 8px/600, plus
-  // spacing) so the long translations (FR "AUJOURD'HUI",
-  // "CALENDRIER") centre in their cell too; if the bases overflow
-  // the row, the cells squeeze proportionally instead.
-  const tabX0 = 130, tabX1 = 624;
-  const metas = TS_TABS.map(([key, icon, label], i) => {
-    const labelText = (l.tabs[i] || label).toUpperCase();
-    const groupW = 11 + 3 + labelText.length * 5 + (labelText.length - 1) * 1.1;
-    return { key, icon, labelText, groupW, basis: groupW + 16, active: i === activeIdx };
-  });
-  const basisSum = metas.reduce((s, m) => s + m.basis, 0);
-  const share = basisSum < tabX1 - tabX0 ? (tabX1 - tabX0 - basisSum) / metas.length : 0;
-  const squeeze = basisSum < tabX1 - tabX0 ? 1 : (tabX1 - tabX0) / basisSum;
-  let tabs = '', cellX = tabX0;
-  metas.forEach(m => {
-    const cellW = m.basis * squeeze + share;
-    const gx = cellX + (cellW - m.groupW) / 2;
+  let tabs = '';
+  _desktopTabCells(l).forEach((m, i) => {
+    const active = i === activeIdx;
     const v = _tabVar(m.key);
-    tabs += `${m.active ? `<path d="${_bandPath(cellX, 10.5, cellW, 26.5, 7)}" style="fill:${v}" opacity="0.08"/>` : ''}`
-      + _icon(m.icon, gx, 17.5, 11, v)
-      + `<text x="${gx + 14}" y="26" font-size="8" font-weight="${m.active ? 700 : 600}" letter-spacing="1.1" style="fill:${v}">${m.labelText}</text>`
-      + (m.active ? `<rect x="${cellX + cellW * 0.2}" y="37.4" width="${cellW * 0.6}" height="2.2" rx="1.1" style="fill:${v}"/>` : '');
-    cellX += cellW;
+    tabs += `${active ? `<path d="${_bandPath(m.cellX, 10.5, m.cellW, 26.5, 7)}" style="fill:${v}" opacity="0.08"/>` : ''}`
+      + _icon(m.icon, m.gx, 17.5, 11, v)
+      + `<text x="${m.gx + 14}" y="26" font-size="8" font-weight="${active ? 700 : 600}" letter-spacing="1.1" style="fill:${v}">${m.labelText}</text>`
+      + (active ? `<rect x="${m.cellX + m.cellW * 0.2}" y="37.4" width="${m.cellW * 0.6}" height="2.2" rx="1.1" style="fill:${v}"/>` : '');
   });
   return `<rect x="6" y="6" width="648" height="440" rx="14" fill="var(--bg)"/>
     <clipPath id="${uid}Win"><rect x="6" y="6" width="648" height="440" rx="14"/></clipPath>
@@ -541,6 +647,20 @@ const TS_PHONE_VB_DRAG = '0 0 300 491';
 const TS_PHONE_VB_MOVE = '0 0 300 375';
 const TS_PHONE_VB_LINK = '0 0 300 281';
 const TS_PHONE_VB_BDAY = '0 0 300 419';
+// Event: the same toolbar and grid top as Birthday, but the
+// add-event modal is the taller card (title, mode switch,
+// start/end, timezone, summary, note) — the window runs to a
+// few units past its foot, in the drag window's range.
+const TS_PHONE_VB_EVENT = '0 0 300 486';
+// Privacy: the Work and Projects cards whole — the hide plays on
+// Work's header and first row, and the platform's prompt centres
+// itself over the two cards' boundary.
+const TS_PHONE_VB_PRIVACY = '0 0 300 379';
+// Swipe: the toolbar zone, the chip rows and the first two
+// cards of each view — the Habits view re-lays its taller
+// toolbar into the same window, so the cut follows its second
+// card's foot, a few units past it like the other crops.
+const TS_PHONE_VB_SWIPE = '0 0 300 391';
 
 /** The kit's phoneFramePath at an origin: the continuous-corner
  *  profile for a w×h box whose top-left is (x, y), radius 60 at
@@ -1503,11 +1623,906 @@ function _birthdayScene(variant, l) {
   </svg>`;
 }
 
+// Event timeline (12s loop, the birthday scene's rhythm — the
+// two tips play the same Calendar add flow): the month grid at
+// rest · a ring on the Calendar toolbar's + button · the add
+// menu drops with its Event row ringed · the add-event modal
+// opens over the dimmed grid, its date and default times already
+// filled (the form's own preset: the day, 09:00 to 10:00) — the
+// title types in and the form's live summary lands · Add is
+// ringed · the modal closes and the new event sits in its day
+// cell as a chip showing its start time, the cell ringed · hold
+// · the chip fades at the seam. The flow is the app's: the
+// toolbar + menu is where events are added (opening a day first
+// and using its own + menu is the same modal with that day
+// pre-filled), and the modal's fields run in eventFieldsHTML's
+// order — title, the Timed / All day switch, start and end, the
+// timezone, the summary the form composes, the note.
+const EVT_DUR = '12s';
+const EVT_KT_MENU = '0; 0.10; 0.14; 0.28; 0.32; 1';
+const EVT_KT_MODAL = '0; 0.31; 0.36; 0.68; 0.73; 1';
+const EVT_KT_CHIP = '0; 0.72; 0.79; 0.93; 0.97; 1';
+// The title's typing steps: one keystroke per character between
+// 0.38 and 0.54, the clip and the cursor stepping together —
+// the widths valued at these times are the measured DM Sans
+// advances of "Yoga" (Y, Yo, Yog, Yoga), per modal below.
+const EVT_KT_TYPE = '0; 0.38; 0.42; 0.46; 0.50; 0.54; 0.90; 0.94; 1';
+
+/** One half of the event form's Timed / All day switch (events.js
+ *  eventFieldsHTML's .event-mode): the icon and label centred as
+ *  a group in the half, the label's width estimated from its
+ *  length the way the toolbar estimates the month's. Desktop
+ *  geometry; the phone card inlines its own. */
+function _evtModeHalfD(cx, icon, text, active) {
+  const gw = 14 + text.length * 4.9;
+  const ix = Math.round((cx - gw / 2) * 10) / 10;
+  const paint = active ? 'var(--text)' : 'var(--muted)';
+  return `${_icon(icon, ix, 175.5, 11, paint)}<text x="${ix + 14}" y="185" font-size="8.5" font-weight="${active ? 600 : 400}" fill="${paint}">${text}</text>`;
+}
+
+/** The add-event modal (events.js addEventModalHTML +
+ *  eventFieldsHTML): calendar-plus title, the title field, the
+ *  mode switch (Timed active), the start and end columns — date
+ *  over time, the arrow between them — the timezone select, the
+ *  live summary, the note, and Cancel / Add. The date and the
+ *  09:00 / 10:00 defaults are the form's own preset, so they
+ *  stand filled from the first frame; `anim` carries the typing
+ *  title and the landing summary, the still is the same card
+ *  filled. Desktop geometry; the phone card is _evtModalP. */
+function _evtModalD(uid, l, anim) {
+  const titleField = anim
+    ? `<defs><clipPath id="${uid}EType"><rect x="216" y="141" width="0" height="15"><animate attributeName="width" calcMode="discrete" keyTimes="${EVT_KT_TYPE}" values="0; 0; 7; 11; 16; 21; 21; 0; 0" dur="${EVT_DUR}" repeatCount="indefinite"/></rect></clipPath></defs><g clip-path="url(#${uid}EType)"><text x="216" y="152" font-size="10" fill="var(--text)">${l.evtTitle}</text></g><rect x="216" y="143" width="2" height="13" fill="var(--accent)"><animate attributeName="x" calcMode="discrete" keyTimes="${EVT_KT_TYPE}" values="216; 216; 223; 227; 232; 237; 237; 216; 216" dur="${EVT_DUR}" repeatCount="indefinite"/><animate attributeName="opacity" calcMode="discrete" keyTimes="0; 0.5" values="1; 0" dur="1.1s" repeatCount="indefinite"/></rect>`
+    : `<text x="216" y="152" font-size="10" fill="var(--text)">${l.evtTitle}</text>`;
+  const summary = `<rect x="208" y="314" width="244" height="22" rx="6" fill="var(--event-color)" opacity="0.08"/><rect x="208" y="314" width="244" height="22" rx="6" fill="none" stroke="var(--event-color)" opacity="0.3"/><text x="216" y="328" font-size="8.5" fill="var(--text)">${l.evtSummary}</text>`;
+  const summaryField = anim
+    ? `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', '0; 0.54; 0.58; 0.90; 0.94; 1', EVT_DUR)}${summary}</g>`
+    : summary;
+  return `<rect x="192" y="80" width="276" height="344" rx="12" fill="var(--surface)" stroke="var(--border)"/>
+    ${_icon('calendar-plus', 208, 94, 15, 'var(--event-color)')}<text x="229" y="106" font-size="12" font-weight="700" fill="var(--text)">${l.addEvent}</text>
+    <text x="208" y="130" font-size="8" fill="var(--muted)">${l.evtTitleLabel}</text>
+    <rect x="208" y="136" width="244" height="24" rx="6" fill="var(--bg)" stroke="var(--border)"/>${titleField}
+    <rect x="208" y="168" width="244" height="26" rx="8" fill="var(--bg)" stroke="var(--border)"/>
+    <rect x="211" y="171" width="118" height="20" rx="6" fill="var(--surface)" stroke="var(--border)"/>
+    ${_evtModeHalfD(270.5, 'clock', l.evtTimed, true)}
+    ${_evtModeHalfD(389.5, 'calendar-days', l.evtAllDay, false)}
+    <text x="208" y="210" font-size="8" fill="var(--muted)">${l.evtStartLabel}</text>
+    <text x="340" y="210" font-size="8" fill="var(--muted)">${l.evtEndLabel}</text>
+    <rect x="208" y="216" width="112" height="22" rx="6" fill="var(--bg)" stroke="var(--border)"/><text x="214" y="230" font-size="9" fill="var(--text)">${l.evtDate}</text>
+    <rect x="340" y="216" width="112" height="22" rx="6" fill="var(--bg)" stroke="var(--border)"/><text x="346" y="230" font-size="9" fill="var(--text)">${l.evtDate}</text>
+    ${_icon('arrow-right', 324, 247, 12, 'var(--muted)')}
+    <rect x="208" y="242" width="112" height="22" rx="6" fill="var(--bg)" stroke="var(--border)"/><text x="214" y="256" font-size="9.5" fill="var(--text)">${l.evtStart}</text>
+    <rect x="340" y="242" width="112" height="22" rx="6" fill="var(--bg)" stroke="var(--border)"/><text x="346" y="256" font-size="9.5" fill="var(--text)">${l.evtEnd}</text>
+    <text x="208" y="280" font-size="8" fill="var(--muted)">${l.evtTzLabel}</text>
+    <rect x="208" y="286" width="244" height="22" rx="6" fill="var(--bg)" stroke="var(--border)"/><text x="214" y="300" font-size="9" fill="var(--text)">${l.evtTimezone}</text>${_icon('chevron-down', 434, 292, 10, 'var(--muted)')}
+    ${summaryField}
+    <text x="208" y="350" font-size="8" fill="var(--muted)">${l.evtNoteLabel}</text>
+    <rect x="208" y="356" width="244" height="26" rx="6" fill="var(--bg)" stroke="var(--border)"/>
+    <rect x="344" y="390" width="50" height="22" rx="6" fill="var(--surface)" stroke="var(--border)"/><text x="369" y="404.5" font-size="8.5" text-anchor="middle" fill="var(--text)">${l.cancelBtn}</text>
+    <rect x="402" y="390" width="50" height="22" rx="6" fill="var(--accent)"/><text x="427" y="404.5" font-size="8.5" font-weight="600" text-anchor="middle" fill="#fff">${l.addBtn}</text>`;
+}
+
+/** The same modal at phone geometry (252 wide). Under the real
+ *  ≤480px layout the start and end columns stand side by side
+ *  with no arrow between them. */
+function _evtModalP(uid, l, anim) {
+  const titleField = anim
+    ? `<defs><clipPath id="${uid}EType"><rect x="43" y="178" width="0" height="14"><animate attributeName="width" calcMode="discrete" keyTimes="${EVT_KT_TYPE}" values="0; 0; 6.5; 10; 14.5; 18.5; 18.5; 0; 0" dur="${EVT_DUR}" repeatCount="indefinite"/></rect></clipPath></defs><g clip-path="url(#${uid}EType)"><text x="43" y="188" font-size="9" fill="var(--text)">${l.evtTitle}</text></g><rect x="43" y="180" width="1.8" height="12" fill="var(--accent)"><animate attributeName="x" calcMode="discrete" keyTimes="${EVT_KT_TYPE}" values="43; 43; 49.5; 53; 57.5; 61.5; 61.5; 43; 43" dur="${EVT_DUR}" repeatCount="indefinite"/><animate attributeName="opacity" calcMode="discrete" keyTimes="0; 0.5" values="1; 0" dur="1.1s" repeatCount="indefinite"/></rect>`
+    : `<text x="43" y="188" font-size="9" fill="var(--text)">${l.evtTitle}</text>`;
+  const summary = `<rect x="38" y="338" width="224" height="20" rx="5" fill="var(--event-color)" opacity="0.08"/><rect x="38" y="338" width="224" height="20" rx="5" fill="none" stroke="var(--event-color)" opacity="0.3"/><text x="45" y="351" font-size="8" fill="var(--text)">${l.evtSummary}</text>`;
+  const summaryField = anim
+    ? `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', '0; 0.54; 0.58; 0.90; 0.94; 1', EVT_DUR)}${summary}</g>`
+    : summary;
+  const modeHalf = (cx, icon, text, active) => {
+    const gw = 14 + text.length * 4.6;
+    const ix = Math.round((cx - gw / 2) * 10) / 10;
+    const paint = active ? 'var(--text)' : 'var(--muted)';
+    return `${_icon(icon, ix, 210.5, 10, paint)}<text x="${ix + 13}" y="219.5" font-size="8" font-weight="${active ? 600 : 400}" fill="${paint}">${text}</text>`;
+  };
+  return `<rect x="24" y="126" width="252" height="312" rx="12" fill="var(--surface)" stroke="var(--border)"/>
+    ${_icon('calendar-plus', 38, 138, 13, 'var(--event-color)')}<text x="56" y="149" font-size="11" font-weight="700" fill="var(--text)">${l.addEvent}</text>
+    <text x="38" y="168" font-size="7.5" fill="var(--muted)">${l.evtTitleLabel}</text>
+    <rect x="38" y="174" width="224" height="22" rx="5" fill="var(--bg)" stroke="var(--border)"/>${titleField}
+    <rect x="38" y="204" width="224" height="24" rx="7" fill="var(--bg)" stroke="var(--border)"/>
+    <rect x="41" y="207" width="106" height="18" rx="5" fill="var(--surface)" stroke="var(--border)"/>
+    ${modeHalf(95.5, 'clock', l.evtTimed, true)}
+    ${modeHalf(204.5, 'calendar-days', l.evtAllDay, false)}
+    <text x="38" y="242" font-size="7.5" fill="var(--muted)">${l.evtStartLabel}</text>
+    <text x="156" y="242" font-size="7.5" fill="var(--muted)">${l.evtEndLabel}</text>
+    <rect x="38" y="248" width="106" height="20" rx="5" fill="var(--bg)" stroke="var(--border)"/><text x="43" y="261" font-size="8" fill="var(--text)">${l.evtDate}</text>
+    <rect x="156" y="248" width="106" height="20" rx="5" fill="var(--bg)" stroke="var(--border)"/><text x="161" y="261" font-size="8" fill="var(--text)">${l.evtDate}</text>
+    <rect x="38" y="272" width="106" height="20" rx="5" fill="var(--bg)" stroke="var(--border)"/><text x="43" y="285" font-size="8.5" fill="var(--text)">${l.evtStart}</text>
+    <rect x="156" y="272" width="106" height="20" rx="5" fill="var(--bg)" stroke="var(--border)"/><text x="161" y="285" font-size="8.5" fill="var(--text)">${l.evtEnd}</text>
+    <text x="38" y="306" font-size="7.5" fill="var(--muted)">${l.evtTzLabel}</text>
+    <rect x="38" y="312" width="224" height="20" rx="5" fill="var(--bg)" stroke="var(--border)"/><text x="43" y="325" font-size="8.5" fill="var(--text)">${l.evtTimezone}</text>${_icon('chevron-down', 246, 317, 9, 'var(--muted)')}
+    ${summaryField}
+    <text x="38" y="370" font-size="7.5" fill="var(--muted)">${l.evtNoteLabel}</text>
+    <rect x="38" y="376" width="224" height="24" rx="5" fill="var(--bg)" stroke="var(--border)"/>
+    <rect x="168" y="408" width="44" height="20" rx="5" fill="var(--surface)" stroke="var(--border)"/><text x="190" y="421.5" font-size="8" text-anchor="middle" fill="var(--text)">${l.cancelBtn}</text>
+    <rect x="218" y="408" width="44" height="20" rx="5" fill="var(--accent)"/><text x="240" y="421.5" font-size="8" font-weight="600" text-anchor="middle" fill="#fff">${l.addBtn}</text>`;
+}
+
+function _eventScene(variant, l) {
+  const phone = variant === 'phone';
+  _tsUid = phone ? 'ep' : 'ed';
+  const uid = _tsUid;
+  // The add menu, its Event row tinted and (in the animated
+  // layer) ringed; geometry per frame — the birthday scene's
+  // menu with the emphasis on the other row.
+  const menu = phone
+    ? `<rect x="158" y="92" width="132" height="50" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+      ${_icon('cake', 167, 101, 11, 'var(--pink)')}<text x="182" y="110.5" font-size="8" fill="var(--text)">${l.addBirthday}</text>
+      <rect x="162" y="119" width="124" height="21" rx="5" fill="var(--event-color)" opacity="0.10"/>
+      ${_icon('calendar-plus', 167, 123.5, 11, 'var(--event-color)')}<text x="182" y="133" font-size="8" fill="var(--text)">${l.addEvent}</text>`
+    : `<rect x="486" y="71" width="158" height="54" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+      ${_icon('cake', 496, 80.5, 12, 'var(--pink)')}<text x="512" y="90" font-size="8.5" fill="var(--text)">${l.addBirthday}</text>
+      <rect x="490" y="99" width="150" height="23" rx="5" fill="var(--event-color)" opacity="0.10"/>
+      ${_icon('calendar-plus', 496, 104.5, 12, 'var(--event-color)')}<text x="512" y="114" font-size="8.5" fill="var(--text)">${l.addEvent}</text>`;
+  const ringPlus = phone
+    ? `<rect x="248" y="67" width="25" height="23" rx="6" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0">${_fadeAnim('0; 0.85; 0; 0.85; 0; 0', '0; 0.025; 0.05; 0.075; 0.10; 1', EVT_DUR)}</rect>`
+    : `<rect x="592" y="45" width="28" height="24" rx="7" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0">${_fadeAnim('0; 0.85; 0; 0.85; 0; 0', '0; 0.025; 0.05; 0.075; 0.10; 1', EVT_DUR)}</rect>`;
+  const ringRow = phone
+    ? `<rect x="160" y="117" width="128" height="25" rx="6" fill="none" stroke="var(--event-color)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', '0; 0.17; 0.195; 0.22; 0.245; 0.27; 1', EVT_DUR)}</rect>`
+    : `<rect x="488" y="97" width="154" height="27" rx="7" fill="none" stroke="var(--event-color)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', '0; 0.17; 0.195; 0.22; 0.245; 0.27; 1', EVT_DUR)}</rect>`;
+  const ringAdd = phone
+    ? `<rect x="216" y="406" width="48" height="24" rx="7" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', '0; 0.60; 0.625; 0.65; 0.675; 0.70; 1', EVT_DUR)}</rect>`
+    : `<rect x="400" y="388" width="54" height="26" rx="8" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', '0; 0.60; 0.625; 0.65; 0.675; 0.70; 1', EVT_DUR)}</rect>`;
+  const dimRect = phone
+    ? `<rect x="4" y="${_r2(4 - TS_PHONE_SHIFT)}" width="292" height="${TS_PHONE_H}" fill="#000" opacity="0">${_fadeAnim('0; 0; 0.22; 0.22; 0; 0', EVT_KT_MODAL, EVT_DUR)}</rect>`
+    : `<rect x="6" y="6" width="648" height="440" fill="#000" opacity="0">${_fadeAnim('0; 0; 0.22; 0.22; 0; 0', EVT_KT_MODAL, EVT_DUR)}</rect>`;
+  const dimStill = phone
+    ? `<rect x="4" y="${_r2(4 - TS_PHONE_SHIFT)}" width="292" height="${TS_PHONE_H}" fill="#000" opacity="0.22"/>`
+    : `<rect x="6" y="6" width="648" height="440" fill="#000" opacity="0.22"/>`;
+  // The payoff: the new event as a chip in the 14th's cell — the
+  // start time and the title, as the grid's chips read. The
+  // desktop chip has the room for both; the phone chip is 30
+  // wide, so its text clamps at the chip's edge, the app's own
+  // narrow-cell outcome.
+  const chipText = (t) => `<text x="8" y="${phone ? 8 : 9.5}" font-size="${phone ? 6.5 : 7.5}" fill="var(--text)">${t}</text>`;
+  const newChip = phone
+    ? `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', EVT_KT_CHIP, EVT_DUR)}${_moveAnim('0 3; 0 3; 0 0; 0 0; 0 3; 0 3', EVT_KT_CHIP, EVT_DUR)}<g transform="translate(254 225)"><clipPath id="${uid}EChip"><rect x="0" y="0" width="29" height="11"/></clipPath>${_calChip(30, 11, 'var(--event-color)', `<g clip-path="url(#${uid}EChip)">${chipText(`${l.evtStart} ${l.evtTitle}`)}</g>`)}</g></g>`
+    : `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', EVT_KT_CHIP, EVT_DUR)}${_moveAnim('0 3; 0 3; 0 0; 0 0; 0 3; 0 3', EVT_KT_CHIP, EVT_DUR)}<g transform="translate(560 175)">${_calChip(80, 13, 'var(--event-color)', chipText(`${l.evtStart} ${l.evtTitle}`))}</g></g>`;
+  const cellRing = phone
+    ? `<rect x="248" y="207" width="42" height="99" rx="7" fill="none" stroke="var(--event-color)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', '0; 0.78; 0.805; 0.83; 0.855; 0.88; 1', EVT_DUR)}</rect>`
+    : `<rect x="554" y="154" width="92" height="68" rx="8" fill="none" stroke="var(--event-color)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', '0; 0.78; 0.805; 0.83; 0.855; 0.88; 1', EVT_DUR)}</rect>`;
+  const modal = phone ? _evtModalP(uid, l, true) : _evtModalD(uid, l, true);
+  const modalStill = phone ? _evtModalP(uid, l, false) : _evtModalD(uid, l, false);
+  // The phone frame's taller screen lets the modal sit nearer
+  // the vertical centre, as the real sheet does; the ring on
+  // its Add button rides in the same shifted group.
+  const modalShift = phone ? ' transform="translate(0 26)"' : '';
+  const shell = phone ? _phoneShell(uid, l, TS_CAL_TAB, false) : _desktopShell(uid, l, TS_CAL_TAB, false);
+  const toolbar = phone ? _bdayToolbarP(l) : _bdayToolbarD(l);
+  const frame = phone
+    ? _phoneBezel()
+    : `<rect x="6" y="6" width="648" height="440" rx="14" fill="none" stroke="var(--border)"/>`;
+  return `<svg class="groups-tip-scene-svg groups-tip-scene-${variant}" viewBox="${phone ? TS_PHONE_VB_EVENT : '0 0 660 452'}" role="img" aria-hidden="true">
+    ${shell}
+    ${toolbar}
+    ${_bdayDow(l, phone)}
+    ${_bdayCells(l, phone)}
+    <g class="ts-anim">
+    ${ringPlus}
+    <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', EVT_KT_MENU, EVT_DUR)}${menu}</g>
+    ${ringRow}
+    ${dimRect}
+    <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', EVT_KT_MODAL, EVT_DUR)}${_moveAnim('0 4; 0 4; 0 0; 0 0', '0; 0.31; 0.36; 1', EVT_DUR)}<g${modalShift}>${modal}${ringAdd}</g></g>
+    ${newChip}
+    ${cellRing}
+    </g>
+    <g class="ts-static" display="none">
+    ${dimStill}
+    <g${modalShift}>${modalStill}</g>
+    </g>
+    </g>
+    ${phone ? '</g>' : ''}
+    ${frame}
+  </svg>`;
+}
+
+// Privacy timeline (16s loop): the page at rest · a ring on the
+// Work bucket header's ⋯ — a bucket's Privacy on screen setting
+// rides behind that kebab, after Copy link, as the real header's
+// overflow arranges it · the overflow menu drops · a ring on its
+// Privacy row · the three-state popover takes the menu's place,
+// anchored to the same kebab · a ring on Hidden · the popover
+// closes and the bucket masks: the header name, the nav chip and
+// the first row's text cross-fade to the fixed dots, an eye
+// beside them — the structure (band colour, stats, counts, the
+// dressing row, the Done toggle) never moves, as masking keeps
+// structure and removes only words · masked hold · the gate is
+// off on this device, so the reveal would be a plain tap — first
+// it gets switched on: a ring on the app header's ⋯ · the header
+// menu drops (Language, Toggle theme, Settings, Disconnect) · a
+// ring on Settings · the Settings sheet opens on General, where
+// the gate's group sits below Tabs, Language and Display: its
+// label, its full hint, and the one button an unenrolled device
+// shows, Turn on for this device · a ring on that button · the
+// platform's own prompt rises over the sheet — turning the gate
+// on enrols a credential, so the OS asks for the face before
+// anything is stored — and the glyph answers with a check · the
+// prompt fades: the group now reads On, with Turn off and Remove
+// credential in the button's place, and the app's own toast
+// confirms the gate is on · the sheet closes · a ring on the
+// header eye · the screen dims and the platform's prompt rises
+// again — now it guards the reveal — the check lands, the words
+// cross-fade back as the prompt fades · hold, revealed — which
+// is where the loop began. (Enabling also opens a ten-minute
+// window in the real app; the loop's masked hold stands in for
+// it lapsing, so the reveal still has to ask.) The still is the
+// reveal moment: the bucket masked, the prompt up.
+const PRIV_DUR = '16s';
+// The two content layers share one timeline: the masked layer
+// fades in as the Hidden choice lands, out as the gate lets the
+// reveal through; the visible layer runs the exact inverse.
+// Holds sit between the UI states; nothing dwells mid-motion.
+const PRIV_KT_MASK = '0; 0.344; 0.375; 0.925; 0.95; 1';
+const PRIV_KT_MENU = '0; 0.100; 0.113; 0.196; 0.210; 1';
+const PRIV_KT_POP = '0; 0.206; 0.223; 0.327; 0.344; 1';
+const PRIV_KT_APPMENU = '0; 0.468; 0.483; 0.540; 0.555; 1';
+const PRIV_KT_SETTINGS = '0; 0.558; 0.583; 0.798; 0.823; 1';
+const PRIV_KT_ENROL = '0; 0.655; 0.678; 0.738; 0.758; 1';
+const PRIV_KT_ENROL_BADGE = '0; 0.700; 0.713; 0.740; 0.758; 1';
+// The gate group's body swaps as enrolment lands: the enable
+// button cross-fades out, the On line and its two buttons in.
+const PRIV_KT_GATE_OFF = '0; 0.742; 0.762; 1';
+const PRIV_KT_GATE_ON = '0; 0.742; 0.762; 1';
+const PRIV_KT_TOAST = '0; 0.762; 0.778; 0.798; 0.823; 1';
+const PRIV_KT_PROMPT = '0; 0.880; 0.897; 0.945; 0.960; 1';
+const PRIV_KT_BADGE = '0; 0.912; 0.925; 0.948; 0.963; 1';
+// privacy.js's PRIVACY_MASK: fixed width on purpose, so the
+// placeholder leaks nothing about the length it covers.
+const TS_MASK = '••••••••';
+
+function _privVisAnim() { return _fadeAnim('1; 1; 0; 0; 1; 1', PRIV_KT_MASK, PRIV_DUR); }
+function _privMaskAnim() { return _fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_MASK, PRIV_DUR); }
+
+/** The accent ring the scenes tap with, on the privacy beats. */
+function _privRing(x, y, w, h, r, kt) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0">${_fadeAnim('0; 0; 0.9; 0; 0.9; 0; 0', kt, PRIV_DUR)}</rect>`;
+}
+
+/** Greedy word wrap for the Settings sheet's long strings: the
+ *  gate's hint runs to several hundred characters, and its line
+ *  count differs per language — the sheet's lower rows take
+ *  their y from the count, so every language's sheet closes
+ *  around its own text. `max` is a character budget per line,
+ *  sized by the caller to its font and column width. */
+function _wrapLines(text, max) {
+  const lines = [];
+  let cur = '';
+  for (const w of String(text || '').split(/\s+/).filter(Boolean)) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (next.length > max && cur) { lines.push(cur); cur = w; } else cur = next;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+/** The Work card for the privacy scene, desktop (304×150, local
+ *  origin): the standard card's chrome, but the header band
+ *  carries its action icons — the real TODO header does, and
+ *  this tip's actor rides among them — and the name and the
+ *  first row exist twice, the real content and the masked
+ *  rendering (dots + eye), cross-faded on PRIV_KT_MASK. The
+ *  stats stay in the chrome: counts are structure, and masking
+ *  keeps them. `still` paints the masked state only. */
+function _privacyCardD(bucket, l, still) {
+  const flag = bucket.flag
+    ? _icon('flag', 12.5, 9.25, 9.5, bucket.flag)
+    : _icon('flag', 12.5, 9.25, 9.5, 'var(--text)', 0.45);
+  const maskedRow = `<rect x="0" y="0" width="284" height="28" rx="6" fill="var(--surface)" stroke="var(--border)"/>${_edgeBar(0, 0, 284, 28, 6, bucket.prio)}${flag}<text x="31" y="18" font-size="10" letter-spacing="2" fill="var(--text)" opacity="0.65">${TS_MASK}</text>${_icon('eye', 112, 8, 12, 'var(--text)', 0.8)}`;
+  const maskedBits = `<text x="13" y="18" font-size="12" letter-spacing="2" fill="#fff" opacity="0.9">${TS_MASK}</text>${_icon('eye', 100, 10, 12, '#fff', 0.9)}<g transform="translate(10 74)">${maskedRow}</g>`;
+  const vis = still ? '' : `<g>${_privVisAnim()}<text x="13" y="17" font-size="12.5" font-weight="600" fill="#fff">${bucket.name}</text><g transform="translate(10 74)">${_itemRowGroupD(bucket, 'text')}</g></g>`;
+  const masked = still ? `<g>${maskedBits}</g>`
+    : `<g opacity="0">${_privMaskAnim()}${maskedBits}${_privRing(96, 6, 20, 20, 5, '0; 0.838; 0.848; 0.858; 0.868; 0.880; 1')}</g>`;
+  return `<rect x="0" y="0" width="304" height="150" rx="10" fill="var(--surface)"/>
+    <rect x="0" y="0" width="304" height="150" rx="10" fill="${bucket.color}" opacity="0.05"/>
+    <path d="${_bandPath(0, 0, 304, 36, 10)}" fill="${bucket.color}"/>
+    <text x="13" y="30" font-size="8.5" fill="#fff" opacity="0.75">${bucket.stats}</text>
+    ${_icon('share', 250, 10, 11, '#fff', 0.65)}${_icon('pencil', 268, 10, 11, '#fff', 0.65)}${_icon('more-vertical', 286, 10, 11, '#fff', 0.65)}
+    ${vis}
+    ${masked}
+    ${_addRowD(l)}
+    ${_itemRowD(bucket, 107, 'bar')}
+    ${bucket.done ? `<rect x="10" y="134" width="284" height="1" fill="var(--border)"/><path d="M16 138 l0 8 l7 -4 z" fill="var(--muted)"/><text x="28" y="145.5" font-size="8.5" fill="var(--muted)">${l.doneLabel} (${bucket.done})</text>` : ''}
+    <rect x="0" y="0" width="304" height="150" rx="10" fill="none" stroke="var(--border)"/>`;
+}
+
+/** The same card at phone geometry (272×104): the taller card's
+ *  head and quick-add, then the layered first row and the
+ *  dressing row. */
+function _privacyCardP(bucket, l, still) {
+  const flag = bucket.flag
+    ? _icon('flag', 14.5, 5.25, 10.5, bucket.flag)
+    : _icon('flag', 14.5, 5.25, 10.5, 'var(--text)', 0.45);
+  const maskedRow = `<rect x="0" y="0" width="256" height="21" rx="5" fill="var(--surface)" stroke="var(--border)"/>${_edgeBar(0, 0, 256, 21, 5, bucket.prio)}${flag}<text x="36" y="13.5" font-size="8.5" letter-spacing="1.5" fill="var(--text)" opacity="0.65">${TS_MASK}</text>${_icon('eye', 104, 4.5, 12, 'var(--text)', 0.8)}`;
+  const maskedBits = `<text x="11" y="13" font-size="9.5" letter-spacing="1.5" fill="#fff" opacity="0.9">${TS_MASK}</text>${_icon('eye', 82, 7, 11, '#fff', 0.9)}<g transform="translate(8 56)">${maskedRow}</g>`;
+  const vis = still ? '' : `<g>${_privVisAnim()}<text x="11" y="12.5" font-size="10.5" font-weight="600" fill="#fff">${bucket.name}</text><g transform="translate(8 56)">${_itemRowGroupP(bucket)}</g></g>`;
+  const masked = still ? `<g>${maskedBits}</g>`
+    : `<g opacity="0">${_privMaskAnim()}${maskedBits}${_privRing(78, 3, 19, 19, 5, '0; 0.838; 0.848; 0.858; 0.868; 0.880; 1')}</g>`;
+  return `<rect x="0" y="0" width="272" height="104" rx="9" fill="var(--surface)"/>
+    <rect x="0" y="0" width="272" height="104" rx="9" fill="${bucket.color}" opacity="0.05"/>
+    <path d="${_bandPath(0, 0, 272, 27, 9)}" fill="${bucket.color}"/>
+    <text x="11" y="23" font-size="7.5" fill="#fff" opacity="0.75">${bucket.stats}</text>
+    ${_icon('share', 216, 8.5, 10, '#fff', 0.65)}${_icon('pencil', 234, 8.5, 10, '#fff', 0.65)}${_icon('more-vertical', 252, 8.5, 10, '#fff', 0.65)}
+    ${vis}
+    ${masked}
+    ${_addRowP(l)}
+    <g transform="translate(8 80)">${_barRowGroupP(bucket)}</g>
+    <rect x="0" y="0" width="272" height="104" rx="9" fill="none" stroke="var(--border)"/>`;
+}
+
+/** The header overflow menu, desktop: the clones of the real
+ *  overflow buttons — icon and title side by side — with the
+ *  Privacy row ringed on its beat. The bucket's overflow holds
+ *  Copy link, Privacy and Delete, in that order. */
+function _privacyMenuD(l) {
+  const rows = [['link', l.copyLink], ['eye', l.privacyTitle], ['trash-2', l.deleteLabel]];
+  return `<rect x="182" y="136" width="140" height="88" rx="9" fill="var(--surface)" stroke="var(--border)"/>`
+    + rows.map(([icon, label], i) => {
+      const y = 144 + i * 24;
+      return `${_icon(icon, 192, y + 6, 12, 'var(--text)')}<text x="210" y="${y + 16}" font-size="8.5" fill="var(--text)">${label}</text>`;
+    }).join('')
+    + _privRing(186, 166, 132, 26, 6, '0; 0.141; 0.151; 0.162; 0.172; 0.186; 1');
+}
+
+/** The same menu at phone geometry. */
+function _privacyMenuP(l) {
+  const rows = [['link', l.copyLink], ['eye', l.privacyTitle], ['trash-2', l.deleteLabel]];
+  return `<rect x="156" y="168" width="130" height="78" rx="9" fill="var(--surface)" stroke="var(--border)"/>`
+    + rows.map(([icon, label], i) => {
+      const y = 174 + i * 22;
+      return `${_icon(icon, 164, y + 5, 11, 'var(--text)')}<text x="180" y="${y + 15}" font-size="8" fill="var(--text)">${label}</text>`;
+    }).join('')
+    + _privRing(160, 194, 122, 24, 6, '0; 0.141; 0.151; 0.162; 0.172; 0.186; 1');
+}
+
+/** The three-state privacy popover, desktop: the small
+ *  uppercase title, then Inherit / Hidden / Visible with their
+ *  hints and the check on the current setting (Inherit), the
+ *  Hidden row ringed on its beat. */
+function _privacyPopoverD(l) {
+  const options = [
+    ['circle-off', l.privacyInherit, l.privacyInheritHint, true],
+    ['eye-off', l.privacyHidden, l.privacyHiddenHint, false],
+    ['eye', l.privacyVisible, l.privacyVisibleHint, false],
+  ];
+  return `<rect x="128" y="136" width="184" height="122" rx="10" fill="var(--surface)" stroke="var(--border)"/>
+    <text x="140" y="153" font-size="7.5" font-weight="600" letter-spacing="0.5" fill="var(--muted)">${String(l.privacyTitle).toUpperCase()}</text>`
+    + options.map(([icon, label, hint, current], i) => {
+      const y = 161 + i * 31;
+      return `${_icon(icon, 140, y + 5, 12, 'var(--text)')}<text x="158" y="${y + 12}" font-size="8.5" font-weight="600" fill="var(--text)">${label}</text><text x="158" y="${y + 23}" font-size="6.8" fill="var(--muted)">${hint}</text>${current ? _icon('check', 288, y + 6, 11, 'var(--accent)') : ''}`;
+    }).join('')
+    + _privRing(132, 190, 176, 31, 7, '0; 0.272; 0.282; 0.292; 0.303; 0.316; 1');
+}
+
+/** The same popover at phone geometry. */
+function _privacyPopoverP(l) {
+  const options = [
+    ['circle-off', l.privacyInherit, l.privacyInheritHint, true],
+    ['eye-off', l.privacyHidden, l.privacyHiddenHint, false],
+    ['eye', l.privacyVisible, l.privacyVisibleHint, false],
+  ];
+  return `<rect x="102" y="168" width="174" height="112" rx="10" fill="var(--surface)" stroke="var(--border)"/>
+    <text x="112" y="183" font-size="7" font-weight="600" letter-spacing="0.5" fill="var(--muted)">${String(l.privacyTitle).toUpperCase()}</text>`
+    + options.map(([icon, label, hint, current], i) => {
+      const y = 190 + i * 29;
+      return `${_icon(icon, 112, y + 5, 11, 'var(--text)')}<text x="128" y="${y + 11}" font-size="8" font-weight="600" fill="var(--text)">${label}</text><text x="128" y="${y + 21}" font-size="6.2" fill="var(--muted)">${hint}</text>${current ? _icon('check', 256, y + 6, 10, 'var(--accent)') : ''}`;
+    }).join('')
+    + _privRing(106, 217, 166, 29, 7, '0; 0.272; 0.282; 0.292; 0.303; 0.316; 1');
+}
+
+/** The platform's biometric prompt, desktop: a dim over the
+ *  window and the system's own card — scan-face glyph, its
+ *  name, and the success check that lands as the verification
+ *  goes through. The app presents none of this; the scene
+ *  borrows the OS sheet the way the birthday scene borrows the
+ *  app's modal. */
+function _privacyPromptD(l, still, kt = PRIV_KT_PROMPT, badgeKt = PRIV_KT_BADGE) {
+  const badge = `<circle cx="340" cy="206" r="8.5" fill="#22c55e"/>${_icon('check', 334, 200, 12, '#fff')}`;
+  const card = `<rect x="252" y="158" width="156" height="126" rx="16" fill="var(--surface)" stroke="var(--border)"/>${_icon('scan-face', 307, 174, 46, 'var(--text)')}<text x="330" y="248" font-size="11.5" font-weight="600" text-anchor="middle" fill="var(--text)">${l.faceId}</text>`;
+  if (still) return `<rect x="6" y="6" width="648" height="440" fill="#000" opacity="0.25"/>${card}${badge}`;
+  return `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', kt, PRIV_DUR)}<rect x="6" y="6" width="648" height="440" fill="#000" opacity="0.25"/>${card}<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', badgeKt, PRIV_DUR)}${badge}</g></g>`;
+}
+
+/** The same prompt at phone geometry: the dim runs the frame's
+ *  full height, status bar included (the birthday scene's dim
+ *  trick), and the card centres over the two cards' boundary. */
+function _privacyPromptP(l, still, kt = PRIV_KT_PROMPT, badgeKt = PRIV_KT_BADGE) {
+  const badge = `<circle cx="166" cy="240" r="8" fill="#22c55e"/>${_icon('check', 160.5, 234.5, 11, '#fff')}`;
+  const card = `<rect x="77" y="196" width="146" height="114" rx="15" fill="var(--surface)" stroke="var(--border)"/>${_icon('scan-face', 129, 210, 42, 'var(--text)')}<text x="150" y="274" font-size="11" font-weight="600" text-anchor="middle" fill="var(--text)">${l.faceId}</text>`;
+  const dim = `<rect x="4" y="${_r2(4 - TS_PHONE_SHIFT)}" width="292" height="${TS_PHONE_H}" fill="#000" opacity="0.25"/>`;
+  if (still) return `${dim}${card}${badge}`;
+  return `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', kt, PRIV_DUR)}${dim}${card}<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', badgeKt, PRIV_DUR)}${badge}</g></g>`;
+}
+
+/** The app header's ⋯ menu, phone: the dropdown the header
+ *  button opens — the Language section with its pills (EN the
+ *  active one), Toggle theme, Settings, a divider, Disconnect.
+ *  The Settings row is ringed on its beat (the ring rides in
+ *  the builder, as the other menus' rings do). */
+function _appMenuP(l) {
+  const pills = ['EN', 'FR', 'ES'].map((p, i) =>
+    `<rect x="${217 + i * 22}" y="71" width="19" height="13" rx="6.5" fill="var(--accent)" opacity="${i === 0 ? 0.14 : 0.05}"/><text x="${226.5 + i * 22}" y="80.5" font-size="6.5" font-weight="${i === 0 ? 700 : 500}" text-anchor="middle" fill="${i === 0 ? 'var(--accent)' : 'var(--muted)'}">${p}</text>`).join('');
+  return `<rect x="118" y="64" width="170" height="108" rx="9" fill="var(--surface)" stroke="var(--border)"/>
+    <text x="128" y="80.5" font-size="7.5" fill="var(--muted)">${l.langLabel}</text>${pills}
+    ${_icon('moon', 128, 96, 11, '#6366f1')}<text x="144" y="105.5" font-size="8.5" fill="var(--text)">${l.themeLabel}</text>
+    ${_icon('settings', 128, 120, 11, 'var(--text)')}<text x="144" y="129.5" font-size="8.5" fill="var(--text)">${l.settingsLabel}</text>
+    <rect x="128" y="141.5" width="150" height="1" fill="var(--border)"/>
+    ${_icon('log-out', 128, 150, 11, 'var(--text)')}<text x="144" y="159.5" font-size="8.5" fill="var(--text)">${l.disconnectLabel}</text>`
+    + _privRing(122, 116, 162, 22, 6, '0; 0.488; 0.498; 0.508; 0.518; 0.532; 1');
+}
+
+/** The same dropdown at desktop geometry. */
+function _appMenuD(l) {
+  const pills = ['EN', 'FR', 'ES'].map((p, i) =>
+    `<rect x="${566 + i * 25}" y="51" width="22" height="15" rx="7.5" fill="var(--accent)" opacity="${i === 0 ? 0.14 : 0.05}"/><text x="${577 + i * 25}" y="62" font-size="7" font-weight="${i === 0 ? 700 : 500}" text-anchor="middle" fill="${i === 0 ? 'var(--accent)' : 'var(--muted)'}">${p}</text>`).join('');
+  return `<rect x="446" y="44" width="200" height="116" rx="9" fill="var(--surface)" stroke="var(--border)"/>
+    <text x="458" y="62.5" font-size="8" fill="var(--muted)">${l.langLabel}</text>${pills}
+    ${_icon('moon', 458, 79, 12, '#6366f1')}<text x="476" y="89.5" font-size="9" fill="var(--text)">${l.themeLabel}</text>
+    ${_icon('settings', 458, 105, 12, 'var(--text)')}<text x="476" y="115.5" font-size="9" fill="var(--text)">${l.settingsLabel}</text>
+    <rect x="458" y="127" width="176" height="1" fill="var(--border)"/>
+    ${_icon('log-out', 458, 137, 12, 'var(--text)')}<text x="476" y="147.5" font-size="9" fill="var(--text)">${l.disconnectLabel}</text>`
+    + _privRing(450, 100, 192, 22, 6, '0; 0.488; 0.498; 0.508; 0.518; 0.532; 1');
+}
+
+/** One .settings-data-btn clone: the control background, the
+ *  border, the icon and label the real button paints. */
+function _gateBtn(x, y, w, h, icon, label, font, iconSize) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="var(--settings-control-bg)" stroke="var(--border)"/>${_icon(icon, x + 8, y + (h - iconSize) / 2, iconSize, 'var(--text)')}<text x="${x + 14 + iconSize}" y="${y + h / 2 + font * 0.36}" font-size="${font}" fill="var(--text)">${label}</text>`;
+}
+
+/** The gate group inside Settings, shared shape at both
+ *  geometries: the uppercase group label, the full hint wrapped
+ *  to the column, then a body that cross-fades with enrolment —
+ *  the single enable button an unenrolled device shows, then
+ *  the On line with Turn off / Remove credential. Returns the
+ *  markup and the y the body ends at, so the caller can close
+ *  its sheet around the text its language produced. */
+function _gateGroup(l, x, labelY, font, lh, maxChars, btnFont) {
+  const hintLines = _wrapLines(l.gateHint, maxChars);
+  const hint = hintLines.map((line, i) =>
+    `<text x="${x}" y="${labelY + 13 + i * lh}" font-size="${font}" fill="var(--muted)">${line}</text>`).join('');
+  const bodyY = labelY + 13 + hintLines.length * lh + 4;
+  const enableW = Math.min(248, 44 + btnFont * 1.4 + String(l.gateEnable).length * btnFont * 0.55);
+  const off = `<g>${_fadeAnim('1; 1; 0; 0', PRIV_KT_GATE_OFF, PRIV_DUR)}${_gateBtn(x, bodyY, enableW, btnFont * 2.8, 'lock', l.gateEnable, btnFont, btnFont * 1.4)}${_privRing(x - 4, bodyY - 4, enableW + 8, btnFont * 2.8 + 8, 8, '0; 0.598; 0.608; 0.618; 0.628; 0.642; 1')}</g>`;
+  const onLines = _wrapLines(l.gateOn, maxChars);
+  const disW = 38 + String(l.gateDisable).length * btnFont * 0.55;
+  const remW = 38 + String(l.gateRemove).length * btnFont * 0.55;
+  const btnY = bodyY + onLines.length * lh + 5;
+  const on = `<g opacity="0">${_fadeAnim('0; 0; 1; 1', PRIV_KT_GATE_ON, PRIV_DUR)}`
+    + onLines.map((line, i) => `<text x="${x}" y="${bodyY + 6 + i * lh}" font-size="${font}" fill="var(--muted)">${line}</text>`).join('')
+    + _gateBtn(x, btnY, disW, btnFont * 2.6, 'eye', l.gateDisable, btnFont, btnFont * 1.3)
+    + _gateBtn(x + disW + 8, btnY, remW, btnFont * 2.6, 'trash-2', l.gateRemove, btnFont, btnFont * 1.3)
+    + `</g>`;
+  return {
+    html: `<text x="${x}" y="${labelY}" font-size="${font * 1.1}" font-weight="650" letter-spacing="0.5" fill="var(--muted)">${String(l.gateTitle).toUpperCase()}</text>${hint}${off}${on}`,
+    bottom: Math.max(bodyY + btnFont * 2.8, btnY + btnFont * 2.6),
+  };
+}
+
+/** The gate-on toast the app raises over the sheet: a dark
+ *  pill, a check, and the gate_enabled words. */
+function _gateToast(l, cx, y, font) {
+  const w = 40 + String(l.gateEnabled).length * font * 0.58;
+  return `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_TOAST, PRIV_DUR)}<rect x="${cx - w / 2}" y="${y}" width="${w}" height="${font * 2.6}" rx="${font * 1.3}" fill="var(--text)"/>${_icon('check', cx - w / 2 + 8, y + font * 0.65, font * 1.3, 'var(--bg)')}<text x="${cx + 7}" y="${y + font * 1.68}" font-size="${font}" font-weight="600" text-anchor="middle" fill="var(--bg)">${l.gateEnabled}</text></g>`;
+}
+
+/** The Settings sheet at phone geometry: the real modal's
+ *  phone layout, taken from the ≤540px CSS, not the desktop
+ *  panel shrunk — the container is 92vw of the screen (scene:
+ *  268.64 of the 292-wide screen, 11.68 margins), the close button sits
+ *  inside its top-right (right 14px, top 12px), the title and
+ *  a horizontal nav row (General the active pane) over the
+ *  content, the content inset by the sidebar's 16px padding
+ *  (11.62 scene units: content x 27.3, inner right edge
+ *  272.7). The real nav row scrolls horizontally inside that
+ *  padding box, so the scene clips the row at the inner edge:
+ *  a longer language's later tabs cut there, inside the sheet,
+ *  never at the phone's outer edge. The pane's Tabs, Language
+ *  and Display groups sit between the pane title and the gate
+ *  group in the app; the scene leaves them out and puts the
+ *  gate group under the title directly, the compression every
+ *  scene makes to keep its subject at frame scale. The whole
+ *  sheet rides one fade (dim included), on PRIV_KT_SETTINGS. */
+function _settingsSheetP(l) {
+  const nav = [
+    ['settings', l.settingsGeneral, true], ['hard-drive', l.settingsData, false],
+    ['bar-chart-3', l.settingsStats, false], ['bot', l.settingsAgents, false],
+    ['user', l.settingsAccount, false],
+  ];
+  let nx = 27.3;
+  const navHtml = nav.map(([icon, label, active]) => {
+    const w = 13 + String(label).length * 4.4;
+    const s = `${_icon(icon, nx, 69, 10, active ? 'var(--accent)' : 'var(--muted)')}<text x="${nx + 13}" y="77.5" font-size="8" font-weight="${active ? 650 : 500}" fill="${active ? 'var(--accent)' : 'var(--muted)'}">${label}</text>${active ? `<rect x="${nx}" y="84" width="${w}" height="2" rx="1" fill="var(--accent)"/>` : ''}`;
+    nx += w + 13;
+    return s;
+  }).join('');
+  const gate = _gateGroup(l, 27.3, 128, 6.4, 8.8, 64, 8.5);
+  const bottom = gate.bottom + 50;
+  return `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_SETTINGS, PRIV_DUR)}<rect x="4" y="${_r2(4 - TS_PHONE_SHIFT)}" width="292" height="${TS_PHONE_H}" fill="#000" opacity="0.25"/>
+    <rect x="15.68" y="34" width="268.64" height="${bottom - 34}" rx="10.2" fill="var(--settings-bg)" stroke="var(--border)"/>
+    <text x="27.3" y="57" font-size="13" font-weight="650" fill="var(--text)">${l.settingsTitle}</text>${_icon('x', 256.7, 47.1, 13, 'var(--muted)')}
+    <clipPath id="${_tsUid}SetNav"><rect x="27.3" y="64" width="245.4" height="27"/></clipPath>
+    <g clip-path="url(#${_tsUid}SetNav)">${navHtml}</g>
+    <rect x="27.3" y="93" width="245.4" height="1" fill="var(--border)"/>
+    <text x="27.3" y="114" font-size="11" font-weight="650" fill="var(--text)">${l.settingsGeneral}</text>
+    ${gate.html}
+    ${_gateToast(l, 150, bottom - 36, 7.5)}
+    </g>`;
+}
+
+/** The Settings panel at desktop geometry: the real modal's
+ *  two-column layout — the sidebar (title, the pane nav with
+ *  General active) beside the content — at the window's scale. */
+function _settingsPanelD(l) {
+  const nav = [
+    ['settings', l.settingsGeneral, true], ['hard-drive', l.settingsData, false],
+    ['bar-chart-3', l.settingsStats, false], ['bot', l.settingsAgents, false],
+    ['user', l.settingsAccount, false],
+  ];
+  const navHtml = nav.map(([icon, label, active], i) => {
+    const y = 98 + i * 33;
+    return `${active ? `<rect x="75" y="${y}" width="150" height="32" fill="var(--accent)" opacity="0.10"/><rect x="75" y="${y}" width="3" height="32" fill="var(--accent)"/>` : ''}${_icon(icon, 93, y + 10, 12, active ? 'var(--accent)' : 'var(--muted)')}<text x="111" y="${y + 20}" font-size="9.5" font-weight="${active ? 650 : 500}" fill="${active ? 'var(--accent)' : 'var(--muted)'}">${label}</text>`;
+  }).join('');
+  const gate = _gateGroup(l, 249, 118, 7, 9.8, 76, 9);
+  return `<g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_SETTINGS, PRIV_DUR)}<rect x="6" y="6" width="648" height="440" fill="#000" opacity="0.25"/>
+    <rect x="75" y="48" width="510" height="318" rx="14" fill="var(--settings-bg)" stroke="var(--border)"/>
+    <path d="M 89 48 H 225 V 366 H 89 Q 75 366 75 352 V 62 Q 75 48 89 48 Z" fill="var(--settings-sidebar-bg)"/>
+    <rect x="224" y="48" width="1" height="318" fill="var(--border)"/>
+    <text x="93" y="82" font-size="13" font-weight="650" fill="var(--text)">${l.settingsTitle}</text>
+    ${navHtml}
+    ${_icon('x', 559, 60, 13, 'var(--muted)')}
+    <text x="249" y="84" font-size="12.5" font-weight="650" fill="var(--text)">${l.settingsGeneral}</text>
+    ${gate.html}
+    ${_gateToast(l, 330, 322, 8)}
+    </g>`;
+}
+
+/** A masked nav chip: the dots in the bucket's own colour,
+ *  centred — the real nav chip swaps its label for the mask
+ *  the same way. The placeholder is fixed-width, so the masked
+ *  chip is wider than the word it covers. */
+function _maskedChip(cx, cy, w, color) {
+  return `<g transform="translate(${cx} ${cy})"><rect x="${-w / 2}" y="-11" width="${w}" height="22" rx="11" fill="${color}" opacity="0.12"/><text x="0" y="3.8" font-size="8.5" letter-spacing="1" text-anchor="middle" fill="${color}">${TS_MASK}</text></g>`;
+}
+
+function _privacyScene(variant, l) {
+  const [work, projects, home, personal] = _tsBuckets(l);
+  _tsUid = variant === 'phone' ? 'pp' : 'pd';
+  if (variant === 'phone') {
+    return `<svg class="groups-tip-scene-svg groups-tip-scene-phone" viewBox="${TS_PHONE_VB_PRIVACY}" role="img" aria-hidden="true">
+      ${_phoneShell('pp', l)}
+      ${_navChipAt(148, 106, 64, projects.color, projects.name, 9.5)}
+      ${_navChipAt(207, 106, 44, home.color, home.name, 9.5)}
+      ${_navChipAt(150, 130, 62, personal.color, personal.name, 9.5)}
+      <g transform="translate(14 258)">${_bucketCardP2(projects, l)}</g>
+      <g transform="translate(14 370)">${_bucketCardP2(home, l)}</g>
+      <g transform="translate(14 482)">${_bucketCardP2(personal, l)}</g>
+      <g class="ts-anim">
+      <g>${_privVisAnim()}${_navChipAt(91, 106, 40, work.color, work.name, 9.5)}</g>
+      <g opacity="0">${_privMaskAnim()}${_maskedChip(91, 106, 56, work.color)}</g>
+      <g transform="translate(14 146)">${_privacyCardP(work, l, false)}</g>
+      ${_privRing(262, 150, 18, 18, 5, '0; 0.028; 0.038; 0.048; 0.058; 0.072; 1')}
+      <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_MENU, PRIV_DUR)}${_privacyMenuP(l)}</g>
+      <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_POP, PRIV_DUR)}${_privacyPopoverP(l)}</g>
+      ${_privRing(271, 36, 21, 21, 5, '0; 0.420; 0.430; 0.440; 0.450; 0.462; 1')}
+      <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_APPMENU, PRIV_DUR)}${_appMenuP(l)}</g>
+      ${_settingsSheetP(l)}
+      ${_privacyPromptP(l, false, PRIV_KT_ENROL, PRIV_KT_ENROL_BADGE)}
+      ${_privacyPromptP(l, false)}
+      </g>
+      <g class="ts-static" display="none">
+      ${_maskedChip(91, 106, 56, work.color)}
+      <g transform="translate(14 146)">${_privacyCardP(work, l, true)}</g>
+      ${_privacyPromptP(l, true)}
+      </g>
+      </g>
+      </g>
+      ${_phoneBezel()}
+    </svg>`;
+  }
+  return `<svg class="groups-tip-scene-svg groups-tip-scene-desktop" viewBox="0 0 660 452" role="img" aria-hidden="true">
+    ${_desktopShell('pd', l)}
+    ${_navChipAt(291, 86, 70, projects.color, projects.name)}
+    ${_navChipAt(356, 86, 48, home.color, home.name)}
+    ${_navChipAt(420, 86, 68, personal.color, personal.name)}
+    <g transform="translate(336 108)">${_bucketCardD(projects, l)}</g>
+    <g transform="translate(20 270)">${_bucketCardD(home, l)}</g>
+    <g transform="translate(336 270)">${_bucketCardD(personal, l)}</g>
+    <g class="ts-anim">
+    <g>${_privVisAnim()}${_navChipAt(228, 86, 44, work.color, work.name)}</g>
+    <g opacity="0">${_privMaskAnim()}${_maskedChip(228, 86, 62, work.color)}</g>
+    <g transform="translate(20 108)">${_privacyCardD(work, l, false)}</g>
+    ${_privRing(302, 114, 19, 19, 5, '0; 0.028; 0.038; 0.048; 0.058; 0.072; 1')}
+    <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_MENU, PRIV_DUR)}${_privacyMenuD(l)}</g>
+    <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_POP, PRIV_DUR)}${_privacyPopoverD(l)}</g>
+    ${_privRing(627, 12, 22, 22, 6, '0; 0.420; 0.430; 0.440; 0.450; 0.462; 1')}
+    <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', PRIV_KT_APPMENU, PRIV_DUR)}${_appMenuD(l)}</g>
+    ${_settingsPanelD(l)}
+    ${_privacyPromptD(l, false, PRIV_KT_ENROL, PRIV_KT_ENROL_BADGE)}
+    ${_privacyPromptD(l, false)}
+    </g>
+    <g class="ts-static" display="none">
+    ${_maskedChip(228, 86, 62, work.color)}
+    <g transform="translate(20 108)">${_privacyCardD(work, l, true)}</g>
+    ${_privacyPromptD(l, true)}
+    </g>
+    </g>
+    <rect x="6" y="6" width="648" height="440" rx="14" fill="none" stroke="var(--border)"/>
+  </svg>`;
+}
+
+// Swipe timeline (6.3s loop), paced on the app's real swipe
+// navigation (js/main.js's swipe handler over js/utils.js's
+// swipeDirection): rest on TODOs · a touch dot presses and
+// flicks left — the real gesture is a quick flick (more than
+// 60px sideways, under 500ms, mostly horizontal), judged at
+// touchend, so the view does NOT follow the finger; the dot is
+// the scene's finger, its travel stretched so the flick reads
+// at scene scale · at the flick's end the switch lands the way
+// switchView lands it: the old view is gone at once, the tab
+// bar's tint and underline step to the new tab in the same
+// instant, and the incoming view settles in from a 44px offset
+// on the side the swipe came from, fading 0.45 → 1 over 280ms
+// on cubic-bezier(0.22, 0.61, 0.36, 1) — _animateSwipedViewIn's
+// own numbers · hold on Habits · the dot flicks right and the
+// switch back lands the same way, from −44px · hold. The loop
+// is symmetric, so it repeats with no seam. (Under
+// prefers-reduced-motion the real switch is instant, and the
+// stylesheet shows the still instead: the incoming view caught
+// mid-settle, the dot at the flick's end.)
+const SWIPE_DUR = '6.3s';
+const SWIPE_EASE = '0.22 0.61 0.36 1';
+const SWIPE_LIN = '0 0 1 1';
+// The tab marks step at the two switch instants (1.30s, 4.45s).
+const SWIPE_KT_TAB = '0; 0.2063; 0.2095; 0.7063; 0.7095; 1';
+// The dot: fade in, flick, fade out — twice, mirrored.
+const SWIPE_KT_DOT = '0; 0.1429; 0.1587; 0.2063; 0.2254; 0.6429; 0.6587; 0.7063; 0.7254; 1';
+const SWIPE_KT_DOT_TRAVEL = '0; 0.1587; 0.2063; 0.6587; 0.7063; 1';
+
+/** The TODOs view's slide: outgoing at the first switch (gone
+ *  at once, no exit motion — the app hides it), incoming at the
+ *  second (from −44px, the real 280ms settle on SWIPE_EASE). */
+function _swipeTodosSlide() {
+  const trSplines = [SWIPE_LIN, SWIPE_LIN, SWIPE_EASE, SWIPE_LIN].join('; ');
+  const opSplines = [SWIPE_LIN, SWIPE_LIN, SWIPE_LIN, SWIPE_LIN, SWIPE_EASE, SWIPE_LIN].join('; ');
+  return `<animateTransform attributeName="transform" type="translate" calcMode="spline" keySplines="${trSplines}" keyTimes="0; 0.7032; 0.7063; 0.7508; 1" values="0 0; 0 0; -44 0; 0 0; 0 0" dur="${SWIPE_DUR}" repeatCount="indefinite" additive="sum"/><animate attributeName="opacity" calcMode="spline" keySplines="${opSplines}" keyTimes="0; 0.2063; 0.2095; 0.7032; 0.7063; 0.7508; 1" values="1; 1; 0; 0; 0.45; 1; 1" dur="${SWIPE_DUR}" repeatCount="indefinite"/>`;
+}
+
+/** The Habits view's slide: incoming at the first switch (from
+ *  +44px), outgoing at the second (gone at once). */
+function _swipeHabitsSlide() {
+  const trSplines = [SWIPE_LIN, SWIPE_EASE, SWIPE_LIN].join('; ');
+  const opSplines = [SWIPE_LIN, SWIPE_LIN, SWIPE_EASE, SWIPE_LIN, SWIPE_LIN, SWIPE_LIN].join('; ');
+  return `<animateTransform attributeName="transform" type="translate" calcMode="spline" keySplines="${trSplines}" keyTimes="0; 0.2063; 0.2508; 1" values="44 0; 44 0; 0 0; 0 0" dur="${SWIPE_DUR}" repeatCount="indefinite" additive="sum"/><animate attributeName="opacity" calcMode="spline" keySplines="${opSplines}" keyTimes="0; 0.2032; 0.2063; 0.2508; 0.7063; 0.7095; 1" values="0; 0; 0.45; 1; 1; 0; 0" dur="${SWIPE_DUR}" repeatCount="indefinite"/>`;
+}
+
+/** A tab's active marks (tint band + underline) at phone scale —
+ *  the geometry _phoneShell paints for its active tab, drawn by
+ *  the scene so the marks can step with the switch. */
+function _swipeTabMarkP(idx) {
+  const cellX = 36 + idx * 34;
+  const v = _tabVar(TS_TABS[idx][0]);
+  return `<path d="${_bandPath(cellX + 0.75, 33, 32.5, 26.5, 6)}" style="fill:${v}" opacity="0.08"/><rect x="${cellX + 7.25}" y="60" width="19.5" height="2" rx="1" style="fill:${v}"/>`;
+}
+
+/** The same marks at desktop scale, on _desktopTabCells'
+ *  geometry — the shell's own active-tab rendering. */
+function _swipeTabMarkD(l, idx) {
+  const m = _desktopTabCells(l)[idx];
+  const v = _tabVar(m.key);
+  return `<path d="${_bandPath(m.cellX, 10.5, m.cellW, 26.5, 7)}" style="fill:${v}" opacity="0.08"/><rect x="${m.cellX + m.cellW * 0.2}" y="37.4" width="${m.cellW * 0.6}" height="2.2" rx="1.1" style="fill:${v}"/>`;
+}
+
+/** The TODOs toolbar at phone scale — the shell's own toolbar,
+ *  drawn by the scene because the toolbar belongs to the view
+ *  that slides. */
+function _swipeTodosToolbarP(l) {
+  return `<rect x="12" y="69" width="47" height="18" rx="9" fill="var(--accent)" opacity="0.12"/>
+    <text x="20" y="81.5" font-size="8.5" font-weight="600" fill="var(--accent)">${l.pending}</text>
+    ${_icon('moon', 65, 73.5, 9, '#6366f1')}
+    <text x="77" y="81.5" font-size="8.5" fill="var(--text)" opacity="0.78">${l.snoozed}</text>
+    <text x="122" y="81.5" font-size="8.5" fill="var(--muted)">${l.sort}</text>
+    ${_icon('chevron-down', 172, 74.5, 7, 'var(--muted)')}
+    ${_icon('folder-plus', 236, 72, 11, '#8b5cf6')}
+    ${_icon('upload', 254, 72, 11, 'var(--text)')}
+    ${_icon('search', 272, 72, 11, '#71717a')}`;
+}
+
+function _swipeTodosContentP(l) {
+  const [work, projects, home, personal] = _tsBuckets(l);
+  return `${_swipeTodosToolbarP(l)}
+    ${_navChipAt(91, 106, 40, work.color, work.name, 9.5)}
+    ${_navChipAt(148, 106, 64, projects.color, projects.name, 9.5)}
+    ${_navChipAt(207, 106, 44, home.color, home.name, 9.5)}
+    ${_navChipAt(150, 130, 62, personal.color, personal.name, 9.5)}
+    <g transform="translate(14 146)">${_bucketCardP2(work, l)}</g>
+    <g transform="translate(14 258)">${_bucketCardP2(projects, l)}</g>`;
+}
+
+function _swipeTodosContentD(l) {
+  const [work, projects, home, personal] = _tsBuckets(l);
+  return `<rect x="16" y="47" width="50" height="18" rx="9" fill="var(--accent)" opacity="0.12"/>
+    <text x="24" y="59.5" font-size="9" font-weight="600" fill="var(--accent)">${l.pending}</text>
+    ${_icon('moon', 74, 51, 10, '#6366f1')}
+    <text x="88" y="59.5" font-size="9" fill="var(--text)" opacity="0.78">${l.snoozed}</text>
+    <text x="140" y="59.5" font-size="9" fill="var(--muted)">${l.sort}</text>
+    ${_icon('chevron-down', 196, 52, 8, 'var(--muted)')}
+    ${_icon('folder-plus', 582, 50, 12, '#8b5cf6')}
+    ${_icon('upload', 606, 50, 12, 'var(--text)')}
+    ${_icon('search', 630, 50, 12, '#71717a')}
+    ${_navChipAt(228, 86, 44, work.color, work.name)}
+    ${_navChipAt(291, 86, 70, projects.color, projects.name)}
+    ${_navChipAt(356, 86, 48, home.color, home.name)}
+    ${_navChipAt(420, 86, 68, personal.color, personal.name)}
+    <g transform="translate(20 108)">${_bucketCardD(work, l)}</g>
+    <g transform="translate(336 108)">${_bucketCardD(projects, l)}</g>
+    <g transform="translate(20 270)">${_bucketCardD(home, l)}</g>
+    <g transform="translate(336 270)">${_bucketCardD(personal, l)}</g>
+    <text x="20" y="437" font-size="10" fill="var(--muted)">${l.swipeHint}</text>`;
+}
+
+/** The Habits toolbar at phone scale, from the real page (the
+ *  gallery's habits render): filter pills on one line — All
+ *  active on the accent wash — the sort select under them at
+ *  the left, the ghost cluster on the first row's right and
+ *  Search under it. Pill widths are estimated from the label,
+ *  the desktop shell's own technique, so the long languages
+ *  (FR "Aujourd'hui") lay out instead of colliding. */
+function _swipeHabitsToolbarP(l) {
+  const pills = [[l.habitsAll, true], [l.habitsOverdue, false], [l.habitsToday, false], [l.habitsTomorrow, false]];
+  let x = 12, out = '';
+  for (const [label, active] of pills) {
+    const w = Math.round(14 + label.length * 4.6);
+    out += `${active ? `<rect x="${x}" y="69" width="${w}" height="18" rx="9" fill="var(--accent)" opacity="0.12"/>` : ''}<text x="${x + 7}" y="81.5" font-size="8.5" font-weight="${active ? 600 : 500}" fill="${active ? 'var(--accent)' : 'var(--text)'}"${active ? '' : ' opacity="0.78"'}>${label}</text>`;
+    x += w + 4;
+  }
+  return out
+    + `<text x="12" y="103" font-size="8.5" fill="var(--muted)">${l.habitsSort}</text>`
+    + _icon('chevron-down', 16 + Math.round(l.habitsSort.length * 4.6), 97.5, 7, 'var(--muted)')
+    + _icon('plus', 236, 72, 11, 'var(--text)')
+    + _icon('upload', 254, 72, 11, 'var(--text)')
+    + _icon('folder-plus', 272, 72, 11, '#8b5cf6')
+    + _icon('search', 272, 90, 11, '#71717a');
+}
+
+/** The Habits toolbar at desktop scale: one line — pills, the
+ *  sort select after them, the ghost cluster at the right. */
+function _swipeHabitsToolbarD(l) {
+  const pills = [[l.habitsAll, true], [l.habitsOverdue, false], [l.habitsToday, false], [l.habitsTomorrow, false]];
+  let x = 16, out = '';
+  for (const [label, active] of pills) {
+    const w = Math.round(16 + label.length * 5);
+    out += `${active ? `<rect x="${x}" y="47" width="${w}" height="18" rx="9" fill="var(--accent)" opacity="0.12"/>` : ''}<text x="${x + 8}" y="59.5" font-size="9" font-weight="${active ? 600 : 500}" fill="${active ? 'var(--accent)' : 'var(--text)'}"${active ? '' : ' opacity="0.78"'}>${label}</text>`;
+    x += w + 4;
+  }
+  return out
+    + `<text x="${x + 6}" y="59.5" font-size="9" fill="var(--muted)">${l.habitsSort}</text>`
+    + _icon('chevron-down', x + 12 + Math.round(l.habitsSort.length * 5), 52, 8, 'var(--muted)')
+    + _icon('plus', 558, 50, 12, 'var(--text)')
+    + _icon('upload', 582, 50, 12, 'var(--text)')
+    + _icon('folder-plus', 606, 50, 12, '#8b5cf6')
+    + _icon('search', 630, 50, 12, '#71717a');
+}
+
+/** A phone habit card (272×104): the bucket card's anatomy with
+ *  the Habits page's own rows — the quick-add (its placeholder,
+ *  the plus and share buttons the real row carries) and one
+ *  habit row: name, the frequency line under it, and the round
+ *  Done check at the right. The header's second line is the
+ *  app's own category stats ("N habits"). */
+function _habitCardP(bucket, l, name, count) {
+  return `<rect x="0" y="0" width="272" height="104" rx="9" fill="var(--surface)"/>
+    <rect x="0" y="0" width="272" height="104" rx="9" fill="${bucket.color}" opacity="0.05"/>
+    <path d="${_bandPath(0, 0, 272, 27, 9)}" fill="${bucket.color}"/>
+    <text x="11" y="12.5" font-size="10.5" font-weight="600" fill="#fff">${bucket.name}</text>
+    <text x="11" y="23" font-size="7.5" fill="#fff" opacity="0.75">${count} ${l.habitsWord}</text>
+    ${_icon('share', 216, 8.5, 10, '#fff', 0.65)}${_icon('pencil', 234, 8.5, 10, '#fff', 0.65)}${_icon('more-vertical', 252, 8.5, 10, '#fff', 0.65)}
+    <rect x="10" y="32" width="192" height="19" rx="4" fill="var(--bg)" stroke="var(--border)"/>
+    <text x="17" y="45" font-size="8" fill="var(--muted)">${l.addHabit}</text>
+    <rect x="207" y="32" width="19" height="19" rx="4" fill="var(--surface)" stroke="var(--border)"/>${_icon('plus', 211.75, 36.75, 9.5, 'var(--text)')}
+    <rect x="231" y="32" width="19" height="19" rx="4" fill="var(--surface)" stroke="var(--border)"/>${_icon('share', 235.75, 36.75, 9.5, '#6366f1')}
+    <g transform="translate(8 56)"><rect x="0" y="0" width="256" height="42" rx="5" fill="var(--surface)" stroke="var(--border)"/>${_edgeBar(0, 0, 256, 42, 5, bucket.color)}
+    <text x="14" y="18" font-size="9" font-weight="600" fill="var(--text)">${name}</text>
+    <text x="14" y="32" font-size="7.5" font-style="italic" fill="var(--muted)">${l.freqDaily}</text>
+    <circle cx="234" cy="21" r="9" fill="none" stroke="var(--muted)" stroke-width="1.5"/>${_icon('check', 229.5, 16.5, 9, 'var(--muted)')}</g>
+    <rect x="0" y="0" width="272" height="104" rx="9" fill="none" stroke="var(--border)"/>`;
+}
+
+/** The same card at desktop scale (304×150): the habit row
+ *  full, a second row as dressing under it. */
+function _habitCardD(bucket, l, name, count) {
+  return `<rect x="0" y="0" width="304" height="150" rx="10" fill="var(--surface)"/>
+    <rect x="0" y="0" width="304" height="150" rx="10" fill="${bucket.color}" opacity="0.05"/>
+    <path d="${_bandPath(0, 0, 304, 36, 10)}" fill="${bucket.color}"/>
+    <text x="13" y="17" font-size="12.5" font-weight="600" fill="#fff">${bucket.name}</text>
+    <text x="13" y="30" font-size="8.5" fill="#fff" opacity="0.75">${count} ${l.habitsWord}</text>
+    <rect x="12" y="44" width="196" height="23" rx="5" fill="var(--bg)" stroke="var(--border)"/>
+    <text x="20" y="59" font-size="9" fill="var(--muted)">${l.addHabit}</text>
+    <rect x="214" y="44" width="23" height="23" rx="5" fill="var(--surface)" stroke="var(--border)"/>${_icon('plus', 220, 50, 11, 'var(--text)')}
+    <rect x="242" y="44" width="23" height="23" rx="5" fill="var(--surface)" stroke="var(--border)"/>${_icon('share', 248, 50, 11, '#6366f1')}
+    <g transform="translate(10 74)"><rect x="0" y="0" width="284" height="44" rx="6" fill="var(--surface)" stroke="var(--border)"/>${_edgeBar(0, 0, 284, 44, 6, bucket.color)}
+    <text x="14" y="19" font-size="9.5" font-weight="600" fill="var(--text)">${name}</text>
+    <text x="14" y="34" font-size="8" font-style="italic" fill="var(--muted)">${l.freqDaily}</text>
+    <circle cx="258" cy="22" r="10" fill="none" stroke="var(--muted)" stroke-width="1.5"/>${_icon('check', 253, 17, 10, 'var(--muted)')}</g>
+    <g transform="translate(10 124)"><rect x="0" y="0" width="284" height="20" rx="6" fill="var(--surface)" stroke="var(--border)"/>${_edgeBar(0, 0, 284, 20, 6, bucket.color)}<rect x="14" y="7" width="${bucket.bar}" height="6" rx="3" fill="var(--border)"/></g>
+    <rect x="0" y="0" width="304" height="150" rx="10" fill="none" stroke="var(--border)"/>`;
+}
+
+function _swipeHabitsContentP(l) {
+  const [work, projects, home, personal] = _tsBuckets(l);
+  return `${_swipeHabitsToolbarP(l)}
+    ${_navChipAt(91, 118, 40, work.color, work.name, 9.5)}
+    ${_navChipAt(148, 118, 64, projects.color, projects.name, 9.5)}
+    ${_navChipAt(207, 118, 44, home.color, home.name, 9.5)}
+    ${_navChipAt(150, 142, 62, personal.color, personal.name, 9.5)}
+    <g transform="translate(14 158)">${_habitCardP(work, l, l.habitWork, 3)}</g>
+    <g transform="translate(14 270)">${_habitCardP(projects, l, l.habitProjects, 2)}</g>`;
+}
+
+function _swipeHabitsContentD(l) {
+  const [work, projects, home, personal] = _tsBuckets(l);
+  return `${_swipeHabitsToolbarD(l)}
+    ${_navChipAt(228, 86, 44, work.color, work.name)}
+    ${_navChipAt(291, 86, 70, projects.color, projects.name)}
+    ${_navChipAt(356, 86, 48, home.color, home.name)}
+    ${_navChipAt(420, 86, 68, personal.color, personal.name)}
+    <g transform="translate(20 108)">${_habitCardD(work, l, l.habitWork, 3)}</g>
+    <g transform="translate(336 108)">${_habitCardD(projects, l, l.habitProjects, 4)}</g>
+    <g transform="translate(20 270)">${_habitCardD(home, l, l.habitHome, 2)}</g>
+    <g transform="translate(336 270)">${_habitCardD(personal, l, l.habitPersonal, 3)}</g>`;
+}
+
+function _swipeScene(variant, l) {
+  const phone = variant === 'phone';
+  _tsUid = phone ? 'sp' : 'sd';
+  const uid = _tsUid;
+  const todosMark = phone ? _swipeTabMarkP(TS_ACTIVE_TAB) : _swipeTabMarkD(l, TS_ACTIVE_TAB);
+  const habitsMark = phone ? _swipeTabMarkP(2) : _swipeTabMarkD(l, 2);
+  const todosContent = phone ? _swipeTodosContentP(l) : _swipeTodosContentD(l);
+  const habitsContent = phone ? _swipeHabitsContentP(l) : _swipeHabitsContentD(l);
+  const dotX = phone ? 215 : 430, dotY = phone ? 215 : 250;
+  const dotDx = phone ? -110 : -190;
+  const dot = `<circle r="15" fill="none" stroke="var(--accent)" stroke-width="2" opacity="0.55"/><circle r="9" fill="var(--text)" opacity="0.22"/>`;
+  const anim = `<g class="ts-anim">
+    <g>${_fadeAnim('1; 1; 0; 0; 1; 1', SWIPE_KT_TAB, SWIPE_DUR)}${todosMark}</g>
+    <g opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0', SWIPE_KT_TAB, SWIPE_DUR)}${habitsMark}</g>
+    <g>${_swipeTodosSlide()}${todosContent}</g>
+    <g opacity="0">${_swipeHabitsSlide()}${habitsContent}</g>
+    <g transform="translate(${dotX} ${dotY})" opacity="0">${_fadeAnim('0; 0; 1; 1; 0; 0; 1; 1; 0; 0', SWIPE_KT_DOT, SWIPE_DUR)}${_moveAnim(`0 0; 0 0; ${dotDx} 0; ${dotDx} 0; 0 0; 0 0`, SWIPE_KT_DOT_TRAVEL, SWIPE_DUR, TS_LINEAR)}${dot}</g>
+    </g>`;
+  const still = `<g class="ts-static" display="none">
+    ${habitsMark}
+    <g transform="translate(${phone ? 16 : 18} 0)" opacity="0.72">${habitsContent}</g>
+    <g transform="translate(${dotX + dotDx} ${dotY})">${dot}</g>
+    </g>`;
+  if (phone) {
+    return `<svg class="groups-tip-scene-svg groups-tip-scene-phone" viewBox="${TS_PHONE_VB_SWIPE}" role="img" aria-hidden="true">
+      ${_phoneShell(uid, l, -1, false)}
+      ${anim}
+      ${still}
+      </g>
+      </g>
+      ${_phoneBezel()}
+    </svg>`;
+  }
+  return `<svg class="groups-tip-scene-svg groups-tip-scene-desktop" viewBox="0 0 660 452" role="img" aria-hidden="true">
+    ${_desktopShell(uid, l, -1, false)}
+    ${anim}
+    ${still}
+    </g>
+    <rect x="6" y="6" width="648" height="440" rx="14" fill="none" stroke="var(--border)"/>
+  </svg>`;
+}
+
 /** The simulator for a tip scene in one frame ('desktop' | 'phone').
  *  Labels carry the scene's own words, already translated by the
  *  caller: the tab names, the toolbar's words, the bucket names and
  *  item texts, the drag hint, the sentence around the rendered
- *  link, and the birthday scene's Calendar and modal words.
+ *  link, the birthday and event scenes' Calendar and modal
+ *  words, the privacy scene's popover, menu, prompt and
+ *  Settings words, and the swipe scene's Habits words.
  *  Anything missing falls back to the app's English. */
 export function tipSceneSvg(scene, variant, labels = {}) {
   const l = {
@@ -1539,10 +2554,77 @@ export function tipSceneSvg(scene, variant, labels = {}) {
     bdayTurns: labels.bdayTurns || 'Turns 37',
     bdayExisting: labels.bdayExisting || 'Léa',
     calEvent: labels.calEvent || 'Team lunch', calTime: labels.calTime || '12:30',
+    // The event scene's words: the add-event modal's own labels,
+    // and the event being added (a title and a date — data, not
+    // UI text; the times are the form's 09:00 / 10:00 defaults,
+    // and the summary is the string the form itself composes).
+    evtTitle: labels.evtTitle || 'Yoga',
+    evtTitleLabel: labels.evtTitleLabel || 'Title',
+    evtDate: labels.evtDate || '3/14/2027',
+    evtStart: labels.evtStart || '09:00', evtEnd: labels.evtEnd || '10:00',
+    evtTimed: labels.evtTimed || 'Timed', evtAllDay: labels.evtAllDay || 'All day',
+    evtStartLabel: labels.evtStartLabel || 'Start', evtEndLabel: labels.evtEndLabel || 'End',
+    evtTzLabel: labels.evtTzLabel || 'Timezone',
+    evtTimezone: labels.evtTimezone || 'Europe/Paris',
+    evtSummary: labels.evtSummary || 'Sun, Mar 14 · 09:00 – 10:00 Paris',
+    evtNoteLabel: labels.evtNoteLabel || 'Note',
+    // The privacy scene's words: the popover's title, its three
+    // states and their hints, and the overflow menu's rows — the
+    // app's own privacy strings. Face ID is the platform's name
+    // for its prompt, the same in every language.
+    privacyTitle: labels.privacyTitle || 'Privacy on screen',
+    privacyInherit: labels.privacyInherit || 'Inherit',
+    privacyHidden: labels.privacyHidden || 'Hidden',
+    privacyVisible: labels.privacyVisible || 'Visible',
+    privacyInheritHint: labels.privacyInheritHint || 'Follow whatever contains it',
+    privacyHiddenHint: labels.privacyHiddenHint || 'Mask the content until you reveal it',
+    privacyVisibleHint: labels.privacyVisibleHint || 'Always show, even inside something hidden',
+    copyLink: labels.copyLink || 'Copy link', deleteLabel: labels.deleteLabel || 'Delete',
+    faceId: labels.faceId || 'Face ID',
+    // The gate-enabling beat's words: the header menu's rows,
+    // the Settings pane's title and nav, and the gate group's
+    // own strings — label, hint, the enable button, the On
+    // line, its two buttons and the gate-on toast — all the
+    // app's strings, from the menu and privacy namespaces.
+    langLabel: labels.langLabel || 'Language',
+    themeLabel: labels.themeLabel || 'Toggle theme',
+    settingsLabel: labels.settingsLabel || 'Settings',
+    disconnectLabel: labels.disconnectLabel || 'Disconnect',
+    settingsTitle: labels.settingsTitle || 'Settings',
+    settingsGeneral: labels.settingsGeneral || 'General',
+    settingsData: labels.settingsData || 'Data',
+    settingsStats: labels.settingsStats || 'Stats',
+    settingsAgents: labels.settingsAgents || 'Agents',
+    settingsAccount: labels.settingsAccount || 'Account',
+    gateTitle: labels.gateTitle || 'Biometric gate for hidden items',
+    gateHint: labels.gateHint || 'Ask this device to verify you (Face ID, Touch ID, fingerprint, or the device PIN) before revealing anything hidden. One verification opens reveals for 10 minutes. This device only, and a gate, not encryption: it keeps casual hands out of your hidden items, but your data is not encrypted and anyone determined, with your unlocked device, can get past it.',
+    gateEnable: labels.gateEnable || 'Turn on for this device',
+    gateOn: labels.gateOn || 'On for this device. Revealing hidden content asks this device to verify you first.',
+    gateDisable: labels.gateDisable || 'Turn off',
+    gateRemove: labels.gateRemove || 'Remove credential',
+    gateEnabled: labels.gateEnabled || 'Biometric gate on for this device',
+    // The swipe scene's words: the Habits page the swipe lands
+    // on — its filter pills, its sort, its quick-add, one habit
+    // per bucket with the frequency line — and the desktop
+    // frame's gesture hint, all the app's own strings.
+    habitsAll: labels.habitsAll || 'All', habitsOverdue: labels.habitsOverdue || 'Overdue',
+    habitsToday: labels.habitsToday || 'Today', habitsTomorrow: labels.habitsTomorrow || 'Tomorrow',
+    habitsSort: labels.habitsSort || 'Next due',
+    addHabit: labels.addHabit || 'Add a habit...',
+    freqDaily: labels.freqDaily || 'Daily',
+    habitsWord: labels.habitsWord || 'habits',
+    habitWork: labels.habitWork || 'Clear the inbox',
+    habitProjects: labels.habitProjects || 'Practice piano',
+    habitHome: labels.habitHome || 'Water the plants',
+    habitPersonal: labels.habitPersonal || 'Read before bed',
+    swipeHint: labels.swipeHint || 'Swipe left or right',
   };
   const svg = scene === 'link' ? _linkScene(variant, l)
     : scene === 'itemdrag' ? _itemDragScene(variant, l)
     : scene === 'birthday' ? _birthdayScene(variant, l)
+    : scene === 'event' ? _eventScene(variant, l)
+    : scene === 'privacy' ? _privacyScene(variant, l)
+    : scene === 'swipe' ? _swipeScene(variant, l)
     : _dragScene(variant, l);
   // The builders indent for readability; the shipped scene is one
   // inline SVG, so the inter-tag whitespace (never rendered — text

@@ -1,6 +1,6 @@
 import { lucideIcon } from './icons.js';
 import state, { GENERAL_CATEGORY_COLOR, SHARED_CATEGORY, SHARED_CATEGORY_COLOR, ALL_TABS } from './state.js';
-import { esc, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, renderMd, applySectionGrid, onColorFor, interactionInProgress, autoResizeTextarea, isDesktopLike } from './utils.js';
+import { esc, showToast, showConfirmAction, formatRelativeDate, formatRelativeDay, fetchAll, mdPlainText, renderMd, applySectionGrid, onColorFor, interactionInProgress, autoResizeTextarea, isDesktopLike, isTouchDevice, parseGroupGameHash, groupGameHash } from './utils.js';
 import { createRefreshGate } from './refresh-cooldown.js';
 import { t, getLang } from './i18n.js';
 import { eventSpan, habitDueStatus, instantToDateStr, instantToTimeStr, isDateOnly, isHabitSnoozed, todoDueState, itemEdgeColor, localTimeZone, parseLocalDate, toDateStr } from './calendar-pure.js';
@@ -10,8 +10,11 @@ import { isMasked, privacyChainForItem, privacyChainForNode, privacyKey, privacy
 import { resolveSharedPointers } from './shared-pointers.js';
 import { ROUTING_TYPES, sharedItemOrigin, isOwnSharedItem, matchRoutingRule, ruleMatchesOrigin, validRoutingTarget, loadRoutingRules, saveRoutingRules, sortCursors } from './shared-routing.js';
 import { bucketPickerTriggerHtml, openBucketPicker, closeBucketPicker } from './bucket-picker.js';
-import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor } from './group-messages.js';
-import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
+import { MESSAGE_LIMIT, MESSAGE_MAX_CHARS, messageAfterCursor, replyExcerpt } from './group-messages.js';
+import { ANNOUNCE_GROUP_ID, TIPS, MASCOT_MEMBER, MASCOT_NAME, mascotAvatarHtml, announceMessages, localized, tipInlineHtml, unreadAnnounceCount, orderedTips, unseenTipCount, loadAnnounceState, saveAnnounceState, loadAnnounceStateLocal, saveAnnounceStateLocal, createAnnounceReader, tipSceneSvg } from './announcements.js';
+import { gamesHtml, initGamesPane, gamesSwitch, gamesHashFor, gamesActiveGame, gamesEffectiveGame, parseGamesHash } from './games.js';
+import { ensureGamesVisibility, gameIsVisible, gamesAnyVisible } from './games-visibility.js';
+import { groupGamesHtml, setGroupGamesContext, setGroupGamesGame, refreshGroupGamesPane, syncGroupGamesPane, groupYourMoveGames, groupGamesActiveGame, groupGamesEffectiveGame } from './group-chess.js';
 import { updateScrollEdgeShadows } from './item-utils.js';
 
 // ── Pure groups helpers ──
@@ -190,6 +193,17 @@ function unreadBadgeText(total) {
   return total > 99 ? '99+' : String(total || '');
 }
 
+/** The spoken form of a merged count: the two parts kept apart —
+ *  "3 unread messages, 2 games waiting for your move" — even where
+ *  the chip itself shows one summed number. The group row chip and
+ *  the tab badge speak through this one composer. */
+function spokenCountLabel(messages, games) {
+  const parts = [];
+  if (messages) parts.push(messages === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', messages));
+  if (games) parts.push(games === 1 ? t('groups.games_badge_one') : t('groups.games_badge_many', games));
+  return parts.join(', ');
+}
+
 /**
  * Who has seen the latest message: roster members whose cursor reaches
  * it, the author and the reader aside (one wrote it, the other is
@@ -266,6 +280,7 @@ function ensureSubscribed() {
   if (_subscribedTo === state.sharing || !state.sharing || typeof state.sharing.onUpdate !== 'function') return;
   _subscribedTo = state.sharing;
   state.sharing.onUpdate((event, detail) => {
+    if (event === 'games-changed') { _onGamesChanged(detail?.groupId); return; }
     if (event === 'messages-changed') { _onMessagesChanged(detail?.groupId); return; }
     if (event === 'read-cursors-changed') { _onReadCursorsChanged(detail?.groupId); return; }
     if (ITEM_EVENTS.has(event)) {
@@ -714,7 +729,7 @@ export async function groupsOpenSharedItem(groupId, itemType, sharedId, el) {
 // a name and an id, never the sharer's colour, and inventing one
 // would paint a filing system nobody chose.
 
-let _groupSubview = 'items'; // 'items' | 'routing' | 'messages' | 'members'
+let _groupSubview = 'items'; // 'items' | 'routing' | 'messages' | 'members' | 'games'
 let _routing = null;         // { groupId, rules, myId }
 const _routingPending = new Set();
 
@@ -1127,6 +1142,8 @@ const _sendPending = new Set();     // groupIds whose send has not staged yet
 const _messagePending = new Set();  // message ids with a retry/edit/delete in flight
 let _conversationMe = null;         // { groupId, member } — resolved with the pane
 let _editingMessage = null;         // { groupId, messageId, text }
+let _replyTo = null;                // { groupId, id, author_id, author_name, excerpt } — the quote the next send carries
+let _quoteFlashTimer = null;        // the tap-a-quote highlight's off switch
 let _logRefreshHeld = false;
 let _pollingGroupId = null;
 let _renderedMessageIds = new Set();
@@ -1256,6 +1273,41 @@ export function groupsMessageSeen(groupId) {
   document.getElementById('app').appendChild(overlay);
 }
 
+/** A quoted author's name, resolved exactly like a bubble's byline:
+ *  the roster name while they are a member, the send-time snapshot
+ *  (or the former-member label) after they have gone. */
+function _quoteAuthorName(group, ref) {
+  const member = visibleMembers(group).find(m => m.member_id === ref.author_id);
+  return member ? memberLabel(member) : (ref.author_name || t('groups.routing_former_member'));
+}
+
+/** The composer's reply bar: who is being answered, the excerpt the
+ *  send will quote, and the way out. It lives inside the composer
+ *  wrap, above the input row — in flow, like the composer itself. */
+function _replyBarHtml(group) {
+  if (!_replyTo || _replyTo.groupId !== group.id || !_canWrite(group)) return '';
+  return `<div class="groups-composer-reply">
+      <span class="groups-composer-reply-main">
+        <span class="groups-composer-reply-label">${esc(t('groups.messages_reply_to', _quoteAuthorName(group, _replyTo)))}</span>
+        <span class="groups-composer-reply-excerpt">${esc(_replyTo.excerpt)}</span>
+      </span>
+      <button type="button" class="groups-message-action groups-composer-reply-cancel" data-action="groups-message-reply-cancel" title="${esc(t('groups.messages_reply_cancel'))}" aria-label="${esc(t('groups.messages_reply_cancel'))}">${lucideIcon('x', 14, 'currentColor')}</button>
+    </div>`;
+}
+
+/** Repaint just the reply bar inside the standing composer — the
+ *  composer is never repainted wholesale (a poll must not reach the
+ *  draft, its focus or its caret), so aiming or dropping a reply
+ *  touches this one strip and nothing else. */
+function _paintReplyBar() {
+  const wrap = document.querySelector('#groupsView .groups-composer-wrap');
+  const group = _conversationGroup();
+  if (!wrap || !group) return;
+  wrap.querySelector('.groups-composer-reply')?.remove();
+  const html = _replyBarHtml(group);
+  if (html) wrap.querySelector('.groups-composer')?.insertAdjacentHTML('beforebegin', html);
+}
+
 function _messageHtml(group, message, run = { first: true, last: true }) {
   const me = _myMember(group);
   const mine = !!me && message.author_id === me.member_id;
@@ -1269,10 +1321,24 @@ function _messageHtml(group, message, run = { first: true, last: true }) {
   const canWrite = _canWrite(group);
   const isCreator = !!me && (me.role === 'creator' || me.role === 'owner');
   const editing = _editingMessage?.groupId === group.id && _editingMessage.messageId === message.id;
-  const actions = canWrite && !editing && (mine || isCreator) ? `<span class="groups-message-actions">
+  // Reply is everyone's action — any message in the log can be
+  // answered — where edit stays the author's and delete the author's
+  // or the creator's. All three ride the one actions row, so the
+  // hover reveal on desktop covers reply with the rest.
+  const actions = canWrite && !editing ? `<span class="groups-message-actions">
+      <button type="button" class="groups-message-action" data-action="groups-message-reply" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('groups.messages_reply'))}" aria-label="${esc(t('groups.messages_reply'))}">${lucideIcon('reply', 14, 'currentColor')}</button>
       ${mine && message.status !== 'failed' ? `<button type="button" class="groups-message-action" data-action="groups-message-edit" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">${lucideIcon('pencil', 14, 'currentColor')}</button>` : ''}
-      <button type="button" class="groups-message-action" data-action="groups-message-delete" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14, 'currentColor')}</button>
+      ${mine || isCreator ? `<button type="button" class="groups-message-action" data-action="groups-message-delete" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${lucideIcon('trash-2', 14, 'currentColor')}</button>` : ''}
     </span>` : '';
+  // The quote a reply carries: the stored snapshot, never a fresh
+  // read of the original — the author resolves like a byline (roster
+  // name while a member, the snapshot after), the words are the
+  // excerpt as sent, escaped plain text. Tapping it jumps to the
+  // original when the original is still in the log.
+  const quote = message.reply_to ? `<button type="button" class="groups-message-quote" data-action="groups-message-quote-jump" data-group-id="${esc(group.id)}" data-message-id="${esc(message.reply_to.id)}">
+        <span class="groups-message-quote-author">${esc(_quoteAuthorName(group, message.reply_to))}</span>
+        <span class="groups-message-quote-text">${esc(message.reply_to.excerpt)}</span>
+      </button>` : '';
   const body = editing ? `<div class="groups-message-editor">
       <textarea class="groups-message-edit-input" data-action="groups-message-edit-input" data-group-id="${esc(group.id)}" data-message-id="${esc(message.id)}" rows="2">${esc(_editingMessage.text)}</textarea>
       <span class="groups-message-editor-btns">
@@ -1294,10 +1360,12 @@ function _messageHtml(group, message, run = { first: true, last: true }) {
         ${member ? '' : `<span class="groups-message-former">${t('groups.routing_former_member')}</span>`}
       </div>` : '';
   return `<article class="groups-message${mine ? ' is-mine' : ''}${run.first ? ' is-run-first' : ''}${run.last ? ' is-run-last' : ''}${message.status === 'failed' ? ' is-failed' : ''}" data-message-id="${esc(message.id)}">
+    <span class="groups-message-reply-gutter" aria-hidden="true">${lucideIcon('reply', 15, 'currentColor')}</span>
     ${mine ? '' : run.first ? avatar : '<span class="groups-message-avatar-spacer" aria-hidden="true"></span>'}
     <div class="groups-message-main">
       ${byline}
       <div class="groups-message-bubble">
+        ${quote}
         ${body}
         <div class="groups-message-foot">
           <time class="groups-message-time" datetime="${esc(message.sent_at)}">${esc(time)}</time>
@@ -1346,6 +1414,7 @@ function _composerHtml(group) {
   return `<div class="groups-composer-wrap">
     <button type="button" class="groups-messages-new" data-action="groups-messages-jump" hidden></button>
     ${note ? `<p class="groups-composer-note">${lucideIcon('eye', 13, 'currentColor')} ${esc(note)}</p>` : ''}
+    ${_replyBarHtml(group)}
     <div class="groups-composer">
       <textarea class="groups-message-input" data-action="groups-message-composer" data-group-id="${esc(group.id)}" rows="1" placeholder="${esc(t('groups.messages_placeholder'))}" aria-label="${esc(t('groups.messages_placeholder'))}"${disabled}>${esc(draft)}</textarea>
       <button type="button" class="btn groups-message-send" data-action="groups-message-send" data-group-id="${esc(group.id)}" aria-label="${esc(t('groups.messages_send'))}" title="${esc(t('groups.messages_send'))}"${disabled || !draft.trim() ? ' disabled' : ''}>${lucideIcon('send', 16, 'currentColor')}</button>
@@ -1358,10 +1427,12 @@ function _composerHtml(group) {
 // ANNOUNCEMENTS — the built-in DeLaClaw group (js/announcements.js).
 // Pinned first in the sidebar in every mode, demo included: it is
 // bundled content, not a sharing group, so selecting it never touches
-// the sharing adapter or a group file. Two subviews of its own —
-// Announcements and Tips — and no Items, Routing or Members. The
-// conversation pane borrows the messaging UI whole, minus the
-// composer: there is no send path here at all.
+// the sharing adapter or a group file. Three subviews of its own —
+// Announcements, Tips and Games (js/games.js: chess against the
+// built-in bot, the reader's own state like the rest of this group)
+// — and no Items, Routing or Members. The conversation pane borrows
+// the messaging UI whole, minus the composer: there is no send path
+// here at all.
 // ===================================================================
 
 /** The Tips subview's own URL: the Groups view's hash plus the
@@ -1372,7 +1443,7 @@ function _composerHtml(group) {
  *  it here. welcome-1 links to it. */
 export const ANNOUNCE_TIPS_HASH = '#groups/tips';
 
-let _announceSubview = 'announcements'; // 'announcements' | 'tips'
+let _announceSubview = 'announcements'; // 'announcements' | 'tips' | 'games'
 let _tipOrder = null;           // tip ids in this visit's display order
 let _tipIndex = 0;
 const _tipPending = new Set();  // tip ids whose seen toggle is saving
@@ -1414,7 +1485,6 @@ function announceListItemHtml(selected) {
     <span class="groups-list-item-icon">${mascotAvatarHtml(22)}</span>
     <span class="groups-list-item-text">
       <span class="groups-list-item-name">${esc(t('groups.announce_name'))}</span>
-      <span class="groups-list-item-meta">${esc(t('groups.announce_meta'))}</span>
     </span>
     <span class="groups-list-item-unread" aria-label="${esc(unread === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', unread))}"${unread ? '' : ' hidden'}>${unread || ''}</span>
   </button>`;
@@ -1463,13 +1533,25 @@ function announceConversationHtml() {
   </section>`;
 }
 
+/** The subview the pane can actually show: the standing one,
+ *  except that a Games standing whose games the reader has all
+ *  hidden (the visibility setting) reads as Announcements — the
+ *  chip is gone, so the pane cannot sit on it. */
+function announceEffectiveSubview() {
+  return _announceSubview === 'games' && !gamesAnyVisible() ? 'announcements' : _announceSubview;
+}
+
 function announceSubviewHtml() {
   const tabs = [
     ['announcements', 'megaphone', 'groups.announce_subview'],
     ['tips', 'lightbulb', 'groups.subview_tips'],
+    // The Games chip exists only while a game does: hide all
+    // three (or the master switch) and the subview goes with it.
+    ...(gamesAnyVisible() ? [['games', 'board-games', 'groups.subview_games']] : []),
   ];
+  const active = announceEffectiveSubview();
   return `<div class="page-filters groups-subviews" role="tablist">${tabs.map(([key, icon, label]) =>
-    `<button type="button" class="filter-btn${_announceSubview === key ? ' active' : ''}" role="tab" aria-selected="${_announceSubview === key}" data-action="groups-announce-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
+    `<button type="button" class="filter-btn${active === key ? ' active' : ''}" role="tab" aria-selected="${active === key}" data-action="groups-announce-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
 }
 
 function _tipLabels() {
@@ -1488,6 +1570,20 @@ function _tipLabels() {
     doneLabel: esc(t('todos.done')),
     itemWork: esc(t('groups.tip_scene_item_work')), itemProjects: esc(t('groups.tip_scene_item_projects')),
     itemHome: esc(t('groups.tip_scene_item_home')), itemPersonal: esc(t('groups.tip_scene_item_personal')),
+    // The swipe scene lands on the Habits page: its filter
+    // pills, sort, quick-add placeholder and frequency line
+    // from the habits namespace, one habit per bucket from the
+    // tip-scene keys, and the gesture hint the drag hint's
+    // sibling.
+    habitsAll: esc(t('habits.filter_all')), habitsOverdue: esc(t('habits.filter_overdue')),
+    habitsToday: esc(t('habits.filter_today')), habitsTomorrow: esc(t('habits.filter_tomorrow')),
+    habitsSort: esc(t('habits.sort_due')),
+    addHabit: esc(t('habits.quick_add_placeholder')),
+    freqDaily: esc(t('habits.freq_display_daily')),
+    habitsWord: esc(t('nav.habits').toLowerCase()),
+    habitWork: esc(t('groups.tip_scene_habit_work')), habitProjects: esc(t('groups.tip_scene_habit_projects')),
+    habitHome: esc(t('groups.tip_scene_habit_home')), habitPersonal: esc(t('groups.tip_scene_habit_personal')),
+    swipeHint: esc(t('groups.tip_scene_swipe_hint')),
     // The birthday scene's Calendar speaks with the app's own
     // strings too: the toolbar and modal words through t(), the
     // month and weekday names through Intl — the same known-Monday
@@ -1509,6 +1605,46 @@ function _tipLabels() {
     // chips do: born 14 Mar 1990, the scene's month is Mar 2027.
     bdayTurns: esc(t('calendar.turns', 37)),
     calEvent: esc(t('groups.tip_scene_cal_event')), calTime: '12:30',
+    // The event scene's modal speaks with the app's own strings
+    // too: the form's labels through t(), its date formatted the
+    // way a date field shows it, and the live summary composed
+    // the way updateEventSummary composes it — the day, the
+    // form's default 09:00 – 10:00, and the timezone's city. The
+    // title is data, the same in every language.
+    evtTitle: 'Yoga',
+    evtTitleLabel: esc(t('events.title_label')),
+    evtDate: esc(new Intl.DateTimeFormat(getLang(), { day: 'numeric', month: 'numeric', year: 'numeric' }).format(new Date(2027, 2, 14))),
+    evtStart: '09:00', evtEnd: '10:00',
+    evtTimed: esc(t('events.timed')), evtAllDay: esc(t('events.all_day')),
+    evtStartLabel: esc(t('events.start_label')), evtEndLabel: esc(t('events.end_label')),
+    evtTzLabel: esc(t('events.timezone_label')),
+    evtTimezone: esc(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+    evtSummary: esc(`${new Intl.DateTimeFormat(getLang(), { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(2027, 2, 14))} · 09:00 – 10:00 ${(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC').split('/').pop().replace(/_/g, ' ')}`),
+    evtNoteLabel: esc(t('events.note_label')),
+    // The privacy scene speaks with the app's privacy strings:
+    // the popover's title, states and hints, and the overflow
+    // menu's Copy link / Delete rows. Face ID is the platform's
+    // name for its own prompt — not app text, so no key.
+    privacyTitle: esc(t('privacy.title')),
+    privacyInherit: esc(t('privacy.inherit')), privacyHidden: esc(t('privacy.hidden')),
+    privacyVisible: esc(t('privacy.visible')),
+    privacyInheritHint: esc(t('privacy.inherit_hint')), privacyHiddenHint: esc(t('privacy.hidden_hint')),
+    privacyVisibleHint: esc(t('privacy.visible_hint')),
+    copyLink: esc(t('common.copy_link')), deleteLabel: esc(t('common.delete')),
+    faceId: 'Face ID',
+    // The privacy scene's gate-enabling beat speaks with the
+    // header menu's and Settings' own strings: the menu rows,
+    // the pane title and nav, and the gate group's label, hint,
+    // buttons and on-toast from privacy-gate.js's Settings box.
+    langLabel: esc(t('menu.language')), themeLabel: esc(t('menu.toggle_theme')),
+    settingsLabel: esc(t('menu.settings')), disconnectLabel: esc(t('menu.disconnect')),
+    settingsTitle: esc(t('menu.settings_title')), settingsGeneral: esc(t('menu.settings_general')),
+    settingsData: esc(t('menu.settings_data')), settingsStats: esc(t('menu.settings_stats')),
+    settingsAgents: esc(t('agents.nav')), settingsAccount: esc(t('account.nav')),
+    gateTitle: esc(t('privacy.gate_title')), gateHint: esc(t('privacy.gate_hint')),
+    gateEnable: esc(t('privacy.gate_enable')), gateOn: esc(t('privacy.gate_on')),
+    gateDisable: esc(t('privacy.gate_disable')), gateRemove: esc(t('privacy.gate_remove')),
+    gateEnabled: esc(t('privacy.gate_enabled')),
   };
 }
 
@@ -1535,6 +1671,18 @@ function tipCardHtml() {
   return _tipCardHtmlAt(_tipIndex);
 }
 
+/** A tip's body as paragraphs: the bundled text separates its
+ *  blocks with a blank line, and each block renders as its own
+ *  <p> — a single-block tip renders exactly as it always has.
+ *  Inside a block, tipInlineHtml adds the small structure subset
+ *  (bold lead-ins, [icon:name] tokens resolved against icons.js)
+ *  on the ESCAPED text, so the escape-first discipline holds and
+ *  a block without markers renders byte-identically to before. */
+function tipTextHtml(tip) {
+  return localized(tip.text, getLang()).split('\n\n')
+    .map(block => `<p class="groups-tip-text">${tipInlineHtml(esc(block), name => lucideIcon(name, 15, 'currentColor'))}</p>`).join('');
+}
+
 /** One tip's card, rendered for the given index without touching
  *  _tipIndex — the slide transition needs the outgoing and incoming
  *  cards side by side, each with its own nav state. */
@@ -1552,7 +1700,7 @@ function _tipCardHtmlAt(index) {
       <h3 class="groups-tip-title">${esc(localized(tip.title, getLang()))}</h3>
       ${unseen ? `<span class="groups-tip-new">${esc(unseen === 1 ? t('groups.tip_new_one') : t('groups.tip_new', unseen))}</span>` : ''}
     </div>
-    <p class="groups-tip-text">${esc(localized(tip.text, getLang()))}</p>
+    ${tipTextHtml(tip)}
     <label class="groups-tip-seen">
       <input type="checkbox" data-action="groups-tip-seen" data-tip-id="${esc(tip.id)}"${isSeen ? ' checked' : ''}${state.readOnlyMode ? ' disabled' : ''}>
       <span>${esc(t('groups.tip_seen_label'))}</span>
@@ -1574,14 +1722,14 @@ function announceDetailHtml() {
   const header = `<div class="sharing-group-card sharing-group-card-header"><div class="sharing-group-header">
       <div class="sharing-group-info">
         <h4 title="${esc(t('groups.announce_name'))}"><span class="sharing-group-name">${esc(t('groups.announce_name'))}</span></h4>
-        <span class="sharing-group-stats"><span class="sharing-group-count-members">${esc(t('groups.announce_meta'))}</span></span>
       </div>
       <div class="sharing-group-actions">${mascotAvatarHtml(26)}</div>
     </div></div>`;
+  const subview = announceEffectiveSubview();
   return `<div class="groups-detail-head"><button class="btn groups-back-btn" data-action="groups-back" title="${esc(t('groups.back_to_groups'))}" aria-label="${esc(t('groups.back_to_groups'))}">${lucideIcon('chevron-left', 18, 'currentColor')}</button>
        ${header}</div>
        ${announceSubviewHtml()}
-       ${_announceSubview === 'tips' ? tipsHtml() : announceConversationHtml()}`;
+       ${subview === 'tips' ? tipsHtml() : subview === 'games' ? gamesHtml() : announceConversationHtml()}`;
 }
 
 /** Opening the announcements pane reads it, like opening a real
@@ -1618,18 +1766,21 @@ function markAnnouncementsRead() {
 
 /** Switch the announcements group's own subview. View state only. */
 export function groupsAnnounceSubview(subview) {
-  if (!['announcements', 'tips'].includes(subview) || subview === _announceSubview) return;
+  if (!['announcements', 'tips', 'games'].includes(subview) || subview === _announceSubview) return;
+  if (subview === 'games' && !gamesAnyVisible()) return; // the chip is gone; the subview is too
   _announceSubview = subview;
   if (subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
   if (selectedGroupId === ANNOUNCE_GROUP_ID) selectGroup(ANNOUNCE_GROUP_ID);
-  // The Tips subview owns a URL: keep it current as the reader
-  // moves between the two subviews, the way switchSettingsPane
-  // syncs #settings/<pane>. Only the two group hashes are ever
-  // rewritten — any other hash (an item deep link, #setup) is
-  // left exactly as it stands.
+  // The Tips subview and each game own a URL: keep it current as
+  // the reader moves between the subviews, the way
+  // switchSettingsPane syncs #settings/<pane>. Only the group
+  // view hashes are ever rewritten — any other hash (an item
+  // deep link, #setup) is left exactly as it stands.
   if (selectedGroupId === ANNOUNCE_GROUP_ID
-    && (location.hash === ANNOUNCE_TIPS_HASH || location.hash === '#groups')) {
-    const want = subview === 'tips' ? ANNOUNCE_TIPS_HASH : '#groups';
+    && (location.hash === ANNOUNCE_TIPS_HASH || location.hash === '#groups' || parseGamesHash(location.hash))) {
+    const want = subview === 'tips' ? ANNOUNCE_TIPS_HASH
+      : subview === 'games' ? gamesHashFor(gamesEffectiveGame() || gamesActiveGame())
+      : '#groups';
     if (location.hash !== want) history.replaceState(null, '', want);
   }
 }
@@ -1643,6 +1794,36 @@ export function groupsAnnounceSubview(subview) {
  *  only when the Announcements pane itself opens. */
 export function openAnnounceTips() {
   selectGroup(ANNOUNCE_GROUP_ID, { subview: 'tips' });
+}
+
+/** Land on one game — the #groups/games/<game> deep link's
+ *  destination (main.js routes the hash here, as for Tips). The
+ *  game is chosen before the selection renders the pane, and
+ *  the subview is named at selection time, so neither the
+ *  standing game nor the unread flip can pull the landing
+ *  elsewhere. */
+export function openAnnounceGame(game) {
+  if (game !== 'chess' && game !== 'backgammon' && game !== 'tarot') return;
+  // A game the reader has hidden does not open its pane: the
+  // link lands on the group as a plain selection would.
+  if (!gameIsVisible(game)) { selectGroup(ANNOUNCE_GROUP_ID); return; }
+  gamesSwitch(game);
+  selectGroup(ANNOUNCE_GROUP_ID, { subview: 'games' });
+}
+
+/** Land on one game of a real group — the
+ *  #groups/<groupId>/games/<game> deep link's destination (main.js
+ *  routes the hash here, as for the solo links). The game is
+ *  chosen before the selection renders the pane, and the subview
+ *  is named at selection time, so the unread flip cannot pull the
+ *  landing back to the conversation. */
+export function openGroupGame(groupId, game) {
+  if (!groupId) return;
+  // A game the reader has hidden does not open its pane: the
+  // link lands on the group as a plain selection would.
+  if (!gameIsVisible(game)) { selectGroup(groupId); return; }
+  setGroupGamesGame(game);
+  selectGroup(groupId, { subview: 'games' });
 }
 
 export function groupsTipStep(dir) {
@@ -1765,6 +1946,27 @@ function conversationHtml(group) {
  *  (the label itself stays the word — a "(n)" suffix stretched the
  *  tab and vanished when the tabs collapsed to icons), and the
  *  document title. No Welcome line, no toast, no preview. */
+// My own member id, for the your-move surface: it is the same in
+// every group (a hash of the account email), so one resolution
+// serves all rows. Resolved lazily — the counts run before any
+// detail visit — and re-run when it lands.
+let _myMemberId = null;
+let _myMemberIdAdapter = null;
+let _myMemberIdAsked = false;
+
+function _resolveMyMemberId() {
+  if (_myMemberIdAdapter !== state.sharing) {
+    _myMemberId = null;
+    _myMemberIdAsked = false;
+    _myMemberIdAdapter = state.sharing;
+  }
+  if (_myMemberId || _myMemberIdAsked || !state.sharing?.getCurrentUserMemberId) return;
+  _myMemberIdAsked = true;
+  state.sharing.getCurrentUserMemberId()
+    .then(id => { if (id) { _myMemberId = id; updateGroupUnreadCounts(); } })
+    .catch(() => { _myMemberIdAsked = false; });
+}
+
 export function updateGroupUnreadCounts() {
   // The built-in announcements group counts like any group — its
   // cursor is the reader's own state, loaded with the pane.
@@ -1775,30 +1977,87 @@ export function updateGroupUnreadCounts() {
     announcePill.hidden = !total;
     announcePill.setAttribute('aria-label', total === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', total));
   }
+  // The your-move surface rides the same pass: derived from the
+  // game files (eligible group, live game, the pending actor is
+  // me) — no cursor, no write on read. One derivation, kept per
+  // group as an { unread, games } pair: the row chip sums the
+  // pair into a single number, the tab badge sums the rows, and
+  // the deeper badges below read the games half — no surface
+  // derives its own version of either count.
+  let yourMoveTotal = 0;
+  const perGroup = new Map();
   if (state.sharing?.getAllGroups) {
+    _resolveMyMemberId();
     for (const group of state.sharing.getAllGroups()) {
-      const count = state.sharing.getUnreadCount?.(group.id) || 0;
-      total += count;
+      const unread = state.sharing.getUnreadCount?.(group.id) || 0;
+      total += unread;
+      const games = _myMemberId ? groupYourMoveGames(group, _myMemberId) : [];
+      yourMoveTotal += games.length;
+      perGroup.set(group.id, { unread, games });
+      const rowTotal = unread + games.length;
       const pill = document.querySelector(`#groupsView .groups-list-item[data-group-id="${CSS.escape(group.id)}"] .groups-list-item-unread`);
       if (pill) {
-        pill.textContent = count || '';
-        pill.hidden = !count;
-        pill.setAttribute('aria-label', count === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', count));
+        pill.textContent = unreadBadgeText(rowTotal);
+        pill.hidden = !rowTotal;
+        pill.setAttribute('aria-label', spokenCountLabel(unread, games.length));
       }
     }
   }
+  // The open group's Messages subview chip: the same engine count
+  // its row chip folds in, for the group the chip was rendered
+  // with — messages only, never the your-move state (games speak
+  // on the row chip, the Games chip below and in the tab total).
+  // Opening Messages advances the cursor, the count falls to zero
+  // and the chip hides here.
+  const subChip = document.querySelector('#groupsView .groups-subviews [data-subview="messages"] .tab-badge');
+  if (subChip) {
+    const count = subChip.dataset.groupId
+      ? (state.sharing?.getUnreadCount?.(subChip.dataset.groupId) || 0) : 0;
+    const num = subChip.querySelector('.tab-badge-num');
+    if (num) num.textContent = unreadBadgeText(count); else subChip.textContent = unreadBadgeText(count);
+    subChip.hidden = !count;
+    subChip.setAttribute('aria-label', count === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', count));
+  }
+  // The open group's Games subview chip: the games half of the
+  // same pair, the mirror of the Messages chip — except while the
+  // Games subview itself is open, where the pane's switcher
+  // badges carry the signal game by game instead.
+  const gamesChip = document.querySelector('#groupsView .groups-subviews [data-subview="games"] .tab-badge');
+  if (gamesChip) {
+    const count = gamesChip.dataset.groupId
+      ? (perGroup.get(gamesChip.dataset.groupId)?.games.length || 0) : 0;
+    const num = gamesChip.querySelector('.tab-badge-num');
+    if (num) num.textContent = unreadBadgeText(count); else gamesChip.textContent = unreadBadgeText(count);
+    gamesChip.hidden = !count || _groupSubview === 'games';
+    gamesChip.setAttribute('aria-label', count === 1 ? t('groups.games_badge_one') : t('groups.games_badge_many', count));
+  }
+  // The open pane's switcher badges, from the same pair: a game
+  // awaiting me badges its button — never the game on screen,
+  // whose board is the signal. The pane renders the badges with
+  // its switcher; this pass keeps them true when a file changes
+  // under an open pane (a remote move landing in another game
+  // lights its button with no repaint owed).
+  const gamesPane = document.querySelector('#groupsView .groups-group-games');
+  if (gamesPane) {
+    const games = perGroup.get(gamesPane.dataset.groupId)?.games || [];
+    gamesPane.querySelectorAll('.games-switch [data-action="group-games-switch"]').forEach(btn => {
+      const badge = btn.querySelector('.tab-badge');
+      if (badge) badge.hidden = !(games.includes(btn.dataset.game) && btn.dataset.game !== groupGamesActiveGame());
+    });
+  }
+  const badgeTotal = total + yourMoveTotal;
   const tab = document.querySelector('#tabGroups');
   const badge = tab?.querySelector('.tab-badge');
   if (badge) {
     const num = badge.querySelector('.tab-badge-num');
-    if (num) num.textContent = unreadBadgeText(total); else badge.textContent = unreadBadgeText(total);
-    badge.hidden = !total;
-    const spoken = total === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', total);
-    badge.setAttribute('aria-label', total ? spoken : '');
-    if (total) tab.setAttribute('aria-label', `${t('nav.groups')}, ${spoken}`);
+    if (num) num.textContent = unreadBadgeText(badgeTotal); else badge.textContent = unreadBadgeText(badgeTotal);
+    badge.hidden = !badgeTotal;
+    const spoken = spokenCountLabel(total, yourMoveTotal);
+    badge.setAttribute('aria-label', badgeTotal ? spoken : '');
+    if (badgeTotal) tab.setAttribute('aria-label', `${t('nav.groups')}, ${spoken}`);
     else tab.removeAttribute('aria-label');
   }
-  document.title = total ? `(${total}) DeLaClaw` : 'DeLaClaw';
+  document.title = badgeTotal ? `(${badgeTotal}) DeLaClaw` : 'DeLaClaw';
 }
 
 function _updateNewPill() {
@@ -1855,10 +2114,29 @@ function _refreshMessagesLog(groupId, { forceBottom = false } = {}) {
   updateScrollEdgeShadows(log);
 }
 
+function _gamesPaneOpen(groupId) {
+  return state.currentView === 'groups' && _groupSubview === 'games'
+    && selectedGroupId === groupId
+    && !!document.querySelector(`#groupsView .groups-group-games[data-group-id="${CSS.escape(groupId)}"]`);
+}
+
+/** A game file changed — ours landed, or a poll installed the
+ *  opponent's move (or a freeze). The counts re-derive the
+ *  your-move surface from the files, and the open pane repaints
+ *  through its own hold discipline (js/group-chess.js holds the
+ *  repaint out of a promotion modal or an in-flight upload, and
+ *  replays it after — delayed, never dropped). */
+function _onGamesChanged(groupId) {
+  updateGroupUnreadCounts();
+  if (!_gamesPaneOpen(groupId)) return;
+  refreshGroupGamesPane();
+  syncGroupGamesPane();
+}
+
 function _onMessagesChanged(groupId) {
   updateGroupUnreadCounts();
   if (!_conversationOpen(groupId)) return;
-  if (_editingMessage?.groupId === groupId) {
+  if (_editingMessage?.groupId === groupId || _bubbleDrag) {
     // The edit under the user's hands wins: the log waits, the pill
     // counts what arrived meanwhile, and closing the edit replays it.
     _logRefreshHeld = true;
@@ -1891,6 +2169,12 @@ function _stopConversationPolling() {
  *  retained 200 included, by decision. */
 export function syncGroupConversation() {
   const group = _groupSubview === 'messages' ? _conversationGroup() : null;
+  // A reply aim belongs to the conversation it was set in: another
+  // group, another subview or another tab drops it. The draft, by
+  // contrast, is per-group session state and survives all three.
+  if (_replyTo && (state.currentView !== 'groups' || !group || _replyTo.groupId !== group.id)) {
+    _replyTo = null;
+  }
   const open = !!group && state.currentView === 'groups'
     && !!document.querySelector(`#groupsView .groups-conversation[data-group-id="${CSS.escape(group.id)}"]`);
   // The layout class lives and dies with the pane: it fills the
@@ -1996,11 +2280,19 @@ export async function groupsMessageSend(groupId) {
   _sendPending.add(groupId);
   if (input) _updateComposerMeta(input);
   const release = () => { _sendPending.delete(groupId); if (input?.isConnected) _updateComposerMeta(input); };
+  // The quote snapshot rides the send; staging is what spends it —
+  // a gate refusal throws before staging and keeps aim and draft
+  // together, a landed or failed send has the reference on its row.
+  const reply = _replyTo?.groupId === groupId
+    ? { id: _replyTo.id, author_id: _replyTo.author_id, author_name: _replyTo.author_name, excerpt: _replyTo.excerpt }
+    : null;
   try {
     await state.sharing.sendMessage(groupId, text, {
       id: crypto.randomUUID(),
+      ...(reply ? { reply } : {}),
       onStaged: () => {
         if (_messageDrafts.get(groupId) === text) _messageDrafts.delete(groupId);
+        if (_replyTo?.groupId === groupId) { _replyTo = null; _paintReplyBar(); }
         if (input?.isConnected && input.value === text) {
           input.value = '';
           autoResizeTextarea(input, 140);
@@ -2013,6 +2305,193 @@ export async function groupsMessageSend(groupId) {
     release();
     _messageErrorToast(err);
   }
+}
+
+/**
+ * Aim the composer at a message. The snapshot is captured now, from
+ * the message as it stands — author identity and a bounded excerpt —
+ * so an edit or a delete landing before the send cannot change the
+ * words the reply quotes. Local state only: setting or dropping the
+ * aim writes nothing, so it needs no guard and never double-fires.
+ * Two gestures land here: the reply button in the message's actions
+ * (the hover row on desktop, the standing row on touch), and the
+ * swipe-to-reply drag below.
+ */
+export function groupsMessageReply(groupId, messageId) {
+  const group = _conversationGroup();
+  if (!group || group.id !== groupId || !_canWrite(group)) return;
+  const message = state.sharing.getMessages(groupId).find(m => m.id === messageId);
+  if (!message) return;
+  _replyTo = {
+    groupId,
+    id: message.id,
+    author_id: message.author_id,
+    author_name: message.author_name || '',
+    excerpt: replyExcerpt(message.text),
+  };
+  _paintReplyBar();
+  document.querySelector('#groupsView .groups-message-input')?.focus();
+}
+
+export function groupsMessageReplyCancel() {
+  if (!_replyTo) return;
+  _replyTo = null;
+  _paintReplyBar();
+}
+
+/**
+ * Tap a quote: go to the original and flash it, when the original
+ * is in the loaded log. Deleted or pruned out of the retained
+ * window, there is nothing to jump to — the tap does nothing and
+ * the snapshot in the bubble still reads as what was answered.
+ */
+export function groupsMessageQuoteJump(groupId, messageId) {
+  const log = _messagesLog();
+  const el = log?.querySelector(`.groups-message[data-message-id="${CSS.escape(messageId)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: _tipReducedMotion() ? 'auto' : 'smooth' });
+  el.classList.remove('is-highlight');
+  void el.offsetWidth; // a second tap on the same quote restarts the flash
+  el.classList.add('is-highlight');
+  clearTimeout(_quoteFlashTimer);
+  _quoteFlashTimer = setTimeout(() => el.classList.remove('is-highlight'), 2000);
+}
+
+// ── Swipe to reply ──
+// A rightward drag on a bubble aims the reply at it. The bubble's
+// column follows the finger 1:1, the reply icon fills in in the
+// gutter behind it — armed, accent-filled, past the threshold —
+// and releasing past the threshold spends the aim; below it the
+// column simply comes home. The gesture is the bubble's own, by
+// the scoped-swipe system's one decision: main.js yields any swipe
+// that STARTS on a conversation bubble (the 'message' scope), so
+// the tab never also switches, while a start anywhere else in the
+// pane — composer, log gaps, headers — keeps the tab behaviour.
+// The peace treaty with the scroll is the angle lock, backed by
+// touch-action: pan-y on the rows: the column claims the touch
+// only once horizontal travel clearly dominates, and a
+// vertical-dominant start is the log's scroll from its first
+// pixel — the bubble never moves and the scroll never stutters.
+const REPLY_SWIPE_CLAIM_PX = 12;      // horizontal travel before the bubble owns the touch
+const REPLY_SWIPE_THRESHOLD_PX = 64;  // travel past which releasing aims the reply
+const REPLY_SWIPE_MAX_PX = 96;        // the column travels no further than the gutter it reveals
+let _bubbleDrag = null; // { article, main, gutter, groupId, messageId, startX, startY, travel, claimed }
+
+/** The bubble a touch may drag, or null: a message article of the
+ *  open, writable conversation — never the announcements pane
+ *  (same article class, no group id on its section), never from an
+ *  editable field inside the bubble (the inline editor). */
+function _bubbleDragTarget(e) {
+  const article = e.target?.closest?.('.groups-message');
+  if (!article || e.target.closest('textarea, input, select, [contenteditable="true"]')) return null;
+  const conv = article.closest('.groups-conversation[data-group-id]');
+  if (!conv || article.closest('.groups-announce-conversation')) return null;
+  const groupId = conv.dataset.groupId;
+  if (!_conversationOpen(groupId)) return null;
+  const group = _conversationGroup();
+  if (!group || group.id !== groupId || !_canWrite(group)) return null;
+  return { article, groupId, messageId: article.dataset.messageId };
+}
+
+function _bubbleDragSnapBack(drag) {
+  const { main, gutter } = drag;
+  drag.article.classList.remove('is-swiping');
+  gutter?.classList.remove('is-armed');
+  if (_tipReducedMotion()) {
+    main.style.transform = '';
+    if (gutter) { gutter.style.opacity = ''; gutter.style.transform = ''; }
+    return;
+  }
+  // The FLIP ease the rest of the app's drags settle with; the
+  // gutter fades on the same clock, then both forget the gesture.
+  main.classList.add('is-snapping');
+  main.style.transform = '';
+  if (gutter) {
+    gutter.style.transition = 'opacity .25s ease, transform .25s ease';
+    gutter.style.opacity = '';
+    gutter.style.transform = '';
+  }
+  setTimeout(() => {
+    main.classList.remove('is-snapping');
+    if (gutter) gutter.style.transition = '';
+  }, 280);
+}
+
+function _onBubbleTouchStart(e) {
+  _bubbleDrag = null;
+  if (e.touches.length !== 1) return;
+  const hit = _bubbleDragTarget(e);
+  if (!hit) return;
+  const t = e.touches[0];
+  _bubbleDrag = {
+    ...hit,
+    main: hit.article.querySelector('.groups-message-main'),
+    gutter: hit.article.querySelector('.groups-message-reply-gutter'),
+    startX: t.clientX, startY: t.clientY, travel: 0, claimed: false,
+  };
+}
+
+/** A repaint held by the drag (a poll arrival mid-gesture) lands
+ *  once the gesture is over, as a held repaint lands when an edit
+ *  closes. */
+function _replayHeldLogRefresh(groupId) {
+  if (!_logRefreshHeld) return;
+  _logRefreshHeld = false;
+  _newMessageCount = 0;
+  if (_conversationOpen(groupId)) _refreshMessagesLog(groupId);
+}
+
+function _onBubbleTouchMove(e) {
+  const drag = _bubbleDrag;
+  if (!drag || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  const dx = t.clientX - drag.startX, dy = t.clientY - drag.startY;
+  if (!drag.claimed) {
+    // Angle lock: vertical dominance before the claim hands the
+    // touch to the scroll for good; clear horizontal dominance
+    // (past the claim distance, past the swipe ratio) claims it.
+    if (Math.abs(dy) > REPLY_SWIPE_CLAIM_PX && Math.abs(dy) >= Math.abs(dx)) {
+      _bubbleDrag = null;
+      _replayHeldLogRefresh(drag.groupId);
+      return;
+    }
+    if (Math.abs(dx) <= REPLY_SWIPE_CLAIM_PX || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+    drag.claimed = true;
+    drag.article.classList.add('is-swiping');
+  }
+  e.preventDefault(); // the claim is the scroll's end for this touch
+  drag.travel = Math.max(0, Math.min(dx, REPLY_SWIPE_MAX_PX));
+  drag.main.style.transform = `translateX(${drag.travel}px)`;
+  if (drag.gutter) {
+    const p = Math.min(1, drag.travel / REPLY_SWIPE_THRESHOLD_PX);
+    drag.gutter.style.opacity = String(p);
+    drag.gutter.style.transform = `translateY(-50%) scale(${0.6 + 0.4 * p})`;
+    drag.gutter.classList.toggle('is-armed', drag.travel >= REPLY_SWIPE_THRESHOLD_PX);
+  }
+}
+
+function _onBubbleTouchEnd() {
+  const drag = _bubbleDrag;
+  if (!drag) return;
+  _bubbleDrag = null;
+  if (drag.claimed) {
+    // The gesture was the bubble's, so its trailing click is not a
+    // tap: swallow it once, the way the tab swipe swallows its own.
+    const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); cleanup(); };
+    const timer = setTimeout(cleanup, 350);
+    function cleanup() { document.removeEventListener('click', swallow, true); clearTimeout(timer); }
+    document.addEventListener('click', swallow, true);
+    if (drag.travel >= REPLY_SWIPE_THRESHOLD_PX) groupsMessageReply(drag.groupId, drag.messageId);
+  }
+  _bubbleDragSnapBack(drag);
+  _replayHeldLogRefresh(drag.groupId);
+}
+
+if (isTouchDevice()) {
+  document.addEventListener('touchstart', _onBubbleTouchStart, { passive: true });
+  document.addEventListener('touchmove', _onBubbleTouchMove, { passive: false });
+  document.addEventListener('touchend', _onBubbleTouchEnd);
+  document.addEventListener('touchcancel', _onBubbleTouchEnd);
 }
 
 export async function groupsMessageRetry(groupId, messageId, el) {
@@ -2089,58 +2568,118 @@ export function groupsMessagesJump() {
 
 /** Switch the detail subview. View state only, so read-only may. */
 export function groupsSubview(subview) {
-  if (!['items', 'routing', 'messages', 'members'].includes(subview) || subview === _groupSubview) return;
+  if (!['items', 'routing', 'messages', 'members', 'games'].includes(subview) || subview === _groupSubview) return;
+  if (subview === 'games' && !gamesAnyVisible()) return; // the chip is gone; the subview is too
   _stopConversationPolling(); // arriving again is an arrival: scroll, read, poll
   _groupSubview = subview;
   if (selectedGroupId) selectGroup(selectedGroupId);
   else renderGroups();
 }
 
-function groupSubviewHtml() {
+function groupSubviewHtml(groupId) {
   const tabs = [
     ['items', 'list', 'groups.subview_items'],
     ['routing', 'git-branch', 'groups.subview_routing'],
     ['messages', 'message-square', 'groups.subview_messages'],
+    // The Games chip exists only while a game does (the
+    // per-user visibility setting): hide all three, or the
+    // master switch, and the subview goes with it — for this
+    // viewer only; the group and its files are untouched.
+    ...(gamesAnyVisible() ? [['games', 'board-games', 'groups.subview_games']] : []),
     ['members', 'users', 'groups.subview_members'],
   ];
+  // The Messages button wears the group's unread chip and the
+  // Games button the group's pending-turn count — the same
+  // .tab-badge the Group tab carries, rendered empty and painted
+  // by updateGroupUnreadCounts from the one derivation, so a
+  // member on any other subview sees what waits on each. Each
+  // chip carries its group id: the painter reads that group alone.
   return `<div class="page-filters groups-subviews" role="tablist">${tabs.map(([key, icon, label]) =>
-    `<button type="button" class="filter-btn${_groupSubview === key ? ' active' : ''}" role="tab" aria-selected="${_groupSubview === key}" data-action="groups-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}</button>`).join('')}</div>`;
+    `<button type="button" class="filter-btn${_groupSubview === key ? ' active' : ''}" role="tab" aria-selected="${_groupSubview === key}" data-action="groups-subview" data-subview="${key}">${lucideIcon(icon, 14, 'currentColor')} ${t(label)}${key === 'messages' || key === 'games' ? `<span class="tab-badge" data-group-id="${esc(groupId)}" hidden><span class="tab-badge-num"></span></span>` : ''}</button>`).join('')}</div>`;
 }
 
 /** Detail pane HTML for the selected group (or the empty state). */
 async function detailPaneHtml(selected) {
   const groups = state.sharing.getAllGroups();
+  // A Games standing whose games the viewer has all hidden (the
+  // visibility setting) reads as the items index — the chip is
+  // gone, so the pane cannot sit on the subview either.
+  const sub = _groupSubview === 'games' && !gamesAnyVisible() ? 'items' : _groupSubview;
   // This was already async for the management card, so the pointer
   // load rides along and the index never paints before its flags.
-  if (selected && _groupSubview !== 'messages') await loadIndexPrivacy();
-  if (selected && _groupSubview === 'routing') await loadRouting(selected);
-  if (selected && _groupSubview === 'messages') {
+  if (selected && sub !== 'messages') await loadIndexPrivacy();
+  if (selected && sub === 'routing') await loadRouting(selected);
+  if (selected && sub === 'messages') {
     // Async on Drive, synchronous on the stubs — await, never .catch.
     let member = null;
     try { member = await state.sharing.getCurrentMember(selected.id); } catch { member = null; }
     _conversationMe = { groupId: selected.id, member };
   }
+  if (selected && sub === 'games') {
+    // The games pane needs the viewer's roster row the same way:
+    // whose turn it is, and whose name the result banner speaks
+    // to, are read off it.
+    let member = null;
+    try { member = await state.sharing.getCurrentMember(selected.id); } catch { member = null; }
+    setGroupGamesContext(selected.id, member);
+  }
   // Slim header, then one subview: what the group holds, where its
   // arrivals land, or who is in it. The management card used to sit
   // above the index whether or not anyone came to manage anything.
   const subview = !selected ? ''
-    : _groupSubview === 'routing'
+    : sub === 'routing'
       ? `<div class="groups-routing" data-group-id="${esc(selected.id)}">${routingHtml(selected)}</div>`
-      : _groupSubview === 'messages'
+      : sub === 'messages'
         ? conversationHtml(selected)
-        : _groupSubview === 'members'
-          ? await sharingGroupCardHtml(selected, { part: 'members' })
-          : `<div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`;
+        : sub === 'games'
+          ? `<section class="groups-group-games" data-group-id="${esc(selected.id)}">${groupGamesHtml(selected)}</section>`
+          : sub === 'members'
+            ? await sharingGroupCardHtml(selected, { part: 'members' })
+            : `<div class="groups-shared-index" data-group-id="${esc(selected.id)}">${sharedIndexHtml(selected)}</div>`;
   return selected
     ? `<div class="groups-detail-head"><button class="btn groups-back-btn" data-action="groups-back" title="${esc(t('groups.back_to_groups'))}" aria-label="${esc(t('groups.back_to_groups'))}">${lucideIcon('chevron-left', 18, 'currentColor')}</button>
        ${await sharingGroupCardHtml(selected, { part: 'header' })}</div>
-       ${groupSubviewHtml()}
+       ${groupSubviewHtml(selected.id)}
        ${subview}`
     : `<div class="page-empty-state">
         <div class="empty-icon">${lucideIcon('users', 48, 'var(--muted)')}</div>
         <h3>${t('sharing.groups')}</h3>
         <p>${groups.length === 0 ? t('sharing.no_groups_hint') : t('groups.select_prompt')}</p>
       </div>`;
+}
+
+/** Keep a real group's Games address current, the announcements
+ *  side's discipline (groupsAnnounceSubview): entering the Games
+ *  subview promotes the plain Groups hash to the open game's own
+ *  address, switching groups re-names the newly opened one, and
+ *  leaving the subview — or the group, the announcements group
+ *  included — drops the address back to `#groups`, all by
+ *  replaceState, so no history entries appear. The hashes this
+ *  helper may re-point are the ones the Groups view owns:
+ *  `#groups` itself, the group-game addresses, and the
+ *  announcements family's view addresses (the solo game
+ *  addresses, `#groups/tips`) — one of those left standing over
+ *  a real group names the wrong pane, and a refresh on it lands
+ *  on the solo game, so a real-group selection (or the list)
+ *  re-points it like any other owned hash. On the announcements
+ *  group itself those addresses are that pane's own, kept
+ *  current by its own sync (groupsAnnounceSubview, gamesSwitch);
+ *  this helper's one job there is dropping a standing group
+ *  address. Any other hash (an item deep link, #setup, a
+ *  settings hash) is left exactly as it stands. The other
+ *  subviews have no address of their own. */
+function syncGroupGameHash() {
+  const hash = location.hash;
+  if (!hash) return;
+  const announceAddr = hash === ANNOUNCE_TIPS_HASH || !!parseGamesHash(hash);
+  if (hash !== '#groups' && !parseGroupGameHash(hash) && !announceAddr) return;
+  if (announceAddr && selectedGroupId === ANNOUNCE_GROUP_ID) return;
+  const onGames = !!selectedGroupId && selectedGroupId !== ANNOUNCE_GROUP_ID
+    && _groupSubview === 'games' && gamesAnyVisible();
+  const want = onGames
+    ? groupGameHash(selectedGroupId, groupGamesEffectiveGame() || groupGamesActiveGame())
+    : '#groups';
+  if (hash !== want) history.replaceState(null, '', want);
 }
 
 /**
@@ -2161,11 +2700,12 @@ export function selectGroup(groupId, opts = {}) {
     // A caller may name the subview (the Tips deep link does);
     // a plain selection keeps the standing rule — a row wearing
     // an unread count lands in Announcements.
-    if (opts.subview === 'tips' || opts.subview === 'announcements') {
+    if (opts.subview === 'tips' || opts.subview === 'announcements' || opts.subview === 'games') {
       _announceSubview = opts.subview;
       if (opts.subview === 'tips') { _tipOrder = null; _tipIndex = 0; }
     } else if (announceUnread() > 0) _announceSubview = 'announcements';
     selectedGroupId = groupId;
+    syncGroupGameHash();
     const layout = document.querySelector('#groupsView .groups-layout');
     if (!layout) { renderGroups(); return; }
     ensureAnnounceState().then(() => {
@@ -2180,6 +2720,7 @@ export function selectGroup(groupId, opts = {}) {
       layout.classList.add('groups-detail-active');
       if (window.matchMedia('(max-width: 900px)').matches && _announceSubview !== 'announcements') window.scrollTo(0, 0);
       syncAnnouncePane();
+      if (announceEffectiveSubview() === 'games') initGamesPane();
       updateGroupUnreadCounts();
     });
     return;
@@ -2195,6 +2736,10 @@ export function selectGroup(groupId, opts = {}) {
   // A row wearing an unread count is a row asking to be read: it lands
   // in the conversation. Any other selection keeps the standing subview.
   if (groupId && state.sharing?.getUnreadCount?.(groupId) > 0) _groupSubview = 'messages';
+  // A caller may name the subview (the group-game deep link does):
+  // the named landing wins over the unread flip, as the
+  // announcements landings do over theirs.
+  if (opts.subview === 'games') _groupSubview = 'games';
   selectedGroupId = groupId || null;
   const layout = document.querySelector('#groupsView .groups-layout');
   if (!layout || !state.sharing) { renderGroups(); return; }
@@ -2203,6 +2748,7 @@ export function selectGroup(groupId, opts = {}) {
     ? state.sharing.getAllGroups().find(g => g.id === mySelection)
     : null;
   if (mySelection && !selected) { renderGroups(); return; }
+  syncGroupGameHash();
   detailPaneHtml(selected).then(html => {
     if (selectedGroupId !== mySelection) return; // superseded by a newer tap
     const detail = layout.querySelector('.groups-detail');
@@ -2222,6 +2768,7 @@ export function selectGroup(groupId, opts = {}) {
     // reset, since its button is only reachable from the top.
     if (mySelection && window.matchMedia('(max-width: 900px)').matches && _groupSubview !== 'messages') window.scrollTo(0, 0);
     syncGroupConversation();
+    syncGroupGamesPane();
     updateGroupUnreadCounts();
   }).catch(e => { console.error('selectGroup:', e); renderGroups(); });
 }
@@ -2252,13 +2799,15 @@ function addMenuHtml() {
 
 function groupListItemHtml(group, selected) {
   const unread = state.sharing.getUnreadCount?.(group.id) || 0;
+  const games = _myMemberId ? groupYourMoveGames(group, _myMemberId).length : 0;
+  const rowTotal = unread + games;
   return `<button class="groups-list-item${selected ? ' selected' : ''}" data-action="groups-select" data-group-id="${esc(group.id)}" aria-current="${selected ? 'true' : 'false'}">
     <span class="groups-list-item-icon">${groupAvatarImgHtml(group, 22) || lucideIcon('users', 16)}</span>
     <span class="groups-list-item-text">
       <span class="groups-list-item-name">${esc(group.name)}</span>
       <span class="groups-list-item-meta">${esc(_groupMetaText(group))}</span>
     </span>
-    <span class="groups-list-item-unread" aria-label="${esc(unread === 1 ? t('groups.messages_unread_one') : t('groups.messages_unread', unread))}"${unread ? '' : ' hidden'}>${unread || ''}</span>
+    <span class="groups-list-item-unread" aria-label="${esc(spokenCountLabel(unread, games))}"${rowTotal ? '' : ' hidden'}>${unreadBadgeText(rowTotal)}</span>
   </button>`;
 }
 
@@ -2276,6 +2825,10 @@ async function paintGroups() {
   if (!state.sharing) _stopConversationPolling();
 
   await ensureAnnounceState();
+  // The games-visibility record rides the same beat: the subview
+  // chips, the switchers and the your-move counts all derive
+  // from it, so it settles before the paint reads any of them.
+  await ensureGamesVisibility();
   const activeMode = localStorage.getItem('claw_cc_active_mode');
   const announceSelected = selectedGroupId === ANNOUNCE_GROUP_ID;
 
@@ -2294,6 +2847,7 @@ async function paintGroups() {
       <section class="groups-detail">${detailHtml}</section>
     </div>`;
     syncAnnouncePane();
+    if (announceSelected && announceEffectiveSubview() === 'games') initGamesPane();
     updateGroupUnreadCounts();
     updateScrollEdgeShadows(container.querySelector('.groups-list'));
   };
@@ -2351,7 +2905,9 @@ async function paintGroups() {
   const pane = container.querySelector('.groups-shared-index');
   if (pane) applySectionGrid(pane);
   syncGroupConversation();
+  syncGroupGamesPane();
   syncAnnouncePane();
+  if (announceSelected && announceEffectiveSubview() === 'games') initGamesPane();
   updateGroupUnreadCounts();
   updateScrollEdgeShadows(container.querySelector('.groups-list'));
 }
@@ -2364,6 +2920,9 @@ window.groupsOpenSharedItem = groupsOpenSharedItem;
 window.groupsSubview = groupsSubview;
 window.groupsRoutingTarget = groupsRoutingTarget;
 window.groupsMessageSend = groupsMessageSend;
+window.groupsMessageReply = groupsMessageReply;
+window.groupsMessageReplyCancel = groupsMessageReplyCancel;
+window.groupsMessageQuoteJump = groupsMessageQuoteJump;
 window.groupsMessageRetry = groupsMessageRetry;
 window.groupsMessageEdit = groupsMessageEdit;
 window.groupsMessageEditInput = groupsMessageEditInput;
@@ -2388,5 +2947,8 @@ export function initGroupConversation() {
   // it before the Group tab is ever opened, so its state loads here
   // too and the counts repaint when it lands.
   ensureAnnounceState().then(() => updateGroupUnreadCounts()).catch(() => {});
+  // The games-visibility record likewise: a hidden game must be
+  // out of the your-move total before the tab is ever opened.
+  ensureGamesVisibility().then(() => updateGroupUnreadCounts()).catch(() => {});
 }
 export { rerenderSharedIndex, refreshSharedIndex };

@@ -1,6 +1,6 @@
 // Service Worker for DeLaClaw (PWA)
 // CACHE_VERSION is updated by the pre-commit hook from VERSION file
-const CACHE_VERSION = 'dlc-2.40.22';
+const CACHE_VERSION = 'dlc-2.75.6';
 
 
 const PRECACHE_URLS = [
@@ -48,6 +48,7 @@ const PRECACHE_URLS = [
   'js/privacy-gate.js',
   'js/privacy-gate-pure.js',
   'js/privacy-pure.js',
+  'js/add-position-pure.js',
   'js/hero.js',
   'js/i18n.js',
   'js/icons.js',
@@ -55,12 +56,21 @@ const PRECACHE_URLS = [
   'js/lists.js',
   'js/groups.js',
   'js/announcements.js',
+  'js/chess.js',
+  'js/backgammon.js',
+  'js/tarot.js',
+  'js/games.js',
+  'js/games-visibility.js',
   'js/logo.js',
   'js/main.js',
   'js/sharing.js',
   'js/sharing-drive.js',
   'js/sharing-envelope.js',
   'js/group-messages.js',
+  'js/group-games.js',
+  'js/group-chess.js',
+  'js/group-backgammon.js',
+  'js/group-tarot.js',
   'js/sharing-file-reconcile.js',
   'js/sharing-interface.js',
   'js/sharing-mutation-queue.js',

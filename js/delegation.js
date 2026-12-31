@@ -53,7 +53,7 @@
     'navigate-to-todo-section': 1, 'navigate-to-habit-section': 1, 'navigate-to-list-section': 1,
     'toggle-section-chips': 1, 'open-actions-menu': 1,
     'navigate-to-flash-deck': 1, 'navigate-to-flash-section': 1, 'open-habit-history': 1,
-    'copy-item-link': 1, 'export-list-json-copy': 1, 'export-list-json-download': 1,
+    'copy-item-link': 1, 'copy-item-content': 1, 'export-list-json-copy': 1, 'export-list-json-download': 1,
     'show-todo-general-card': 1, 'calendar-prev': 1, 'calendar-next': 1, 'calendar-today': 1,
     'welcome-cal-nav': 1, 'welcome-cal-today': 1,
     'toggle-calendar-filter': 1, 'open-welcome-birthday': 1, 'set-calendar-view': 1,
@@ -61,8 +61,9 @@
     'open-calendar-day': 1, 'calendar-day-nav': 1, 'toggle-calendar-add': 1, 'navigate-to-list': 1,
     'sharing-copy-code': 1, 'sharing-copy-link': 1, 'sharing-copy-member-code': 1,
     'sharing-copy-member-link': 1, 'sharing-copy-code-value': 1, 'sharing-copy-link-value': 1,
-    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'groups-subview': 1, 'groups-messages-jump': 1, 'groups-message-seen': 1, 'welcome-open-habit-history': 1,
-    'groups-announce-subview': 1, 'groups-tip-step': 1, 'groups-tip-goto': 1,
+    'groups-select': 1, 'groups-back': 1, 'groups-open-shared-item': 1, 'groups-subview': 1, 'groups-messages-jump': 1, 'groups-message-seen': 1, 'groups-message-quote-jump': 1, 'welcome-open-habit-history': 1,
+    'groups-announce-subview': 1, 'games-switch': 1, 'groups-tip-step': 1, 'groups-tip-goto': 1,
+    'group-games-switch': 1,
     'scroll-to-welcome-bucket': 1, 'go-to-practice': 1, 'go-to-revise': 1,
     'expand-meta': 1, 'privacy-reveal': 1, 'collapse-meta': 1, 'dismiss-schema-banner': 1,
     'end-practice': 1, 'end-text-practice': 1, 'overlay-close-settings': 1,
@@ -170,6 +171,7 @@
       case 'add-todo-to-category': break; // textarea only — creation handled on Enter keydown, not click
       case 'add-todo-from-add-row': { var inp = el.closest('.todo-cat-add')?.querySelector('.todo-cat-input'); if (inp) callWindow('addTodoToCategory', [inp]); } break;
       case 'share-todo-from-add': callWindow('shareTodoFromAdd', [el]); break;
+      case 'toggle-todo-add-position': callWindow('toggleTodoAddPosition', [getCat(el), el]); break;
       case 'share-existing-todo': callWindow('shareExistingTodo', [getId(el), el]); break;
       case 'bulk-share-todo-category': callWindow('bulkShareTodoCategory', [el.dataset.category, el]); break;
       case 'unshare-todo': callWindow('unshareTodo', [getId(el), el]); break;
@@ -310,6 +312,7 @@
       case 'continue-text-same-text': callWindow('continueTextSameText', []); break;
       case 'continue-free-practice': callWindow('continueFreePractice', []); break;
       case 'copy-item-link': callWindow('copyItemLink', [el.dataset.linkType, getId(el), el]); break;
+      case 'copy-item-content': callWindow('copyItemContent', [el.dataset.contentType, getId(el), el]); break;
       case 'open-add-birthday': callWindow('closeCalendarAddMenu', []); callWindow('openAddBirthdayModal', [el.dataset.date]); break;
       case 'handle-avatar-click': callWindow('handleAvatarClick', [getId(el)]); break;
       case 'calendar-prev': callWindow('calendarNav', [-1]); break;
@@ -384,6 +387,7 @@
       case 'delete-list-section': callWindow('deleteListSection', [el.dataset.listId||el.dataset.id||getId(el)]); break;
       case 'open-edit-list': callWindow('openEditListModal', [getId(el)]); break;
       case 'delete-list': callWindow('deleteList', [getId(el)]); break;
+      case 'toggle-list-add-position': callWindow('toggleListAddPosition', [getId(el), el]); break;
       case 'export-list-json-copy': callWindow('exportListJsonCopy', [getId(el)]); break;
       case 'export-list-json-download': callWindow('exportListJsonDownload', [getId(el)]); break;
       case 'quick-add-list-item': callWindow('quickAddListItem', [el.dataset.listId||getId(el)]); break;
@@ -444,8 +448,74 @@
       case 'groups-announce-subview': callWindow('groupsAnnounceSubview', [el.dataset.subview]); break;
       case 'groups-tip-step': callWindow('groupsTipStep', [el.dataset.dir]); break;
       case 'groups-tip-goto': callWindow('groupsTipGoto', [el.dataset.index]); break;
+      case 'games-chess-square': callWindow('gamesChessSquare', [el.dataset.sq]); break;
+      case 'games-chess-new': callWindow('gamesChessNew', []); break;
+      case 'games-chess-undo': callWindow('gamesChessUndo', []); break;
+      case 'games-chess-resign': callWindow('gamesChessResign', []); break;
+      case 'games-chess-side': callWindow('gamesChessSide', [el.dataset.side]); break;
+      case 'games-chess-level': callWindow('gamesChessLevel', [el.dataset.level]); break;
+      case 'games-chess-promote': callWindow('gamesChessPromote', [el.dataset.promo]); break;
+      case 'games-chess-promo-cancel': callWindow('gamesChessPromoCancel', []); break;
+      case 'group-games-switch': callWindow('groupGamesSwitch', [el.dataset.game]); break;
+      case 'group-chess-square': callWindow('groupChessSquare', [el.dataset.sq]); break;
+      case 'group-chess-new': callWindow('groupChessNew', []); break;
+      case 'group-chess-side': callWindow('groupChessSide', [el.dataset.side]); break;
+      case 'group-chess-resign': callWindow('groupChessResign', []); break;
+      case 'group-chess-promote': callWindow('groupChessPromote', [el.dataset.promo]); break;
+      case 'group-chess-promo-cancel': callWindow('groupChessPromoCancel', []); break;
+      case 'group-chess-reset': callWindow('groupChessReset', []); break;
+      case 'group-chess-retry': callWindow('groupChessRetry', []); break;
+      case 'group-chess-dismiss-failed': callWindow('groupChessDismissFailed', []); break;
+      case 'group-bg-point': callWindow('groupBgPoint', [el.dataset.pt]); break;
+      case 'group-bg-validate': callWindow('groupBgValidate', []); break;
+      case 'group-bg-cancel-turn': callWindow('groupBgCancelTurn', []); break;
+      case 'group-bg-roll': callWindow('groupBgRoll', []); break;
+      case 'group-bg-auto': callWindow('groupBgAuto', []); break;
+      case 'group-bg-auto-stop': callWindow('groupBgAutoStop', []); break;
+      case 'group-bg-double': callWindow('groupBgDouble', []); break;
+      case 'group-bg-cube-accept': callWindow('groupBgCubeAccept', []); break;
+      case 'group-bg-cube-refuse': callWindow('groupBgCubeRefuse', []); break;
+      case 'group-bg-resign': callWindow('groupBgResign', []); break;
+      case 'group-bg-abandon': callWindow('groupBgAbandon', []); break;
+      case 'group-bg-match-length': callWindow('groupBgMatchLength', [el.dataset.length]); break;
+      case 'group-bg-match-start': callWindow('groupBgMatchStart', []); break;
+      case 'group-bg-next-game': callWindow('groupBgNextGame', []); break;
+      case 'group-bg-new-match': callWindow('groupBgNewMatch', []); break;
+      case 'group-bg-reset': callWindow('groupBgReset', []); break;
+      case 'group-bg-retry': callWindow('groupBgRetry', []); break;
+      case 'group-bg-dismiss-failed': callWindow('groupBgDismissFailed', []); break;
+      case 'group-tarot-play': callWindow('groupTarotPlay', [el.dataset.card]); break;
+      case 'group-tarot-new': callWindow('groupTarotNew', []); break;
+      case 'group-tarot-concede': callWindow('groupTarotConcede', []); break;
+      case 'group-tarot-reset': callWindow('groupTarotReset', []); break;
+      case 'group-tarot-retry': callWindow('groupTarotRetry', []); break;
+      case 'group-tarot-dismiss-failed': callWindow('groupTarotDismissFailed', []); break;
+      case 'games-switch': callWindow('gamesSwitch', [el.dataset.game]); break;
+      case 'games-bg-roll': callWindow('gamesBgRoll', []); break;
+      case 'games-bg-point': callWindow('gamesBgPoint', [el.dataset.pt]); break;
+      case 'games-bg-undo-turn': callWindow('gamesBgUndoTurn', []); break;
+      case 'games-bg-auto': callWindow('gamesBgAuto', []); break;
+      case 'games-bg-auto-stop': callWindow('gamesBgAutoStop', []); break;
+      case 'games-bg-double': callWindow('gamesBgDouble', []); break;
+      case 'games-bg-cube-accept': callWindow('gamesBgCubeResponse', [true]); break;
+      case 'games-bg-cube-refuse': callWindow('gamesBgCubeResponse', [false]); break;
+      case 'games-bg-new': callWindow('gamesBgNew', []); break;
+      case 'games-bg-level': callWindow('gamesBgLevel', [el.dataset.level]); break;
+      case 'games-bg-resign': callWindow('gamesBgResign', []); break;
+      case 'games-bg-match-length': callWindow('gamesBgMatchLength', [el.dataset.length]); break;
+      case 'games-bg-match-start': callWindow('gamesBgMatchStart', []); break;
+      case 'games-bg-next-game': callWindow('gamesBgNextGame', []); break;
+      case 'games-bg-new-match': callWindow('gamesBgNewMatch', []); break;
+      case 'games-bg-abandon': callWindow('gamesBgAbandon', []); break;
+      case 'games-tarot-play': callWindow('gamesTarotPlay', [el.dataset.card]); break;
+      case 'games-tarot-new': callWindow('gamesTarotNew', []); break;
+      case 'games-tarot-level': callWindow('gamesTarotLevel', [el.dataset.level]); break;
+      case 'games-tarot-concede': callWindow('gamesTarotConcede', []); break;
       case 'groups-routing-target': callWindow('groupsRoutingTarget', [el]); break;
       case 'groups-message-send': callWindow('groupsMessageSend', [el.dataset.groupId]); break;
+      case 'groups-message-reply': callWindow('groupsMessageReply', [el.dataset.groupId, el.dataset.messageId]); break;
+      case 'groups-message-reply-cancel': callWindow('groupsMessageReplyCancel', []); break;
+      case 'groups-message-quote-jump': callWindow('groupsMessageQuoteJump', [el.dataset.groupId, el.dataset.messageId]); break;
       case 'groups-message-retry': callWindow('groupsMessageRetry', [el.dataset.groupId, el.dataset.messageId, el]); break;
       case 'groups-message-edit': callWindow('groupsMessageEdit', [el.dataset.groupId, el.dataset.messageId]); break;
       case 'groups-message-edit-save': callWindow('groupsMessageEditSave', [el.dataset.groupId, el.dataset.messageId, el]); break;
@@ -477,6 +547,7 @@
       case 'toggle-cal-sync-birthdays': callWindow('toggleCalSyncSub', ['birthdays']); break;
       case 'toggle-cal-sync-events': callWindow('toggleCalSyncSub', ['events']); break;
       case 'resync-cal-sync': callWindow('resyncCalSync', []); break;
+      case 'games-visibility-toggle': callWindow('gamesVisibilityToggle', [el.dataset.toggle]); break;
       case 'privacy-gate-enable': callWindow('privacyGateEnable', [el]); break;
       case 'privacy-gate-disable': callWindow('privacyGateDisable', [el]); break;
       case 'privacy-gate-remove': callWindow('privacyGateRemove', [el]); break;

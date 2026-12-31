@@ -25,6 +25,7 @@ import { decodeInviteEnvelope } from './sharing-envelope.js';
 import { serializeAttachments } from './attachments.js';
 import { normalizePrivacy } from './privacy-pure.js';
 import { SHARING_POINTER_TABLES, isRenderableGroupAvatarDataUrl, GROUP_AVATAR_SIZE } from './sharing-interface.js';
+import { GAME_NAMES, gameWipeFacts } from './group-games.js';
 import { pickAvatarImage } from './avatar-crop.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -322,6 +323,31 @@ async function sharingCopyMemberCode(groupId, token) {
   }
 }
 
+/** The games-wipe sentence for a membership confirm (D2), or ''
+ *  when the group holds no game records. Composed from the three
+ *  game files' already-loaded state — no downloads — naming what
+ *  is actually there, per game: a live game or match first, then
+ *  the score when any tally stands, then a finished game when only
+ *  its stub remains. The score reads from the viewer's side: their
+ *  wins first. Only the member performing the action ever sees it;
+ *  the other member gets no pre-warning. */
+async function gamesWipeSentence(groupId) {
+  if (typeof state.sharing?.getGroupGame !== 'function') return '';
+  const me = (await state.sharing.getCurrentMember?.(groupId))?.member_id || null;
+  const parts = [];
+  for (const game of GAME_NAMES) {
+    const facts = gameWipeFacts(game, state.sharing.getGroupGame(groupId, game));
+    if (!facts) continue;
+    if (facts.live) parts.push(t(`sharing.games_wipe_live_${game}`));
+    else if (facts.anyStats) {
+      const other = facts.pair.find(mid => mid !== me) || facts.pair[1];
+      const mine = me && facts.pair.includes(me) ? me : facts.pair[0];
+      parts.push(t(`sharing.games_wipe_score_${game}`, facts.won[mine] || 0, facts.won[other] || 0));
+    } else if (facts.stub) parts.push(t('sharing.games_wipe_finished'));
+  }
+  return parts.length ? t('sharing.games_wipe_warning', parts.join(', ')) : '';
+}
+
 async function sharingInvite(groupId, btnEl, inputEl) {
   // Resolve the invite input relative to the clicked element rather than a
   // global id lookup, so the handler always reads the field the user typed in.
@@ -331,36 +357,60 @@ async function sharingInvite(groupId, btnEl, inputEl) {
   if (!name) return;
   const btn = btnEl || row?.querySelector('.sharing-invite-btn') || input?.nextElementSibling;
   if (btn?.disabled) return;
-  setBtnBusy(btn, true);
-  try {
-    const result = await state.sharing.inviteUser(groupId, name);
-    input.value = '';
-    const inviteCode = result?.inviteCode
-      || (result?.token && state.sharing.getMemberInviteLink ? state.sharing.getMemberInviteLink(groupId, result.token, result.expiresAt) : null)
-      || state.sharing.getInviteLink?.(groupId)
-      || null;
-    // The render is not awaited: the invite has succeeded, so a slow or
-    // failed re-render must neither delay feedback nor turn it into an error.
-    window.renderGroups?.();
-    if (inviteCode) {
-      showInviteCodeModal(name, inviteCode);
-    } else {
-      showToast(t('sharing.member_added'), 'success');
+  const runInvite = async () => {
+    setBtnBusy(btn, true);
+    try {
+      const result = await state.sharing.inviteUser(groupId, name);
+      input.value = '';
+      const inviteCode = result?.inviteCode
+        || (result?.token && state.sharing.getMemberInviteLink ? state.sharing.getMemberInviteLink(groupId, result.token, result.expiresAt) : null)
+        || state.sharing.getInviteLink?.(groupId)
+        || null;
+      // The render is not awaited: the invite has succeeded, so a slow or
+      // failed re-render must neither delay feedback nor turn it into an error.
+      window.renderGroups?.();
+      if (inviteCode) {
+        showInviteCodeModal(name, inviteCode);
+      } else {
+        showToast(t('sharing.member_added'), 'success');
+      }
+    } catch (e) {
+      showToast(e.message, 'error');
+    } finally {
+      if (btn && document.body.contains(btn)) setBtnBusy(btn, false);
     }
-  } catch (e) {
-    showToast(e.message, 'error');
-  } finally {
-    if (btn && document.body.contains(btn)) setBtnBusy(btn, false);
+  };
+  // The wipe warning (D2): a completed join changes the roster and
+  // the pair's games go with it — but the invite only pauses on a
+  // confirm when records actually exist to lose. With none, the
+  // flow is the direct invite it has always been.
+  const wipe = await gamesWipeSentence(groupId);
+  if (wipe) {
+    showConfirmAction(
+      t('sharing.invite'),
+      wipe,
+      () => { runInvite(); },
+      null,
+      {
+        variant: 'neutral',
+        btnText: t('sharing.invite'),
+        iconSvg: lucideIcon('user-plus', 28),
+        btnIconSvg: lucideIcon('user-plus', 15, 'currentColor'),
+      }
+    );
+    return;
   }
+  await runInvite();
 }
 
 async function sharingRemoveMember(groupId, member_id) {
   const group = state.sharing?.getGroup?.(groupId);
   const member = (group?.members || []).find(m => m.member_id === member_id);
   const label = memberLabel(member);
+  const wipe = await gamesWipeSentence(groupId);
   showConfirmAction(
     t('sharing.remove_member'),
-    t('sharing.remove_member_confirm', label),
+    t('sharing.remove_member_confirm', label) + (wipe ? ` ${wipe}` : ''),
     async () => {
       try {
         await state.sharing.removeUser(groupId, member_id);
@@ -374,9 +424,10 @@ async function sharingRemoveMember(groupId, member_id) {
 }
 
 async function sharingUnjoinGroup(groupId) {
+  const wipe = await gamesWipeSentence(groupId);
   showConfirmAction(
     t('sharing.leave'),
-    t('sharing.leave_confirm'),
+    t('sharing.leave_confirm') + (wipe ? ` ${wipe}` : ''),
     async (keepCopies) => {
       try {
         if (keepCopies) {

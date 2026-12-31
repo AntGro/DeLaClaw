@@ -14,6 +14,7 @@ Lists are general-purpose checklists — anything that doesn't fit TODOs, habits
 - Checking an item moves it to the bottom of the list: unchecked items sort by `sort_order` first, checked items sit below them.
 - Item text shows truncated at 120 characters with a show-more; notes at 500 with a show-more.
 - Quick-add from the list; inline edit saves only on Enter or the confirm button — clicking away cancels, never saves.
+- A quick-added item lands at the bottom of the list by default. The ⋯ menu on the list header can flip that per list — its entry shows where new items currently land (top or bottom) and switches it. TODO categories offer the same flip, with the opposite default: new TODOs land at the top unless the category is set to the bottom.
 - Items reorder by long-press drag (150ms), within a list or across lists: moving an item to another list updates its `list_id` and re-numbers `sort_order` on both lists. A shared item keeps its sharing data when moved — only the list is local.
 - A card grows to fit its list up to the card's own height cap; only past that does the list scroll, with a subtle shadow running the card's full width at the top edge while there is more content above, and at the bottom edge while there is more below — the same cue on every scrolling list in the app.
 - Everything in a row shares the row's height, at the top level and inside sections alike, so short or empty buckets expand to match their tallest neighbour instead of leaving dead space beneath them. A bucket beside a section taller than the card cap stops at the cap.
@@ -58,7 +59,7 @@ A list, a section or a single item can be hidden on screen — the name, text, n
 
 | Table | Contents |
 |---|---|
-| `lists` | id, name, shortname, color, icon, sort_order, archived, kind (`'bucket'` / `'section'`), parent_id, privacy, owner_id |
+| `lists` | id, name, shortname, color, icon, sort_order, archived, kind (`'bucket'` / `'section'`), parent_id, privacy, add_position, owner_id |
 | `list_items` | id, list_id (FK, CASCADE on delete), text, checked, note, attachments (JSON string), sort_order, privacy, shared_id, shared_group_id, owner_id |
 
 The `archived` column exists in the schema but list archival is not exposed in the UI.

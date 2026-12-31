@@ -199,6 +199,14 @@ contracts, plus calendar-sync.md for the Google Calendar mirror.
   - **Tip card**: a start on `.groups-tip-card` steps the
     announcements tip pager (`groupsTipStep`), clamped at both
     ends — no wrap.
+  - **Message bubble**: a start on a `.groups-message` inside the
+    real conversation's section (`.groups-conversation[data-group-id]`)
+    is consumed here and yielded to the bubble's own gesture —
+    swipe-to-reply, run by groups.js (see the sharing contract).
+    The announcements pane's bubbles are not conversation bubbles
+    (their section carries no group id) and keep the tab
+    behaviour, as does a start anywhere else in the conversation
+    pane — composer, log gaps, headers.
   - Anything else switches tabs through the visible-tab order,
     wrapping around.
 - A scoped calendar swipe steps by the current granularity through

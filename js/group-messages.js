@@ -21,7 +21,7 @@
 // helpers below to answer reads from the offline snapshot.
 //
 // Message  { id, author_id, author_name, text, sent_at, edited_at,
-//            updated_at }
+//            updated_at, reply_to? }
 //   author_id is immutable and never `created_by`: removal rewrites
 //   created_by to the creator, and a former member's words must stay
 //   theirs. author_name is the send-time snapshot of the author's
@@ -31,6 +31,12 @@
 //   time; merge is by id, display and prune order is (sent_at, id).
 //   updated_at carries edits through the reconcile (newer wins);
 //   edited_at is what a view may show, null until an edit lands.
+//   reply_to, when present, is { id, author_id, author_name, excerpt }:
+//   a snapshot of the replied-to message captured at send time — its
+//   id, its author's identity and a bounded excerpt of its words —
+//   stored on the reply itself, so the quote renders exactly as sent
+//   even if the original is later edited, deleted or pruned out of
+//   the retained window. Older messages simply carry no reply_to.
 //
 // Cursor   { member_id, up_to_at, up_to_id, updated_at }
 //   "Read everything up to (up_to_at, up_to_id) in log order."
@@ -67,6 +73,7 @@ export const MESSAGE_MAX_CHARS = 5000;
 export const MESSAGE_RATE_LIMIT = 20;      // sends per group per minute
 export const MESSAGE_RATE_WINDOW_MS = 60_000;
 export const MESSAGE_POLL_MS = 4_000;      // open-conversation poll
+export const REPLY_EXCERPT_MAX = 120;      // chars of the original a reply quotes
 
 /** An error a view can toast by code, never by parsing the message. */
 export function messageError(code, message, extra = {}) {
@@ -91,6 +98,34 @@ export function sortMessages(messages) {
  * truncating someone else's row on read would rewrite it on the next
  * upload.
  */
+/**
+ * A message's words as a quote carries them: one line, whitespace
+ * collapsed, bounded to REPLY_EXCERPT_MAX. The snapshot is taken at
+ * send time and never refreshed — it quotes what was replied to,
+ * not what the original may have become since.
+ */
+export function replyExcerpt(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, REPLY_EXCERPT_MAX);
+}
+
+/**
+ * A reply reference as the log may carry it, or null. The id is the
+ * reference; the rest is the denormalised snapshot a view renders
+ * when the original is gone. Anything malformed is dropped whole —
+ * a crafted file can neither smuggle an unbounded excerpt nor point
+ * a quote at a non-string id — while the message itself stands.
+ */
+export function sanitizeReplyRef(r) {
+  if (!r || typeof r !== 'object') return null;
+  if (typeof r.id !== 'string' || !r.id) return null;
+  return {
+    id: r.id,
+    author_id: typeof r.author_id === 'string' ? r.author_id : '',
+    author_name: typeof r.author_name === 'string' ? r.author_name : '',
+    excerpt: typeof r.excerpt === 'string' ? replyExcerpt(r.excerpt) : '',
+  };
+}
+
 export function sanitizeMessages(rows) {
   const out = [];
   for (const m of Array.isArray(rows) ? rows : []) {
@@ -99,6 +134,7 @@ export function sanitizeMessages(rows) {
     if (typeof m.author_id !== 'string' || !m.author_id) continue;
     if (typeof m.text !== 'string') continue;
     if (typeof m.sent_at !== 'string' || !m.sent_at) continue;
+    const replyTo = sanitizeReplyRef(m.reply_to);
     out.push({
       id: m.id,
       author_id: m.author_id,
@@ -107,6 +143,7 @@ export function sanitizeMessages(rows) {
       sent_at: m.sent_at,
       edited_at: typeof m.edited_at === 'string' ? m.edited_at : null,
       updated_at: typeof m.updated_at === 'string' && m.updated_at ? m.updated_at : m.sent_at,
+      ...(replyTo ? { reply_to: replyTo } : {}),
     });
   }
   return sortMessages(out);
@@ -410,10 +447,14 @@ export function createGroupMessaging(host) {
    * Send one message. opts.id makes the call idempotent — the same id
    * again returns the standing message (retrying it if it failed),
    * never a second copy; opts.onStaged(message) fires at staging, so a
-   * view renders optimistically before the network. Rejects with a
-   * coded error for the gates, and with the transport error (carrying
-   * messageId) when the upload fails — the message itself stays in
-   * the log as failed either way.
+   * view renders optimistically before the network. opts.reply is the
+   * quote snapshot the view captured when the reply was aimed (the
+   * target may since have been deleted — the snapshot is the quote),
+   * sanitised here like any row the log carries and stored on the
+   * message; a retry needs no second telling, the reference rides
+   * the row. Rejects with a coded error for the gates, and with the
+   * transport error (carrying messageId) when the upload fails — the
+   * message itself stays in the log as failed either way.
    */
   async function sendMessage(groupId, text, opts = {}) {
     const e = entryOrThrow(groupId);
@@ -429,6 +470,7 @@ export function createGroupMessaging(host) {
     const me = await joinedMe(groupId);
     assertRate(groupId, e, me);
     const at = now();
+    const replyTo = sanitizeReplyRef(opts.reply);
     const message = {
       id: opts.id || newId(),
       author_id: me.member_id,
@@ -437,6 +479,7 @@ export function createGroupMessaging(host) {
       sent_at: at,
       edited_at: null,
       updated_at: at,
+      ...(replyTo ? { reply_to: replyTo } : {}),
     };
     e.messages = sortMessages([...e.messages, message]);
     markCreated(e.messageIntents, message.id);

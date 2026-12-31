@@ -1480,6 +1480,10 @@ test('Swipe navigation: swipeScope routes a swipe by where it started', () => {
   assert(swipeScope({ calendar: false, tip: false }) === 'tab', 'explicit non-scope still switches tabs');
   assert(swipeScope({ calendar: true, tip: true }) === 'tip',
     'the scopes are disjoint subtrees; the tip tie-break only documents the order');
+  assert(swipeScope({ message: true }) === 'message',
+    'a swipe starting on a conversation bubble belongs to the bubble (swipe-to-reply)');
+  assert(swipeScope({ message: true, tip: true, calendar: true }) === 'message',
+    'the scopes are disjoint subtrees; the message tie-break only documents the order');
 });
 
 test('Swipe navigation: the calendar scope is the rendered content box plus a margin', () => {
@@ -3203,6 +3207,218 @@ test('list JSON export mirrors the active search filter', async () => {
 });
 
 // ===================================================================
+// 25e2. Item content copy — payload, privacy gate, wiring
+// ===================================================================
+test('itemCopyText composes the clipboard payload from text and note only', () => {
+  const utils = jsFiles['utils.js'];
+  const start = utils.indexOf('function itemCopyText');
+  const end = utils.indexOf('/** Copy an item\'s deep link', start);
+  assert(start !== -1 && end > start, 'itemCopyText not found in utils.js');
+  const itemCopyText = new Function(`${utils.slice(start, end)}; return itemCopyText;`)();
+  assert(itemCopyText('Buy milk', null) === 'Buy milk', 'text only when there is no note');
+  assert(itemCopyText('Buy milk', '') === 'Buy milk', 'an empty note adds nothing');
+  assert(itemCopyText('Buy milk', '   ') === 'Buy milk', 'a whitespace-only note adds nothing');
+  assert(itemCopyText('Buy milk', 'Oat, not cow') === 'Buy milk\nOat, not cow',
+    'the note follows the text after one line break');
+  assert(itemCopyText(null, null) === '', 'missing fields compose to an empty payload');
+  assert(!/id|sort|created/.test(itemCopyText('x', 'y')), 'no ids or metadata in the payload shape');
+});
+
+test('copyContentGated copies nothing when the privacy gate refuses', async () => {
+  const privacy = jsFiles['privacy.js'];
+  const start = privacy.indexOf('const _pendingContentCopies');
+  const end = privacy.indexOf('// The gate re-locking clears', start);
+  assert(start !== -1 && end > start, 'copyContentGated block not found in privacy.js');
+  const block = privacy.slice(start, end).replace('export async function copyContentGated', 'async function copyContentGated');
+  const make = (revealResult) => {
+    const calls = { reveal: [], clipboard: [], toasts: [] };
+    let releaseReveal;
+    const revealPrivacy = (key, opts) => {
+      calls.reveal.push([key, opts]);
+      if (revealResult === 'hang') return new Promise(res => { releaseReveal = () => res(true); });
+      return Promise.resolve(revealResult);
+    };
+    const copyContentGated = new Function('revealPrivacy', 'copyTextToClipboard', 'showToast', 't',
+      `${block}; return copyContentGated;`)(
+      revealPrivacy,
+      async (text) => { calls.clipboard.push(text); return true; },
+      (msg, kind) => { calls.toasts.push([msg, kind]); },
+      (k) => k);
+    return { calls, copyContentGated, release: () => releaseReveal && releaseReveal() };
+  };
+
+  // Masked + refusal: the gate is consulted with the item's key and
+  // its masked verdict, and nothing reaches the clipboard or a toast.
+  const refused = make(false);
+  assert(await refused.copyContentGated({ key: 'list_items:i1', masked: true, text: 'secret' }) === false,
+    'a refused copy resolves false');
+  assert(refused.calls.reveal.length === 1 && refused.calls.reveal[0][0] === 'list_items:i1'
+    && refused.calls.reveal[0][1].masked === true && refused.calls.reveal[0][1].rerender === false,
+    'a masked copy goes through revealPrivacy with rerender off');
+  assert(refused.calls.clipboard.length === 0, 'a refused copy writes nothing to the clipboard');
+  assert(refused.calls.toasts.length === 0, 'a refused copy shows no toast');
+
+  // Masked + pass: the real text is copied and the success toast fires.
+  const passed = make(true);
+  assert(await passed.copyContentGated({ key: 'todos:t1', masked: true, text: 'a\nb' }) === true,
+    'an unlocked copy resolves true');
+  assert(passed.calls.clipboard.join() === 'a\nb', 'the clipboard receives the exact payload');
+  assert(passed.calls.toasts.length === 1 && passed.calls.toasts[0][0] === 'common.copied'
+    && passed.calls.toasts[0][1] === 'success', 'the Copied toast fires once');
+
+  // Visible: no gate prompt (masked false) and the copy is direct.
+  const visible = make(true);
+  assert(await visible.copyContentGated({ key: 'habits:h1', masked: false, text: 'Run' }) === true,
+    'a visible copy resolves true');
+  assert(visible.calls.reveal[0][1].masked === false, 'a visible item passes masked:false to the gate');
+  assert(visible.calls.clipboard.join() === 'Run', 'a visible item copies directly');
+
+  // One copy per item at a time: a second call while the first is
+  // still at the gate is dropped, not queued.
+  const busy = make('hang');
+  const first = busy.copyContentGated({ key: 'todos:t9', masked: true, text: 'x' });
+  assert(await busy.copyContentGated({ key: 'todos:t9', masked: true, text: 'x' }) === false,
+    'a concurrent copy of the same item is dropped');
+  busy.release();
+  assert(await first === true && busy.calls.clipboard.length === 1, 'the first copy lands exactly once');
+});
+
+test('item content copy is wired into every item row cluster and delegation', () => {
+  const btn = (type) => `data-action="copy-item-content" data-content-type="${type}"`;
+  assert(jsFiles['todos.js'].includes(btn('todo')), 'the TODO actions cluster carries the copy-content button');
+  assert(jsFiles['habits.js'].includes(btn('habit')), 'the habit actions cluster carries the copy-content button');
+  assert(jsFiles['lists.js'].includes(btn('listitem')), 'the list item row carries the copy-content button');
+  assert((jsFiles['welcome.js'].match(/data-action="copy-item-content"/g) || []).length === 2,
+    'the Welcome focus rows (TODO + habit) carry it too');
+  // The glyph is clipboard-copy, not the plain copy of copy-to-personal:
+  // the two buttons sit in the same row cluster and were
+  // indistinguishable when both drew the overlapping-squares glyph.
+  assert(jsFiles['icons.js'].includes("'clipboard-copy':"), 'icons.js carries the clipboard-copy glyph');
+  assert(jsFiles['icons.js'].includes('<path d="M21 14H11"/><path d="m15 10-4 4 4 4"/>'),
+    'clipboard-copy is the real Lucide path data');
+  for (const f of ['todos.js', 'lists.js', 'habits.js', 'welcome.js']) {
+    const lines = jsFiles[f].split('\n').filter(l => l.includes('copy-item-content'));
+    assert(lines.length > 0 && lines.every(l => l.includes('clipboard-copy') && !l.includes('lucideIcon("copy"') && !l.includes("lucideIcon('copy'")),
+      `${f}: every copy-content button draws clipboard-copy, never plain copy`);
+  }
+  assert(jsFiles['todos.js'].includes('data-action="copy-todo-to-personal" data-id="${esc(td.id)}" title="${t(\'sharing.copy_to_personal\')}">${lucideIcon("copy",16)}'),
+    'copy-to-personal keeps the plain copy glyph');
+  for (const f of ['todos.js', 'lists.js', 'habits.js']) {
+    assert(jsFiles[f].includes('copyContentGated({'), `${f}: the handler runs the gated copy`);
+    assert(jsFiles[f].includes("t('common.copy_content')"), `${f}: the button label comes from i18n`);
+  }
+  assert(jsFiles['todos.js'].includes('window.copyTodoContent = async'), 'todos expose their copy handler');
+  assert(jsFiles['lists.js'].includes('window.copyListItemContent = async'), 'lists expose their copy handler');
+  assert(jsFiles['habits.js'].includes('window.copyHabitContent = async'), 'habits expose their copy handler');
+  assert(jsFiles['utils.js'].includes('window.copyItemContent = copyItemContent'),
+    'utils exposes the type dispatcher delegation calls');
+  const delegation = jsFiles['delegation.js'];
+  assert(delegation.includes("case 'copy-item-content': callWindow('copyItemContent', [el.dataset.contentType, getId(el), el]);"),
+    'delegation routes copy-item-content by content type');
+  const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
+  assert(allowed.includes("'copy-item-content': 1"), 'copying content is allowed in read-only mode, like copy link');
+  // One clipboard implementation: the fallback lives in utils only,
+  // and the list JSON export delegates to it instead of its own copy.
+  assert((jsFiles['utils.js'].match(/execCommand\('copy'\)/g) || []).length === 1,
+    'the textarea fallback exists once, in copyTextToClipboard');
+  assert(!jsFiles['lists.js'].includes('execCommand'), 'lists.js has no clipboard implementation of its own');
+  assert(jsFiles['lists.js'].includes('await copyTextToClipboard(text);'),
+    'copyListJsonText delegates to the shared clipboard helper');
+  for (const label of ['Copy content', 'Copier le contenu', 'Copiar contenido']) {
+    assert(jsFiles['i18n.js'].includes(`copy_content: '${label}'`), `i18n carries the button label: ${label}`);
+  }
+});
+
+test('copy-content success flashes a check glyph on the clicked button; failure does not', async () => {
+  // The handlers resolve the gate verdict so the dispatcher can tell
+  // a landed copy from a refused or failed one.
+  for (const f of ['todos.js', 'lists.js', 'habits.js']) {
+    assert(jsFiles[f].includes('return copyContentGated({'), `${f}: the copy handler returns the gate verdict`);
+  }
+  const utils = jsFiles['utils.js'];
+  const start = utils.indexOf('const COPY_CONTENT_DONE_MS');
+  const end = utils.indexOf('function highlightItem', start);
+  assert(start !== -1 && end > start, 'copy feedback block not found in utils.js');
+  const block = utils.slice(start, end);
+
+  // A fake button whose single icon svg lives in a mutable slot, so
+  // outerHTML swaps behave like the real DOM replacement.
+  const makeBtn = () => {
+    const original = '<svg class="lucide-icon" width="16" height="16">clipboard-copy</svg>';
+    const slot = { html: original };
+    const classes = new Set();
+    const svg = {
+      getAttribute: (n) => (n === 'width' ? '16' : null),
+      get outerHTML() { return slot.html; },
+      set outerHTML(v) { slot.html = v; },
+    };
+    return {
+      original, slot, classes,
+      isConnected: true,
+      classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) },
+      querySelector: () => svg,
+    };
+  };
+  const build = (handlerResult) => {
+    const timers = [];
+    const fakeSetTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    const lucideIcon = (name, size) => `<svg class="lucide-icon" width="${size}" height="${size}">${name}</svg>`;
+    const windowStub = {
+      copyTodoContent: async () => handlerResult,
+      copyListItemContent: async () => handlerResult,
+      copyHabitContent: async () => handlerResult,
+    };
+    const copyItemContent = new Function('window', 'lucideIcon', 'setTimeout',
+      `${block}; return copyItemContent;`)(windowStub, lucideIcon, fakeSetTimeout);
+    return { copyItemContent, timers };
+  };
+
+  // Success: glyph swaps to clipboard-check under the done class,
+  // and the 1200ms timer restores the original glyph and class.
+  {
+    const { copyItemContent, timers } = build(true);
+    const btn = makeBtn();
+    await copyItemContent('todo', 't1', btn);
+    assert(btn.slot.html.includes('clipboard-check'), 'success swaps the glyph to clipboard-check');
+    assert(btn.classes.has('copy-content-done'), 'success adds the done class');
+    assert(timers.length === 1 && timers[0].ms === 1200, 'the revert is scheduled for 1200ms');
+    timers[0].fn();
+    assert(btn.slot.html === btn.original, 'the timer restores the original glyph');
+    assert(!btn.classes.has('copy-content-done'), 'the timer removes the done class');
+  }
+  // Failure (gate refusal / clipboard failure resolve false): the
+  // button is untouched and no timer is scheduled.
+  {
+    const { copyItemContent, timers } = build(false);
+    const btn = makeBtn();
+    await copyItemContent('todo', 't1', btn);
+    assert(btn.slot.html === btn.original, 'failure leaves the glyph alone');
+    assert(!btn.classes.has('copy-content-done'), 'failure adds no done class');
+    assert(timers.length === 0, 'failure schedules no revert');
+  }
+  // A row that re-rendered mid-window: the stale timer fires against
+  // a detached button without throwing and without restoring into it.
+  {
+    const { copyItemContent, timers } = build(true);
+    const btn = makeBtn();
+    await copyItemContent('listitem', 'i1', btn);
+    btn.isConnected = false;
+    timers[0].fn();
+    assert(btn.slot.html.includes('clipboard-check'), 'a detached button is left as-is by the revert');
+    assert(!btn.classes.has('copy-content-done'), 'the done class is still cleaned up');
+  }
+  // Styling: the done tint is the app success variable, the pop is
+  // keyframed, and reduced motion keeps the swap but drops the pop.
+  const css = fs.readFileSync(STYLE_FILE, 'utf8');
+  assert(css.includes('.copy-content-done { color: var(--green); }'), 'the done tint uses var(--green)');
+  assert(css.includes('@keyframes copy-content-pop'), 'the pop keyframes exist');
+  const rm = css.slice(css.indexOf('.copy-content-done { color: var(--green); }'));
+  assert(/@media \(prefers-reduced-motion: reduce\) \{\s*\.copy-content-done svg \{ animation: none; \}/.test(rm),
+    'reduced motion disables the pop, keeping the glyph swap');
+  assert(jsFiles['icons.js'].includes("'clipboard-check':"), 'icons.js carries the clipboard-check glyph');
+});
+
+// ===================================================================
 // 25f. Shared list add action passes the clicked button element
 // ===================================================================
 test('Shared list add action passes clicked button element', () => {
@@ -4363,6 +4579,12 @@ test('All modal-overlay IDs referenced via getElementById exist somewhere', () =
     for (const m of content.matchAll(/id=(?:\\?["'])([^"']*Modal[^"']*)(?:\\?["'])/g)) {
       jsCreatedIds.add(m[1]);
     }
+    // Pattern C: a parameterised builder (openChessPromoModal) is
+    // created under the id its callers name — the destructured
+    // default and the call-site literals are creation sources too.
+    for (const m of content.matchAll(/modalId\s*[:=]\s*['"]([^'"]*Modal[^'"]*)['"]/g)) {
+      jsCreatedIds.add(m[1]);
+    }
   }
   const allDefinedIds = new Set([...htmlModalIds, ...jsCreatedIds]);
 
@@ -5067,6 +5289,52 @@ test('sw.js JS precache list matches source modules, with demo data explicit', (
   const stale = actual.filter(file => !expected.includes(file));
   assert(missing.length === 0, `sw.js missing JS precache entries: ${missing.join(', ')}`);
   assert(stale.length === 0, `sw.js has stale JS precache entries: ${stale.join(', ')}`);
+});
+
+test('sw-register reloads only on a SW update, never on first install', () => {
+  const src = fs.readFileSync(path.join(JS_DIR, 'sw-register.js'), 'utf-8');
+  // The controller snapshot must be taken before register() — after
+  // controllerchange the page is always controlled, so a later check
+  // cannot tell a first install from an update taking over.
+  const snapIdx = src.indexOf('hadController = !!navigator.serviceWorker.controller');
+  const regIdx = src.indexOf("register('sw.js')");
+  assert(snapIdx !== -1 && regIdx !== -1 && snapIdx < regIdx,
+    'sw-register.js must snapshot navigator.serviceWorker.controller before register()');
+  assert(src.includes('if (!hadController) return;'),
+    'sw-register.js controllerchange handler must skip the reload on first install');
+  assert(src.includes('if (reg) reg.update().catch(function () {});'),
+    'sw-register.js must guard reg.update() and swallow its rejection — registration is best-effort');
+});
+
+test('sw-register: a rejected update check surfaces nothing', async () => {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(JS_DIR, 'sw-register.js'), 'utf-8');
+  // Run the script against a navigator whose registration
+  // resolves but whose update check rejects: best-effort means
+  // the rejection is swallowed in the script, never an
+  // unhandled rejection in the page. (Before the fix the
+  // update() promise was dropped on the floor — its rejection
+  // escaped the register() chain's catch entirely.)
+  let unhandled = null;
+  const onUnhandled = reason => { unhandled = reason; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    vm.runInNewContext(src, {
+      navigator: {
+        serviceWorker: {
+          controller: {},
+          register: () => Promise.resolve({ update: () => Promise.reject(new Error('update check failed')) }),
+          addEventListener: () => {},
+        },
+      },
+      location: { reload: () => {} },
+    });
+    await new Promise(r => setTimeout(r, 50));
+    assert(unhandled === null,
+      `a rejected reg.update() must not surface as an unhandled rejection (got ${unhandled})`);
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
 });
 
 test('Drive sharing invite code encodes folder id in DLC1 envelope', () => {
@@ -12439,6 +12707,203 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       db.close();
     });
 
+    // ===================================================================
+    // PER-BUCKET ADD POSITION (2.43.0) — the pure half, the column, the
+    // migration, and the two surfaces' wiring. Habits and Memory are
+    // excluded by design: due-date order and the review queue leave
+    // nothing for a landing spot to decide.
+    // ===================================================================
+    test('add position: pure helpers resolve the setting and the landing sort', async () => {
+      const ap = await import(pathToFileURL(path.join(JS_DIR, 'add-position-pure.js')).href);
+      assert(ap.normalizeAddPosition('top') === 'top' && ap.normalizeAddPosition('bottom') === 'bottom',
+        'the two explicit positions pass through');
+      for (const v of [null, undefined, '', 'TOP', 'inherit', 0, {}]) {
+        assert(ap.normalizeAddPosition(v) === null, 'anything else must read as unset');
+      }
+      assert(ap.bucketAddPosition({ add_position: 'top' }, 'bottom') === 'top',
+        'a set bucket wins over the surface default');
+      assert(ap.bucketAddPosition({}, 'bottom') === 'bottom' && ap.bucketAddPosition(null, 'top') === 'top',
+        'an unset bucket falls back to the surface default');
+      assert(ap.bucketAddPosition({ add_position: 'sideways' }, 'bottom') === 'bottom',
+        'a value the app cannot mean falls back too');
+
+      const items = [{ sort_order: 3 }, { sort_order: -2 }, { sort_order: 7 }, {}];
+      assert(ap.addPositionSortOrder(items, 'top') === -3, 'top lands one below the current minimum');
+      assert(ap.addPositionSortOrder(items, 'bottom') === 8, 'bottom lands one above the current maximum');
+      assert(ap.addPositionSortOrder([], 'top') === 0 && ap.addPositionSortOrder([], 'bottom') === 0,
+        'an empty bucket starts at 0 either way');
+      // The defaults reproduce the historic formulas exactly on a
+      // non-empty bucket: Lists appended max + 1, TODOs prepended min − 1.
+      const orders = items.map(i => i.sort_order || 0);
+      assert(ap.addPositionSortOrder(items, 'bottom') === Math.max(...orders) + 1,
+        'bottom is the historic Lists append');
+      assert(ap.addPositionSortOrder(items, 'top') === Math.min(...orders) - 1,
+        'top is the historic TODO prepend');
+    });
+
+    test('add position: column and migration 2.43.0 on both backends, excluded surfaces untouched', async () => {
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      for (const table of ['lists', 'todo_categories']) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(start >= 0, `schema.sql missing ${table}`);
+        const ddl = schema.slice(start, schema.indexOf(');', start));
+        assert(/\n {2}add_position TEXT,/.test(ddl), `${table} must carry a nullable add_position column`);
+        assert(!/add_position TEXT[^,\n]*CHECK/.test(ddl) && !ddl.includes('add_position TEXT DEFAULT'),
+          `${table}.add_position must not carry a CHECK or a default — NULL is the surface default`);
+      }
+      for (const table of ['habit_categories', 'flashcard_decks']) {
+        const start = schema.indexOf(`CREATE TABLE IF NOT EXISTS ${table} (`);
+        assert(!schema.slice(start, schema.indexOf(');', start)).includes('add_position'),
+          `${table} is not manually ordered, so it gets no add_position column`);
+      }
+      const local = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(local.includes("'2.43.0':"), 'local migrations must include 2.43.0');
+      assert(local.includes('ALTER TABLE lists ADD COLUMN add_position TEXT;')
+        && local.includes('ALTER TABLE todo_categories ADD COLUMN add_position TEXT;'),
+        'the local migration must add add_position to both bucket tables');
+      assert(!/2\.43\.0[\s\S]*?UPDATE (lists|todo_categories)/.test(local),
+        'no backfill — NULL already means the historic behaviour');
+      const driveSrc = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'drive-migrations.js'), 'utf-8');
+      assert(driveSrc.includes("'2.43.0':"), 'drive migrations must include 2.43.0');
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/add-position-pure.js'"),
+        'sw.js precache must include add-position-pure.js, or the PWA won\'t boot offline');
+
+      const { DRIVE_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+      const store = {
+        lists: [
+          { id: 'keep-top', add_position: 'top' },
+          { id: 'keep-bottom', add_position: 'bottom' },
+          { id: 'keep-null', add_position: null },
+          { id: 'scrub-word', add_position: 'middle' },
+          { id: 'scrub-number', add_position: 1 },
+          { id: 'missing', name: 'no key at all' },
+        ],
+        todo_categories: [{ id: 'c1', add_position: 'bottom' }, { id: 'c2', add_position: 'up' }],
+        settings: [{ key: 'schema_version', value: '2.42.0' }],
+      };
+      await DRIVE_MIGRATIONS['2.43.0'](store);
+      const listsById = Object.fromEntries(store.lists.map(r => [r.id, r]));
+      assert(listsById['keep-top'].add_position === 'top' && listsById['keep-bottom'].add_position === 'bottom',
+        'real settings survive the Drive migration');
+      assert(listsById['keep-null'].add_position === null, 'an explicit null stays null');
+      assert(listsById['scrub-word'].add_position === null && listsById['scrub-number'].add_position === null,
+        'values the app cannot mean scrub to null, which is how it read them anyway');
+      assert(!('add_position' in listsById.missing), 'missing stays missing');
+      assert(store.todo_categories[0].add_position === 'bottom' && store.todo_categories[1].add_position === null,
+        'todo_categories scrub the same way');
+      assert(store.settings[0].value === '2.42.0', 'the migration must never touch schema_version');
+      await DRIVE_MIGRATIONS['2.43.0']({});
+      await DRIVE_MIGRATIONS['2.43.0']({ lists: null, todo_categories: 'nope' });
+
+      let Database;
+      try {
+        ({ Database } = await import('bun:sqlite'));
+      } catch {
+        console.log('  (skip: bun:sqlite unavailable for the local half of 2.43.0)');
+        return;
+      }
+      const { LOCAL_MIGRATIONS } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'local-migrations.js')).href);
+      const db = new Database(':memory:');
+      db.exec('CREATE TABLE lists (id TEXT PRIMARY KEY, name TEXT);');
+      db.exec('CREATE TABLE todo_categories (id TEXT PRIMARY KEY, name TEXT);');
+      db.exec("INSERT INTO lists VALUES ('l1', 'keep me');");
+      db.exec(LOCAL_MIGRATIONS['2.43.0']);
+      for (const table of ['lists', 'todo_categories']) {
+        const col = db.prepare(`PRAGMA table_info(${table})`).all().find(c => c.name === 'add_position');
+        assert(col && col.type === 'TEXT' && col.notnull === 0 && col.dflt_value === null,
+          `${table}.add_position must be nullable TEXT with no default`);
+      }
+      const row = db.prepare("SELECT name, add_position FROM lists WHERE id = 'l1'").get();
+      assert(row.name === 'keep me' && row.add_position === null,
+        'existing rows keep their data and start on the surface default');
+      db.close();
+    });
+
+    test('add position: quick-add wiring on Lists and TODOs, nowhere else', () => {
+      const listsSrc = fs.readFileSync(path.join(JS_DIR, 'lists.js'), 'utf-8');
+      const todosSrc = fs.readFileSync(path.join(JS_DIR, 'todos.js'), 'utf-8');
+      const habitsSrc = fs.readFileSync(path.join(JS_DIR, 'habits.js'), 'utf-8');
+      const flashSrc = fs.readFileSync(path.join(JS_DIR, 'flashcards.js'), 'utf-8');
+      const delegationSrc = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+      // Each quick-add reads its bucket's setting with its own historic
+      // default: Lists bottom, TODOs top. Share-from-add is the same
+      // quick-add row, so its pointer lands by the same rule.
+      assert(listsSrc.includes("bucketAddPosition(listRow, 'bottom')"),
+        'lists quick-add must read the bucket setting with the bottom default');
+      assert(listsSrc.includes("bucketAddPosition(listObj, 'bottom')"),
+        'lists share-from-add must land by the same rule');
+      assert(todosSrc.includes("bucketAddPosition(cat, 'top')"),
+        'todos quick-add (and share-from-add) must read the category setting with the top default');
+      assert((todosSrc.match(/addPositionSortOrder\(pendingTodos, bucketAddPosition\(cat, 'top'\)\)/g) || []).length === 2,
+        'both todos creation paths — quick-add and share-from-add — must use the rule');
+      // The header entry on both surfaces; TODOs skip protected rows,
+      // whose add_position could never stick (the privacy rule).
+      assert(listsSrc.includes("addPositionBtn(list, 'bottom', 'toggle-list-add-position'"),
+        'the lists bucket header must carry the add-position entry');
+      assert(todosSrc.includes("cat.is_protected ? '' : addPositionBtn(cat, 'top', 'toggle-todo-add-position'"),
+        'the todos header entry must skip protected categories');
+      // The flips write the bucket row through the adapter, behind a
+      // per-bucket pending set (AGENTS 1.2).
+      assert(listsSrc.includes("from('lists').update({ add_position: next })") && listsSrc.includes('_pendingAddPosition'),
+        'the lists flip must update the row behind the pending set');
+      assert(todosSrc.includes("from('todo_categories').update({ add_position: next })") && todosSrc.includes('_pendingAddPosition'),
+        'the todos flip must update the row behind the pending set');
+      assert(delegationSrc.includes("case 'toggle-list-add-position': callWindow('toggleListAddPosition'")
+        && delegationSrc.includes("case 'toggle-todo-add-position': callWindow('toggleTodoAddPosition'"),
+        'delegation must route both header actions');
+      // Excluded surfaces grow nothing.
+      assert(!habitsSrc.includes('add_position') && !habitsSrc.includes('addPosition'),
+        'habits are ordered by due date — no add-position setting');
+      assert(!flashSrc.includes('add_position') && !flashSrc.includes('addPosition'),
+        'flashcards are ordered by the review queue — no add-position setting');
+      // Both labels exist in all three languages.
+      const i18nSrc = fs.readFileSync(path.join(JS_DIR, 'i18n.js'), 'utf-8');
+      assert((i18nSrc.match(/add_position_top:/g) || []).length === 3
+        && (i18nSrc.match(/add_position_bottom:/g) || []).length === 3,
+        'add_position labels must exist in EN, FR and ES');
+    });
+
+    test('add position: the field round-trips through backup restore paths', async () => {
+      const { createDemoAdapter } =
+        await import(pathToFileURL(path.join(__dirname, '..', 'js', 'adapters', 'demo.js')).href);
+      const { materializeDemoCategories } =
+        await import(pathToFileURL(path.join(JS_DIR, 'demo-categories.js')).href);
+      // Backup exports whole rows (BACKUP_TABLES in main.js enumerates
+      // both bucket tables), so the field rides with no list to update;
+      // what has to be proven is that the restore paths keep it.
+      const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
+      const backupTables = mainSrc.slice(mainSrc.indexOf('const BACKUP_TABLES'), mainSrc.indexOf('];', mainSrc.indexOf('const BACKUP_TABLES')));
+      assert(backupTables.includes("'lists'") && backupTables.includes("'todo_categories'"),
+        'backup must enumerate both bucket tables');
+
+      const adapter = createDemoAdapter({
+        lists: [{ id: 'l1', name: 'A', add_position: 'top' }, { id: 'l2', name: 'B' }],
+        todo_categories: [{ id: 'c1', name: 'Work', kind: 'bucket', parent_id: null, add_position: 'bottom' }],
+        settings: [],
+      });
+      const { data: lists } = await adapter.from('lists').select('*');
+      assert(lists.find(r => r.id === 'l1').add_position === 'top',
+        'a restored list keeps its setting');
+      assert(!('add_position' in lists.find(r => r.id === 'l2')),
+        'a restored list without the field stays without it — absent is the default');
+      const { error } = await adapter.from('lists').update({ add_position: 'bottom' }).eq('id', 'l2');
+      assert(!error, 'the flip write must succeed on the demo adapter');
+      const { data: flipped } = await adapter.from('lists').select('add_position').eq('id', 'l2').single();
+      assert(flipped.add_position === 'bottom', 'the flipped value reads back');
+
+      // Category tables are reinstated verbatim on a demo restore
+      // (materializeDemoCategories, preserve path) — the field rides.
+      const store = { todo_categories: [], habit_categories: [], flashcard_decks: [] };
+      materializeDemoCategories(store, {
+        todo_categories: [{ id: 'bk-c1', name: 'Work', kind: 'bucket', parent_id: null, sort_order: 0, add_position: 'top' }],
+      }, { preserveTables: ['todo_categories', 'habit_categories', 'flashcard_decks'] });
+      assert(store.todo_categories.find(r => r.id === 'bk-c1')?.add_position === 'top',
+        'a restored category keeps its setting through materialization');
+    });
+
     test('server: a fresh database is stamped current, not replayed from 1.0.0', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf-8');
       // schema.sql builds a fresh database at today's shape. Stamping it
@@ -12975,8 +13440,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const mainSrc = fs.readFileSync(path.join(JS_DIR, 'main.js'), 'utf-8');
       assert(mainSrc.includes("!parseDeepLink(window.location.hash)"),
         'the login gate must not replaceState #login over a deep-link hash');
-      assert(mainSrc.includes('switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH)'),
-        'the initial switchView must skip its hash sync when the hash is a deep link or the Tips view link');
+      assert(mainSrc.includes('switchView(savedView, isSettingsHash || !!parseDeepLink(location.hash) || location.hash === ANNOUNCE_TIPS_HASH || !!parseGamesHash(location.hash) || !!parseGroupGameHash(location.hash))'),
+        'the initial switchView must skip its hash sync when the hash is a deep link, the Tips view link, a per-game view link or a group-game view link');
       assert(mainSrc.includes('switchView(view, true);'),
         'navigateToItem must keep the deep-link hash instead of replacing it with #<view>');
     });
@@ -20506,6 +20971,50 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(retried2.status === 'sent' && retried2.sent_at === failed2.sent_at,
       'back to joined, the author retries and it lands, same send time');
 
+    // Replies: the quote snapshot rides the reply itself — target id,
+    // author identity, a bounded one-line excerpt — frozen at send,
+    // so the original's fate cannot touch it.
+    clock = T(12);
+    const target = await other.sendMessage('g', '  multi\nline   words ' + 'y'.repeat(200));
+    const reply = await self.sendMessage('g', 'answering you', {
+      reply: { id: target.id, author_id: target.author_id, author_name: target.author_name, excerpt: gm.replyExcerpt(target.text) },
+    });
+    assert(reply.reply_to?.id === target.id && reply.reply_to.author_id === 'other'
+      && reply.reply_to.excerpt.length === gm.REPLY_EXCERPT_MAX && !reply.reply_to.excerpt.includes('\n'),
+      'a reply stores the target id, its author and a bounded one-line excerpt');
+    assert(gm.replyExcerpt('  a\n\n b\t c ') === 'a b c', 'the excerpt collapses whitespace to one line');
+    const plain = await self.sendMessage('g', 'no quote here');
+    assert(!('reply_to' in plain), 'a message without a reply carries no reply_to at all');
+    const crafted = await self.sendMessage('g', 'crafted', { reply: { id: 42, excerpt: 'x'.repeat(900) } });
+    assert(!('reply_to' in crafted), 'a non-string target id drops the reference, never the message');
+    const fat = await self.sendMessage('g', 'fat excerpt',
+      { reply: { id: target.id, author_id: 'other', author_name: 'Other', excerpt: 'z'.repeat(900) } });
+    assert(fat.reply_to.excerpt.length === gm.REPLY_EXCERPT_MAX, 'a smuggled excerpt is re-bounded at the send gate');
+    // The sanitize gate on read: a valid reference survives (excerpt
+    // re-bounded), a malformed one is dropped and the row stands.
+    const [keptRef] = gm.sanitizeMessages([{ ...row('s1', 'other', 13),
+      reply_to: { id: 'm3', author_id: 'creator', author_name: 'Creator', excerpt: 'q'.repeat(300) } }]);
+    assert(keptRef.reply_to?.id === 'm3' && keptRef.reply_to.excerpt.length === gm.REPLY_EXCERPT_MAX,
+      'a downloaded reply reference survives sanitize, excerpt re-bounded');
+    const [droppedRef] = gm.sanitizeMessages([{ ...row('s2', 'other', 13), reply_to: { author_id: 'creator' } }]);
+    assert(!('reply_to' in droppedRef) && droppedRef.id === 's2',
+      'a downloaded reference without an id is dropped, the row stands');
+    // The original is deleted; the quote is untouched.
+    await other.deleteMessage('g', target.id);
+    assert(self.getMessages('g').find(m => m.id === reply.id).reply_to.excerpt === reply.reply_to.excerpt,
+      'deleting the original leaves the reply\'s snapshot intact');
+    // A failed reply send retries with its reference still on the row.
+    failFlush = true;
+    const failErr = await errOf(self.sendMessage('g', 'reply that fails',
+      { reply: { id: 'm3', author_id: 'creator', author_name: 'Creator', excerpt: 'words' } }));
+    failFlush = false;
+    const failedReply = self.getMessages('g').find(m => m.id === failErr.messageId);
+    assert(failedReply.status === 'failed' && failedReply.reply_to?.id === 'm3',
+      'a failed reply keeps its reference while it waits');
+    const retriedReply = await self.retryMessage('g', failErr.messageId);
+    assert(retriedReply.status === 'sent' && retriedReply.reply_to?.id === 'm3',
+      'the retry carries the same reference, no second telling');
+
     // Delete: author or creator, hard, no tombstone; failure restores.
     assert((await errOf(other.deleteMessage('g', 'fixed')))?.code === 'message_forbidden',
       'a third member cannot delete my message');
@@ -20867,8 +21376,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     const groups = jsFiles['groups.js'], delegation = jsFiles['delegation.js'];
     assert(groups.includes("['messages', 'message-square', 'groups.subview_messages']")
-      && groups.includes("['items', 'routing', 'messages', 'members']"),
-      'Messages is the fourth subview');
+      && groups.includes("['games', 'board-games', 'groups.subview_games']")
+      && groups.includes("['items', 'routing', 'messages', 'members', 'games']"),
+      'Messages and Games are subviews of every real group');
     assert(groups.includes('groups-message-bubble') && groups.includes('SEEN_NAMES_MAX = 3')
       && groups.includes('SEEN_AVATARS_MAX = 5') && groups.includes('groupsMessageSeen')
       && delegation.includes("'groups-message-seen'"),
@@ -20883,10 +21393,13 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(groups.includes('startMessagePolling') && groups.includes('stopMessagePolling')
       && jsFiles['main.js'].includes('syncGroupConversation(); // the 4s message poll'),
       'the 4s poll lives and dies with the open pane, tab switches included');
-    assert(groups.includes('document.title = total') && groups.includes("querySelector('.tab-badge')")
-      && groups.includes('unreadBadgeText(total)') && groups.includes('groups-list-item-unread')
+    assert(groups.includes('document.title = badgeTotal') && groups.includes("querySelector('.tab-badge')")
+      && groups.includes('unreadBadgeText(badgeTotal)') && groups.includes('groups-list-item-unread')
+      && !groups.includes('groups-list-item-yourmove') && groups.includes('groupYourMoveGames')
+      && groups.includes('spokenCountLabel(unread, games.length)') && groups.includes('unreadBadgeText(rowTotal)')
+      && groups.includes('perGroup.set(group.id')
       && !groups.includes("(${total})` : t('nav.groups')"),
-      'unread speaks on the row, a chip on the tab and the title — never in the label');
+      'unread and your-move merge into one chip on the row, the tab and the title — never in the label');
     assert(!jsFiles['welcome.js'].includes('getMessages') && !jsFiles['welcome.js'].includes('getUnreadCount'),
       'no Welcome surface for messages, count or word');
     for (const code of ['message_empty', 'message_too_long', 'message_rate_limited', 'message_forbidden', 'message_not_found']) {
@@ -20903,6 +21416,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const allowed = delegation.slice(delegation.indexOf('READ_ONLY_ALLOWED'), delegation.indexOf('function readOnlyAllows'));
     assert(allowed.includes("'groups-messages-jump': 1") && !allowed.includes('groups-message-send')
       && !allowed.includes('groups-message-delete'), 'read-only may jump, never write');
+    // Replies: the button rides the one actions row (hover-revealed
+    // with edit and delete on desktop), the aim is a bar painted in
+    // place over the composer — never a wholesale composer repaint —
+    // and the bubble renders the stored snapshot, excerpt escaped.
+    for (const action of ['groups-message-reply', 'groups-message-reply-cancel', 'groups-message-quote-jump']) {
+      assert(delegation.includes(`'${action}'`), `delegation routes ${action}`);
+    }
+    assert(allowed.includes("'groups-message-quote-jump': 1") && !allowed.includes("'groups-message-reply': 1")
+      && !allowed.includes('groups-message-reply-cancel'), 'read-only may jump to a quote, never aim one');
+    assert(groups.includes("lucideIcon('reply'") && groups.includes('groups-message-quote')
+      && groups.includes('esc(message.reply_to.excerpt)') && groups.includes('_quoteAuthorName')
+      && groups.includes('_replyBarHtml') && groups.includes('_paintReplyBar')
+      && groups.includes('...(reply ? { reply } : {})') && groups.includes('groupsMessageQuoteJump'),
+      'reply button, snapshot quote, composer bar and jump are all wired');
+    assert(groups.includes('groups-message-reply-gutter') && groups.includes('REPLY_SWIPE_THRESHOLD_PX = 64')
+      && groups.includes('_onBubbleTouchMove') && groups.includes("closest('.groups-conversation[data-group-id]')")
+      && jsFiles['main.js'].includes("scope === 'message'") && jsFiles['utils.js'].includes('message = false'),
+      'swipe-to-reply: the bubble drag, its gutter, and the one swipe decision yielding the bubble scope');
+    assert(styleCss.includes('.groups-conversation .groups-message{touch-action:pan-y;}'),
+      'conversation rows hand vertical travel to the scroll and keep horizontal travel for the drag');
     assert(groups.includes('state.readOnlyMode') && groups.includes('messages_read_only'),
       'the composer says read-only instead of failing on send');
     const convCode = groups.slice(groups.indexOf('// ── Conversation ──'), groups.indexOf('/** Switch the detail subview'));
@@ -20945,13 +21478,137 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'name truncates, counts shed in order, long names cannot widen the slider');
   });
 
+  test('group conversation UI: the Messages subview button wears the unread chip', () => {
+    const groups = jsFiles['groups.js'];
+    // The render: the chip rides inside the Messages button alone,
+    // empty and hidden, carrying its group id — the same shape the
+    // Group tab's badge is born with.
+    const subStart = groups.indexOf('function groupSubviewHtml');
+    const subEnd = groups.indexOf('\nfunction ', subStart + 1);
+    const subSrc = groups.slice(subStart, subEnd > 0 ? subEnd : subStart + 3000);
+    assert(subSrc.includes("key === 'messages'") && subSrc.includes('class="tab-badge"')
+      && subSrc.includes('tab-badge-num') && subSrc.includes('data-group-id="${esc(groupId)}"')
+      && subSrc.includes('hidden'),
+      'the Messages subview button renders the tab-badge chip, its group id aboard');
+    assert(groups.includes('${groupSubviewHtml(selected.id)}'),
+      'the detail render hands the subview row the selected group');
+    // The painter: updateGroupUnreadCounts fills the chip from the
+    // engine's count for the chip's own group — the one derivation
+    // behind the row pill and the tab badge, never a second path —
+    // and hides it at zero. Messages only: the your-move state is
+    // painted on the Games chip and the row chip, never into this one.
+    const paintStart = groups.indexOf('export function updateGroupUnreadCounts');
+    const paintEnd = groups.indexOf('\nfunction ', paintStart + 1);
+    const paintSrc = groups.slice(paintStart, paintEnd > 0 ? paintEnd : paintStart + 6000);
+    const chipAt = paintSrc.indexOf('[data-subview="messages"] .tab-badge');
+    assert(chipAt >= 0, 'the unread pass paints the subview chip');
+    const chipEnd = paintSrc.indexOf('\n  }\n', chipAt);
+    const chipSrc = paintSrc.slice(chipAt, chipEnd > 0 ? chipEnd : chipAt + 800);
+    assert(chipSrc.includes('getUnreadCount?.(subChip.dataset.groupId)')
+      && chipSrc.includes('unreadBadgeText(count)') && chipSrc.includes('subChip.hidden = !count')
+      && chipSrc.includes("t('groups.messages_unread_one')") && chipSrc.includes("t('groups.messages_unread', count)"),
+      'the chip shows the engine count for its group, capped like the tab chip, hidden at zero, spoken in the standing wording');
+    assert(!chipSrc.includes('groupYourMoveGames') && !chipSrc.includes('yourMove'),
+      'the chip counts messages only — no your-move folded in');
+    // The paint: one chip style, two homes — the subview chip is the
+    // tab badge's own CSS, overlaid on the button's corner so the
+    // row never shifts when it comes and goes.
+    assert(styleCss.includes('.view-tab .tab-badge,.groups-subviews .tab-badge')
+      && styleCss.includes('.groups-subviews .filter-btn{position:relative;}')
+      && styleCss.includes('.groups-subviews .tab-badge{top:-6px;right:-4px;}'),
+      'the subview chip reuses the tab-badge style, a corner overlay on the button');
+  });
+
+  test('group counts: one derivation paints the merged row chip, the Games subview badge and the switcher badges', async () => {
+    const groups = jsFiles['groups.js'];
+    const gc = jsFiles['group-chess.js'];
+    // The render: the row carries ONE chip (the summed count, born
+    // capped and spoken in two parts) and no your-move pill; the
+    // subview row renders a chip on the Games button beside the
+    // Messages one, each carrying its group id.
+    const rowSrc = groups.slice(groups.indexOf('function groupListItemHtml'), groups.indexOf('/** Render the Group tab.'));
+    assert(rowSrc.includes('groups-list-item-unread') && !rowSrc.includes('yourmove')
+      && rowSrc.includes('unreadBadgeText(rowTotal)') && rowSrc.includes('spokenCountLabel(unread, games)')
+      && rowSrc.includes('groupYourMoveGames(group, _myMemberId).length'),
+      'the row renders one merged chip — unread plus pending games, capped, spoken in parts — and no pill');
+    const subStart = groups.indexOf('function groupSubviewHtml');
+    const subSrc = groups.slice(subStart, groups.indexOf('\nfunction ', subStart + 1));
+    assert(subSrc.includes("key === 'messages' || key === 'games'") && subSrc.includes('data-group-id="${esc(groupId)}"'),
+      'the Games subview button renders its chip beside the Messages one');
+    // The painter: one per-group { unread, games } pair feeds the
+    // row chip (the sum), the tab total (the sums of both halves)
+    // and the two deeper badges (the games half) — and the spoken
+    // label everywhere is the one two-part composer.
+    const paintStart = groups.indexOf('export function updateGroupUnreadCounts');
+    const paintEnd = groups.indexOf('\nfunction ', paintStart + 1);
+    const paintSrc = groups.slice(paintStart, paintEnd > 0 ? paintEnd : paintStart + 9000);
+    assert(paintSrc.includes('perGroup.set(group.id, { unread, games })')
+      && paintSrc.includes('yourMoveTotal += games.length')
+      && paintSrc.includes('pill.textContent = unreadBadgeText(rowTotal)')
+      && paintSrc.includes('pill.hidden = !rowTotal')
+      && paintSrc.includes("spokenCountLabel(unread, games.length)")
+      && paintSrc.includes('spokenCountLabel(total, yourMoveTotal)'),
+      'the counts pass derives the pair once and paints row, tab and title from it');
+    // Level 1: the Games chip reads the pair's games half for its
+    // own group and stands down while its subview is open.
+    const gamesChipAt = paintSrc.indexOf('[data-subview="games"] .tab-badge');
+    assert(gamesChipAt >= 0, 'the counts pass paints the Games subview chip');
+    const gamesChipSrc = paintSrc.slice(gamesChipAt, paintSrc.indexOf('const badgeTotal', gamesChipAt));
+    assert(gamesChipSrc.includes('perGroup.get(gamesChip.dataset.groupId)')
+      && gamesChipSrc.includes("_groupSubview === 'games'")
+      && gamesChipSrc.includes("t('groups.games_badge_one')") && gamesChipSrc.includes("t('groups.games_badge_many', count)"),
+      'the Games chip shows the pending-game count for its group, hidden inside its own subview, spoken as games waiting');
+    // Level 2: the switcher badges repaint from the same pair,
+    // skipping the game on screen.
+    assert(paintSrc.includes("querySelector('#groupsView .groups-group-games')")
+      && paintSrc.includes('groupGamesActiveGame()')
+      && paintSrc.includes('games.includes(btn.dataset.game)'),
+      'the counts pass repaints the open pane’s switcher badges from the same derivation');
+    // The panes render their badges with the switcher, from the
+    // same derivation, the viewed game excepted — all three
+    // switchers, since each pane repaints the shared section when
+    // its game is active — and the solo pane, whose opponent
+    // answers on the spot, renders none.
+    assert(gc.includes('_switchBadgeHtml') && gc.includes('groupYourMoveGames(group, _ctx.memberId)')
+      && gc.includes('switchBadgeHtml(mine.includes(name) && name !== _effectiveGame())')
+      && jsFiles['group-games.js'].includes('export function yourMoveGames'),
+      'the chess switcher renders a badge per awaiting game, the one on screen (the effective game) excepted, off the shared derivation');
+    assert(jsFiles['group-backgammon.js'].includes("switchBadgeHtml(mine.includes(name) && name !== 'backgammon')")
+      && jsFiles['group-tarot.js'].includes("switchBadgeHtml(mine.includes(name) && name !== 'tarot')")
+      && jsFiles['group-backgammon.js'].includes('yourMoveGames(') && jsFiles['group-tarot.js'].includes('yourMoveGames('),
+      'the backgammon and tarot switchers render the same badges when their pane paints the section');
+    assert((jsFiles['games.js'].match(/switchBadgeHtml/g) || []).length === 1,
+      'the solo module only defines the badge helper — its own switcher never calls it');
+    assert(styleCss.includes('.groups-group-games .games-switch .tab-badge{top:-6px;right:-4px;}')
+      && styleCss.includes('.groups-group-games .games-switch .filter-btn{position:relative;}')
+      && !styleCss.includes('.groups-list-item-yourmove'),
+      'the switcher badge is the tab-badge on the button’s corner; the dead pill style is gone');
+    // The derivation counts games, not groups: two games of one
+    // group awaiting the same viewer contribute two.
+    const { groupYourMoveGames } = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const canned = (actor) => ({ state: 'ok', record: { game: { id: 'x' } }, pendingActor: actor });
+    const before = stateMod.sharing;
+    stateMod.sharing = { getGroupGame: (gid, game) => ({
+      chess: canned('me'), backgammon: canned('me'), tarot: canned('them'),
+    })[game] };
+    const pairGroup = { id: 'g', members: [
+      { member_id: 'me', status: 'joined' }, { member_id: 'them', status: 'joined' },
+    ] };
+    assert(JSON.stringify(groupYourMoveGames(pairGroup, 'me')) === '["chess","backgammon"]',
+      'two games of one group awaiting the viewer count as two');
+    assert(groupYourMoveGames(pairGroup, 'them').length === 1,
+      'and the other member counts only the game awaiting them');
+    stateMod.sharing = before;
+  });
+
   test('announcements: bundled content, reader state, unread and tip order', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // Bundled, not fetched: the module names no URL and no transport.
     const src = jsFiles['announcements.js'];
     assert(!src.includes('fetch(') && !src.includes('XMLHttpRequest') && !src.includes('WebSocket'),
       'announcements ship with the app — no network read, ever');
-    assert(m.ANNOUNCEMENTS.length >= 1 && m.TIPS.length === 4, 'the first announcement and the four first tips');
+    assert(m.ANNOUNCEMENTS.length === 2 && m.TIPS.length === 7, 'the two announcements and the seven first tips');
     for (const a of m.ANNOUNCEMENTS) {
       assert(a.id && a.sent_at && !Number.isNaN(Date.parse(a.sent_at)), 'announcement: stable id and a release-date stamp');
       for (const lang of ['en', 'fr', 'es']) assert(a.text[lang]?.length > 20, `announcement text in ${lang}`);
@@ -20965,9 +21622,59 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       for (const lang of ['en', 'fr', 'es']) {
         assert(tip.title[lang] && tip.text[lang], `tip ${tip.id} speaks ${lang}`);
       }
-      assert(['drag', 'link', 'itemdrag', 'birthday'].includes(tip.scene), `tip ${tip.id} names a drawn scene`);
+      assert(['drag', 'link', 'itemdrag', 'birthday', 'privacy', 'swipe', 'event'].includes(tip.scene), `tip ${tip.id} names a drawn scene`);
     }
-    assert(m.TIPS[0].id === 'drag-buckets' && m.TIPS[1].id === 'markdown-link' && m.TIPS[2].id === 'drag-items' && m.TIPS[3].id === 'add-birthday', 'the four decided tips, in order');
+    assert(m.TIPS[0].id === 'drag-buckets' && m.TIPS[1].id === 'markdown-link' && m.TIPS[2].id === 'drag-items' && m.TIPS[3].id === 'add-birthday' && m.TIPS[4].id === 'hide-and-biometrics' && m.TIPS[5].id === 'swipe-tabs' && m.TIPS[6].id === 'add-event', 'the seven decided tips, in order');
+    // Tip bodies are short structured blocks, never one blob:
+    // the privacy tip — the longest — splits into its three
+    // blocks (hide, reveal, guard) in every language, and the
+    // card renders each blank-line block as its own paragraph.
+    for (const lang of ['en', 'fr', 'es']) {
+      assert(m.TIPS[4].text[lang].split('\n\n').length === 3,
+        `tip hide-and-biometrics: three blocks in ${lang}`);
+    }
+    // The privacy tip's blocks carry the structure subset: a
+    // numbered bold lead-in and one inline icon token each, in
+    // every language. The other five tips carry no markers at
+    // all, so the subset leaves their rendered HTML unchanged.
+    const tipIcons = await import(pathToFileURL(path.join(JS_DIR, 'icons.js')).href);
+    const iconFor = name => tipIcons.lucideIcon(name, 15, 'currentColor');
+    const leadIcons = ['eye-off', 'eye', 'lock'];
+    for (const lang of ['en', 'fr', 'es']) {
+      m.TIPS[4].text[lang].split('\n\n').forEach((block, i) => {
+        assert(block.startsWith(`**${i + 1}. `) && block.includes(`[icon:${leadIcons[i]}]`),
+          `tip hide-and-biometrics: block ${i + 1} leads with its number, bold and icon in ${lang}`);
+      });
+    }
+    for (const tip of [...m.TIPS.slice(0, 4), m.TIPS[5]]) {
+      for (const lang of ['en', 'fr', 'es']) {
+        assert(!tip.text[lang].includes('**') && !tip.text[lang].includes('[icon:'),
+          `tip ${tip.id} carries no structure markers in ${lang} — its card renders as before`);
+        assert(m.tipInlineHtml(tip.text[lang], iconFor) === tip.text[lang],
+          `tip ${tip.id}: marker-free text passes tipInlineHtml unchanged in ${lang}`);
+      }
+    }
+    // tipInlineHtml parses on ESCAPED text: bold pairs become
+    // <strong>, an unmatched ** stays literal, escaped HTML stays
+    // escaped (the parser opens no way back to live markup), and
+    // an icon token renders only for a glyph the resolver knows.
+    assert(m.tipInlineHtml('a **bold** b', iconFor) === 'a <strong>bold</strong> b',
+      'tipInlineHtml: a bold pair becomes <strong>');
+    assert(m.tipInlineHtml('a ** b', iconFor) === 'a ** b',
+      'tipInlineHtml: a stray ** stays literal');
+    assert(m.tipInlineHtml('**a** and **', iconFor) === '<strong>a</strong> and **',
+      'tipInlineHtml: a trailing unmatched ** stays literal');
+    assert(m.tipInlineHtml('&lt;b&gt;not markup&lt;/b&gt;', iconFor) === '&lt;b&gt;not markup&lt;/b&gt;',
+      'tipInlineHtml: escaped HTML stays escaped — no live markup out');
+    const eyeOffHtml = m.tipInlineHtml('x [icon:eye-off] y', iconFor);
+    assert(eyeOffHtml.includes('<svg') && eyeOffHtml.includes(tipIcons.LUCIDE_PATHS['eye-off'].slice(0, 40)) && !eyeOffHtml.includes('[icon:'),
+      'tipInlineHtml: [icon:eye-off] renders the real eye-off glyph from icons.js');
+    assert(m.tipInlineHtml('x [icon:no-such-glyph] y', iconFor) === 'x [icon:no-such-glyph] y',
+      'tipInlineHtml: an unknown glyph name stays literal, never vanishes');
+    assert(m.tipInlineHtml('**1. Hide [icon:eye-off]**', iconFor).startsWith('<strong>1. Hide <svg'),
+      'tipInlineHtml: an icon token inside a bold span still renders');
+    assert(jsFiles['groups.js'].includes('tipInlineHtml(esc(block)'),
+      'groups.js: tip blocks are escaped BEFORE the structure subset parses them');
     // The first announcement invites the reader to the tips, in
     // every language, through the Tips view's own URL.
     for (const lang of ['en', 'fr', 'es']) {
@@ -20983,6 +21690,42 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     // PS — in every language.
     for (const lang of ['en', 'fr', 'es']) {
       assert(m.ANNOUNCEMENTS[0].text[lang].includes('**'), `welcome-1 carries bold in ${lang}`);
+    }
+    // The second announcement brings the games to real groups,
+    // and it names the three games in every language.
+    const ggAnn = m.ANNOUNCEMENTS.find(a => a.id === 'group-games-1');
+    assert(ggAnn, 'the group-games announcement is in the log');
+    const gameNames = {
+      en: ['chess', 'backgammon', 'tarot'],
+      fr: ['échecs', 'backgammon', 'tarot'],
+      es: ['ajedrez', 'backgammon', 'tarot'],
+    };
+    for (const lang of ['en', 'fr', 'es']) {
+      for (const name of gameNames[lang]) {
+        assert(ggAnn.text[lang].includes(name), `group-games-1 names ${name} in ${lang}`);
+      }
+    }
+    // The merged entry also closes the log (so a caught-up
+    // reader's cursor leaves exactly it unread, by the cursor
+    // rule above): its second paragraph is the games-visibility
+    // note — it points at Settings in every language and names
+    // the three games it can hide. The two halves are joined by
+    // a blank line, which renderMd turns into the paragraph
+    // break; there is no separate games-visibility entry.
+    const latestAnn = m.ANNOUNCEMENTS[m.ANNOUNCEMENTS.length - 1];
+    assert(latestAnn.id === 'group-games-1', 'the merged games announcement is the latest entry');
+    assert(!m.ANNOUNCEMENTS.some(a => a.id === 'games-visibility-1'), 'no separate games-visibility entry remains');
+    const settingsWord = { en: 'Settings', fr: 'Réglages', es: 'Ajustes' };
+    for (const lang of ['en', 'fr', 'es']) {
+      const blocks = latestAnn.text[lang].split('\n\n');
+      assert(blocks.length === 2, `group-games-1: two paragraphs in ${lang}`);
+      for (const key of ['chess', 'backgammon', 'tarot']) {
+        assert(blocks[0].includes(`](#groups/games/${key})`), `group-games-1 links to ${key} in ${lang}`);
+      }
+      assert(blocks[1].includes(settingsWord[lang]), `group-games-1 points at Settings in ${lang}`);
+      for (const name of gameNames[lang]) {
+        assert(blocks[1].includes(name), `group-games-1 names ${name} in its visibility paragraph in ${lang}`);
+      }
     }
     // The mascot speaks as one author, so the conversation's run and
     // day logic reads the bundled log unchanged.
@@ -21007,10 +21750,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(m.unreadAnnounceCount('welcome-1') === m.ANNOUNCEMENTS.length - 1, 'the cursor counts what follows it');
     assert(m.unreadAnnounceCount('ghost') === m.ANNOUNCEMENTS.length, 'an unknown cursor unreads all');
     // Tips: unseen first, seen after, standing order inside each side.
-    assert(JSON.stringify(m.orderedTips([]).map(t => t.id)) === '["drag-buckets","markdown-link","drag-items","add-birthday"]', 'all unseen: bundled order');
-    assert(JSON.stringify(m.orderedTips(['drag-buckets']).map(t => t.id)) === '["markdown-link","drag-items","add-birthday","drag-buckets"]',
+    assert(JSON.stringify(m.orderedTips([]).map(t => t.id)) === '["drag-buckets","markdown-link","drag-items","add-birthday","hide-and-biometrics","swipe-tabs","add-event"]', 'all unseen: bundled order');
+    assert(JSON.stringify(m.orderedTips(['drag-buckets']).map(t => t.id)) === '["markdown-link","drag-items","add-birthday","hide-and-biometrics","swipe-tabs","add-event","drag-buckets"]',
       'a seen tip steps behind the unseen ones');
-    assert(m.unseenTipCount(['drag-buckets']) === 3 && m.unseenTipCount(['drag-buckets', 'markdown-link', 'drag-items', 'add-birthday']) === 0,
+    assert(m.unseenTipCount(['drag-buckets']) === 6 && m.unseenTipCount(['drag-buckets', 'markdown-link', 'drag-items', 'add-birthday', 'hide-and-biometrics', 'swipe-tabs', 'add-event']) === 0,
       'the unseen count is the pill');
     // The settings round-trip, against a fake personal db: one key,
     // one blob — the same store the routing rules use.
@@ -21100,8 +21843,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       // is cut, to the zone the tip's action plays in), so the
       // window height is per-scene while the frame inside it is
       // one and the same phone.
-      const phoneCrops = { drag: '0 0 300 491', link: '0 0 300 281', itemdrag: '0 0 300 375', birthday: '0 0 300 419' };
-      for (const s of ['drag', 'link', 'itemdrag', 'birthday']) {
+      const phoneCrops = { drag: '0 0 300 491', link: '0 0 300 281', itemdrag: '0 0 300 375', birthday: '0 0 300 419', privacy: '0 0 300 379', swipe: '0 0 300 391', event: '0 0 300 486' };
+      for (const s of ['drag', 'link', 'itemdrag', 'birthday', 'privacy', 'swipe', 'event']) {
         const ph = m.tipSceneSvg(s, 'phone', labels);
         assert(ph.includes(`viewBox="${phoneCrops[s]}"`)
           && ph.includes('stroke="#000" stroke-width="2.18"')
@@ -21149,10 +21892,76 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(bday.includes('<animate attributeName="x" calcMode="discrete"')
         && !bday.includes('calcMode="linear"'),
         `birthday scene (${variant}): the name cursor steps with its letters`);
+      // The event scene: the same Calendar page and + menu, the
+      // add-event modal in the form's own order (title, the
+      // Timed switch, start and end at the form's defaults, the
+      // timezone, the summary), and the new event landing in its
+      // day cell as a chip showing its start time.
+      const evt = m.tipSceneSvg('event', variant, labels);
+      assert(evt.includes('groups-tip-scene-' + variant) && evt.includes('Yoga')
+        && evt.includes('var(--event-color)') && evt.includes('Add Event')
+        && evt.includes('calendar-plus') && evt.includes('09:00')
+        && evt.includes('Timed') && evt.includes('09:00 Yoga'),
+        `event scene (${variant}): the Calendar add flow, menu, modal and timed chip`);
+      assert(evt.includes('<animate attributeName="x" calcMode="discrete"')
+        && !evt.includes('calcMode="linear"'),
+        `event scene (${variant}): the title cursor steps with its letters`);
+      // The privacy scene: the Work bucket whole — its header
+      // overflow (Copy link, Privacy on screen, Delete), the
+      // three-state popover with the app's own hints, the masked
+      // rendering (the fixed dots and the eye, the item's words
+      // gone from the frame's text), the gate-enabling beat (the
+      // header menu's Settings row, the Settings sheet on
+      // General with the gate group — its label, hint and Turn
+      // on button, then the On line — and the gate-on toast),
+      // and the platform's prompt, twice: enrolment over the
+      // sheet, then the reveal.
+      const priv = m.tipSceneSvg('privacy', variant, labels);
+      assert(priv.includes('groups-tip-scene-' + variant) && priv.includes('••••••••')
+        && priv.includes('Privacy on screen') && priv.includes('Hidden')
+        && priv.includes('Mask the content until you reveal it')
+        && priv.includes('Copy link') && priv.includes('Face ID')
+        && priv.includes('Prepare slides for the standup')
+        && priv.includes('class="ts-anim"') && priv.includes('class="ts-static"'),
+        `privacy scene (${variant}): overflow, popover, masked dots and the biometric prompt`);
+      assert(priv.includes('Toggle theme') && priv.includes('Settings') && priv.includes('Disconnect')
+        && priv.includes('BIOMETRIC GATE FOR HIDDEN ITEMS')
+        && priv.includes('Turn on for this device') && priv.includes('Remove credential')
+        && priv.includes('Biometric gate on for this device')
+        && (priv.split('Face ID').length - 1) >= 3,
+        `privacy scene (${variant}): the Settings beat — header menu, gate group off and on, enrolment and reveal prompts`);
+      // The phone Settings sheet follows the real ≤540px layout:
+      // the container at 92vw of the screen, its nav row clipped
+      // at the sheet's inner edge (the real row scrolls inside
+      // the padding box) — a longer language's later tabs cut
+      // inside the sheet, never at the phone's outer edge.
+      if (variant === 'phone') {
+        assert(priv.includes('x="15.68"') && priv.includes('width="268.64"')
+          && priv.includes('clipPath id="ppSetNav"') && priv.includes('clip-path="url(#ppSetNav)"'),
+          'privacy scene (phone): the Settings sheet at 92vw, its nav row clipped inside the sheet');
+      }
+      // The privacy scene plays on fades alone — nothing in it
+      // translates — so its loop is animate-only, still SMIL on a
+      // loop with the reduced-motion still alongside.
+      assert(priv.includes('repeatCount="indefinite"') && !priv.includes('animateTransform'),
+        `privacy scene (${variant}): a fade-only SMIL loop`);
+      // The swipe scene: two whole views of the same phone — the
+      // TODOs page and the Habits page it lands on (its filter
+      // pills, its habit rows) — and the switch between them on
+      // the app's own transition numbers: the incoming view
+      // settles from a 44px offset, fading in from 0.45, on
+      // _animateSwipedViewIn's cubic-bezier(0.22, 0.61, 0.36, 1),
+      // in both directions (the return comes from −44px).
+      const swipe = m.tipSceneSvg('swipe', variant, labels);
+      assert(swipe.includes('groups-tip-scene-' + variant) && swipe.includes('Overdue')
+        && swipe.includes('Clear the inbox') && swipe.includes('44 0') && swipe.includes('-44 0')
+        && swipe.includes('0.45') && swipe.includes('0.22 0.61 0.36 1')
+        && swipe.includes('class="ts-anim"') && swipe.includes('class="ts-static"'),
+        `swipe scene (${variant}): two views, the 44px settle on the real easing`);
       // The scenes play: pure SMIL on a loop (the README gallery
       // technique), each carrying a still for reduced-motion readers,
       // which the stylesheet swaps in.
-      for (const scene of [drag, link, bday]) {
+      for (const scene of [drag, link, bday, swipe, evt]) {
         assert(scene.includes('animateTransform') && scene.includes('repeatCount="indefinite"')
           && scene.includes('class="ts-anim"') && scene.includes('class="ts-static"'),
           `scene (${variant}): SMIL loop with a reduced-motion still`);
@@ -21217,6 +22026,2272 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the mark-read write advances the cursor and keeps the seeded seen tips');
   });
 
+  test('games visibility: shown by default, hidden only on an explicit false — and never destructive', async () => {
+    // Browser shims for the view-module chain, same as the games test.
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {}, getElementById: () => null };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const v = await import(pathToFileURL(path.join(JS_DIR, 'games-visibility.js')).href);
+    // Shown-by-default semantics: games are opt-out, so absence,
+    // damage and partial records all read as visible — only an
+    // explicit boolean false hides.
+    const ALL = { enabled: true, chess: true, backgammon: true, tarot: true };
+    assert(JSON.stringify(v.parseGamesVisibility(null)) === JSON.stringify(ALL),
+      'no record yet: everything visible');
+    assert(JSON.stringify(v.parseGamesVisibility('not json')) === JSON.stringify(ALL),
+      'a malformed blob shows everything, never crashes');
+    assert(JSON.stringify(v.parseGamesVisibility(JSON.stringify({ chess: false })))
+      === JSON.stringify({ ...ALL, chess: false }),
+      'a partial record moves only the flag it names');
+    assert(v.parseGamesVisibility(JSON.stringify({ chess: 'false' })).chess === true,
+      'a non-boolean flag is not an opt-out — only an explicit false hides');
+    assert(v.gameVisible(null, 'chess') === true && v.gameVisible(undefined, 'tarot') === true,
+      'an absent record (nothing stored, or the load in flight) shows every game');
+    assert(v.gameVisible(ALL, 'checkers') === false, 'an unknown game is never visible');
+    // The derivation the surfaces read: the master gates all
+    // three; under it, each game's own toggle decides.
+    const masterOff = v.parseGamesVisibility(JSON.stringify({ enabled: false }));
+    assert(!v.gameVisible(masterOff, 'chess') && !v.gameVisible(masterOff, 'backgammon')
+      && !v.gameVisible(masterOff, 'tarot') && !v.anyGameVisible(masterOff),
+      'the master switch hides all three, whatever their own flags say');
+    const oneOff = v.parseGamesVisibility(JSON.stringify({ backgammon: false }));
+    assert(JSON.stringify(v.visibleGames(oneOff)) === '["chess","tarot"]',
+      'one game off: the switchers keep the other two, in standing order');
+    const allOff = v.parseGamesVisibility(JSON.stringify({ chess: false, backgammon: false, tarot: false }));
+    assert(!v.anyGameVisible(allOff) && v.visibleGames(allOff).length === 0,
+      'every per-game toggle off equals the master off for display: no chip anywhere');
+    const masterBackOn = v.parseGamesVisibility(JSON.stringify({ enabled: true, chess: false, backgammon: true, tarot: true }));
+    assert(JSON.stringify(v.visibleGames(masterBackOn)) === '["backgammon","tarot"]',
+      'the per-game flags are preserved under the master: turning it back on restores exactly them');
+    // The settings round-trip, against a fake personal db: one
+    // key, one blob — the same store the reader state uses.
+    const store = new Map();
+    const fakeDb = { from(table) {
+      assert(table === 'settings', 'the record lives in the personal settings table');
+      return {
+        select() { return { eq: async (k, key) => ({ data: store.has(key) ? [{ value: store.get(key) }] : [], error: null }) }; },
+        upsert: async (row) => { store.set(row.key, row.value); return { error: null }; },
+      };
+    } };
+    await v.saveGamesVisibility(fakeDb, { enabled: true, chess: false, backgammon: true, tarot: true });
+    assert(store.has(v.GAMES_VISIBILITY_KEY) && store.size === 1, 'one settings key, one blob');
+    const back = await v.loadGamesVisibility(fakeDb);
+    assert(back.chess === false && back.enabled === true && back.tarot === true,
+      'the record survives the round-trip');
+    const brokenDb = { from() { return { select() { return { eq: async () => ({ data: null, error: new Error('down') }) }; } }; } };
+    assert(await v.loadGamesVisibility(brokenDb) === null,
+      'a failed read reports unavailable (null) — never a fresh record a later save could persist over the real one');
+    const emptyDb = { from() { return { select() { return { eq: async () => ({ data: [], error: null }) }; },
+      upsert: async () => ({ error: null }) }; } };
+    const fresh = await v.loadGamesVisibility(emptyDb);
+    assert(fresh && JSON.stringify(fresh) === JSON.stringify(ALL),
+      'a successful read with no row is the fresh all-visible record');
+    // Demo fallback: a localStorage-shaped store, surviving a reload.
+    const ls = new Map();
+    const storage = { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, val) => ls.set(k, val) };
+    v.saveGamesVisibilityLocal(storage, { enabled: false, chess: true, backgammon: true, tarot: true });
+    assert(v.loadGamesVisibilityLocal(storage).enabled === false, 'the demo fallback persists locally');
+    // The session discipline, announce-reader style: nothing is
+    // written while the state is unavailable, derivations read
+    // the all-visible default meanwhile, and a failed save
+    // reverts its toggle and reaches the caller.
+    const s1 = v.createGamesVisibility({
+      load: () => v.loadGamesVisibility(brokenDb),
+      save: val => v.saveGamesVisibility(brokenDb, val),
+    });
+    assert(await s1.ensure() === null && s1.get() === null,
+      'a failed load leaves the state unavailable — not cached as a fresh record');
+    assert(JSON.stringify(s1.visibility()) === JSON.stringify(ALL),
+      'while unavailable, derivations read the all-visible default');
+    assert(await s1.set({ chess: false }) === false, 'a toggle writes nothing while unavailable');
+    const store2 = new Map();
+    let failSave = false;
+    const db2 = { from() { return {
+      select() { return { eq: async (k, key) => ({ data: store2.has(key) ? [{ value: store2.get(key) }] : [], error: null }) }; },
+      upsert: async (row) => (failSave ? { error: new Error('down') } : (store2.set(row.key, row.value), { error: null })),
+    }; } };
+    const s2 = v.createGamesVisibility({
+      load: () => v.loadGamesVisibility(db2),
+      save: val => v.saveGamesVisibility(db2, val),
+    });
+    await s2.ensure();
+    assert(await s2.set({ tarot: false }) === true && s2.visibility().tarot === false,
+      'a toggle lands in the session');
+    assert(JSON.parse(store2.get(v.GAMES_VISIBILITY_KEY)).tarot === false,
+      'and in the stored blob');
+    failSave = true;
+    let threw = false;
+    try { await s2.set({ tarot: true }); } catch { threw = true; }
+    assert(threw && s2.visibility().tarot === false,
+      'a failed save reverts the toggle and reaches the caller');
+    // The your-move derivation excludes a hidden game: the same
+    // staged pending turn names the game while it is visible and
+    // goes silent the moment it is hidden — pill, badge and title
+    // all read this one derivation.
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const groupObj = { id: 'g', members: [
+      { member_id: 'a', status: 'joined' }, { member_id: 'b', status: 'joined' },
+    ] };
+    stateMod.sharing = { getGroupGame: (gid, game) => (game === 'chess'
+      ? { state: 'ok', record: { game: { id: 'g1' } }, pendingActor: 'b' }
+      : { state: 'empty', record: null, pendingActor: null }) };
+    assert(JSON.stringify(gc.groupYourMoveGames(groupObj, 'b')) === '["chess"]',
+      'a staged pending turn names the game while it is visible');
+    assert(JSON.stringify(gc.groupYourMoveGames(groupObj, 'b',
+      { enabled: true, chess: false, backgammon: true, tarot: true })) === '[]',
+      'the same turn is silent once chess is hidden');
+    assert(JSON.stringify(gc.groupYourMoveGames(groupObj, 'b',
+      { enabled: false, chess: true, backgammon: true, tarot: true })) === '[]',
+      'and silent under the master switch');
+    stateMod.sharing = null;
+    // Wiring: the surfaces consult the record, the deep links
+    // refuse a hidden game, and the setting has its Settings home.
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes('gamesAnyVisible()') && groups.includes('ensureGamesVisibility()'),
+      'groups.js paints its subview chips from the visibility record');
+    assert((groups.match(/if \(!gameIsVisible\(game\)\)/g) || []).length === 2,
+      'both deep-link landings refuse a hidden game and land on the group plainly');
+    const games = jsFiles['games.js'];
+    assert(games.includes('visibleGameKeys()') && games.includes("gameIsVisible('chess')")
+      && games.includes("gameIsVisible('backgammon')") && games.includes("gameIsVisible('tarot')"),
+      'the solo pane switcher is built from the visible games and its bots stand down for a hidden game');
+    const groupChess = jsFiles['group-chess.js'];
+    assert(groupChess.includes('visibleGameKeys()') && groupChess.includes('_effectiveGame()'),
+      'the group pane switcher and its paints resolve the effective (visible) game');
+    assert(indexHtml.includes('id="gamesVisibilitySettings"'),
+      'the General pane carries the Games section container, beside the privacy gate');
+    assert(jsFiles['main.js'].includes('renderGamesVisibilitySettings'),
+      'main.js renders the section with the settings pane');
+    assert(jsFiles['delegation.js'].includes("'games-visibility-toggle'"),
+      'the toggle rows ride the standing delegation');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/games-visibility.js'"), 'the module rides the service-worker precache');
+    assert((jsFiles['i18n.js'].match(/vis_show:/g) || []).length === 3,
+      'the section labels exist in EN, FR and ES');
+  });
+
+  test('chess: perft pins legal move generation', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const start = c.startState();
+    assert(c.perft(start, 1) === 20 && c.perft(start, 2) === 400 && c.perft(start, 3) === 8902,
+      'startpos perft 20 / 400 / 8902');
+    const kiwipete = c.parseFEN('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1');
+    assert(c.perft(kiwipete, 2) === 2039 && c.perft(kiwipete, 3) === 97862,
+      'kiwipete perft(2) 2039, perft(3) 97862 — castling, pins and promotions under load');
+  });
+
+  test('chess: castling through check, en-passant pin, mate, stalemate, draws', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const sansOf = st => c.generateLegalMoves(st).map(m => c.moveToSAN(st, m));
+    // The f2 rook covers f1, the kingside transit square, and
+    // nothing on the queenside: O-O is out, O-O-O stands.
+    const castle = sansOf(c.parseFEN('4k3/8/8/8/8/8/5r2/R3K2R w KQ - 0 1'));
+    assert(!castle.includes('O-O') && castle.includes('O-O-O'),
+      'castling through check is forbidden, the clean side stands');
+    // exd3 e.p. would open the a4–h4 rank onto the black king.
+    const ep = sansOf(c.parseFEN('8/8/8/8/k2Pp2R/8/8/4K3 b - d3 0 1'));
+    assert(!ep.includes('exd3'), 'an en-passant capture that exposes the king is illegal');
+    const mate = c.gameResult(c.replayPgn('1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7#'));
+    assert(mate?.type === 'checkmate' && mate.winner === 'w', "scholar's mate is mate, White the winner");
+    assert(c.gameResult(c.parseFEN('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1'))?.type === 'stalemate',
+      'the stalemate position is a stalemate');
+    assert(c.gameResult(c.parseFEN('8/8/4k3/8/8/3NK3/8/8 w - - 0 1'))?.reason === 'material',
+      'king and knight against a bare king is a material draw');
+    assert(c.gameResult(c.parseFEN('4k3/8/8/8/8/8/8/4K2R w K - 100 60'))?.reason === 'fifty',
+      'a hundred half-moves without progress is a fifty-move draw');
+    const rep = c.gameResult(c.replayPgn('1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8'));
+    assert(rep?.type === 'draw' && rep.reason === 'repetition', 'the third occurrence of a position is a repetition draw');
+  });
+
+  test('chess: SAN/PGN round-trip and the bot', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const list = ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O'];
+    const pgn = c.sanListToPgn(list);
+    assert(JSON.stringify(c.pgnToSanList(pgn)) === JSON.stringify(list),
+      'the movetext round-trips through PGN form');
+    assert(c.toFEN(c.replayPgn(pgn)) === c.toFEN(list.reduce((st, san) => c.applySAN(st, san), c.startState())),
+      'replaying the movetext lands on the played position');
+    const promo = c.replayPgn('1. h4 g5 2. hxg5 h6 3. gxh6 Nf6 4. h7 Rg8 5. h8=Q');
+    assert(promo.board[c.parseSquare('h8')] === 'Q', 'a promotion replays into a queen on h8');
+    const start = c.startState();
+    const legal = c.generateLegalMoves(start);
+    for (const lvl of c.BOT_LEVELS) {
+      const m = c.findBestMove(start, lvl, () => 0.5);
+      assert(m && legal.some(x => x.from === m.from && x.to === m.to && x.promotion === m.promotion),
+        `the level-${lvl} bot always returns a legal move`);
+    }
+    const mateIn1 = c.parseFEN('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+    assert(c.moveToSAN(mateIn1, c.findBestMove(mateIn1, 3)) === 'Qxf7#',
+      'the level-3 bot finds the mate in one');
+  });
+
+  test('chess: terminals score at the horizon and quiescence sees the recapture', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const san = (st, m) => c.moveToSAN(st, m);
+    // The mate in one is the TOP-SCORED move at every level — at
+    // depth 1 it lands exactly on the horizon, where the old
+    // search returned a material count and could not see mate at
+    // all. Easy is driven with the blunder roll suppressed.
+    const mateIn1 = c.parseFEN('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+    for (const lvl of [1, 2, 3]) {
+      const top = c.scoreMoves(mateIn1, lvl)[0];
+      assert(san(mateIn1, top.move) === 'Qxf7#' && top.score > 90000,
+        `level ${lvl}: the mate in one is top-scored, as a mate (score ${top.score})`);
+      assert(san(mateIn1, c.findBestMove(mateIn1, lvl, () => 0.5)) === 'Qxf7#',
+        `level ${lvl}: the mate in one is played`);
+    }
+    // Stalemate at the horizon is a draw, not a material win:
+    // Qf7 stalemates the bare king and must score 0, and the bot
+    // plays one of the mates instead.
+    const stale = c.parseFEN('7k/8/6K1/5Q2/8/8/8/8 w - - 0 1');
+    const staleScored = c.scoreMoves(stale, 2);
+    assert(staleScored.find(s => san(stale, s.move) === 'Qf7')?.score === 0,
+      'the stalemating move scores exactly 0');
+    assert(san(stale, c.findBestMove(stale, 2, () => 0.5)).endsWith('#'),
+      'the bot mates rather than stalemating');
+    // The horizon trap: Qxd7+ wins the bishop statically but the
+    // rook recaptures the queen. Quiescence follows the recapture,
+    // so the grab scores as the queen loss it is — a deficit of
+    // more than the queen's net value against the best move — and
+    // is never the pick at Normal or Hard.
+    const poison = c.parseFEN('3rk3/3b4/8/8/8/8/5PPP/3QK3 w - - 0 1');
+    for (const lvl of [2, 3]) {
+      const scored = c.scoreMoves(poison, lvl);
+      const grab = scored.find(s => s.move.from === c.parseSquare('d1') && s.move.to === c.parseSquare('d7'));
+      assert(grab && scored[0].score - grab.score > 400,
+        `level ${lvl}: the poisoned grab scores as losing the queen (deficit ${scored[0].score - grab?.score})`);
+      assert(san(poison, c.findBestMove(poison, lvl, () => 0.5)) !== 'Qxd7+',
+        `level ${lvl}: the poisoned grab is refused`);
+    }
+  });
+
+  test('chess: repetition inside the search, the bounded blunder, the node budget', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const san = (st, m) => c.moveToSAN(st, m);
+    // In-search repetition: Black is down a rook and lost on every
+    // line — except Qe7, which recreates a position the game has
+    // already seen (the hand-set history is what replaying a real
+    // game would have built). The search scores the repeat as a
+    // draw at the node itself, so it stands at exactly 0 while
+    // every alternative stays lost, and the bot takes it. Strip
+    // the history and the same move scores as the lost position
+    // it is — the 0 comes from the repetition rule, not the eval.
+    const root = c.parseFEN('3qk3/8/8/8/8/8/8/3QKR2 b - - 0 1');
+    const qe7 = { from: c.parseSquare('d8'), to: c.parseSquare('e7') };
+    const isQe7 = s => s.move.from === qe7.from && s.move.to === qe7.to;
+    const withHist = { ...root, history: [c.positionKey(c.makeMove(root, qe7)), c.positionKey(root)] };
+    const repScored = c.scoreMoves(withHist, 2);
+    assert(repScored.find(isQe7)?.score === 0, 'the move that repeats a game position scores exactly 0');
+    assert(repScored.filter(s => !isQe7(s)).every(s => s.score < -150),
+      'every non-repeating move stays clearly lost');
+    assert(isQe7({ move: c.findBestMove(withHist, 2, () => 0.5) }), 'the bot takes the repetition draw');
+    const control = { ...root, history: [c.positionKey(root)] };
+    assert(c.scoreMoves(control, 2).find(isQe7)?.score < -150,
+      'without the history, the same move scores as the lost position it is');
+    // Easy's blunder is bounded-bad: from a position with a free
+    // bishop (best), pawn wins (~230 below) and quiet moves (~330
+    // below), every Easy pick across sixty rng streams is either
+    // a near-best pick (≤80 below) or a blunder inside the
+    // 150–400 band — never the old uniform draw from everything
+    // below the top three, which could pick the worst move on the
+    // board. Both regimes occur.
+    const bp = c.parseFEN('6k1/3b1p1p/8/p6p/8/8/5PPP/R2QK1N1 w - - 0 1');
+    const all = c.scoreMoves(bp, 1);
+    const bestScore = all[0].score;
+    const deficitOf = m => bestScore - all.find(x => x.move.from === m.from && x.move.to === m.to
+      && x.move.promotion === m.promotion).score;
+    assert(all.some(s => bestScore - s.score >= 150 && bestScore - s.score <= 400),
+      'the position offers moves inside the blunder band');
+    let sawBand = false, sawNear = false;
+    for (let seed = 1; seed <= 60; seed++) {
+      let s = (seed * 2654435761) % 4294967296;
+      const rng = () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; };
+      const deficit = deficitOf(c.findBestMove(bp, 1, rng));
+      assert(deficit <= 400, `seed ${seed}: no Easy pick is ever worse than the band's floor (deficit ${deficit})`);
+      if (deficit >= 150) sawBand = true;
+      if (deficit <= 80) sawNear = true;
+    }
+    assert(sawBand && sawNear, 'blunders and normal picks both occur across the streams');
+    // A mate in hand leaves the band empty: even with the blunder
+    // roll forced, Easy mates.
+    const mateIn1 = c.parseFEN('r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4');
+    assert(san(mateIn1, c.findBestMove(mateIn1, 1, () => 0.1)) === 'Qxf7#',
+      'a forced blunder roll cannot override a mate in one');
+    // The node budget aborts gracefully: even a budget of zero
+    // still returns a legal move (the deepest completed round, a
+    // partial round, or the first ordered legal move).
+    const kiwi = c.parseFEN('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1');
+    const legal = c.generateLegalMoves(kiwi);
+    for (const budget of [0, 1, 10, 100]) {
+      const m = c.findBestMove(kiwi, 3, () => 0.5, { nodeBudget: budget });
+      assert(m && legal.some(x => x.from === m.from && x.to === m.to && x.promotion === m.promotion),
+        `node budget ${budget}: a legal move comes back`);
+    }
+  });
+
+  test('games: the saved game is a PGN movetext — the position is derived by replay', async () => {
+    // Browser shims for the view-module chain, same as the i18n test.
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const blob = JSON.stringify({
+      chess: { id: 'gx', pgn: '1. e4 e5 2. Nf3', player: 'w', level: 3, status: 'playing', winner: null, board: ['junk'] },
+      stats: { byLevel: { '3': { played: 2, won: 1, lost: 1, drawn: 0 } }, countedId: 'gold' },
+    });
+    const s = g.parseGamesBlob(blob);
+    assert(s.game.pgn === '1. e4 e5 2. Nf3' && s.game.level === 3, 'the movetext and the scalars survive the round-trip');
+    assert(c.toFEN(s.position) === c.toFEN(c.replayPgn('1. e4 e5 2. Nf3')),
+      'the position is the replay of the movetext — a stored board field is ignored, never the source of truth');
+    assert(s.stats.byLevel['3'].played === 2 && s.stats.countedId === 'gold',
+      'the per-level stats and the counted-game id survive');
+    const resigned = g.parseGamesBlob(JSON.stringify({
+      chess: { id: 'gy', pgn: '1. e4', player: 'b', level: 1, status: 'resigned', winner: 'bot' }, stats: null,
+    }));
+    assert(resigned.game.status === 'resigned' && resigned.game.winner === 'bot' && resigned.game.player === 'b',
+      'a resignation is taken on the record’s word — the position cannot prove it');
+    const bad = g.parseGamesBlob('{"chess":{"pgn":"1. e4 bogus"}}');
+    assert(bad.game.pgn === '' && bad.game.status === 'playing',
+      'a malformed movetext degrades to a fresh game, never a crash');
+    assert(g.parseGamesBlob(null).game.status === 'playing', 'no blob is a fresh game');
+  });
+
+  test('games: wiring — the Games chip lives on the announcements group and on real groups', () => {
+    const groups = jsFiles['groups.js'];
+    const announceStart = groups.indexOf('function announceSubviewHtml');
+    const groupStart = groups.indexOf('function groupSubviewHtml');
+    assert(announceStart >= 0 && groupStart > announceStart, 'both subview renderers exist');
+    const announceSrc = groups.slice(announceStart, groupStart);
+    const groupEnd = groups.indexOf('\nfunction ', groupStart + 1);
+    const groupSrc = groups.slice(groupStart, groupEnd > 0 ? groupEnd : groupStart + 3000);
+    assert(announceSrc.includes("'games'") && announceSrc.includes('groups.subview_games'),
+      'the announcements chip row carries Games as its third subview');
+    // D1 (his verdict, against the original recommendation): the
+    // Games tab renders in EVERY real group — an ineligible group
+    // gets the explained state, not a missing chip.
+    assert(groupSrc.includes('subview_games'), 'real groups carry the Games subview too (D1)');
+    const games = jsFiles['games.js'];
+    assert(games.includes("GAMES_STATE_KEY = 'games_state'") && games.includes('claw_cc_games_state'),
+      'the game + stats blob is personal state: a settings key, localStorage in demo');
+    assert(games.includes('recordStatsOnce') && games.includes('countedId === g.id'),
+      'a finished game is counted exactly once — the counted id guards reloads and re-renders');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/chess.js'") && sw.includes("'js/games.js'"),
+      'both new modules ride the service-worker precache — the game is playable offline');
+  });
+
+  test('chess: the repetition key counts the en-passant square only when the capture is legal', async () => {
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    // The pinned-ep position from the legality test above: exd3 e.p.
+    // opens the a4–h4 rank onto the black king, so no legal ep
+    // capture exists — the position's identity must be the one the
+    // same placement carries with no ep square at all (FIDE 9.2).
+    const pinned = c.parseFEN('8/8/8/8/k2Pp2R/8/8/4K3 b - d3 0 1');
+    const pinnedBare = c.parseFEN('8/8/8/8/k2Pp2R/8/8/4K3 b - - 0 1');
+    assert(c.positionKey(pinned) === c.positionKey(pinnedBare),
+      'an ep square whose only capture is illegal is normalised away');
+    assert(!c.positionKey(pinned).endsWith('d3'), 'the key carries no ep square');
+    // A genuinely legal ep capture keeps the square in the key.
+    const open = c.parseFEN('4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 1');
+    const openBare = c.parseFEN('4k3/8/8/3Pp3/8/8/8/4K3 w - - 0 1');
+    assert(c.positionKey(open) !== c.positionKey(openBare) && c.positionKey(open).endsWith('e6'),
+      'a legal ep capture keeps the ep square in the key');
+  });
+
+  test('games: a finished game cannot be undone — the gate and the control agree', () => {
+    // Behavioural coverage lives in the browser harness (the
+    // module's session is a singleton other tests may have loaded,
+    // so the suite pins the gate here instead): the undo action
+    // refuses a finished game, and the control's enabled state is
+    // computed from the same live() condition, so the button
+    // disables rather than silently no-opping. Before the fix the
+    // undo reopened a finished game while recordStatsOnce had
+    // already counted it — and countedId then refused to record
+    // the replayed finish, stranding the stale result.
+    const games = jsFiles['games.js'];
+    assert(games.includes('|| !live() || !sans().length'),
+      'gamesChessUndo refuses a finished game');
+    assert(games.includes('const canUndo = live() && sans().length > 0 && !_thinking'),
+      'the Undo control disables on a finished game');
+    assert(games.includes("g.status = 'playing'; g.winner = null;"),
+      'the reopening assignment remains for live-game undo only');
+  });
+
+  test('games: Drive saves are serialised and coalesced — the newest blob wins', async () => {
+    // The save queue is an injectable factory, so this drives it
+    // with a fake write whose promises resolve by hand — no shared
+    // globals, nothing for neighbouring tests to trip over.
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const writes = [];
+    let stored = null, overlapped = false, inFlight = 0;
+    const write = (value) => {
+      if (inFlight > 0) overlapped = true;
+      inFlight++;
+      return new Promise((resolve, reject) => {
+        writes.push({
+          value,
+          resolve: () => { inFlight--; stored = value; resolve({ error: null }); },
+          reject: (e) => { inFlight--; reject(e); },
+        });
+      });
+    };
+    const queue = g.createSaveQueue(write);
+    const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    // Three saves while the first write is in flight: only that
+    // write has gone out; the other two queue behind it.
+    queue('a'); queue('b'); queue('c');
+    assert(writes.length === 1 && writes[0].value === 'a' && !overlapped,
+      'only the first write is in flight — the rest queue behind it');
+    writes[0].resolve(); await flush();
+    // The queued saves coalesced: one follow-up write, carrying
+    // the newest value, never the middle one.
+    assert(writes.length === 2 && writes[1].value === 'c',
+      'the queued saves coalesced into a single follow-up write with the newest value');
+    writes[1].resolve(); await flush();
+    assert(stored === 'c' && !overlapped,
+      'the stored value is the newest, and no two writes ever overlapped');
+    // A rejected write does not break the queue.
+    queue('d');
+    assert(writes.length === 3, 'a later save starts a new write once the queue is idle');
+    writes[2].reject(new Error('offline')); await flush();
+    queue('e');
+    assert(writes.length === 4, 'the queue survives a rejected write — the next save still goes out');
+    writes[3].resolve(); await flush();
+    assert(stored === 'e', 'the post-failure save lands');
+    // And the module wires its own Drive saves through the queue.
+    const games = jsFiles['games.js'];
+    assert(games.includes('const queueGamesSave = createSaveQueue(') && games.includes('queueGamesSave(blob)'),
+      'saveGames hands Drive writes to the serialised queue');
+  });
+
+  test('games: the board is keyboard-operable — grid cells, spoken names, roving focus', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const c = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    const board = c.startState().board;
+    const sq = name => c.parseSquare(name);
+    // Spoken names: coordinate + occupant, in the UI language.
+    i18n.setLang('en');
+    assert(g.squareAriaLabel(sq('e2'), board) === 'e2 — white pawn', 'a white pawn names itself');
+    assert(g.squareAriaLabel(sq('e7'), board) === 'e7 — black pawn', 'a black pawn names itself');
+    assert(g.squareAriaLabel(sq('a1'), board) === 'a1 — white rook', 'the rook names itself');
+    assert(g.squareAriaLabel(sq('e4'), board) === 'e4 — empty', 'an empty square says so');
+    assert(g.squareAriaLabel(sq('e2'), board, sq('e2')).endsWith(', selected'),
+      'the selected square carries its state');
+    assert(g.squareAriaLabel(sq('e4'), board, sq('e2'), new Set([sq('e4'), sq('e3')])).endsWith(', legal move'),
+      'a legal target carries its state');
+    i18n.setLang('fr');
+    assert(g.squareAriaLabel(sq('e2'), board) === 'e2 — pion des Blancs', 'the name follows the language (FR)');
+    assert(g.squareAriaLabel(sq('d8'), board) === 'd8 — dame des Noirs', 'the queen names herself (FR)');
+    i18n.setLang('es');
+    assert(g.squareAriaLabel(sq('e2'), board) === 'e2 — peón de las blancas', 'the name follows the language (ES)');
+    i18n.setLang('en');
+    // Arrow steps walk the DISPLAYED orientation and clamp.
+    assert(g.nextFocusSquare(sq('e2'), 1, 0, 'w') === sq('f2'), 'right steps a file up for White');
+    assert(g.nextFocusSquare(sq('e2'), 0, -1, 'w') === sq('e3'), 'up steps a rank up for White');
+    assert(g.nextFocusSquare(sq('a1'), -1, 0, 'w') === sq('a1'), 'left clamps at the edge');
+    assert(g.nextFocusSquare(sq('a1'), 0, 1, 'w') === sq('a1'), 'down clamps at the edge');
+    assert(g.nextFocusSquare(sq('e8'), 0, -1, 'b') === sq('e7'), 'up on screen steps a rank DOWN for Black');
+    assert(g.nextFocusSquare(sq('e8'), -1, 0, 'b') === sq('f8'), 'left on screen steps a file UP for Black');
+    assert(g.nextFocusSquare(sq('h8'), -1, 0, 'b') === sq('h8'), 'the Black corner clamps too (h8 is screen-left when flipped)');
+    assert(g.nextFocusSquare(sq('a8'), 1, 0, 'b') === sq('a8'), 'and a8 clamps on the right for Black');
+    // The rendering + wiring pins: grid roles, one tab stop, the
+    // keydown path onto the same activation a tap uses.
+    const games = jsFiles['games.js'];
+    assert(games.includes('role="grid"') && games.includes('role="row"') && games.includes('role="gridcell"'),
+      'the board renders as a grid of rows and cells');
+    assert(!games.includes('role="img"'), 'the board is no longer a passive image');
+    assert(games.includes("tabindex=\"${sq === focusSq ? '0' : '-1'}\""),
+      'a roving tabindex parks Tab on the focus square only');
+    assert(games.includes('aria-selected="${sq === selected') && games.includes('selected: _selected'),
+      'cells expose the selection state — the shared renderer takes it as a parameter and the solo board passes its own');
+    assert(games.includes("class=\"chess-status${resultKind ? ` chess-result chess-result-${resultKind}` : ''}\" role=\"status\""), 'the turn status stays a live region — the result banner is a modifier on that same element, never a second one');
+    assert(games.includes("addEventListener('keydown'") && games.includes('gamesChessSquare(sq)'),
+      'the keyboard handler activates squares through gamesChessSquare — one path for pointer and keys');
+    assert(games.includes('aria-describedby="${helpId}"') && games.includes("helpId = 'chessBoardHelp'") && games.includes("t('games.board_help')"),
+      'the grid describes its keyboard help text — the solo pane’s help id is the shared renderer’s default');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['piece_pawn:', 'piece_knight:', 'piece_bishop:', 'piece_rook:', 'piece_queen:', 'piece_king:', 'sq_piece:', 'sq_empty:', 'board_help:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `i18n.js: games.${key.slice(0, -1)} must exist in EN/FR/ES`);
+    }
+  });
+
+  test('games: a finished game classifies into a result kind — and the banner is the status element itself', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // The whole classification table, behaviourally: every
+    // terminal status lands in exactly one kind, a live game in
+    // none — the pane paints the banner from this alone.
+    assert(g.chessResultKind(null) === null, 'no game: no result');
+    assert(g.chessResultKind({ status: 'playing', winner: null }) === null, 'a live game has no result kind');
+    assert(g.chessResultKind({ status: 'checkmate', winner: 'player' }) === 'win', 'checkmate by the player is a win');
+    assert(g.chessResultKind({ status: 'checkmate', winner: 'bot' }) === 'loss', 'checkmate by Clawderlos is a loss');
+    assert(g.chessResultKind({ status: 'resigned', winner: 'bot' }) === 'loss', 'a resignation is a loss');
+    assert(g.chessResultKind({ status: 'stalemate', winner: null }) === 'draw', 'stalemate is a draw');
+    assert(g.chessResultKind({ status: 'draw', winner: null }) === 'draw', 'an automatic draw is a draw');
+    // The wiring: gamesBoardHtml hangs the kind on the status
+    // element as modifier classes — one element, one announcement.
+    const games = jsFiles['games.js'];
+    assert(games.includes('const resultKind = chessResultKind(g);'),
+      'the pane classifies through the helper');
+    assert(games.includes('role="status"') && !games.includes('chess-result-banner'),
+      'no second banner element exists beside the status line');
+    // The fills: one per kind, from the board palette / app green.
+    assert(styleCss.includes('.chess-result-win{background:color-mix(in srgb,var(--green) 55%,#000);'),
+      'the win banner takes the app green, darkened for its off-white text');
+    assert(styleCss.includes('.chess-result-loss{background:var(--chess-select);'),
+      'the loss banner takes the board Bauhaus red');
+    assert(styleCss.includes('.chess-result-draw{background:var(--chess-sq-dark);'),
+      'the draw banner takes the board near-black');
+  });
+
+  test('games: the repaint focus restore is present-tense — decided per repaint, never remembered', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // The restore decision itself, driven behaviourally over its
+    // whole input space: it fires only for the repaint that
+    // catches the board holding focus, and the promotion modal
+    // suppresses it (focus belongs to the modal; its close path
+    // hands focus back explicitly).
+    assert(g.boardFocusRestore(true, false) === true,
+      'a repaint that catches the board holding focus restores it');
+    assert(g.boardFocusRestore(false, false) === false,
+      'focus anywhere else — a control button, the subview chip on a fresh entry, body — never restores');
+    assert(g.boardFocusRestore(true, true) === false,
+      'the promotion modal up suppresses the restore');
+    assert(g.boardFocusRestore(false, true) === false,
+      'modal up and the board unfocused: no restore');
+    // The wiring: refreshGamesPane decides through the helper
+    // from the live focus state read before the swap, and no
+    // persistent historical flag survives anywhere — a flag was
+    // the defect (its clearing needed a focus transfer, so a
+    // pane torn down mid-focus resurrected focus on re-entry).
+    const games = jsFiles['games.js'];
+    assert(games.includes('boardFocusRestore(boardHasFocus(el)'),
+      'refreshGamesPane decides through the helper from the pre-swap live state');
+    assert(games.includes('document.activeElement'),
+      'the decision reads the live active element, not a memory');
+    assert(!games.includes('_boardHadFocus'),
+      'the persistent had-focus flag is gone — no historical focus state remains');
+    assert(games.includes("modal.contains(document.activeElement)"),
+      'the promotion close paths hand focus back only when the modal actually held it');
+  });
+
+
+  test('games bg: legal plays — both dice, doubles ×4, the higher-die rule', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const start = bg.startBgState();
+    assert(bg.pipCount(start, 'w') === 167 && bg.pipCount(start, 'b') === 167,
+      'the standard start is 167 pips a side');
+    const plays31 = bg.legalPlays(start, 'w', [3, 1]);
+    assert(plays31.length > 1 && plays31.every(p => p.steps.length === 2),
+      'a 3-1 from the start always uses both dice');
+    const open = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 13, b: 15 } };
+    open.board[20] = 2;
+    const doubles = bg.legalPlays(open, 'w', [3, 3]);
+    assert(doubles.length >= 1 && doubles.every(p => p.steps.length === 4),
+      'doubles play as four moves');
+    const hd = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 14, b: 11 } };
+    hd.board[8] = 1; hd.board[6] = -2; hd.board[1] = -2;
+    const hdPlays = bg.legalPlays(hd, 'w', [2, 5]);
+    assert(hdPlays.length === 1 && hdPlays[0].steps.length === 1
+      && hdPlays[0].steps[0].die === 5 && hdPlays[0].steps[0].from === 8 && hdPlays[0].steps[0].to === 3,
+      'when only one die can be played and each works alone, the higher die (5) is forced');
+  });
+
+  test('games bg: bar entry first, hits, and the bear-off edges', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const entry = { board: new Array(24).fill(0), bar: { w: 1, b: 0 }, off: { w: 14, b: 14 } };
+    entry.board[20] = -1;
+    const entryPlays = bg.legalPlays(entry, 'w', [4, 1]);
+    assert(entryPlays.length > 0 && entryPlays.every(p => p.steps[0].from === bg.BG_BAR),
+      'a checker on the bar enters before any other move');
+    assert(entryPlays.some(p => p.steps[0].to === 20 && p.steps[0].hit),
+      'entering on a blot hits it');
+    const blocked = { board: new Array(24).fill(0), bar: { w: 1, b: 0 }, off: { w: 14, b: 11 } };
+    blocked.board[20] = -2; blocked.board[23] = -2;
+    assert(bg.legalPlays(blocked, 'w', [4, 1]).every(p => p.steps.length === 0),
+      'with both entry points made, the turn is a pass');
+    const field = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 14, b: 14 } };
+    field.board[10] = 1; field.board[7] = -1;
+    assert(bg.legalPlays(field, 'w', [3, 2]).some(p => p.steps.some(s => s.from === 10 && s.to === 7 && s.hit)),
+      'landing on a blot in the field hits it');
+    const off = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 13, b: 15 } };
+    off.board[2] = 1; off.board[4] = 1;
+    const offPlays = bg.legalPlays(off, 'w', [6, 1]);
+    assert(offPlays.some(p => p.steps.some(s => s.from === 4 && s.to === bg.BG_OFF && s.die === 6)),
+      'an overshoot die bears off from the rearmost checker');
+    assert(!offPlays.some(p => p.steps.some(s => s.from === 2 && s.to === bg.BG_OFF)),
+      'no overshoot bear-off from a nearer point while a rear checker stands');
+  });
+
+  test('games bg: single, gammon and backgammon outcomes', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const finish = (loserBoard, loserOff, loserBar) => {
+      const st = { board: new Array(24).fill(0), bar: { w: 0, b: loserBar || 0 }, off: { w: 14, b: loserOff } };
+      st.board[2] = 1;
+      for (const [slot, n] of Object.entries(loserBoard)) st.board[Number(slot)] = -n;
+      return bg.bgOutcome(bg.applyStep(st, 'w', { from: 2, to: bg.BG_OFF, die: 3 }));
+    };
+    assert(finish({ 12: 5 }, 10, 0).kind === 'single',
+      'a loser who bore checkers off loses a single game');
+    assert(finish({ 12: 15 }, 0, 0).kind === 'gammon',
+      'a loser with nothing borne off loses a gammon');
+    assert(finish({ 12: 14, 3: 1 }, 0, 0).kind === 'backgammon',
+      'a loser with a checker in the winner’s home board loses a backgammon');
+    assert(finish({ 12: 14 }, 0, 1).kind === 'backgammon',
+      'a loser with a checker on the bar loses a backgammon');
+    assert(bg.BG_KIND_POINTS.single === 1 && bg.BG_KIND_POINTS.gammon === 2 && bg.BG_KIND_POINTS.backgammon === 3,
+      'the outcome multipliers are 1 / 2 / 3');
+  });
+
+  test('games bg: the transcript replays cube events and whole games', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    assert(bg.replayTranscript(['o11']) === null, 'a tied opening roll is not a transcript');
+    assert(bg.replayTranscript(['o21', 'D']) === null,
+      'no double before the opening roll is played');
+    const accepted = bg.replayTranscript(['o21', '21:24>22,8>7', 'D', 'A']);
+    assert(accepted && accepted.cube.value === 2 && accepted.cube.owner === 'w' && accepted.turn === 'b',
+      'accepting turns the cube: value 2, owned by the accepter, offerer to move');
+    const refused = bg.replayTranscript(['o21', '21:24>22,8>7', 'D', 'R']);
+    assert(refused && refused.status === 'over' && refused.winner === 'b' && refused.points === 1
+      && refused.kind === 'double-refused',
+      'refusing ends the game: the offerer wins the pre-double stake');
+    assert(bg.replayTranscript(['o21', '21:24>22,8>7', 'D', 'A', 'D']) === null,
+      'the side that does not own the cube cannot offer');
+    // A full seeded game, driven by the bot at Hard for both
+    // sides, replays to the same finish — and stays compact.
+    const mulberry32 = seed => () => {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let x = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+      return ((x ^ x >>> 14) >>> 0) / 4294967296;
+    };
+    const rng = mulberry32(42);
+    const opening = bg.openingRoll(rng);
+    const events = [`o${opening.dice[0]}${opening.dice[1]}`];
+    let view = bg.replayTranscript(events);
+    let guard = 0;
+    while (view && view.status === 'playing' && guard++ < 500) {
+      if (view.pendingOffer) {
+        events.push(bg.botTakesDouble(view.state, bg.otherSide(view.turn), 3) ? 'A' : 'R');
+      } else if (!view.pendingDice && view.cube.value < bg.CUBE_MAX
+        && (view.cube.owner === 'c' || view.cube.owner === view.turn)
+        && bg.botOffersDouble(view.state, view.turn, 3, rng)) {
+        events.push('D');
+      } else {
+        const dice = view.pendingDice || [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)];
+        const play = bg.botChoosePlay(view.state, view.turn, dice, 3, rng);
+        events.push(`${dice[0]}${dice[1]}:${bg.stepsToNotation(view.turn, play.steps)}`);
+      }
+      view = bg.replayTranscript(events);
+    }
+    assert(view && view.status === 'over', 'the seeded game finishes');
+    const bytes = JSON.stringify({ events }).length;
+    assert(bytes < 2000, `a full game transcript stays compact (${bytes} bytes)`);
+  });
+
+  test('games bg: the cube model — take point and the too-good cap', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const start = bg.startBgState();
+    assert(Math.abs(bg.winProbability(start, 'w') - 0.5) < 0.05,
+      'the start position is even');
+    assert(bg.botOffersDouble(start, 'w', 3) === false,
+      'Hard does not offer from an even position');
+    assert(bg.botTakesDouble(start, 'w', 2) === true,
+      'an even position is a take');
+    const rout = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 0, b: 14 } };
+    rout.board[12] = 15; rout.board[20] = -1;
+    assert(bg.winProbability(rout, 'b') > 0.9, 'the rout position is a near-certain win');
+    assert(bg.botTakesDouble(rout, 'w', 3) === false,
+      'Hard refuses a double in a rout (past the take point)');
+    assert(bg.botTakesDouble(rout, 'w', 1) === false,
+      'even Easy refuses a hopeless double');
+  });
+
+  test('games bg: blot pricing counts true dice combinations', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const mk = (spec, bar = { w: 0, b: 0 }) => {
+      const board = new Array(24).fill(0);
+      for (const [slot, n] of Object.entries(spec)) board[Number(slot)] = n;
+      return { board, bar, off: { w: 0, b: 0 } };
+    };
+    // A lone attacker ('b', moving up) against a 'w' blot: the
+    // classic shot table — direct rolls, indirect sums through
+    // open points, and doubles walking the distance in steps.
+    for (const [d, want] of [[1, 11], [2, 12], [3, 14], [4, 15], [5, 15], [6, 17]]) {
+      assert(bg.blotShots(mk({ 5: -1, [5 + d]: 1 }), 'w', 5 + d) === want,
+        `a lone attacker at distance ${d} hits on ${want} of 36 rolls`);
+    }
+    // Distance 7 is indirect only: the six split rolls, when the
+    // intermediate points stand open…
+    assert(bg.blotShots(mk({ 5: -1, 12: 1 }), 'w', 12) === 6,
+      'distance 7 with open intermediates: the six two-dice splits hit');
+    // …and none of them when every intermediate point is made.
+    assert(bg.blotShots(mk({ 5: -1, 12: 1, 6: 2, 7: 2, 8: 2, 9: 2, 10: 2, 11: 2 }), 'w', 12) === 0,
+      'distance 7 behind a full prime: no roll hits');
+    // Two attackers stack by union, not by sum: from distance 6
+    // (17 rolls) and distance 3 (14), the shared rolls count once.
+    assert(bg.blotShots(mk({ 5: -1, 8: -1, 11: 1 }), 'w', 11) === 28,
+      'two attackers: the union of their rolls (28), not the sum (31)');
+    // An attacker that has already passed the blot is no threat
+    // (the old distance proxy counted it anyway).
+    assert(bg.blotShots(mk({ 15: -1, 11: 1 }), 'w', 11) === 0,
+      'an attacker behind the blot contributes no shots');
+    // From the bar: entering on the blot is the first landing —
+    // a blot at entry distance 3 prices like a free attacker at 3.
+    assert(bg.blotShots(mk({ 2: 1 }, { w: 0, b: 1 }), 'w', 2) === 14,
+      'a blot on an entry point is priced by the entry rolls (14)');
+    assert(bg.blotShots(mk({ 5: 1 }, { w: 0, b: 1 }), 'w', 5) === 17,
+      'a blot at entry distance 6 prices the full 17');
+  });
+
+  test('games bg: the cube calibration survives true shot pricing', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // The three blot-free anchors of the match-score tests: their
+    // gaps (60 / -40 / -80) are untouched by the repricing, so
+    // their probabilities pin the /55 divisor behaviourally.
+    const M = bg.startBgState(); M.board[12] = 0; M.board[15] = 5;
+    const F = bg.startBgState(); F.board[11] = 0; F.board[13] = -5;
+    const G = bg.startBgState(); G.board[11] = 0; G.board[14] = -5; G.board[12] = 0; G.board[13] = 5;
+    assert(Math.abs(bg.winProbability(M, 'b') - 0.749) < 0.01, 'the clear-lead anchor still reads ≈0.75');
+    assert(Math.abs(bg.winProbability(F, 'w') - 0.326) < 0.01, 'the money-take anchor still reads ≈0.33');
+    assert(Math.abs(bg.winProbability(G, 'w') - 0.189) < 0.01, 'the money-drop anchor still reads ≈0.19');
+  });
+
+  test('games bg: Normal and Hard look a reply deep (two-ply expectimax)', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const mk = (spec, bar = { w: 0, b: 0 }) => {
+      const board = new Array(24).fill(0);
+      for (const [slot, n] of Object.entries(spec)) board[Number(slot)] = n;
+      return { board, bar, off: { w: 0, b: 0 } };
+    };
+    const nota = p => bg.stepsToNotation('b', p.steps);
+    // Case 1 (the assessment's bar-entry position, roll 2-5):
+    // one-ply grabs the hit (25>23,6>1) and leaves three blots
+    // facing 13/36, 19/36 and 11/36 return shots; the two-ply
+    // choice enters and declines the hit, leaving no blot.
+    const case1 = mk({ 1: -2, 2: -2, 3: -2, 4: 2, 5: 5, 7: 3, 11: -1, 16: -1, 17: 1, 18: -6, 19: 3, 23: 1 }, { w: 0, b: 1 });
+    assert(nota(bg.botChoosePlay(case1, 'b', [2, 5], 3, () => 0.5)) === '25>23,13>8',
+      'Hard enters and declines the hit that one-ply grabs');
+    assert(nota(bg.botChoosePlay(case1, 'b', [2, 5], 2, () => 0.5)) === '25>23,13>8',
+      'Normal with a centred noise draw makes the same two-ply choice');
+    assert(bg.botChoosePlay(case1, 'b', [2, 5], 3, () => 0.5).state.bar.w === 0,
+      'the two-ply choice sends nobody to the bar — the hit is refused');
+    // Case 2 (roll 5-6): the assessment's prototype, reading the
+    // OLD proxy evaluator, valued 13>8,23>17 best; under true
+    // shot pricing the same full expectimax (all candidates, no
+    // prefilter) values 23>18,13>7 higher (-132.9 vs -143.5) —
+    // the pin follows the shipped evaluator, and the hitting
+    // one-ply line (8>3,23>17) is refused either way.
+    const case2 = mk({ 0: -2, 1: -1, 2: 2, 3: 2, 4: 1, 5: 4, 11: -3, 12: 3, 14: -1, 16: -2, 17: -2, 18: -4, 21: 1, 22: 2 });
+    assert(nota(bg.botChoosePlay(case2, 'b', [5, 6], 3, () => 0.5)) === '23>18,13>7',
+      'Hard makes the two-ply choice under true pricing (23>18,13>7)');
+    assert(bg.botChoosePlay(case2, 'b', [5, 6], 3, () => 0.5).state.bar.w === 0,
+      'the two-ply choice refuses the hitting line here too');
+    // Every level returns a play from the legal surface.
+    for (const level of [1, 2, 3]) {
+      for (const [st, dice] of [[case1, [2, 5]], [case2, [5, 6]], [bg.startBgState(), [3, 1]]]) {
+        const play = bg.botChoosePlay(st, 'b', dice, level, () => 0.5);
+        const legal = bg.legalPlays(st, 'b', dice);
+        assert(legal.some(p => p.steps.length === play.steps.length
+          && p.steps.every((s, i) => s.from === play.steps[i].from && s.to === play.steps[i].to)),
+          `level ${level} chooses through the legal plays`);
+      }
+    }
+    // Full games finish at Easy and Normal with only legal plays
+    // (Hard's full game is the transcript test above).
+    const mulberry32 = seed => () => {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let x = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+      return ((x ^ x >>> 14) >>> 0) / 4294967296;
+    };
+    for (const level of [1, 2]) {
+      const rng = mulberry32(7);
+      let state = bg.startBgState(), mover = 'w', guard = 0;
+      while (!bg.bgOutcome(state) && guard++ < 600) {
+        const dice = [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)];
+        const play = bg.botChoosePlay(state, mover, dice, level, rng);
+        const legal = bg.legalPlays(state, mover, dice);
+        assert(legal.some(p => p.steps.length === play.steps.length
+          && p.steps.every((s, i) => s.from === play.steps[i].from && s.to === play.steps[i].to)),
+          `level ${level} self-play stays legal`);
+        state = play.state;
+        mover = bg.otherSide(mover);
+      }
+      assert(bg.bgOutcome(state) !== null, `a level ${level} self-play game finishes`);
+    }
+  });
+
+  test('games bg: the top-8 prefilter against the full expectimax search (a measured approximation)', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // botChoosePlay runs the two-ply expectimax over only the
+    // top BG_TOPK candidates by one-ply gap; this test prices
+    // that cut against the full search — every deduplicated
+    // candidate valued by bgReplyValue, no cut — rebuilt here
+    // from the engine's own parts. The sample is reproducible:
+    // one seeded game of random self-play (mulberry32(20261230),
+    // the harvest of the scratch sweep), contact positions
+    // where the cut actually binds (more deduped candidates
+    // than BG_TOPK). It is bounded for suite runtime — late
+    // positions (ply ≥ 84) with at most 24 candidates, eight of
+    // them, about a second of full search. The unbounded sweep
+    // over the same harvest is recorded here instead of
+    // re-run: over all 65 binding contact positions the picks
+    // agreed on 63, and the two misses are real — at 48
+    // candidates the full winner ranked 12th by one-ply gap and
+    // beat the shipped pick's expectimax value by 74.3, at 91
+    // candidates it ranked 22nd and won by 11.9. The prefilter
+    // is an approximation with a measured price, not an
+    // identity; this test pins the bounded sample it agrees on.
+    const keyOf = s => `${s.board.join(',')}|${s.bar.w},${s.bar.b}|${s.off.w},${s.off.b}`;
+    const deduped = (state, side, dice) => {
+      const seen = new Set(); const out = [];
+      for (const p of bg.legalPlays(state, side, dice)) {
+        const k = keyOf(p.state);
+        if (seen.has(k)) continue; seen.add(k); out.push(p);
+      }
+      return out;
+    };
+    const fullPick = (state, side, dice) => {
+      let best = null, bestV = -Infinity;
+      for (const p of deduped(state, side, dice)) {
+        const v = bg.bgReplyValue(p.state, side);
+        if (v > bestV) { bestV = v; best = p; }
+      }
+      return best;
+    };
+    const inContact = s => {
+      if (s.bar.w || s.bar.b) return true;
+      let maxW = -1, minB = 24;
+      for (let i = 0; i < 24; i++) {
+        if (s.board[i] > 0 && i > maxW) maxW = i;
+        if (s.board[i] < 0 && i < minB) minB = i;
+      }
+      return maxW >= minB;
+    };
+    const mulberry32 = seed => () => {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let x = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x;
+      return ((x ^ x >>> 14) >>> 0) / 4294967296;
+    };
+    const rng = mulberry32(20261230);
+    const sample = [];
+    let state = bg.startBgState(), mover = 'w', guard = 0, ply = 0;
+    while (!bg.bgOutcome(state) && guard++ < 600 && sample.length < 8) {
+      ply++;
+      const dice = [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)];
+      if (ply >= 84 && inContact(state)) {
+        const n = deduped(state, mover, dice).length;
+        if (n > bg.BG_TOPK && n <= 24) sample.push({ state, side: mover, dice });
+      }
+      const plays = bg.legalPlays(state, mover, dice);
+      if (!plays.length) { mover = bg.otherSide(mover); continue; }
+      state = plays[Math.floor(rng() * plays.length)].state;
+      mover = bg.otherSide(mover);
+    }
+    assert(sample.length === 8, 'the seeded harvest yields the bounded sample of eight');
+    for (const { state: st, side, dice } of sample) {
+      const shipped = bg.botChoosePlay(st, side, dice, 3, () => 0.5);
+      const full = fullPick(st, side, dice);
+      assert(keyOf(shipped.state) === keyOf(full.state),
+        'on the bounded sample the prefiltered pick is the full-search pick');
+    }
+  });
+
+  test('games bg: the board is keyboard-operable — cells, spoken names, roving focus', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+    assert(g.BG_CELLS.length === 26, 'the grid has 24 points plus the bar and the tray');
+    assert(g.nextBgFocus(23, 1, 0) === 23, 'right clamps at the tray column on the top row');
+    assert(g.nextBgFocus(0, 0, -1) === 23, 'up from the ace point lands on point 24 above it');
+    assert(g.nextBgFocus(5, 1, 0) === 4, 'right steps one displayed column');
+    assert(g.nextBgFocus('bar', 0, -1) === 'bar', 'up from the bar cell stays (the bar top is a gap)');
+    const start = bg.startBgState();
+    assert(g.bgCellAriaLabel(23, start) === 'Point 24 — 2 of your checkers',
+      'a home point names its checkers');
+    assert(g.bgCellAriaLabel(0, start) === 'Point 1 — 2 of Clawderlos’s checkers',
+      'an opposing point names Clawderlos’s checkers');
+    assert(g.bgCellAriaLabel(1, start) === 'Point 2 — empty', 'an empty point says so');
+    assert(g.bgCellAriaLabel('bar', start) === 'Bar — empty', 'the bar names itself');
+  });
+
+  test('games bg: wiring — blob keys, switcher, delegation, precache, strings', async () => {
+    const games = jsFiles['games.js'];
+    assert(games.includes('backgammon: _session.bgGame') && games.includes('bgStats: _session.bgStats'),
+      'the games blob gains a backgammon section and its own stats, chess untouched');
+    assert(games.includes("'games-switch'") && games.includes('gamesBgPoint') && games.includes('bgOfferBannerHtml'),
+      'the switcher, point play and the cube offer banner are wired');
+    assert(games.includes('mascotAvatarHtml') && games.includes('MASCOT_NAME'),
+      'the opponent is presented as Clawderlos');
+    const delegation = jsFiles['delegation.js'];
+    for (const a of ['games-switch', 'games-bg-roll', 'games-bg-point', 'games-bg-double', 'games-bg-cube-accept', 'games-bg-cube-refuse', 'games-bg-new', 'games-bg-level', 'games-bg-resign']) {
+      assert(delegation.includes(`case '${a}'`), `delegation routes ${a}`);
+    }
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/backgammon.js'"), 'the engine module rides the precache (offline play)');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['bg_roll:', 'bg_double:', 'bg_cube_offer_title:', 'bg_stats_title:', 'bg_point_mine:', 'bg_help:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert((i18nSrc.match(/^\s+backgammon: '/gm) || []).length === 3, 'the game name exists in EN, FR and ES');
+    const icons = jsFiles['icons.js'];
+    assert(icons.includes("'dices':") && icons.includes("'box':") && icons.includes("'chevrons-up':"),
+      'the backgammon controls use Lucide icons');
+    assert(styleCss.includes('.bg-board') && styleCss.includes('.bg-hit'),
+      'the Bauhaus board styles exist');
+  });
+
+  test('games bg: Clawderlos’s cube offer is an inline banner, never a modal', async () => {
+    const games = jsFiles['games.js'];
+    // The offer renders at the top of the side column, above the
+    // match card: the board column is never covered, blurred or
+    // moved while it waits — a double decision is a board-reading
+    // decision.
+    assert(games.includes('${bgOfferBannerHtml()}\n        ${bgMatchCardHtml()}'),
+      'the banner renders first in the side column, above the match card');
+    assert(games.includes('class="bg-offer-banner"')
+      && games.includes("t('games.bg_cube_offer_title', MASCOT_NAME)")
+      && games.includes("t('games.bg_cube_offer_msg', v.cube.value, v.cube.value * 2, v.cube.value)"),
+      'the banner carries the mascot’s avatar and name, the offer title and the stakes sentence');
+    assert(games.includes('class="btn" data-action="games-bg-cube-refuse"')
+      && games.includes('class="btn btn-active" data-action="games-bg-cube-accept"'),
+      'Refuse is the neutral pane button, Accept the primary — on the standing delegation actions');
+    assert(!games.includes('gamesBgCubeModal') && !games.includes('openBgCubeModal') && !games.includes('closeBgCubeModal'),
+      'the cube-offer modal is gone — no overlay element, no open/close path');
+    // While the offer waits, its answer buttons are the only live
+    // controls: one predicate names the state, the match-level
+    // actions (level change, abandon) read it, and race
+    // auto-play neither starts nor offers its entry button.
+    assert(games.includes('function bgOfferAwaitingPlayer()')
+      && games.includes('return !!(v && v.pendingOffer && v.turn === \'b\');'),
+      'one predicate names the awaiting state — his offer, pending, unanswered');
+    assert((games.match(/if \(bgOfferAwaitingPlayer\(\)\) return;/g) || []).length === 2,
+      'the level change and the abandon path stand down while the offer waits');
+    assert(games.includes('_bgWork || bgOfferAwaitingPlayer()) return;')
+      && games.includes('!bgOfferAwaitingPlayer() && bgRaceAutoEligible(v.state)'),
+      'race auto-play cannot start, and does not offer its entry, under an unanswered offer');
+    // The answer runs the standing response path and hands focus
+    // back to the board’s roving cell — the banner itself never
+    // takes focus when it appears.
+    assert(games.includes("appendBgEvent(accept ? 'A' : 'R');")
+      && games.includes("if (_activeGame === 'backgammon') focusBgCell();"),
+      'the answer appends the standing A/R event and returns focus to the board');
+    assert(styleCss.includes('.bg-offer-banner{border:1px solid var(--border)'),
+      'the banner wears the side column’s card treatment');
+    assert(games.includes("t('games.bg_cube_offer_pending', MASCOT_NAME)"),
+      'the status line — the pane’s live region — names Clawderlos when it announces the offer');
+  });
+
+  test('games bg: Roll and Double ride the board, not the side column', async () => {
+    const games = jsFiles['games.js'];
+    // The primary turn actions render as an overlay cluster
+    // inside the board wrap, only while usable (canRoll /
+    // canDouble) — never as disabled buttons below the board.
+    assert(games.includes('bg-board-actions') && games.includes('chess-board-wrap bg-board-wrap'),
+      'the board wrap carries the on-board action cluster');
+    assert(games.includes('class="btn bg-board-action bg-board-action-roll" data-action="games-bg-roll"')
+      && games.includes('class="btn bg-board-action" data-action="games-bg-double"'),
+      'Roll and Double are the cluster’s buttons, on their standing delegation actions');
+    assert(games.includes('data-action="games-bg-roll" aria-label="${esc(t(\'games.bg_roll\'))}"')
+      && games.includes('${bgRollDiceSvg()}</button>') && games.includes('class="bg-roll-dice"'),
+      'the Roll button shows two tumbling dice — the localized word rides as its aria-label, the ×2 pattern');
+    assert(!games.includes('data-action="games-bg-roll">${esc(t(\'games.bg_roll\'))}</button>'),
+      'no visible Roll word remains on the button');
+    assert(!games.includes('data-action="games-bg-roll"${canRoll') && !games.includes('data-action="games-bg-double"${canDouble'),
+      'no disabled Roll/Double remain in the side controls');
+    assert(styleCss.includes('.bg-board-actions{position:absolute'),
+      'the cluster is absolutely positioned — its coming and going shifts no layout');
+  });
+
+  test('games bg: Concede game is a flag on the board, behind a neutral confirm', async () => {
+    const games = jsFiles['games.js'];
+    // The flag renders inside the board wrap, over the tray,
+    // whenever a game is live — and no labelled Resign button
+    // remains in the side controls (Undo-turn stays there alone).
+    assert(games.includes('class="bg-board-resign" data-action="games-bg-resign"')
+      && games.includes('${turnActions}${resignFlag}'),
+      'the resign flag rides the board wrap beside the action cluster');
+    assert(games.includes('aria-label="${esc(t(\'games.bg_concede\'))}" title="${esc(t(\'games.bg_concede\'))}"'),
+      'the localized Concede game word rides as the flag’s aria-label and title — the ×2 pattern');
+    assert(!games.includes('data-action="games-bg-resign"${myTurn'),
+      'the below-board labelled Resign button is gone');
+    assert(games.includes('data-action="games-bg-undo-turn"'), 'Undo-turn stays below the board');
+    // The tap opens the shared confirm in the neutral tone —
+    // the abandon-match pattern — with the live cube stake in
+    // the body; the old immediate execution survives only as
+    // the confirmed path (bgDoResign).
+    assert(games.includes("showConfirmAction(t('games.bg_resign_title'), t('games.bg_resign_msg', MASCOT_NAME, v.cube.value), () => bgDoResign()"),
+      'resign asks first, naming the stake at the current cube');
+    assert(games.includes("variant: 'neutral',\n    btnText: t('games.bg_concede'),\n    iconSvg: lucideIcon('flag', 28)"),
+      'the confirm wears the neutral tone and the flag, never the delete red');
+    assert(games.includes('function bgDoResign()') && games.includes("appendBgEvent('S')"),
+      'the confirmed path still appends the resign event');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['bg_resign_title:', 'bg_resign_msg:', 'bg_concede:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    // The action is named Concede game in all three languages —
+    // the chess Resign word stays chess's alone, and a conceded
+    // game reports itself with the new verb.
+    assert(i18nSrc.includes("bg_concede: 'Concede game'") && i18nSrc.includes("bg_concede: 'Concéder la partie'")
+      && i18nSrc.includes("bg_concede: 'Conceder el juego'"), 'the concede label exists per language');
+    assert(i18nSrc.includes("bg_resigned: 'You conceded — {0} wins {1} point(s).'")
+      && i18nSrc.includes("bg_resign_title: 'Concede this game?'")
+      && i18nSrc.includes("bg_resign_title: 'Concéder cette partie ?'"),
+      'the concede confirm and result lines carry the new wording');
+    // The abandon-match body keeps only its second sentence —
+    // the discarded-score sentence is gone in all three languages.
+    assert(!i18nSrc.includes('The match score is discarded') && !i18nSrc.includes('Le score du match est perdu')
+      && !i18nSrc.includes('El marcador del encuentro se descarta'),
+      'no language still says the match score is discarded');
+    assert(styleCss.includes('.bg-board-resign{position:absolute;right:0;top:50%')
+      && styleCss.includes('.bg-board-resign-chip{'),
+      'the flag is a 44px hit box on the board’s right edge with a smaller visible chip');
+  });
+
+  test('games: Bauhaus chess — the backgammon palette and classic-silhouette pieces', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // The board wears the backgammon board's Bauhaus tones in
+    // both themes: warm off-white lights, near-black darks, the
+    // yellow last-move wash and red for selection and check.
+    assert(styleCss.includes('--chess-sq-light:#efe7d3') && styleCss.includes('--chess-sq-dark:#20232a'),
+      'the chess squares are the Bauhaus off-white and near-black');
+    assert(styleCss.includes('--chess-lastmove:rgba(242,183,5,.42)') && styleCss.includes('--chess-select:#c1272d'),
+      'last-move is the Bauhaus yellow, selection the Bauhaus red');
+    assert(!styleCss.includes('#f0d9b5') && !styleCss.includes('#b58863'),
+      'the classic wood palette is gone');
+    // The pieces are the classic silhouettes in the Bauhaus
+    // execution — flat single-fill geometry, straight lines and
+    // circles/arcs only — each identifiable by its outline.
+    const pawn = g.pieceShapes('P', 'w'), rook = g.pieceShapes('R', 'w'),
+      knight = g.pieceShapes('N', 'w'), bishop = g.pieceShapes('B', 'w'),
+      queen = g.pieceShapes('Q', 'w'), king = g.pieceShapes('K', 'w');
+    assert(pawn.includes('<circle cx="22.5" cy="13" r="5.8"') && pawn.includes('<rect x="13" y="33.5"'),
+      'the pawn is a ball head on a collar and base');
+    assert((rook.match(/V9\.5/g) || []).length >= 3 && rook.includes('<rect x="12.8" y="33"'),
+      'the rook is a crenellated battlement on a base');
+    assert(knight.includes('L23.8 6.8') && knight.includes('C30.5 16.5') && knight.includes('<circle cx="20.3" cy="16.8"'),
+      'the knight is a horse head in profile — ear, curved mane, eye — facing left');
+    assert(bishop.includes('A8.6 13.2') && bishop.includes('M19.2 18.8L25.8 26.4') && bishop.includes('<circle cx="22.5" cy="7.4"'),
+      'the bishop is a mitre (two arcs) with the diagonal cut and a ball tip');
+    assert((queen.match(/<circle/g) || []).length === 6 && queen.includes('L22.5 10.8'),
+      'the queen is a five-point coronet with an orb on every point and a jewel');
+    assert(king.includes('M21.2 3.2h2.6v3.2h3.2') && king.includes('L22.5 15.5') && !queen.includes('M21.2 3.2'),
+      'the king is a crown topped with a cross — the cross is his alone');
+    assert(g.pieceShapes('B', 'b').includes('stroke="#f7f2e7"'),
+      'the black bishop’s cut takes the light detail tone');
+    // The move markers read on both square colours: Bauhaus red
+    // with an off-white edge, for the dot and the capture ring,
+    // on the chess board and the backgammon board alike.
+    const games = jsFiles['games.js'];
+    assert(games.includes('style="fill:var(--chess-dot);stroke:var(--chess-dot-edge)"'),
+      'the chess move dot is red with a contrasting outline');
+    assert(games.includes('style="stroke:var(--chess-ring-edge)"') && games.includes('style="stroke:var(--chess-ring)"'),
+      'the capture ring is red on an off-white under-ring');
+    assert((games.match(/style="fill:var\(--chess-dot\);stroke:var\(--chess-dot-edge\)"/g) || []).length >= 3,
+      'the backgammon target markers wear the same outlined red dot');
+    assert(styleCss.includes('--chess-dot:#c1272d') && styleCss.includes('--chess-dot-edge:#f7f2e7'),
+      'the dot palette is the Bauhaus red with an off-white edge');
+  });
+
+  test('games bg: dice faces track the turn — one face per use, spent uses dimmed', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const states = (dice, spent) => g.diceUseStates(dice, spent).map(e => `${e.value}${e.spent ? 'x' : ''}`).join(' ');
+    assert(states([3, 1], []) === '3 1', 'a fresh roll: both dice active');
+    assert(states([3, 1], [3]) === '3x 1', 'playing the 3 spends exactly the 3');
+    assert(states([3, 1], [1, 3]) === '3x 1x', 'both played: both spent');
+    assert(states([4, 4], []) === '4 4 4 4', 'a double is four uses of the same value');
+    assert(states([4, 4], [4, 4]) === '4x 4x 4 4', 'a double ticks its uses off one by one');
+    assert(states([4, 4], 'all') === '4x 4x 4x 4x', 'a committed turn leaves no use active');
+    assert(states([2, 5], 'all') === '2x 5x', 'a committed normal roll is fully spent');
+    const games = jsFiles['games.js'];
+    assert(games.includes("spentDice = _bgWork.steps.map(s => s.die)"),
+      'the spent state derives from the working turn’s steps — no parallel counter');
+    assert(games.includes('bg-die-spent'), 'spent faces render dimmed');
+  });
+
+  test('games bg: the cube’s bar slot and the bar stacks can never overlap', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const discBox = ({ cx, cy, r }) => ({ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r });
+    const c = g.bgCubeBox('c'), w = g.bgCubeBox('w'), b = g.bgCubeBox('b');
+    assert(c.y + c.size / 2 === 220 && w.y > c.y && b.y < c.y,
+      'the cube sits at the bar’s centre, nudged toward its owner’s half');
+    for (const owner of ['c', 'w', 'b']) {
+      const box = g.bgCubeBox(owner);
+      const cube = { x0: box.x, x1: box.x + box.size, y0: box.y, y1: box.y + box.size };
+      // The owner triangle rides 2..7 units outside the box on
+      // the owner’s side — it is audited as part of the cube.
+      const mark = owner === 'c' ? cube
+        : owner === 'w' ? { ...cube, y1: cube.y1 + 7 } : { ...cube, y0: cube.y0 - 7 };
+      for (let bw = 0; bw <= 15; bw++) for (let bb = 0; bb <= 15; bb++) {
+        const state = { board: Array(24).fill(0), bar: { w: bw, b: bb }, off: { w: 0, b: 0 } };
+        for (const side of ['w', 'b']) {
+          for (let k = 0; k < state.bar[side]; k++) {
+            assert(!overlap(mark, discBox(g.bgStackXY(state, side, bg.BG_BAR, k))),
+              `cube (${owner}) clears bar disc ${side}#${k} at bar ${bw}/${bb}`);
+          }
+        }
+      }
+      // The point discs beside the bar clear the box at any stack.
+      for (let slot = 0; slot < 24; slot++) {
+        for (let n = 1; n <= 15; n++) {
+          const board = Array(24).fill(0);
+          board[slot] = slot % 2 ? n : -n;
+          const state = { board, bar: { w: 0, b: 0 }, off: { w: 0, b: 0 } };
+          const side = board[slot] > 0 ? 'w' : 'b';
+          for (let k = 0; k < n; k++) {
+            assert(!overlap(cube, discBox(g.bgStackXY(state, side, slot, k))),
+              `cube (${owner}) clears point disc on slot ${slot} at stack ${n}`);
+          }
+        }
+      }
+    }
+  });
+
+  test('games bg: Clawderlos’s last turn is highlighted from the transcript alone', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    assert(g.lastBotMoveHighlight(['o21']) === null, 'no played turn yet: no highlight');
+    assert(g.lastBotMoveHighlight(['o21', '21:24>22,8>7']) === null,
+      'the last turn was the player’s: no highlight');
+    // His 6-1: slot 0 → 6 (hitting the blot the player’s 8>7 left
+    // on slot 6) and slot 18 → 19.
+    const events = ['o21', '21:24>22,8>7', '61:24>18,6>5'];
+    assert(bg.replayTranscript(events) !== null, 'the staged transcript is a legal game');
+    const hl = g.lastBotMoveHighlight(events);
+    assert(hl !== null, 'his turn is the last played: a highlight exists');
+    assert([0, 6, 18, 19].every(s => hl.slots.has(s)) && hl.slots.size === 4,
+      'the from and to points of both his steps are marked');
+    assert(hl.bar.has('bottom') && !hl.bar.has('top'),
+      'the hit marks the bar’s bottom half, where the player’s checker landed');
+    const games = jsFiles['games.js'];
+    assert(games.includes('const hl = !_bgWork && !anim && v.status === \'playing\' ? lastBotMoveHighlight(bgGame().events) : null'),
+      'the pane derives the highlight from the transcript and drops it the moment a working turn exists (the player has rolled) or a glide is running');
+    assert(games.includes('bg-lastmove-wash'), 'the marked points wear the yellow wash');
+  });
+
+  test('games bg: match play — score folds in, Crawford fires exactly once, the cube returns', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // A race to 5, folded game by game through the pure helper
+    // the pane's exactly-once recorder uses.
+    let m = { id: 'm1', length: 5, score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    assert(bg.matchCrawfordPending(m) === false, 'nobody near the length: no Crawford');
+    m = bg.applyBgGameToMatch(m, 'w', 2);                       // gammon: 2–0
+    m = bg.applyBgGameToMatch(m, 'b', 1);                       // 2–1
+    assert(m.score.w === 2 && m.score.b === 1 && m.gamesPlayed === 2 && !m.over,
+      'points land in the match score, game by game');
+    m = bg.applyBgGameToMatch(m, 'w', 2);                       // 4–1: w is one away
+    assert(bg.matchCrawfordPending(m) === true,
+      'the first reach of one-away makes the NEXT game the Crawford game');
+    // The pane spends the Crawford use when that game starts.
+    m = { ...m, crawfordUsed: true };
+    assert(bg.matchCrawfordPending(m) === false, 'Crawford is once per match — spent is spent');
+    m = bg.applyBgGameToMatch(m, 'b', 1);                       // the Crawford game itself: 4–2
+    assert(bg.matchCrawfordPending(m) === false && !m.over,
+      'after Crawford the cube is simply back — no second Crawford at the same score');
+    m = bg.applyBgGameToMatch(m, 'w', 1);                       // 5–2: match
+    assert(m.over === true && m.winner === 'w', 'reaching the length ends the match');
+    assert(bg.applyBgGameToMatch(m, 'b', 3) === m, 'a finished match does not fold further games');
+    // The Crawford game on the transcript: marked, cube dead.
+    const crawfordGame = bg.replayTranscript(['C', 'o21', '21:24>22,8>7']);
+    assert(crawfordGame && crawfordGame.crawford === true && crawfordGame.status === 'playing',
+      'a leading C marks the Crawford game');
+    assert(bg.replayTranscript(['C', 'o21', '21:24>22,8>7', 'D']) === null,
+      'a double offered in the Crawford game invalidates the transcript');
+    assert(bg.replayTranscript(['o21', 'C']) === null, 'C is legal only as the first event');
+    assert(bg.replayTranscript(['o21', '21:24>22,8>7']).crawford === false,
+      'an unmarked game is not Crawford');
+  });
+
+  test('games bg: abandoning a match confirms in the neutral tone — never the delete modal', () => {
+    const games = jsFiles['games.js'];
+    const abandon = games.slice(games.indexOf('export function gamesBgAbandon'), games.indexOf('export function gamesBgLevel'));
+    assert(abandon.includes("variant: 'neutral'") && abandon.includes("btnText: t('games.bg_match_abandon')")
+      && abandon.includes("lucideIcon('log-out', 28)") && abandon.includes("lucideIcon('log-out', 15, 'currentColor')"),
+      'the abandon confirm is blue with a leave icon and an Abandon button — abandoning deletes nothing');
+  });
+
+  test('games bg: the cube model bends with the match score', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const start = bg.startBgState();
+    // The trailer against a leader at match point doubles at the
+    // first chance: an even position is an offer at floor 0.50.
+    const trailer = { score: { w: 4, b: 0 }, length: 5, cubeValue: 1 };
+    assert(bg.botOffersDouble(start, 'b', 3) === false, 'money play: no offer from even');
+    assert(bg.botOffersDouble(start, 'b', 3, Math.random, trailer) === true,
+      'trailing to a match-point leader: the even position is a double');
+    // The leader at match point never offers — a single already
+    // wins the match. Position M: b stands at p≈0.75.
+    const M = bg.startBgState(); M.board[12] = 0; M.board[15] = 5;
+    assert(bg.winProbability(M, 'b') > 0.7 && bg.winProbability(M, 'b') < 0.9,
+      'position M is a clear but not certain lead for b');
+    assert(bg.botOffersDouble(M, 'b', 3) === true, 'money play: the lead is an offer');
+    assert(bg.botOffersDouble(M, 'b', 3, Math.random, { score: { w: 0, b: 4 }, length: 5, cubeValue: 1 }) === false,
+      'at match point the same lead is never offered');
+    // The free drop: at match point, a take needs a clear
+    // favourite. Position F: p(w)≈0.33 — a money take, a match drop.
+    const F = bg.startBgState(); F.board[11] = 0; F.board[13] = -5;
+    assert(bg.botTakesDouble(F, 'w', 3) === true, 'money play: p≈0.33 is a take');
+    assert(bg.botTakesDouble(F, 'w', 3, { score: { w: 4, b: 2 }, length: 5, cubeValue: 1 }) === false,
+      'at match point, with the refusal costing nothing, p≈0.33 is a drop');
+    // But a refusal that hands over the match is no refusal at
+    // all. Position G: p(w)≈0.19 — a money drop.
+    const G = bg.startBgState(); G.board[11] = 0; G.board[14] = -5; G.board[12] = 0; G.board[13] = 5;
+    assert(bg.botTakesDouble(G, 'w', 3) === false, 'money play: p≈0.19 is a drop');
+    assert(bg.botTakesDouble(G, 'w', 3, { score: { w: 2, b: 4 }, length: 5, cubeValue: 1 }) === true,
+      'when refusing concedes the match, p≈0.19 is a take');
+    // The threshold table itself: base values unchanged without a match.
+    const base = bg.cubeThresholds(3, 'w', null);
+    assert(base.lo === 0.70 && base.hi === 0.90 && base.take === 0.24, 'the base Hard thresholds stand');
+  });
+
+  test('games bg: a cube that already decides the match is never doubled; an overshoot folds whole', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // The predicate, on the cubeMatchContext shape.
+    assert(bg.cubeAlreadyDecidesMatch(null, 'w') === false, 'no match: never dead');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 0, b: 0 }, length: 11, cubeValue: 8 }, 'w') === false,
+      'race to 11 at cube 8: doubling to 16 is live');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 0, b: 0 }, length: 11, cubeValue: 16 }, 'w') === true,
+      'race to 11 at cube 16: the standing cube already decides the match');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 3, b: 0 }, length: 11, cubeValue: 8 }, 'w') === true,
+      '3 + 8 reaches 11: dead for the side that holds the points');
+    assert(bg.cubeAlreadyDecidesMatch({ score: { w: 3, b: 0 }, length: 11, cubeValue: 8 }, 'b') === false,
+      '...and live for the side still short of the length');
+    // The bot, holding the clear-lead position M (p≈0.75, an
+    // in-window offer at Hard), doubles at cube 8 and passes at
+    // cube 16 in the same race to 11.
+    const M = bg.startBgState(); M.board[12] = 0; M.board[15] = 5;
+    assert(bg.botOffersDouble(M, 'b', 3, Math.random, { score: { w: 0, b: 0 }, length: 11, cubeValue: 8 }) === true,
+      'cube 8 in a race to 11: the lead still doubles (to 16)');
+    assert(bg.botOffersDouble(M, 'b', 3, Math.random, { score: { w: 0, b: 0 }, length: 11, cubeValue: 16 }) === false,
+      'cube 16 in a race to 11: no offer, however good the position');
+    // The pane's gate reads the same predicate, and the on-board
+    // double button wears ×2 with the word kept as its name.
+    const games = jsFiles['games.js'];
+    assert(games.includes('return !cubeAlreadyDecidesMatch(cubeMatchContext(bgMatch(), v.cube.value), side);'),
+      'bgCanOffer suppresses the dead double for the player as for the bot');
+    assert(games.includes('data-action="games-bg-double" aria-label="${esc(t(\'games.bg_double\'))}"')
+      && games.includes('>×2</button>'),
+      'the double button shows ×2 and keeps the localized word as its aria-label');
+    // Overshoot: a gammon at cube 16 (32 points) in a race to 11
+    // folds whole — scoresheet-style, uncapped — and ends the match.
+    let m = { id: 'm2', length: 11, score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    m = bg.applyBgGameToMatch(m, 'w', 32);
+    assert(m.over === true && m.winner === 'w' && m.score.w === 32 && m.score.b === 0 && m.gamesPlayed === 1,
+      'the full 32 points land in the score and end the match');
+  });
+
+  test('games bg: combined (sum-of-the-dice) moves — the ambiguity matrix', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const lone = (mut, offW = 14, offB = 15) => {
+      const board = new Array(24).fill(0);
+      mut(board);
+      return { board, bar: { w: 0, b: 0 }, off: { w: offW, b: offB } };
+    };
+    const offered = (state, dice) => bg.combinedFromPlays(bg.legalPlays(state, 'w', dice), 0, state, 'w');
+    const pairStr = p => p.steps.map(s => `${s.from}>${s.to}`).join(',');
+    // The distinct resulting positions a destination's pairs land
+    // on — the outcome comparison the rule is built on.
+    const landings = (state, dice, from, to) => {
+      const set = new Set();
+      for (const p of bg.legalPlays(state, 'w', dice)) {
+        const [a, b] = p.steps;
+        if (a && b && a.from === from && b.from === a.to && b.to === to) {
+          set.add(JSON.stringify([a, b].reduce((st, s) => bg.applyStep(st, 'w', s), state)));
+        }
+      }
+      return set;
+    };
+    // Unique and clean: the start position's 3-1 builder — one
+    // order is blocked by the made point on 11, the other runs.
+    const startComb = offered(bg.startBgState(), [3, 1]);
+    assert(startComb.has('12>8') && pairStr(startComb.get('12>8')) === '12>9,9>8',
+      'the start 3-1 offers 12>8 as one move through 9');
+    // Convergence is not ambiguity: the start 3-1 also reaches
+    // 7>3 by both orders (through 4 or through 6) onto the
+    // identical position, capturing nothing — offered, played
+    // higher-die first. (The browser live test found the old
+    // sequence-counting rule refusing exactly this shape.)
+    assert(landings(bg.startBgState(), [3, 1], 7, 3).size === 1,
+      'the two orders onto 3 land on one identical position');
+    assert(startComb.has('7>3') && pairStr(startComb.get('7>3')) === '7>4,4>3',
+      'the start 3-1 offers the converging 7>3 as one move, higher die first');
+    // Both orders legal through different intermediates, same
+    // landing: offered (the old rule refused this too).
+    const conv = offered(lone(b => { b[10] = 1; }), [3, 2]);
+    assert(conv.has('10>5') && pairStr(conv.get('10>5')) === '10>7,7>5',
+      'two clean paths converging on one position: offered, higher die first');
+    // Bar entries converge the same way: entering with either
+    // die first lands the same checker on the same point.
+    const barState = (offW = 14) => ({ board: new Array(24).fill(0), bar: { w: 1, b: 0 }, off: { w: offW, b: 15 } });
+    const bar64 = offered(barState(), [6, 4]);
+    assert(bar64.has('24>14') && pairStr(bar64.get('24>14')) === '24>18,18>14',
+      'a 6-4 bar entry converges on 14 by either order: offered');
+    const bar21 = offered(barState(), [2, 1]);
+    assert(bar21.has('24>21') && pairStr(bar21.get('24>21')) === '24>22,22>21',
+      'a 2-1 bar entry converges on 21 by either order: offered');
+    // A hit on one of the two paths makes the outcomes diverge —
+    // the destination stays step-by-step.
+    const oneHit = lone(b => { b[10] = 1; b[7] = -1; });
+    assert(landings(oneHit, [3, 2], 10, 5).size === 2,
+      'a capture on one path makes the two orders land on different positions');
+    assert(!offered(oneHit, [3, 2]).has('10>5'),
+      'divergent outcomes: not offered, though a clean path exists');
+    // Every path captures (a blot on the destination itself):
+    // the outcomes agree, and the hit is part of that one
+    // outcome — offered. (Antoine's case: the blot the sum of
+    // the dice away, both orders landing on it.)
+    const allHit = lone(b => { b[10] = 1; b[5] = -1; });
+    assert(landings(allHit, [3, 2], 10, 5).size === 1,
+      'both orders hit the same blot: the outcomes are identical');
+    const allHitOffered = offered(allHit, [3, 2]);
+    assert(allHitOffered.has('10>5') && pairStr(allHitOffered.get('10>5')) === '10>7,7>5',
+      'a capture on every path: offered as one move, higher die first');
+    // Captures on BOTH intermediate points: each order hits the
+    // blot on its own intermediate and leaves the other order's
+    // blot standing, so the resulting positions diverge — the
+    // rule keys on the outcome, not on the capture, and this
+    // stays step-by-step.
+    const bothInter = lone(b => { b[10] = 1; b[7] = -1; b[8] = -1; });
+    assert(landings(bothInter, [3, 2], 10, 5).size === 2,
+      'a capture on each intermediate: the two orders land on different positions');
+    assert(!offered(bothInter, [3, 2]).has('10>5'),
+      'divergent capture outcomes: not offered');
+    // A hit on the only path: one legal sequence, one outcome —
+    // unambiguous by the same test, so the capture is offered
+    // like any other unique path.
+    const onlyHit = lone(b => { b[10] = 1; b[7] = -1; b[8] = -2; });
+    assert(bg.legalPlays(onlyHit, 'w', [3, 2]).some(p => p.steps.some(s => s.hit)),
+      'the staged position really has its hitting play');
+    const onlyHitOffered = offered(onlyHit, [3, 2]);
+    assert(onlyHitOffered.has('10>5') && pairStr(onlyHitOffered.get('10>5')) === '10>7,7>5',
+      'a capture on the only path: offered — one sequence, one outcome');
+    // Both intermediates blocked: no two-step sequence exists.
+    assert(!offered(lone(b => { b[10] = 1; b[7] = -2; b[8] = -2; }), [3, 2]).has('10>5'),
+      'blocked intermediates: not offered');
+    // One order blocked, the surviving path clean and unique: offered.
+    assert(offered(lone(b => { b[10] = 1; b[7] = -2; }), [3, 2]).has('10>5'),
+      'one surviving clean path: offered');
+    // Doubles pair through the same code path.
+    assert(offered(lone(b => { b[10] = 1; }), [2, 2]).has('10>6'),
+      'a doubles pair offers the two-step sum');
+    // Bear-off as the second step, unique because the other
+    // order's intermediate is blocked.
+    const bearOff = offered(lone(b => { b[4] = 1; b[1] = -2; }, 14, 13), [3, 2]);
+    assert(bearOff.has('4>-1') && bearOff.get('4>-1').steps[1].to === bg.BG_OFF,
+      'a bear-off sum is offered when its path is the only one');
+    // Bear-off convergence: both orders legally bear the same
+    // lone checker off (4>1 then the exact 2, or 4>2 then the
+    // exact 3) onto the identical position — offered. The
+    // rearmost rule makes no divergent variant here: with a
+    // checker behind, the order that would strand the bear-off
+    // simply drops out of the plays, leaving a one-path offer.
+    const bearConv = offered(lone(b => { b[4] = 1; }), [3, 2]);
+    assert(bearConv.has('4>-1') && pairStr(bearConv.get('4>-1')) === '4>1,1>-1',
+      'a bear-off both orders reach identically: offered, higher die first');
+  });
+
+  test('games bg: match-era blobs — migration abandons the old single game, stats carry', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const opening = ['o21'];
+    // A pre-match blob: a game in progress, no bgMatch key at all.
+    const legacy = g.parseGamesBlob(JSON.stringify({
+      backgammon: { id: 'bold', level: 3, events: opening },
+      bgStats: { byLevel: { '3': { played: 4, won: 3, lost: 1, points: 7 } }, countedId: 'bold-done' },
+    }));
+    assert(legacy.bgGame === null && legacy.bgMatch === null,
+      'the pre-match in-progress game is abandoned cleanly — dropped, never counted');
+    assert(legacy.bgStats.byLevel['3'].played === 4 && legacy.bgStats.byLevel['3'].points === 7
+      && legacy.bgStats.countedId === 'bold-done',
+      'the accumulated game record carries into the match era untouched');
+    assert(legacy.bgStats.matches.played === 0 && legacy.bgStats.countedMatchId === null,
+      'the matches record starts empty');
+    // A match-era blob restores both halves of the match.
+    const match = { id: 'm42', length: 5, score: { w: 3, b: 1 }, crawfordUsed: true, gamesPlayed: 3, over: false, winner: null };
+    const era = g.parseGamesBlob(JSON.stringify({
+      backgammon: { id: 'bg42', level: 2, matchId: 'm42', events: opening },
+      bgMatch: match,
+      bgStats: { matches: { played: 2, won: 1, lost: 1 }, countedMatchId: 'm7' },
+    }));
+    assert(era.bgMatch && era.bgMatch.id === 'm42' && era.bgMatch.score.w === 3 && era.bgMatch.crawfordUsed === true,
+      'the match restores with its score and its spent Crawford');
+    assert(era.bgGame && era.bgGame.matchId === 'm42' && era.bgView && era.bgView.turn === 'w',
+      'the match’s current game restores with it');
+    assert(era.bgStats.matches.played === 2 && era.bgStats.countedMatchId === 'm7',
+      'the matches record restores');
+    // A game that does not belong to the stored match is stale.
+    const stale = g.parseGamesBlob(JSON.stringify({
+      backgammon: { id: 'bgx', level: 2, matchId: 'mother', events: opening },
+      bgMatch: match,
+    }));
+    assert(stale.bgGame === null && stale.bgMatch && stale.bgMatch.id === 'm42',
+      'a game from another match drops, leaving the between-games state');
+    // A malformed match degrades to no match, never a crash.
+    const broken = g.parseGamesBlob(JSON.stringify({ backgammon: null, bgMatch: { length: 99 } }));
+    assert(broken.bgMatch === null && broken.bgGame === null, 'a malformed match degrades to the chooser');
+  });
+
+  test('games bg: animation is presentation — glides derive from the step, the transcript stays the truth', () => {
+    const games = jsFiles['games.js'];
+    assert(games.includes('function bgPlaySteps(') && games.includes('bgReducedMotion()'),
+      'steps glide through one driver, with reduced motion landing them at once');
+    assert(games.includes('<animateTransform') && games.includes('bgAnimDisc'),
+      'a glide frame draws the moved checker under a SMIL transform, as the chess slide does');
+    assert(games.includes('const state = anim ? anim.frame : _bgWork ? _bgWork.state : v.state'),
+      'the board paints the animation frame while a glide runs and the true state otherwise');
+    assert(games.includes('if (!_session || _bgAuto || _bgThinking || _bgAnimating || !bgLive() || !_bgWork) return;'),
+      'input is locked while a checker glides — and while race auto-play runs');
+    assert(games.includes("appendBgEvent(`${dice[0]}${dice[1]}:${stepsToNotation('b', play.steps)}`)"),
+      'Clawderlos’s turn commits to the transcript when the glides settle — the record is unchanged by the animation');
+  });
+
+  test('games bg: step dots scope to the selected checker', async () => {
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    // Step sources: points, the bar (from 24) and a bear-off (to −1).
+    const steps = [
+      { from: 10, to: 7, die: 3 }, { from: 9, to: 6, die: 3 },
+      { from: 3, to: 0, die: 3 }, { from: 24, to: 20, die: 4 },
+      { from: 5, to: -1, die: 5 },
+    ];
+    assert([...g.bgTargetSlots(steps, null)].sort((a, b) => a - b).join(',') === '-1,0,6,7,20',
+      'unselected, the dots mark every checker’s next step');
+    assert([...g.bgTargetSlots(steps, 10)].join(',') === '7',
+      'selected, the dots mark only the selected source’s steps — a neighbouring checker’s far dot (3>0) is not the selected one’s');
+    assert([...g.bgTargetSlots(steps, 24)].join(',') === '20',
+      'the bar scopes like a point when it is the selected source');
+    assert([...g.bgTargetSlots(steps, 5)].join(',') === '-1',
+      'the selected checker’s own bear-off step keeps its tray dot');
+    const games = jsFiles['games.js'];
+    assert(games.includes('bgTargetSlots(bgNextSteps(), _bgSel)'),
+      'the board paints its step dots through the scoped helper');
+  });
+
+  test('games bg: a single admissible source is auto-selected and forced', async () => {
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const S = (from, to, die) => ({ from, to, die });
+    assert(g.bgForcedSource([]) === null, 'no steps, no forced source');
+    assert(g.bgForcedSource([S(10, 7, 3), S(10, 4, 3)]) === 10,
+      'one source with several destinations is the forced source');
+    assert(g.bgForcedSource([S(24, 20, 4), S(24, 21, 3)]) === 24,
+      'the bar alone admissible forces the bar — whether one entry point or both is open');
+    assert(g.bgForcedSource([S(10, 7, 3), S(9, 6, 3)]) === null,
+      'two admissible sources, no forcing');
+    assert(g.bgForcedSource([S(5, -1, 5)]) === 5,
+      'a lone bear-off source forces like any other');
+    const games = jsFiles['games.js'];
+    assert(games.includes('bgSyncSelection();'),
+      'the pane syncs the selection at the roll, after each step and on Undo-turn');
+    assert(games.includes('if (forced !== null) return;'),
+      'while the single source holds, a non-destination tap is inert — no deselect, no reselect');
+    assert(games.includes('bgForcedSource(bgNextSteps()) === null'),
+      'Escape clears a manual selection but never a forced one');
+  });
+
+  test('games bg: the selection rings the top checker, and re-tapping the source clears it', async () => {
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const mk = (wSlots, bSlots, bar = { w: 0, b: 0 }) => {
+      const st = { board: new Array(24).fill(0), bar: { ...bar }, off: { w: 0, b: 0 } };
+      for (const [slot, n] of Object.entries(wSlots)) st.board[Number(slot)] = n;
+      for (const [slot, n] of Object.entries(bSlots)) st.board[Number(slot)] = -n;
+      return st;
+    };
+    // bgBoardSvgFor escapes its labels through esc(), which
+    // reads a scratch element's innerHTML: give it the
+    // esc-capable document stub for the paints, then restore.
+    const savedDoc = globalThis.document;
+    const makeEscEl = () => {
+      const el = {}; let v = '';
+      Object.defineProperty(el, 'textContent', { set(x) { v = String(x ?? ''); }, get() { return v; } });
+      Object.defineProperty(el, 'innerHTML', { get() { return v; } });
+      return el;
+    };
+    globalThis.document = { ...(savedDoc || {}), createElement: makeEscEl };
+    const paint = (state, sel) => g.bgBoardSvgFor({
+      view: { cube: { owner: null, value: 1 }, crawford: false },
+      state, sel, focusCell: 0, action: 'games-bg-point', helpId: 'bgBoardHelp',
+      cellLabel: (key, st) => g.bgCellAriaLabelFor(key, st, { sel: null, oppName: 'Clawderlos' }),
+    });
+    const rings = svg => [...svg.matchAll(/<circle class="bg-sel-ring" cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/g)]
+      .map(m => ({ cx: +m[1], cy: +m[2], r: +m[3] }));
+    // A bottom point with three white checkers: the ring pair
+    // (off-white under-ring, red over-ring) sits on the topmost
+    // disc — bgStackXY's centre for k = n−1 — and nothing else
+    // on the board wears it.
+    const st = mk({ 5: 3, 9: 2 }, { 12: 2 });
+    const top5 = g.bgStackXY(st, 'w', 5, 2);
+    const rs = rings(paint(st, 5));
+    assert(rs.length === 2 && rs.every(r => r.cx === top5.cx && r.cy === top5.cy && r.r === top5.r + 4),
+      'the selection is a ring pair on the selected point’s topmost checker, at the stack geometry’s centre');
+    const svg5 = paint(st, 5);
+    assert(svg5.includes('style="stroke:var(--chess-ring-edge)"') && svg5.includes('style="stroke:var(--chess-ring)"'),
+      'the ring wears the capture ring’s dress — Bauhaus red on an off-white edge, readable on either checker colour');
+    assert(!svg5.includes('width="42" height="170"') && !svg5.includes('x="287" y="240"'),
+      'no column overlay remains — neither the point strip nor the bar strip is drawn');
+    // The bar as source: the ring sits on its topmost checker.
+    const stb = mk({ 9: 2 }, {}, { w: 2, b: 0 });
+    const topBar = g.bgStackXY(stb, 'w', bg.BG_BAR, 1);
+    const rb = rings(paint(stb, bg.BG_BAR));
+    assert(rb.length === 2 && rb.every(r => r.cx === topBar.cx && r.cy === topBar.cy && r.r === topBar.r + 4),
+      'a bar selection rings the topmost bar checker the same way');
+    // No selection, no ring; a selection naming a point the
+    // viewer holds nothing on rings no air.
+    assert(rings(paint(st, null)).length === 0, 'no selection, no ring');
+    assert(rings(paint(st, 12)).length === 0, 'a selection on a point with none of the viewer’s checkers rings nothing');
+    globalThis.document = savedDoc;
+    // The toggle: re-tapping the selected source clears it, in
+    // both panes — the forced-source early return stands in
+    // front of it, so a forced selection is never toggled away.
+    const games = jsFiles['games.js'];
+    assert(games.includes('_bgSel = slot === _bgSel ? null :'),
+      'solo: tapping the selected source again clears the selection');
+    assert(jsFiles['group-backgammon.js'].includes('_sel = slot === _sel ? null :'),
+      'group: tapping the selected source again clears the selection');
+  });
+
+  test('games bg: keyboard focus rings a checker — a point’s top checker either side, the viewer’s on bar and tray; pointer focus paints nothing', async () => {
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const mk = (wSlots, bSlots, bar = { w: 0, b: 0 }, off = { w: 0, b: 0 }) => {
+      const st = { board: new Array(24).fill(0), bar: { ...bar }, off: { ...off } };
+      for (const [slot, n] of Object.entries(wSlots)) st.board[Number(slot)] = n;
+      for (const [slot, n] of Object.entries(bSlots)) st.board[Number(slot)] = -n;
+      return st;
+    };
+    const savedDoc = globalThis.document;
+    const makeEscEl = () => {
+      const el = {}; let v = '';
+      Object.defineProperty(el, 'textContent', { set(x) { v = String(x ?? ''); }, get() { return v; } });
+      Object.defineProperty(el, 'innerHTML', { get() { return v; } });
+      return el;
+    };
+    globalThis.document = { ...(savedDoc || {}), createElement: makeEscEl };
+    const paint = (state) => g.bgBoardSvgFor({
+      view: { cube: { owner: null, value: 1 }, crawford: false },
+      state, sel: null, focusCell: 0, action: 'games-bg-point', helpId: 'bgBoardHelp',
+      cellLabel: (key, st) => g.bgCellAriaLabelFor(key, st, { sel: null, oppName: 'Clawderlos' }),
+    });
+    // Every hit rect carries its focus ring as its immediate
+    // next sibling — CSS shows it only while that rect holds
+    // :focus-visible, so the association must be structural.
+    const st = mk({ 5: 3 }, { 12: 2 }, { w: 2, b: 0 }, { w: 3, b: 0 });
+    const svg = paint(st);
+    const pairs = [...svg.matchAll(/data-pt="([^"]+)"[^>]*><title>.*?<\/title><\/rect><g class="bg-focus-ring"[^>]*>(.*?)<\/g>/g)];
+    assert(pairs.length === 26, `each of the 26 cells (24 points, bar, tray) emits its focus ring right after its hit rect — got ${pairs.length}`);
+    const ringOf = Object.fromEntries(pairs.map(m => [m[1], m[2]]));
+    const circleAt = (inner) => {
+      const m = inner.match(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/);
+      return m ? { cx: +m[1], cy: +m[2], r: +m[3] } : null;
+    };
+    // A held point: the ring sits on the topmost checker —
+    // the stack geometry's centre for k = n−1 — at the wider
+    // radius, dashed accent, distinct from the selection red.
+    const top5 = g.bgStackXY(st, 'w', 5, 2);
+    const r5 = circleAt(ringOf['5']);
+    assert(r5 && r5.cx === top5.cx && r5.cy === top5.cy && r5.r === top5.r + 12,
+      'the focus ring centres on the focused point’s topmost checker, wider than the selection ring');
+    assert(ringOf['5'].includes('stroke-dasharray') && ringOf['5'].includes('stroke:var(--accent)'),
+      'the focus ring is dashed accent — a different treatment from the selection’s solid red');
+    // The opponent's point rings its own topmost checker.
+    const top12 = g.bgStackXY(st, 'b', 12, 1);
+    const r12 = circleAt(ringOf['12']);
+    assert(r12 && r12.cx === top12.cx && r12.cy === top12.cy && r12.r === top12.r + 12,
+      'an opponent-held point rings its topmost checker the same way');
+    // An empty point rings the slot its first checker takes.
+    const first0 = g.bgStackXY(st, 'w', 0, 0);
+    const r0 = circleAt(ringOf['0']);
+    assert(r0 && r0.cx === first0.cx && r0.cy === first0.cy,
+      'an empty point rings its first checker’s slot');
+    // The bar rings the viewer's topmost bar checker; the
+    // tray rings the viewer's topmost borne-off checker with
+    // a rounded rect — both cells span the viewer's half only.
+    const topBar = g.bgStackXY(st, 'w', bg.BG_BAR, 1);
+    const rBar = circleAt(ringOf['bar']);
+    assert(rBar && rBar.cx === topBar.cx && rBar.cy === topBar.cy && rBar.r === topBar.r + 12,
+      'the bar’s focus ring sits on the viewer’s topmost bar checker');
+    assert(ringOf['off'].includes('<rect x="582" y="390"'),
+      'the tray’s focus ring hugs the viewer’s topmost borne-off checker');
+    const svgEmpty = paint(mk({}, {}, { w: 0, b: 0 }, { w: 0, b: 0 }));
+    const offEmpty = [...svgEmpty.matchAll(/data-pt="off"[^>]*><title>.*?<\/title><\/rect><g class="bg-focus-ring"[^>]*>(.*?)<\/g>/g)][0];
+    assert(offEmpty && offEmpty[1].includes('<rect x="582" y="316"'),
+      'an empty tray rings its bear-off landing slot');
+    globalThis.document = savedDoc;
+    // The CSS half of the rule: a focused hit rect paints
+    // nothing itself (no column stroke, no wash — the old
+    // :focus rule is gone), and the ring shows only under
+    // :focus-visible, so a pointer tap can never light it.
+    const focusRule = styleCss.match(/\.bg-hit:focus\{([^}]*)\}/);
+    assert(focusRule && focusRule[1] === 'outline:none',
+      'a focused bg hit cell paints no stroke and no fill — no column rectangle from any focus');
+    const bgHitBodies = [...styleCss.matchAll(/\.bg-hit[^{]*\{([^}]*)\}/g)].map(m => m[1]);
+    assert(bgHitBodies.length > 0 && bgHitBodies.every(b => !b.includes('color-mix') && !b.includes('stroke:')),
+      'no bg-hit rule paints a fill or a stroke — the column wash and outline are gone, not just unfocused');
+    assert(styleCss.includes('.bg-focus-ring{display:none}')
+      && styleCss.includes('.bg-hit:focus-visible + .bg-focus-ring{display:block}'),
+      'the focus ring is hidden by default and shown only while its cell holds :focus-visible');
+  });
+
+  test('games bg: race auto-play eligibility — the pure-race predicate', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const mk = (wSlots, bSlots, bar = { w: 0, b: 0 }, off = { w: 0, b: 0 }) => {
+      const st = { board: new Array(24).fill(0), bar: { ...bar }, off: { ...off } };
+      for (const [slot, n] of Object.entries(wSlots)) st.board[Number(slot)] = n;
+      for (const [slot, n] of Object.entries(bSlots)) st.board[Number(slot)] = -n;
+      return st;
+    };
+    // Antoine's shape: the player all home or off, Clawderlos's
+    // remaining checkers on points 17 / 20 / 24 (slots 16 / 19 /
+    // 23), the bar empty — a pure race.
+    assert(bg.bgRaceAutoEligible(mk({ 0: 3, 2: 4, 5: 2 }, { 16: 1, 19: 2, 23: 2 }, { w: 0, b: 0 }, { w: 6, b: 10 })) === true,
+      'the separated race is eligible');
+    assert(bg.bgRaceAutoEligible(mk({ 0: 2, 1: 3 }, { 6: 2, 19: 2 }, { w: 0, b: 0 }, { w: 10, b: 11 })) === true,
+      'a foe checker just past the home board keeps the race pure — it moves away, never back');
+    // Each disqualifier on its own.
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3, 9: 1 }, { 16: 2 })),
+      'a player checker outside the home board disqualifies');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3 }, { 16: 2 }, { w: 1, b: 0 }, { w: 11, b: 13 })),
+      'a player checker on the bar disqualifies');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3 }, { 16: 2 }, { w: 0, b: 1 }, { w: 12, b: 12 })),
+      'a Clawderlos checker on the bar disqualifies — it re-enters in the player’s home board');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 3, 5: 2 }, { 3: 1, 19: 2 })),
+      'a Clawderlos checker inside the home board on a lower slot than a player checker disqualifies — behind it, it can still hit');
+    // Antoine's live shape: his remaining checkers on the low
+    // home points, the rest borne off, and a Clawderlos pair
+    // inside his home board on a higher point than every one of
+    // them. It moves away, never back — no capture is possible,
+    // so the pure no-contact test admits the race (the stricter
+    // home-board clause this replaced hid the button here).
+    assert(bg.bgRaceAutoEligible(mk({ 0: 2, 1: 1 }, { 4: 1, 20: 2 }, { w: 0, b: 0 }, { w: 12, b: 12 })) === true,
+      'a foe checker inside the home board beyond every player checker keeps the race pure — it moves away, never back');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 2, 5: 2 }, { 4: 1, 20: 2 })),
+      'interleaved armies disqualify');
+    assert(!bg.bgRaceAutoEligible(mk({ 0: 2, 9: 1 }, { 7: 1, 20: 2 })),
+      'a foe checker not yet past the player’s rearmost checker disqualifies');
+    assert(!bg.bgRaceAutoEligible(bg.startBgState()),
+      'the start position is no race');
+  });
+
+  test('games bg: race auto-play takes the Hard choice, and the wiring holds', async () => {
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // A staged race: two exact bear-offs end the game, and Hard's
+    // evaluation (borne-off checkers dominate) picks them over
+    // any in-board shuffle.
+    const st = { board: new Array(24).fill(0), bar: { w: 0, b: 0 }, off: { w: 13, b: 13 } };
+    st.board[5] = 1; st.board[4] = 1; st.board[19] = -2;
+    assert(bg.bgRaceAutoEligible(st), 'the staged position is a pure race');
+    const play = bg.botChoosePlay(st, 'w', [6, 5], 3, () => 0.5);
+    assert(play.steps.length === 2 && play.steps.every(s => s.to === bg.BG_OFF),
+      'the Hard choice bears both checkers off');
+    assert(bg.bgOutcome(play.state)?.winner === 'w', 'the Hard choice ends the game');
+    const bestEval = Math.max(...bg.legalPlays(st, 'w', [6, 5]).map(p => bg.evaluateBg(p.state, 'w')));
+    assert(bg.evaluateBg(play.state, 'w') === bestEval,
+      'the Hard choice is the evaluation argmax over the legal plays — the surface auto-play drives');
+    const games = jsFiles['games.js'];
+    assert(games.includes("botChoosePlay(v.state, 'w', dice, 3)"),
+      'the auto turn chooses through botChoosePlay at Hard with the player as self');
+    assert(games.includes('bgRaceAutoEligible(v.state)') && games.includes('bgRaceAutoEligible(bgView().state)'),
+      'the pane gates both the offer and every auto turn on the engine predicate');
+    assert(games.includes('data-action="games-bg-auto"') && games.includes('data-action="games-bg-auto-stop"'),
+      'the entry and Stop buttons render in the controls row');
+    assert(games.includes("t('games.bg_auto_status')"),
+      'the status line names the mode while it runs');
+    assert(games.includes('let _bgAuto = false;') && !games.includes('bgAuto: _bgAuto'),
+      'auto-play is module session state — it never enters the saved blob');
+    const delegation = jsFiles['delegation.js'];
+    assert(delegation.includes("case 'games-bg-auto'") && delegation.includes("case 'games-bg-auto-stop'"),
+      'delegation routes both auto-play actions');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['bg_auto_play:', 'bg_auto_stop:', 'bg_auto_status:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert(jsFiles['icons.js'].includes("'fast-forward':"), 'the entry button wears the Lucide fast-forward icon');
+  });
+
+  test('games: per-game deep links — #groups/games/<game> routes and stays current', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    assert(g.parseGamesHash('#groups/games/chess') === 'chess' && g.parseGamesHash('#groups/games/backgammon') === 'backgammon'
+      && g.parseGamesHash('#groups/games/tarot') === 'tarot',
+      'all three game hashes parse to their game');
+    assert(g.parseGamesHash('#groups/tips') === null && g.parseGamesHash('#groups/games') === null
+      && g.parseGamesHash('#groups/games/poker') === null && g.parseGamesHash('') === null,
+      'nothing else is a game hash — the tips route and the bare subview keep their own meanings');
+    assert(g.gamesHashFor('chess') === '#groups/games/chess' && g.gamesHashFor('backgammon') === '#groups/games/backgammon'
+      && g.gamesHashFor('tarot') === '#groups/games/tarot',
+      'each game names its hash');
+    const games = jsFiles['games.js'];
+    assert(games.includes('syncGamesHash(which)') && games.includes('history.replaceState(null, \'\', want)'),
+      'switching games rewrites the hash in place, the tips way');
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes('export function openAnnounceGame(game)') && groups.includes("selectGroup(ANNOUNCE_GROUP_ID, { subview: 'games' })"),
+      'groups lands a game link on the Games subview with the game named at selection time');
+    assert(groups.includes("subview === 'games' ? gamesHashFor(gamesEffectiveGame() || gamesActiveGame())"),
+      'entering the Games subview addresses the standing game — or the effective one when the standing game is hidden');
+    const main = jsFiles['main.js'];
+    assert(main.includes('parseGamesHash(window.location.hash)') && main.includes('!!parseGamesHash(location.hash)'),
+      'the gate preserves a game hash and the startup switch keeps it');
+    assert(main.includes('navigateToAnnounceGame(gamesHashTarget)') && main.includes('navigateToAnnounceGame(gamesLinkTarget)'),
+      'hashchange and the markdown-link click both route a game hash');
+    const utils = jsFiles['utils.js'];
+    assert(utils.includes('(groups\\/games\\/(?:chess|backgammon|tarot))'),
+      'renderMd linkifies the per-game view links like the Tips link');
+    const delegation = jsFiles['delegation.js'];
+    for (const a of ['games-bg-match-length', 'games-bg-match-start', 'games-bg-next-game', 'games-bg-new-match', 'games-bg-abandon']) {
+      assert(delegation.includes(`case '${a}'`), `delegation routes ${a}`);
+    }
+    assert(games.includes('gamesBgMatchStart') && games.includes('gamesBgNextGame') && games.includes('gamesBgAbandon'),
+      'the match actions are wired in the pane');
+  });
+
+  test('games: the phone head cannot change height with the status text', () => {
+    // At phone width the Games head stacks and the status line
+    // reserves two lines, so a long pre-roll status and a short
+    // in-turn status occupy the same strip and the board never
+    // jumps when Roll is tapped.
+    assert(styleCss.includes('.chess-status{min-height:38px;}'),
+      'the status reserves its two lines at phone width');
+    assert(styleCss.includes('.chess-head{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;}'),
+      'the head stacks at phone width instead of wrapping beside the title');
+  });
+
+  test('games: the solo pane title is hidden at every width, the group pane keeps its own', () => {
+    // The solo pane's title repeats the game switcher above it,
+    // so it is display:none in the stacked layouts too, not
+    // only in the ≥1200px grid. The rule is scoped to the solo
+    // container: the real groups' pane renders the same
+    // .chess-title under .groups-group-games and keeps it.
+    assert(styleCss.includes('.groups-games .chess-title{display:none;}'),
+      'the solo pane title is hidden, scoped to .groups-games');
+    assert(!styleCss.includes('.groups-group-games .chess-title{display:none;}'),
+      'the group pane title is not hidden by a scoped rule');
+  });
+
+  test('games tarot: deck, deal and points — the repo 1v1 distribution', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const deck = tr.tarotDeck();
+    assert(deck.length === 78 && new Set(deck).size === 78, '78 distinct cards');
+    assert(deck.reduce((n, c) => n + tr.tarotPoint(c), 0) === 130, 'the deck totals 130 points');
+    assert(deck.filter(tr.tarotIsBout).join(',') === '0,1,21', 'the bouts are the Excuse, the Petit and trump 21');
+    // Points: Excuse 5; trumps 1 and 21 five, the rest 1; a suit
+    // card max(1, rank − 9) — 1..10 worth 1, then 2, 3, 4, 5.
+    const suitCard = (s, r) => 22 + s * 14 + (r - 1);
+    assert(tr.tarotPoint(0) === 5 && tr.tarotPoint(1) === 5 && tr.tarotPoint(21) === 5 && tr.tarotPoint(7) === 1,
+      'Excuse, Petit and 21 are worth 5, a plain trump 1');
+    assert([1, 10, 11, 12, 13, 14].map(r => tr.tarotPoint(suitCard(0, r))).join(',') === '1,1,2,3,4,5',
+      'suit points run 1,1,2,3,4,5 across Ace, 10, Valet, Cavalier, Dame, Roi');
+    for (const seed of [1, 7, 123456]) {
+      const deal = tr.tarotDeal(seed);
+      for (const side of ['w', 'b']) {
+        assert(deal[side].hand.length === 11, 'a hand of 11');
+        assert(deal[side].stacks.map(s => s.length).join(',') === '7,6,5,4,3,2,1', 'stacks of 7 down to 1');
+        const keys = deal[side].hand.map(tr.tarotSortKey);
+        assert(keys.every((k, i) => i === 0 || k > keys[i - 1]), 'the hand is dealt sorted');
+      }
+      const all = [...deal.w.hand, ...deal.b.hand, ...deal.w.stacks.flat(), ...deal.b.stacks.flat()];
+      assert(all.length === 78 && new Set(all).size === 78, 'the whole deck is dealt, no talon');
+      assert(JSON.stringify(tr.tarotDeal(seed)) === JSON.stringify(deal), 'the same seed deals the same game');
+    }
+  });
+
+  test('games tarot: play obligations — follow, trump, monter, the Excuse, buried cards', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    const legal = (s, side) => tr.tarotLegalPlays(s, side).map(p => p.card).sort((a, b) => a - b).join(',');
+    // Follow suit: the 5 of hearts is led (40); hearts in hand and
+    // on a stack top are the only answers, plus the Excuse — a
+    // trump buried under a stack top forces nothing.
+    let s = bare({ trick: { leader: 'b', lead: 40, reply: null } });
+    s.hand.w = [36, 22, 5, 0];
+    s.stacks.w[0] = [66, 37];       // top: 2 of hearts
+    s.stacks.w[1] = [9, 24];        // trump 9 buried under the 3 of spades
+    assert(legal(s, 'w') === '0,36,37', 'follow the led suit from hand and stack tops; the Excuse is always playable');
+    // Void in the suit: a trump must come out.
+    s = bare({ trick: { leader: 'b', lead: 40, reply: null } });
+    s.hand.w = [22, 24, 5];
+    assert(legal(s, 'w') === '5', 'void in the led suit, the trump is forced');
+    s.hand.w = [22, 24, 5, 0];
+    assert(legal(s, 'w') === '0,5', '…and the Excuse rides along');
+    // A trump is led: monter — a higher trump if one is available.
+    s = bare({ trick: { leader: 'b', lead: 10, reply: null } });
+    s.hand.w = [5, 14, 22];
+    assert(legal(s, 'w') === '14', 'a higher trump is owed when one is available');
+    s.hand.w = [5, 22];
+    assert(legal(s, 'w') === '5', 'no higher trump: any trump answers');
+    s.hand.w = [22, 24];
+    assert(legal(s, 'w') === '22,24', 'no trump at all: anything answers');
+    // A buried trump is not available: only the stack top counts.
+    s = bare({ trick: { leader: 'b', lead: 10, reply: null } });
+    s.hand.w = [22];
+    s.stacks.w[0] = [14, 30];
+    assert(legal(s, 'w') === '22,30', 'trump 14 buried under the 9 of spades cannot be owed');
+    s.stacks.w[0] = [30, 14];
+    assert(legal(s, 'w') === '14', 'the same trump as a stack top must monter');
+    // The Excuse leads: anything answers it. And leading is free.
+    s = bare({ trick: { leader: 'b', lead: 0, reply: null } });
+    s.hand.w = [22, 5, 36];
+    assert(legal(s, 'w') === '5,22,36', 'a led Excuse frees the reply');
+    s = bare();
+    s.hand.w = [22, 5, 36];
+    assert(legal(s, 'w') === '5,22,36', 'the leader plays anything available');
+    assert(legal(s, 'b') === '', 'no plays off the turn');
+  });
+
+  test('games tarot: trick resolution — points shed one, bouts banked, the Excuse kept and lost', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    const play2 = (s, leadCard, replyCard) => {
+      const leader = s.turn;
+      s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, leader).find(p => p.card === leadCard));
+      s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, s.turn).find(p => p.card === replyCard));
+      return tr.tarotResolveTrick(s);
+    };
+    // Roi de Trèfle (77, 5 pts) over the 3 of clubs (66, 1 pt):
+    // the winner banks both points minus the one every trick sheds.
+    let s = bare(); s.hand.w = [77]; s.hand.b = [66];
+    s = play2(s, 77, 66);
+    assert(s.taken.w.points === 5 && s.taken.b.points === 0 && s.lastTrick.winner === 'w' && s.turn === 'w',
+      'the winner banks the two cards minus one point and leads next');
+    // A trump takes a suit card.
+    s = bare(); s.hand.w = [31]; s.hand.b = [2];
+    s = play2(s, 31, 2);
+    assert(s.taken.b.points === 1 && s.lastTrick.winner === 'b', 'any trump beats a suit card');
+    // The Excuse led: its owner keeps it (4 points and the bout);
+    // the reply takes the trick and banks its own card in full.
+    // (Spare cards on both sides — this is not the last trick.)
+    s = bare(); s.hand.w = [0, 30]; s.hand.b = [77, 31];
+    s = play2(s, 0, 77);
+    assert(s.taken.w.points === 4 && s.taken.w.bouts === 1 && s.taken.b.points === 5 && s.lastTrick.winner === 'b',
+      'a led Excuse stays with its owner; the Roi banks in full');
+    // The Excuse as the reply: same keep, the leader's card in full.
+    s = bare(); s.hand.w = [49, 30]; s.hand.b = [0, 31];
+    s = play2(s, 49, 0);
+    assert(s.taken.w.points === 5 && s.taken.b.points === 4 && s.taken.b.bouts === 1 && s.lastTrick.winner === 'w',
+      'a replied Excuse stays with its owner too');
+    // On the very last trick the Excuse falls to the trick winner.
+    s = bare({ turn: 'b' }); s.hand.b = [21]; s.hand.w = [0];
+    s = play2(s, 21, 0);
+    assert(s.over && s.taken.b.points === 9 && s.taken.b.bouts === 2 && s.taken.w.points === 0,
+      'the last trick takes the Excuse with it: 4 + 5 points, both bouts');
+    // A played stack top exposes the next card at resolution, not before.
+    s = bare(); s.stacks.w[0] = [30, 44]; s.hand.b = [22];
+    s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'w').find(p => p.card === 44));
+    assert(s.pendingReveal.w === 0, 'the newly exposed top stays face-down during the trick');
+    s = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'b').find(p => p.card === 22));
+    s = tr.tarotResolveTrick(s);
+    assert(s.pendingReveal.w === null && s.stacks.w[0].length === 1, 'the card flips when the trick resolves');
+  });
+
+  test('games tarot: a full scripted game — 91 points, exactly one threshold, replay is the state', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    for (const seed of [3, 42, 2026]) {
+      for (const level of [1, 2, 3]) {
+        const rng = tr.tarotRng(seed * 31 + level);
+        const starter = seed % 2 ? 'b' : 'w';
+        let s = tr.newTarotState(seed, starter);
+        let plays = '';
+        let guard = 0;
+        while (!s.over && guard++ < 200) {
+          const play = tr.tarotBotPlay(s, s.turn, level, rng);
+          assert(play, 'the bot always has a play in a live game');
+          plays += tr.tarotEncodeCard(play.card);
+          s = tr.tarotApplyPlay(s, play);
+          if (s.trick && s.trick.reply !== null) s = tr.tarotResolveTrick(s);
+        }
+        assert(s.over && plays.length === 78, 'a game is 78 plays — 39 tricks');
+        assert(s.taken.w.points + s.taken.b.points === 91, 'the two scores always sum to 91');
+        const r = tr.tarotGameResult(s.taken.w, s.taken.b);
+        const reached = (s.taken.w.points >= r.wThreshold ? 1 : 0) + (s.taken.b.points >= r.bThreshold ? 1 : 0);
+        assert(reached === 1, 'exactly one side reaches its threshold — no draws, no double-hits');
+        assert(s.winner === r.winner && s.matchPoints === r.matchPoints, 'the state carries the result arithmetic');
+        const record = { seed, starter, level, plays };
+        assert(JSON.stringify(record).length < 300, 'the stored transcript stays a few hundred bytes');
+        const rep = tr.replayTarot(record);
+        assert(rep && rep.over && rep.taken.w.points === s.taken.w.points && rep.taken.b.points === s.taken.b.points
+          && rep.winner === s.winner && rep.matchPoints === s.matchPoints,
+          'the replay rebuilds the finished game exactly');
+      }
+    }
+    // A transcript that breaks the rules is rejected whole.
+    const s0 = tr.newTarotState(7, 'w');
+    const avail = new Set(tr.tarotAvailable(s0, 'w').map(p => p.card));
+    const foreign = tr.tarotDeck().find(c => !avail.has(c));
+    assert(tr.replayTarot({ seed: 7, starter: 'w', plays: tr.tarotEncodeCard(foreign) }) === null,
+      'a card the leader does not hold cannot open the transcript');
+    assert(tr.replayTarot({ seed: 7, starter: 'w', plays: '"' }) === null, 'characters outside the alphabet reject');
+    assert(tr.replayTarot({ seed: 'x', starter: 'w', plays: '' }) === null, 'a non-integer seed rejects');
+    assert(tr.replayTarot(null) === null, 'no record, no game');
+  });
+
+  test('games tarot: the three levels differ measurably', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'b', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    // A led Excuse hands the trick to the reply: Normal banks
+    // the richest card — the Roi de Trèfle, its sort order
+    // breaking the 5-point tie away from the Petit — while
+    // Hard's lookahead sees the Petit is the richer play: onto
+    // a led Excuse its bout is captured safely, worth more
+    // than the Roi. Easy, off its random branch, sheds its
+    // cheapest card instead.
+    let s = bare({ trick: { leader: 'w', lead: 0, reply: null } });
+    s.hand.b = [1, 77, 24];
+    assert(tr.tarotBotPlay(s, 'b', 2, () => 0.99).card === 77, 'Normal banks the Roi on a led Excuse');
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 1, 'Hard banks the Petit — the bout is safe there');
+    assert(tr.tarotBotPlay(s, 'b', 1, () => 0.99).card === 24, 'Easy sheds its cheapest card');
+    const rolls = [0.1, 0];
+    assert(tr.tarotBotPlay(s, 'b', 1, () => rolls.shift()).card === 1, 'Easy takes a random legal play on its blunder roll');
+    // Trump economy: trump 16 is led (1 point). Normal spends the
+    // 21 to take it; Hard keeps the 21 back and sheds the Excuse
+    // instead — which its owner keeps anyway. Against a led bout
+    // the economy switches off: Hard contests with the 21.
+    s = bare({ trick: { leader: 'w', lead: 16, reply: null } });
+    s.hand.b = [21, 3, 0, 24, 26, 28, 30, 32];
+    assert(tr.tarotBotPlay(s, 'b', 2, () => 0.99).card === 21, 'Normal spends the 21 on a cheap trump trick');
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 0, 'Hard sheds the Excuse and keeps the 21');
+    s = bare({ trick: { leader: 'w', lead: 1, reply: null } });
+    s.hand.b = [21, 0, 24, 26, 28, 30, 32, 34];
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 21, 'Hard contests a led bout with the 21, its only higher trump');
+    // Petit protection: with only the Petit and the Excuse left
+    // and the 21 unaccounted for, Normal leads the Petit (its
+    // only trump); Hard's endgame lookahead prices the Petit
+    // lead — the 21 takes it, both bouts gone — and leads the
+    // Excuse instead, which its owner keeps whatever happens.
+    s = bare();
+    s.hand.b = [0, 1];
+    s.hand.w = [21, 40];
+    assert(tr.tarotBotPlay(s, 'b', 2, () => 0.99).card === 1, 'Normal leads its only trump, the Petit');
+    assert(tr.tarotBotPlay(s, 'b', 3, () => 0.99).card === 0, 'Hard leads the Excuse while the 21 is unseen');
+  });
+
+  test('games tarot: Hard prices only what it can know — the hidden arrangement cannot move its pick', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    // The audit pair. w to lead with six cards; from w's seat
+    // the unseen pool is {2, 23, 38, 52, 66}, b's stack top is
+    // the 4 of hearts (39), b holds four cards over one stack
+    // of two. In A the trump 2 sits in b's hand and the 2 of
+    // spades (23) is buried under the top; in B they swap.
+    // Everything w can legitimately know is identical — the
+    // located map agrees on all 78 cards — so Hard must decide
+    // identically. Before the information-set fix the lookahead
+    // enumerated b's REAL replies: it led trump 3 in A (the Roi
+    // de Pique would be trumped by the real 2) and the Roi in B
+    // (the real hand, holding the 2 of spades, could only
+    // follow) — the pick moved with cards it cannot see.
+    const abState = (bHand, buried) => {
+      const s = bare();
+      s.hand.w = [3, 24, 25, 35, 50, 64];
+      s.hand.b = bHand;
+      s.stacks.b[0] = [buried, 39];
+      return s;
+    };
+    const A = abState([2, 38, 52, 66], 23);
+    const B = abState([23, 38, 52, 66], 2);
+    for (let c = 0; c < 78; c++) {
+      assert(tr.tarotCardLocated(A, 'w', c) === tr.tarotCardLocated(B, 'w', c),
+        'the pair differs only in the hidden arrangement');
+    }
+    assert(tr.tarotBotPlay(A, 'w', 3, () => 0.5).card === 3, 'Hard leads trump 3 in A');
+    assert(tr.tarotBotPlay(B, 'w', 3, () => 0.5).card === 3,
+      'Hard leads trump 3 in B too — the same public information, the same pick');
+    // The sweep: every distribution of the same unseen pool
+    // over b's hand and the buried slot prices identically.
+    const pool = [2, 23, 38, 52, 66];
+    for (const buried of pool) {
+      const s = abState(pool.filter(c => c !== buried), buried);
+      assert(tr.tarotBotPlay(s, 'w', 3, () => 0.5).card === 3,
+        `buried ${buried}: the pick stands`);
+    }
+  });
+
+  test('games tarot: the reply model walks past an illegal strongest unseen card', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    // w to lead with six. b holds the 3 of spades (24) and the
+    // Roi de Carreau (63), with the trumps 2 and 3 buried under
+    // heart tops (38, 40): the unseen pool is {24, 63, 2, 3},
+    // b's hand size two. Against the tempting Roi de Pique (35)
+    // lead, the old one-shot phantom took the strongest unseen
+    // card — trump 3 — found it illegal in b's augmented real
+    // hand (b can follow spades, so a trump answer is barred
+    // there) and priced NO unseen reply at all: the lead read
+    // +5 off the real follower alone and Hard took it. The
+    // model walks the whole pool: trump 3 (and the weaker
+    // trump 2) is plausible under a spade-free hidden hand, so
+    // the lead prices at −5 and Hard keeps it in hand.
+    const s = bare();
+    s.hand.w = [10, 35, 37, 51, 52, 65];
+    s.hand.b = [24, 63];
+    s.stacks.b[0] = [2, 38];
+    s.stacks.b[1] = [3, 40];
+    const led35 = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'w').find(p => p.card === 35));
+    const replies = tr.tarotModelReplies(led35, 'w').map(r => r.card).sort((a, b) => a - b).join(',');
+    assert(replies === '2,3,24',
+      'the modelled replies to the Roi are the two unseen trumps and the follower — not the Roi de Carreau (an off-suit answer needs a hand free of spades and trumps; the pool holds one such card for a two-card hand) and not the heart tops (the same bar)');
+    const led10 = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'w').find(p => p.card === 10));
+    assert(tr.tarotModelReplies(led10, 'w').some(r => r.card === 63),
+      'against a trump lead the same Roi de Carreau is a plausible shed — plausibility is judged per hypothesis, not per card');
+    assert(tr.tarotBotPlay(s, 'w', 3, () => 0.5).card === 10,
+      'Hard leads trump 10, not the Roi the one-shot phantom waved through');
+  });
+
+  test('games tarot: an unseen reply moves its card — the hypothesis never duplicates it', async () => {
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const bare = (over = {}) => ({
+      seed: 0, starter: 'w', hand: { w: [], b: [] },
+      stacks: { w: [[], [], [], [], [], [], []], b: [[], [], [], [], [], [], []] },
+      taken: { w: { points: 0, bouts: 0 }, b: { points: 0, bouts: 0 } },
+      trick: null, turn: 'w', tricks: 0, lastTrick: null,
+      pendingReveal: { w: null, b: null }, over: false, winner: null, matchPoints: 0, ...over,
+    });
+    const total = s => ['w', 'b'].reduce((n, sd) =>
+      n + s.hand[sd].length + s.stacks[sd].reduce((m, st) => m + st.length, 0), 0);
+    const copies = (s, card) => ['w', 'b'].reduce((n, sd) =>
+      n + s.hand[sd].filter(c => c === card).length
+      + s.stacks[sd].reduce((m, st) => m + st.filter(c => c === card).length, 0), 0);
+    const swing = (before, after, side) => {
+      const other = side === 'w' ? 'b' : 'w';
+      const d = t => (after.taken[t].points - before.taken[t].points)
+        + 8 * (after.taken[t].bouts - before.taken[t].bouts);
+      return d(side) - d(other);
+    };
+    // Price one modelled unseen reply the way lookaheadPlay
+    // does, checking the counts at each step. The first
+    // hypothesis construction COPIED the candidate into the
+    // opponent's hand and left its true place keeping it too:
+    // the modelled opponent played a card and still held it, so
+    // its cards-left count never dropped — and the last-trick
+    // test in tarotResolveTrick, which reads that count, never
+    // fired on a genuinely final trick.
+    const priceReply = (s, leadCard, replyCard) => {
+      const s1 = tr.tarotApplyPlay(s, tr.tarotLegalPlays(s, 'w').find(p => p.card === leadCard));
+      const reply = tr.tarotModelReplies(s1, 'w').find(r => r.card === replyCard);
+      assert(reply && reply.unseen, `the ${replyCard} reply is modelled unseen`);
+      const hyp = tr.tarotHypothesisState(s1, reply);
+      assert(total(hyp) === total(s1), 'the hypothesis holds exactly the state\'s cards — no copy');
+      const after = tr.tarotApplyPlay(hyp, reply);
+      assert(total(after) === total(s1) - 1, 'the reply leaves exactly one card fewer on the table');
+      assert(tr.tarotCardsLeft(after, 'b') === tr.tarotCardsLeft(hyp, 'b') - 1,
+        'the opponent\'s count drops by the one card it played');
+      assert(copies(after, replyCard) === 0 && after.trick.reply === replyCard,
+        'the played card stands exactly once — in the trick, nowhere else');
+      return { s1, hyp, after };
+    };
+    // From the opponent's hand — and the audit case with it:
+    // the final trick, w leads the Excuse, b's only card is
+    // the Roi de Pique. The copy priced the Excuse as kept by
+    // its owner (+7); on the true last trick the winner takes
+    // it (−17).
+    {
+      const s = bare({ taken: { w: { points: 40, bouts: 1 }, b: { points: 30, bouts: 1 } } });
+      s.hand.w = [0]; s.hand.b = [35];
+      const { s1, after } = priceReply(s, 0, 35);
+      assert(tr.tarotCardsLeft(after, 'b') === tr.tarotCardsLeft(s1, 'b') - 1,
+        'a reply from the opponent\'s hand drops its count by one');
+      assert(swing(s, tr.tarotResolveTrick(after), 'w') === -17,
+        'the final-trick Excuse goes to the winner: the lead prices at −17, not +7');
+    }
+    // The mirror: w leads the Roi, b's only card is the
+    // Excuse. The copy priced the Excuse as kept by its owner
+    // (−7); on the true last trick the winner takes it (+17).
+    {
+      const s = bare({ taken: { w: { points: 40, bouts: 1 }, b: { points: 30, bouts: 1 } } });
+      s.hand.w = [35]; s.hand.b = [0];
+      const { after } = priceReply(s, 35, 0);
+      assert(swing(s, tr.tarotResolveTrick(after), 'w') === 17,
+        'the final-trick Excuse goes to the winner: the lead prices at +17, not −7');
+    }
+    // From the opponent's buried stack: the card leaves the
+    // stack (its top stands) and the real state is untouched.
+    {
+      const s = bare();
+      s.hand.w = [0, 60, 61]; s.hand.b = [50]; s.stacks.b[0] = [35, 40];
+      const { s1, hyp, after } = priceReply(s, 0, 35);
+      assert(hyp.stacks.b[0].join(',') === '40' && hyp.hand.b.includes(35),
+        'the buried card moved out of the stack into the hand');
+      assert(tr.tarotCardsLeft(after, 'b') === tr.tarotCardsLeft(s1, 'b') - 1,
+        'a reply from the opponent\'s stack drops its count by one');
+      assert(s1.stacks.b[0].join(',') === '35,40', 'the real stack was never touched');
+    }
+    // From the LEADER's buried stack — the unseen pool holds
+    // those too. The card crosses piles in the hypothesis, so
+    // the opponent's own count stands after its play; the
+    // table's total still drops by exactly the one card.
+    {
+      const s = bare();
+      s.hand.w = [0, 60, 61]; s.hand.b = [50]; s.stacks.w[0] = [35, 41];
+      const { s1, hyp, after } = priceReply(s, 0, 35);
+      assert(hyp.stacks.w[0].join(',') === '41' && hyp.hand.b.includes(35),
+        'the leader\'s buried card moved into the opponent\'s hand');
+      assert(tr.tarotCardsLeft(after, 'b') === tr.tarotCardsLeft(s1, 'b'),
+        'the opponent\'s count stands — the played card came out of the leader\'s pile');
+      assert(s1.stacks.w[0].join(',') === '35,41', 'the real stack was never touched');
+    }
+  });
+
+  test('games tarot: wiring — blob keys, switcher, delegation, precache, strings, keyboard model', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const tr = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const games = jsFiles['games.js'];
+    assert(games.includes('tarot: _session.tarotGame') && games.includes('tarotStats: _session.tarotStats'),
+      'the games blob gains a tarot section and its own stats, the other sections untouched');
+    assert(games.includes('GAMES_TAROT_HASH') && games.includes('recordTarotStatsOnce') && games.includes('stats.countedId === g.id'),
+      'the tarot hash and the exactly-once stats fold are wired');
+    assert(games.includes("visible.map(name => segBtn('games-switch', 'game', name, active === name"),
+      'the switcher is built from the visible games — tarot among them whenever it is shown');
+    const delegation = jsFiles['delegation.js'];
+    for (const a of ['games-tarot-play', 'games-tarot-new', 'games-tarot-level', 'games-tarot-concede']) {
+      assert(delegation.includes(`case '${a}'`), `delegation routes ${a}`);
+    }
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes("game !== 'chess' && game !== 'backgammon' && game !== 'tarot'"),
+      'the deep-link guard admits tarot');
+    const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+    assert(sw.includes("'js/tarot.js'"), 'the engine module rides the precache (offline play)');
+    const i18nSrc = jsFiles['i18n.js'];
+    for (const key of ['tarot_concede:', 'tarot_card_trump:', 'tarot_stats_title:', 'tarot_help:', 'tarot_ranks:']) {
+      assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+    }
+    assert((i18nSrc.match(/^\s+tarot: '/gm) || []).length === 3, 'the game name exists in EN, FR and ES');
+    assert(styleCss.includes('.tarot-board') && styleCss.includes('.tarot-hit'),
+      'the tarot table styles exist');
+    // An old blob parses with a fresh tarot game; a stored record
+    // round-trips through the blob with its position rebuilt.
+    const fresh = g.parseGamesBlob(JSON.stringify({ chess: null }));
+    assert(fresh.tarotGame && fresh.tarotGame.plays === '' && fresh.tarotView && fresh.tarotView.tricks === 0,
+      'a pre-tarot blob parses with a fresh tarot game');
+    let s = tr.newTarotState(7, 'w');
+    let plays = '';
+    const rng = tr.tarotRng(5);
+    for (let i = 0; i < 10; i++) {
+      const play = tr.tarotBotPlay(s, s.turn, 2, rng);
+      plays += tr.tarotEncodeCard(play.card);
+      s = tr.tarotApplyPlay(s, play);
+      if (s.trick && s.trick.reply !== null) s = tr.tarotResolveTrick(s);
+    }
+    const stored = g.parseGamesBlob(JSON.stringify({
+      tarot: { id: 'tx', seed: 7, starter: 'w', level: 3, plays, status: 'playing', matchPoints: null },
+      tarotStats: { byLevel: { '2': { played: 4, won: 3, lost: 1, drawn: 0, points: 55 } }, countedId: 'old' },
+    }));
+    assert(stored.tarotGame.plays === plays && stored.tarotGame.level === 3 && stored.tarotView.tricks === 5,
+      'a stored transcript replays to its position on load');
+    assert(stored.tarotStats.byLevel['2'].points === 55 && stored.tarotStats.countedId === 'old',
+      'the tarot stats carry over');
+    const broken = g.parseGamesBlob(JSON.stringify({ tarot: { seed: 'x', plays: '' } }));
+    assert(broken.tarotGame && broken.tarotGame.plays === '', 'a malformed tarot record degrades to a fresh game');
+    // The result kind is a pure function of the stored result.
+    assert(g.tarotResultKind({ status: 'conceded', matchPoints: -10 }, { over: false }) === 'loss', 'a concession is a loss');
+    assert(g.tarotResultKind({ status: 'over' }, { over: true, winner: 'w' }) === 'win', 'a won game banners green');
+    assert(g.tarotResultKind({ status: 'over' }, { over: true, winner: 'b' }) === 'loss', 'a lost game banners red');
+    assert(g.tarotResultKind({ status: 'over' }, { over: true, winner: 'draw' }) === 'draw', 'a draw banners dark');
+    assert(g.tarotResultKind({ status: 'playing' }, { over: false }) === null, 'a live game has no banner');
+    // The keyboard model: stack tops on the top row, the hand
+    // below; arrows walk the displayed order, clamped.
+    const view = { stacks: { w: [[9], [10], [], [11], [], [], []] }, hand: { w: [30, 31, 32] } };
+    const cells = g.tarotCellGrid(view);
+    assert(cells.map(c => c.key).join(',') === 's0,s1,s3,c30,c31,c32', 'cells list the live stack tops, then the hand');
+    assert(g.nextTarotFocus(cells, 's1', 1, 0) === 's3', 'Right walks the stack row');
+    assert(g.nextTarotFocus(cells, 's3', 0, 1) === 'c32', 'Down lands on the proportional hand card');
+    assert(g.nextTarotFocus(cells, 'c30', 0, -1) === 's0', 'Up returns to the stacks');
+    assert(g.nextTarotFocus(cells, 'c32', 1, 0) === 'c32', 'the walk clamps at the row end');
+  });
+
+  test('games tarot: court letters on the faces follow the UI language', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    if (!globalThis.document) globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener: () => {} };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const g = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    // One helper prints every court letter on every face (corner
+    // index and the honour's large letter alike), so the two can
+    // never drift apart; the face builder routes through it.
+    const games = jsFiles['games.js'];
+    assert(games.includes('const rankLabel = tarotRankLetter(rank);'),
+      'the card face takes its rank label from the one helper');
+    assert(!games.includes("'VCDR'[rank - 11]"),
+      'no face hardcodes the French letters any more');
+    i18n.setLang('fr');
+    assert([11, 12, 13, 14].map(r => g.tarotRankLetter(r)).join('') === 'VCDR',
+      'French keeps V (Valet), C (Cavalier), D (Dame), R (Roi)');
+    i18n.setLang('en');
+    assert([11, 12, 13, 14].map(r => g.tarotRankLetter(r)).join('') === 'JKQK',
+      'English reads J (Jack), K (Knight), Q (Queen), K (King)');
+    i18n.setLang('es');
+    assert([11, 12, 13, 14].map(r => g.tarotRankLetter(r)).join('') === 'JKQK',
+      'Spanish reads the English letters too');
+    assert(g.tarotRankLetter(1) === '1' && g.tarotRankLetter(10) === '10',
+      'the pip ranks stay numbers in every language');
+    i18n.setLang('en');
+  });
+
   test('announcements: a failed write reverts the change and reaches the caller', async () => {
     const m = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
     // The mirror of the failed-read rule, on the way out: reads
@@ -21278,27 +24353,31 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the tip toggle surfaces a failed save and repaints from the reverted state');
   });
 
-  test('announcements UI: pinned synthetic group, two subviews, no composer', () => {
+  test('announcements UI: pinned synthetic group, three subviews, no composer', () => {
     const groups = jsFiles['groups.js'], delegation = jsFiles['delegation.js'];
     // Pinned first in every sidebar the tab paints, demo included.
     assert(groups.includes('announceListItemHtml(announceSelected)') && groups.includes('const listHtml = announceListItemHtml(announceSelected)'),
       'the announcements row leads both sidebar builders');
     assert(groups.includes("activeMode === 'demo'") && groups.indexOf('announceListItemHtml(announceSelected)') < groups.indexOf("activeMode === 'demo'") + 4000,
       'demo paints it too');
-    // Two subviews of its own — and selecting it never asks the
+    // Three subviews of its own — and selecting it never asks the
     // sharing adapter for anything.
     const sel = groups.slice(groups.indexOf('if (groupId === ANNOUNCE_GROUP_ID)'), groups.indexOf('// A row wearing an unread count'));
     assert(sel.includes('announceDetailHtml()') && !sel.includes('getAllGroups') && !sel.includes('getMessages')
       && !sel.includes('detailPaneHtml'), 'selection renders bundled content, no group-file loading');
     assert(groups.includes("['announcements', 'megaphone', 'groups.announce_subview']")
       && groups.includes("['tips', 'lightbulb', 'groups.subview_tips']")
-      && groups.includes("!['announcements', 'tips'].includes(subview)"),
-      'Announcements and Tips, nothing else');
+      && groups.includes("['games', 'board-games', 'groups.subview_games']")
+      && groups.includes("!['announcements', 'tips', 'games'].includes(subview)"),
+      'Announcements, Tips and Games, nothing else');
     // The pane borrows the messaging UI and has no way to write.
     const pane = groups.slice(groups.indexOf('function announceConversationHtml'), groups.indexOf('function announceSubviewHtml'));
     assert(pane.includes('groups-messages-log') && pane.includes('announce_read_only') && !pane.includes('textarea')
       && !pane.includes('groupsMessageSend') && !pane.includes('data-action="groups-message-send"'),
       'the log and a read-only notice — no composer, no send path');
+    const annMsg = groups.slice(groups.indexOf('function _announceMessageHtml'), groups.indexOf('function announceLogHtml'));
+    assert(!annMsg.includes('groups-message-reply') && !annMsg.includes('groups-message-quote'),
+      'announcement bubbles carry no reply affordance and no quote');
     // The pane is a reading pane, not a chat: its log top-anchors and
     // opening it lands at the top, while the shared log rule (pinned
     // in the conversation test above) keeps real conversations
@@ -21377,6 +24456,4515 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(sw.includes("'js/announcements.js'"), 'sw.js PRECACHE_URLS must list announcements.js');
     for (const key of ['announce_name', 'announce_read_only', 'tip_seen_label', 'tip_new_one', 'tip_scene_cal_event']) {
       assert((jsFiles['i18n.js'].match(new RegExp(key + ':', 'g')) || []).length === 3, `i18n key ${key} in all three languages`);
+    }
+  });
+
+  // The fetch-stubbing Drive tests each get their own batch (the
+  // checkpoints above): two live in one batch would interleave their
+  // stubs. The games Drive test below is another, so the batch ends
+  // here first.
+  await Promise.all(pendingAsyncTests);
+
+  test('group games engine: verify-and-append, pair stamp, freeze', async () => {
+    const { createGroupGames, emptyGameFile } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTarot, tarotLegalPlays, tarotEncodeCard } = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    // One entry, one file store, two engines — the messaging harness's
+    // shape. The store is what Drive holds; a flush judges the staged
+    // record against it and writes only on a pass.
+    const entry = { group };
+    const store = new Map();
+    const mkEngine = (myId) => {
+      const engine = createGroupGames({
+        entry: () => entry,
+        me: async () => group.members.find(m => m.member_id === myId) || null,
+        myId: () => myId,
+        flush: async (groupId, fileKey) => {
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        },
+        emit: () => {},
+      });
+      return engine;
+    };
+    const amy = mkEngine('amy'), bob = mkEngine('bob');
+    const chessGame = (pgn, extra = {}) => ({
+      id: 'g1', players: { w: 'amy', b: 'bob' }, pgn, status: 'playing', winner: null,
+      created_by: 'amy', started_at: T0, ended_at: null, ...extra,
+    });
+    const chessRec = (pgn, extra = {}) => ({ ...emptyGameFile('chess', pair), game: chessGame(pgn, extra) });
+
+    // A pristine file: empty, either member may create, null tip.
+    const start = amy.getGroupGame('g', 'chess');
+    assert(start.state === 'empty' && start.pendingActor === 'either'
+      && start.tip.id === null && start.tip.length === 0 && start.tip.last === null
+      && start.record.stats.amy.played === 0,
+      'a never-played file reads as the empty schema');
+    const created = await amy.uploadGroupGame('g', 'chess', chessRec(''), { baseTip: start.tip });
+    assert(created.state === 'ok' && created.pendingActor === 'amy'
+      && created.tip.id === 'g1' && created.tip.length === 0,
+      'creation lands; White (amy) holds the action');
+    assert(store.get('extra_2')?.game?.id === 'g1' && !Array.isArray(store.get('extra_2')),
+      'the file on the store is the stamped object');
+
+    // Out of turn: bob composes White's move — the merge refuses it
+    // and the installed record is the untouched remote.
+    let err = null;
+    try { await bob.uploadGroupGame('g', 'chess', chessRec('1. e4'), { baseTip: created.tip }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_not_your_turn' && err.gameState.record.game.pgn === '',
+      `an out-of-turn upload rejects game_not_your_turn, got ${err && (err.code || err.message)}`);
+    assert(store.get('extra_2').game.pgn === '', 'nothing was written');
+
+    // The moves land in turn.
+    const afterE4 = await amy.uploadGroupGame('g', 'chess', chessRec('1. e4'), { baseTip: created.tip });
+    assert(afterE4.pendingActor === 'bob' && afterE4.tip.last === 'e4', 'e4 lands, the action passes');
+    const afterE5 = await bob.uploadGroupGame('g', 'chess', chessRec('1. e4 e5'), { baseTip: afterE4.tip });
+    assert(afterE5.tip.length === 2 && afterE5.pendingActor === 'amy', 'e5 lands on its tip');
+
+    // A stale retry — the same upload against its old base tip — is
+    // caught by the tip check, and the state it carries is the fresh one.
+    err = null;
+    try { await bob.uploadGroupGame('g', 'chess', chessRec('1. e4 e5'), { baseTip: afterE4.tip }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved' && err.gameState.tip.length === 2
+      && store.get('extra_2').game.pgn === '1. e4 e5',
+      'a moved tip aborts the write and installs the remote');
+
+    // A record stamped for another roster never stages at all.
+    err = null;
+    try {
+      await amy.uploadGroupGame('g', 'chess',
+        { ...emptyGameFile('chess', ['amy', 'zoe']), game: chessGame('', { players: { w: 'amy', b: 'zoe' } }) },
+        { baseTip: afterE5.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_pair_mismatch', 'a foreign pair stamp rejects before staging');
+
+    // The store itself turns stale-pair (a roster change landed
+    // elsewhere): the next write aborts, the record is kept for
+    // inspection, nobody may act on it, and it is not overwritten.
+    const staleRec = { ...emptyGameFile('chess', ['amy', 'zoe']), game: chessGame('', { id: 'g9', players: { w: 'amy', b: 'zoe' } }) };
+    store.set('extra_2', structuredClone(staleRec));
+    err = null;
+    try { await amy.uploadGroupGame('g', 'chess', chessRec('1. e4 e5 2. Nf3'), { baseTip: afterE5.tip }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_pair_mismatch' && err.gameState.state === 'stale-pair'
+      && err.gameState.pendingActor === null && store.get('extra_2').game.id === 'g9',
+      'a dead roster record is installed as stale-pair and never written over');
+
+    // Garbage on the store: frozen exactly as downloaded, never
+    // silently reset — the solo degrade-to-fresh rule does not apply.
+    const garbage = { v: 1, pair, game: { id: 'x' } };
+    store.set('extra_2', structuredClone(garbage));
+    err = null;
+    try { await amy.uploadGroupGame('g', 'chess', chessRec(''), { baseTip: { id: null, length: 0, last: null } }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_invalid_remote' && err.gameState.state === 'invalid'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(garbage),
+      'an unreadable record freezes; the store keeps it byte for byte');
+
+    // Backgammon: the opening roll makes bob (black, 6 over 3) the
+    // actor; a cube offer passes the action to the offeree alone.
+    const bgMatch = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const bgRec = (events) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(bgMatch), game: { id: 'b1', matchId: 'm1', events } });
+    const bgStart = amy.getGroupGame('g', 'backgammon');
+    const bgCreated = await amy.uploadGroupGame('g', 'backgammon', bgRec(['o36']), { baseTip: bgStart.tip });
+    assert(bgCreated.pendingActor === 'bob', 'the opening roll names the first actor');
+    const bgTurn = await bob.uploadGroupGame('g', 'backgammon',
+      bgRec(['o36', '36:24>18,24>21']), { baseTip: bgCreated.tip });
+    assert(bgTurn.pendingActor === 'amy', 'the played turn passes the action');
+    const bgOffer = await amy.uploadGroupGame('g', 'backgammon',
+      bgRec(['o36', '36:24>18,24>21', 'D']), { baseTip: bgTurn.tip });
+    assert(bgOffer.pendingActor === 'bob', 'a pending offer belongs to the offeree');
+    err = null;
+    try {
+      await amy.uploadGroupGame('g', 'backgammon',
+        bgRec(['o36', '36:24>18,24>21', 'D', 'A']), { baseTip: bgOffer.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_not_your_turn', 'the offerer cannot answer their own double');
+    const bgAccepted = await bob.uploadGroupGame('g', 'backgammon',
+      bgRec(['o36', '36:24>18,24>21', 'D', 'A']), { baseTip: bgOffer.tip });
+    assert(bgAccepted.view.cube.value === 2 && bgAccepted.pendingActor === 'amy',
+      'the accept lands: cube doubled, the offerer rolls at the new stake');
+
+    // Tarot: one card is one commit unit, then the action passes.
+    const tarotRec = (plays) => ({ ...emptyGameFile('tarot', pair),
+      game: { id: 't1', players: { w: 'amy', b: 'bob' }, seed: 42, starter: 'w',
+        plays, status: 'playing', matchPoints: null } });
+    const tStart = amy.getGroupGame('g', 'tarot');
+    const tCreated = await amy.uploadGroupGame('g', 'tarot', tarotRec(''), { baseTip: tStart.tip });
+    assert(tCreated.pendingActor === 'amy', 'the starter leads the first trick');
+    const firstCard = tarotEncodeCard(tarotLegalPlays(replayTarot({ seed: 42, starter: 'w', plays: '' }), 'w')[0].card);
+    const tPlayed = await amy.uploadGroupGame('g', 'tarot', tarotRec(firstCard), { baseTip: tCreated.tip });
+    assert(tPlayed.tip.length === 1 && tPlayed.tip.last === firstCard && tPlayed.pendingActor === 'bob',
+      'one card uploads as one character; the reply is the opponent’s');
+  });
+
+  test('group games engine: same-file uploads serialize as whole transactions', async () => {
+    const { createGroupGames, emptyGameFile, gameTipOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    // One engine over a store, like the Drive adapter's flush: runs
+    // serialize per file, and a run downloads (here: parks on a gate
+    // the test holds) BEFORE it reads the staged record — the exact
+    // ordering in which a second call's staging used to replace the
+    // first's, so the first caller uploaded the second's action and
+    // resolved for a record that never landed. No timers: the gate
+    // is a deferred promise, so the interleave is deterministic.
+    const entry = { group };
+    const store = new Map();
+    const gates = new Map(); // fileKey -> { entered, pass, open }
+    const gateFor = (fileKey) => {
+      if (!gates.has(fileKey)) {
+        let markEntered, release;
+        const entered = new Promise(r => { markEntered = r; });
+        const held = new Promise(r => { release = r; });
+        const gate = { entered, open: false,
+          pass: async () => { markEntered(); if (!gate.open) await held; },
+          release: () => { gate.open = true; release(); } };
+        gates.set(fileKey, gate);
+      }
+      return gates.get(fileKey);
+    };
+    const chains = new Map();
+    const engine = createGroupGames({
+      entry: () => entry,
+      me: async () => group.members.find(m => m.member_id === 'amy') || null,
+      myId: () => 'amy',
+      flush: (groupId, fileKey) => {
+        const prev = chains.get(fileKey) || Promise.resolve();
+        const run = prev.then(async () => {
+          await gateFor(fileKey).pass(); // token + download in flight
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        });
+        chains.set(fileKey, run.catch(() => {}));
+        return run;
+      },
+      emit: () => {},
+    });
+    // Let every queued microtask run: staging, queueing and gate
+    // entry are all promise-driven in this harness.
+    const pump = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
+    const chessGame = (id, pgn, extra = {}) => ({
+      id, players: { w: 'amy', b: 'bob' }, pgn, status: 'playing', winner: null,
+      created_by: 'amy', started_at: T0, ended_at: null, ...extra,
+    });
+    const chessRec = (id, pgn, extra = {}) => ({ ...emptyGameFile('chess', pair), game: chessGame(id, pgn, extra) });
+    const nullTip = { id: null, length: 0, last: null };
+
+    // S1 — two creations race for the empty file: A stages and its
+    // flush parks in the download; B is called against the same tip.
+    const gate1 = gateFor('extra_2');
+    const pA = engine.uploadGroupGame('g', 'chess', chessRec('gA', ''), { baseTip: nullTip });
+    await gate1.entered; // A's flush is in flight, parked at the gate
+    const pB = engine.uploadGroupGame('g', 'chess', chessRec('gB', '', { players: { w: 'bob', b: 'amy' } }), { baseTip: nullTip });
+    await pump(); // B has had every chance to stage over A's record
+    gate1.release();
+    const [rA, rB] = await Promise.allSettled([pA, pB]);
+    assert(rA.status === 'fulfilled' && rA.value.record.game.id === 'gA',
+      'the first caller resolves with its OWN record installed');
+    assert(store.get('extra_2')?.game?.id === 'gA', 'the file holds the first caller’s game');
+    assert(rB.status === 'rejected' && rB.reason?.code === 'game_tip_moved'
+      && rB.reason.gameState?.record?.game?.id === 'gA',
+      `the queued creation is judged against the installed state and rejects game_tip_moved, got ${rB.status} ${rB.reason?.code || ''}`);
+
+    // S2 — a move and a resign-fold composed against the same tip:
+    // the move (called first) lands; the fold is judged against the
+    // moved tip and rejected, never substituted for the move.
+    const live = { ...emptyGameFile('chess', pair), game: chessGame('g1', '1. e4 e5') };
+    store.set('extra_2', structuredClone(live));
+    engine.installRemote('g', 'extra_2', structuredClone(live));
+    gates.delete('extra_2'); // a fresh, closed gate for this round
+    const gate2 = gateFor('extra_2');
+    const tip = gameTipOf('chess', live);
+    const fold = { ...emptyGameFile('chess', pair),
+      lastGame: { id: 'g1', winner: 'bob', ended_at: T0, players: { w: 'amy', b: 'bob' } },
+      stats: { amy: { played: 1, won: 0, lost: 1, drawn: 0 }, bob: { played: 1, won: 1, lost: 0, drawn: 0 } } };
+    const pMove = engine.uploadGroupGame('g', 'chess', chessRec('g1', '1. e4 e5 2. Nf3'), { baseTip: tip });
+    await gate2.entered;
+    const pFold = engine.uploadGroupGame('g', 'chess', fold, { baseTip: tip });
+    await pump();
+    gate2.release();
+    const [rMove, rFold] = await Promise.allSettled([pMove, pFold]);
+    assert(rMove.status === 'fulfilled' && rMove.value.record.game.pgn === '1. e4 e5 2. Nf3',
+      'the move caller resolves with its move installed');
+    assert(store.get('extra_2')?.game?.pgn === '1. e4 e5 2. Nf3' && store.get('extra_2')?.lastGame === null,
+      'the file holds the move; the fold never landed');
+    assert(rFold.status === 'rejected' && rFold.reason?.code === 'game_tip_moved'
+      && rFold.reason.gameState?.record?.game?.pgn === '1. e4 e5 2. Nf3',
+      'the fold rejects game_tip_moved, carrying the state the move installed');
+
+    // Different files never wait on each other: the fold arrives by
+    // poll, and with both gates shut a chess creation and a
+    // backgammon creation are BOTH inside their flushes before
+    // either is released — then both land on their own files.
+    store.set('extra_2', structuredClone(fold));
+    engine.installRemote('g', 'extra_2', structuredClone(fold));
+    gates.delete('extra_2');
+    const gateChess = gateFor('extra_2');
+    const gateBg = gateFor('extra_3');
+    const bgMatch = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const bgRec = { ...emptyGameFile('backgammon', pair),
+      match: structuredClone(bgMatch), game: { id: 'b1', matchId: 'm1', events: ['o36'] } };
+    const pChess = engine.uploadGroupGame('g', 'chess', chessRec('g2', ''),
+      { baseTip: gameTipOf('chess', fold) });
+    const pBg = engine.uploadGroupGame('g', 'backgammon', bgRec, { baseTip: nullTip });
+    await Promise.all([gateChess.entered, gateBg.entered]);
+    gateChess.release();
+    gateBg.release();
+    const [rChess, rBg] = await Promise.allSettled([pChess, pBg]);
+    assert(rChess.status === 'fulfilled' && rBg.status === 'fulfilled'
+      && store.get('extra_2')?.game?.id === 'g2' && store.get('extra_3')?.game?.id === 'b1',
+      'chess and backgammon uploads in flight together both land on their own files');
+  });
+
+  test('group games engine: the queue snapshots at invocation, recovers, isolates groups and drains', async () => {
+    const { createGroupGames, emptyGameFile, gameTipOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const T0 = '2026-12-30T10:00:00.000Z';
+    const pair = ['amy', 'bob'];
+    const groupOf = (id) => ({ id, name: id, created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] });
+    // One engine over per-group entries and stores, with the same
+    // gate-held flush shape as the serialization test — plus a
+    // fail-next switch, so a transaction can be made to reject
+    // mid-flush. Gates and chains key on group AND file: the queue
+    // under test keys the same way.
+    const entries = new Map();
+    for (const id of ['g', 'h', 'i', 'j']) entries.set(id, { group: groupOf(id) });
+    const store = new Map();
+    const gates = new Map();
+    const failNext = new Set();
+    const gateFor = (key) => {
+      if (!gates.has(key)) {
+        let markEntered, release;
+        const entered = new Promise(r => { markEntered = r; });
+        const held = new Promise(r => { release = r; });
+        const gate = { entered, open: false,
+          pass: async () => { markEntered(); if (!gate.open) await held; },
+          release: () => { gate.open = true; release(); } };
+        gates.set(key, gate);
+      }
+      return gates.get(key);
+    };
+    const chains = new Map();
+    const engine = createGroupGames({
+      entry: (groupId) => entries.get(groupId) || null,
+      me: async (groupId) => entries.get(groupId)?.group.members.find(m => m.member_id === 'amy') || null,
+      myId: () => 'amy',
+      flush: (groupId, fileKey) => {
+        const key = `${groupId}|${fileKey}`;
+        const prev = chains.get(key) || Promise.resolve();
+        const run = prev.then(async () => {
+          await gateFor(key).pass();
+          if (failNext.delete(key)) throw Object.assign(new Error('drive down'), { code: 'drive_down' });
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(key) ? store.get(key) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(key, structuredClone(spec.readLocal()));
+        });
+        chains.set(key, run.catch(() => {}));
+        return run;
+      },
+      emit: () => {},
+    });
+    const pump = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
+    const chessRec = (id, pgn) => ({ ...emptyGameFile('chess', pair), game: {
+      id, players: { w: 'amy', b: 'bob' }, pgn, status: 'playing', winner: null,
+      created_by: 'amy', started_at: T0, ended_at: null,
+    } });
+    const nullTip = { id: null, length: 0, last: null };
+
+    // Recovery: a transaction whose flush rejects settles its own
+    // promise and frees the queue — the next call for the same file
+    // still runs and lands. (Group g's gate stands open: only the
+    // fail-next switch interrupts its flushes.)
+    gateFor('g|extra_2').release();
+    failNext.add('g|extra_2');
+    const rA = await Promise.allSettled([
+      engine.uploadGroupGame('g', 'chess', chessRec('gA', ''), { baseTip: nullTip }),
+    ]);
+    assert(rA[0].status === 'rejected' && rA[0].reason?.code === 'drive_down',
+      'the first transaction rejects with its flush failure');
+    const afterFail = await engine.uploadGroupGame('g', 'chess', chessRec('gB', ''), { baseTip: nullTip });
+    assert(afterFail.record.game.id === 'gB' && store.get('g|extra_2')?.game?.id === 'gB',
+      'a second transaction for the same file runs and lands after the first rejected');
+
+    // Isolation across groups: the same file in two groups proceeds
+    // independently — both creations are inside their flushes before
+    // either is released, and each tail is its own queue entry.
+    const gateI = gateFor('i|extra_2');
+    const gateJ = gateFor('j|extra_2');
+    const pI = engine.uploadGroupGame('i', 'chess', chessRec('i1', ''), { baseTip: nullTip });
+    const pJ = engine.uploadGroupGame('j', 'chess', chessRec('j1', ''), { baseTip: nullTip });
+    await Promise.all([gateI.entered, gateJ.entered]);
+    assert(engine.queuedUploadCount() === 2,
+      'two groups hold two independent queue entries for the same file');
+    gateI.release();
+    gateJ.release();
+    const [rI, rJ] = await Promise.allSettled([pI, pJ]);
+    assert(rI.status === 'fulfilled' && rJ.status === 'fulfilled'
+      && store.get('i|extra_2')?.game?.id === 'i1' && store.get('j|extra_2')?.game?.id === 'j1',
+      'same-file uploads in different groups both land, neither waiting on the other');
+
+    // Snapshot at invocation: B is composed and invoked while A's
+    // flush is parked; the caller then edits its object. What lands
+    // is the record as invoked — the queue carries the canonical
+    // snapshot taken before B queued, never the mutated object.
+    const gateH = gateFor('h|extra_2');
+    const recA = chessRec('s1', '');
+    const pSnapA = engine.uploadGroupGame('h', 'chess', recA, { baseTip: nullTip });
+    await gateH.entered; // A's flush is in flight, parked at the gate
+    const recB = chessRec('s1', '1. e4');
+    const pSnapB = engine.uploadGroupGame('h', 'chess', recB, { baseTip: gameTipOf('chess', recA) });
+    recB.game.pgn = '1. d4'; // the caller's edit, after invocation
+    await pump(); // B has had every chance to re-read its object
+    gateH.release();
+    const [rSnapA, rSnapB] = await Promise.allSettled([pSnapA, pSnapB]);
+    assert(rSnapA.status === 'fulfilled' && rSnapB.status === 'fulfilled',
+      'both snapshot transactions settle fulfilled');
+    assert(rSnapB.value.record.game.pgn === '1. e4' && store.get('h|extra_2')?.game?.pgn === '1. e4',
+      'the queued upload carries the record as invoked (1. e4), not as mutated (1. d4)');
+
+    // Cleanup: every settled transaction's tail clears itself — an
+    // idle engine holds no queue entries.
+    await pump();
+    assert(engine.queuedUploadCount() === 0,
+      'after every transaction settles, the upload queue is empty');
+  });
+
+  test('group games on Drive: load, verified upload, cross-game writes both land', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) saved[k] = globalThis[k];
+    const realSetTimeout = saved.setTimeout;
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const selfId = memberId('self@example.com');
+      const creatorId = memberId('creator@example.com');
+      const pair = [creatorId, selfId].sort();
+      const T0 = '2026-12-30T09:00:00.000Z';
+      const files = new Map();
+      const uploads = [];
+      let stamp = 0;
+      const nextStamp = () => `2026-12-30T12:${String(++stamp).padStart(2, '0')}:00.000Z`;
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      // The payload is the body's last part — an object for a game
+      // file, an array for the rest; the parse takes either.
+      const parsePayload = (body) => {
+        const i = body.lastIndexOf('\r\n\r\n');
+        const j = body.lastIndexOf('\r\n');
+        return JSON.parse(body.slice(i + 4, j));
+      };
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: 'self@example.com', display_name: 'Self', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          const payload = parsePayload(init.body);
+          uploads.push({ id, payload });
+          files.set(id, { data: structuredClone(payload), modifiedTime: nextStamp() });
+          return reply({ id, modifiedTime: files.get(id).modifiedTime, md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') return reply(files.get(id).data);
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events', 'messages', 'extra_1', 'extra_2', 'extra_3', 'extra_4']) fileIds[key] = `g-${key}`;
+      files.set(fileIds.group, { modifiedTime: T0, data: {
+        id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+        members: [
+          { member_id: creatorId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: selfId, role: 'member', status: 'joined', display_name: 'Self', joined_at: T0 },
+        ],
+      } });
+      for (const key of ['todos', 'habits', 'lists', 'events', 'messages', 'extra_1', 'extra_2', 'extra_4']) {
+        files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      }
+      // Backgammon arrives already stamped and mid-opening: black is
+      // me, and the 3-6 roll is mine to play.
+      const bgSeed = { v: 1, pair,
+        match: { id: 'm1', length: 11, players: { w: creatorId, b: selfId },
+          score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null },
+        game: { id: 'b1', matchId: 'm1', events: ['o36'] },
+        lastGame: null, stats: {}, matchStats: {} };
+      files.set(fileIds.extra_3, { modifiedTime: T0, data: structuredClone(bgSeed) });
+      const rows = [{ id: 'g', kind: 'joined', folder_id: 'g-folder', name: 'Group g', file_ids: fileIds, member_id: selfId, joined_at: T0, updated_at: T0 }];
+      const settings = new Map();
+      const db = { from: (table) => {
+        if (table === 'settings') return {
+          select: () => ({ eq: async (col, key) => ({ data: settings.has(key) ? [{ value: settings.get(key) }] : [], error: null }) }),
+          upsert: async (row) => { settings.set(row.key, row.value); return { error: null }; },
+        };
+        assert(table === 'groups', `unexpected table ${table}`);
+        return {
+          select: async () => ({ data: structuredClone(rows), error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+          delete: () => ({ eq: async () => ({ error: null }) }),
+        };
+      } };
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+      await sharing.loadAll();
+
+      const chess0 = sharing.getGroupGame('g', 'chess');
+      const bg0 = sharing.getGroupGame('g', 'backgammon');
+      assert(chess0.state === 'empty' && bg0.state === 'ok' && bg0.pendingActor === selfId,
+        'the load classifies: pristine chess, a stamped backgammon game awaiting my turn');
+
+      // The cross-game pin: a chess creation and a backgammon turn in
+      // flight together — different files, both land, neither reverts
+      // the other (the one-file hazard this layout removes).
+      const chessCreate = { v: 1, pair, lastGame: null, stats: {},
+        game: { id: 'g1', players: { w: creatorId, b: selfId }, pgn: '', status: 'playing',
+          winner: null, created_by: selfId, started_at: T0, ended_at: null } };
+      const bgTurn = structuredClone(bgSeed);
+      bgTurn.game = { ...bgSeed.game, events: ['o36', '36:24>18,24>21'] };
+      const [chessCreated, bgPlayed] = await Promise.all([
+        sharing.uploadGroupGame('g', 'chess', chessCreate, { baseTip: chess0.tip }),
+        sharing.uploadGroupGame('g', 'backgammon', bgTurn, { baseTip: bg0.tip }),
+      ]);
+      assert(chessCreated.state === 'ok' && bgPlayed.view.turn === 'w'
+        && files.get('g-extra_2').data.game.id === 'g1'
+        && files.get('g-extra_3').data.game.events.length === 2
+        && uploads.some(u => u.id === 'g-extra_2') && uploads.some(u => u.id === 'g-extra_3'),
+        'both writes land on their own files');
+
+      // A retry against the pre-turn tip aborts before any upload.
+      const uploadsBefore = uploads.length;
+      let err = null;
+      try {
+        await sharing.uploadGroupGame('g', 'backgammon',
+          { ...bgTurn, game: { ...bgTurn.game, events: [...bgTurn.game.events, 'D'] } },
+          { baseTip: bg0.tip });
+      } catch (e) { err = e; }
+      assert(err?.code === 'game_tip_moved' && uploads.length === uploadsBefore
+        && files.get('g-extra_3').data.game.events.length === 2,
+        'a moved tip writes nothing at all');
+
+      // The opponent's move arrives on Drive; the 15s poll's carriage
+      // installs it and the action becomes mine.
+      const remote = structuredClone(files.get('g-extra_2').data);
+      remote.game = { ...remote.game, pgn: '1. e4' };
+      files.set('g-extra_2', { data: remote, modifiedTime: nextStamp() });
+      await sharing.poll();
+      const chess1 = sharing.getGroupGame('g', 'chess');
+      assert(chess1.record.game.pgn === '1. e4' && chess1.pendingActor === selfId,
+        'the poll installs the opponent’s move; Black to move is me');
+      const replyState = await sharing.uploadGroupGame('g', 'chess',
+        { ...remote, game: { ...remote.game, pgn: '1. e4 e5' } }, { baseTip: chess1.tip });
+      assert(replyState.record.game.pgn === '1. e4 e5'
+        && files.get('g-extra_2').data.game.pgn === '1. e4 e5',
+        'my reply verifies against the polled tip and lands');
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  test('group games: demo settles locally, the offline snapshot reads empty and refuses', async () => {
+    if (globalThis.document && !globalThis.document.addEventListener) globalThis.document.addEventListener = () => {};
+    if (!globalThis.window) globalThis.window = { addEventListener: () => {} };
+    else if (!globalThis.window.addEventListener) globalThis.window.addEventListener = () => {};
+    const { createSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing.js')).href);
+    const { buildSharingCacheBlob } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-interface.js')).href);
+    const T0 = '2026-12-30T09:00:00.000Z';
+    const demo = await createSharing('demo', { demoGroups: [{
+      group: { id: 'g', name: 'Staged', backendType: 'demo', created_by: 'creator', members: [
+        { member_id: 'creator', role: 'creator', status: 'joined', display_name: 'Creator' },
+        { member_id: 'demo', role: 'member', status: 'joined', display_name: 'Demo' },
+      ] },
+      myMemberId: 'demo',
+    }] });
+    const start = demo.getGroupGame('g', 'chess');
+    assert(start.state === 'empty' && start.pendingActor === 'either' && start.fileKey === 'extra_2',
+      'a seeded demo group reads the empty schema');
+    const create = { v: 1, pair: ['creator', 'demo'], lastGame: null, stats: {},
+      game: { id: 'g1', players: { w: 'creator', b: 'demo' }, pgn: '', status: 'playing',
+        winner: null, created_by: 'demo', started_at: T0, ended_at: null } };
+    const created = await demo.uploadGroupGame('g', 'chess', create, { baseTip: start.tip });
+    assert(created.state === 'ok' && created.pendingActor === 'creator',
+      'a demo upload settles locally through the same verify-and-append');
+    let err = null;
+    try {
+      await demo.uploadGroupGame('g', 'chess',
+        { ...create, game: { ...create.game, pgn: '1. e4' } }, { baseTip: created.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_not_your_turn', 'the demo engine keeps the turn gate');
+    const unseeded = await createSharing('demo');
+    assert(unseeded.getGroupGame('g', 'chess') === null, 'an unloaded group reads null, like Drive');
+
+    // Games are not in the offline snapshot: the cached adapter
+    // answers the empty state and refuses the write.
+    const blob = await buildSharingCacheBlob(demo);
+    assert(blob.gamesByGroup === undefined, 'the snapshot carries no games');
+    const cached = await createSharing('cache', { snapshot: blob });
+    const emptyRead = cached.getGroupGame('g', 'chess');
+    assert(emptyRead.state === 'empty' && emptyRead.record === null && emptyRead.view === null
+      && emptyRead.tip.id === null && emptyRead.pendingActor === null,
+      'offline, a game reads as never played');
+    err = null;
+    try { await cached.uploadGroupGame('g', 'chess', create, { baseTip: start.tip }); }
+    catch (e) { err = e; }
+    assert(err && err.code === 'read_only', `an offline upload must reject read_only, got ${err && (err.code || err.message)}`);
+
+    // Structural pins: the mapping is the engine's, not an item type,
+    // and the module is precached.
+    const iface = jsFiles['sharing-interface.js'];
+    assert(iface.includes('getGroupGame:') && iface.includes('uploadGroupGame:'),
+      'both calls are in the interface every adapter is validated against');
+    assert(jsFiles['group-games.js'].includes("chess: 'extra_2'")
+      && !/extra_2:\s*\{ file:/.test(iface),
+      'extra_2/3/4 are claimed by the games engine, never a SHARING_ITEM_TYPES entry');
+    assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/group-games.js'"),
+      'the engine is precached, or the PWA installs without it');
+  });
+
+  test('group games P2 engine: stub colours, the creation race, the reset', async () => {
+    const { createGroupGames, emptyGameFile, canonicalizeGameFile } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const T0 = '2026-12-30T13:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const entry = { group };
+    const store = new Map();
+    const mkEngine = (myId) => {
+      const engine = createGroupGames({
+        entry: () => entry,
+        me: async () => group.members.find(m => m.member_id === myId) || null,
+        myId: () => myId,
+        flush: async (groupId, fileKey) => {
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        },
+        emit: () => {},
+      });
+      return engine;
+    };
+    const amy = mkEngine('amy'), bob = mkEngine('bob');
+    const createAs = (id, creator, players) => ({ ...emptyGameFile('chess', pair),
+      game: { id, players, pgn: '', status: 'playing', winner: null, created_by: creator, started_at: T0, ended_at: null } });
+
+    // The creation race (D3's slot is either member's): both compose
+    // against the empty tip in the same tick; one wins, the other is
+    // dealt in — its rejection carries the winner's game.
+    const startA = amy.getGroupGame('g', 'chess');
+    const startB = bob.getGroupGame('g', 'chess');
+    const won = await amy.uploadGroupGame('g', 'chess',
+      createAs('ga', 'amy', { w: 'amy', b: 'bob' }), { baseTip: startA.tip });
+    assert(won.state === 'ok' && won.pendingActor === 'amy', 'the first creation lands');
+    let err = null;
+    try {
+      await bob.uploadGroupGame('g', 'chess',
+        createAs('gb', 'bob', { w: 'bob', b: 'amy' }), { baseTip: startB.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved' && err.gameState.record.game.id === 'ga'
+      && err.gameState.pendingActor === 'amy',
+      'the second creation is refused and dealt in: the winner’s game is the installed one');
+
+    // The fold's stub keeps the finished game's colours through
+    // canonicalization — the next creation alternates from them —
+    // and a stub written before the stamp stays valid without them.
+    const folded = { ...won.record, game: null,
+      lastGame: { id: 'ga', winner: 'bob', ended_at: T0, players: { w: 'amy', b: 'bob' } },
+      stats: { amy: { played: 1, won: 0, lost: 1, drawn: 0 }, bob: { played: 1, won: 1, lost: 0, drawn: 0 } } };
+    const afterFold = await amy.uploadGroupGame('g', 'chess', folded, { baseTip: won.tip });
+    assert(afterFold.record.game === null && afterFold.record.lastGame.players.w === 'amy'
+      && afterFold.pendingActor === 'either',
+      'the stub keeps the finished game’s colours; the slot is either member’s again');
+    const bare = { ...afterFold.record, lastGame: { id: 'ga', winner: 'bob', ended_at: T0 } };
+    assert(canonicalizeGameFile('chess', bare)?.record.lastGame.players === undefined,
+      'a pre-stamp stub canonicalizes without colours');
+    assert(canonicalizeGameFile('chess', bare)?.record.lastGame.pgn === undefined,
+      'a pre-retention stub canonicalizes without a movetext');
+
+    // The stub's retained movetext: it survives canonicalization
+    // (the between-games pane holds the final board from it), and
+    // it is proven like a live transcript — it must replay, its
+    // colours must ride along (orientation and the winner check
+    // read them), and a finish the replay proves must agree with
+    // the recorded winner. A resignation's movetext proves
+    // nothing and is taken on the record's word.
+    const matePgn = '1. f3 e5 2. g4 Qh4#';
+    const withPgn = { ...afterFold.record,
+      lastGame: { id: 'ga', winner: 'bob', ended_at: T0, players: { w: 'amy', b: 'bob' }, pgn: matePgn } };
+    assert(canonicalizeGameFile('chess', withPgn)?.record.lastGame.pgn === matePgn,
+      'the stub’s retained movetext survives canonicalization');
+    assert(canonicalizeGameFile('chess', { ...withPgn,
+      lastGame: { ...withPgn.lastGame, pgn: '1. e4 bogus' } }) === null,
+      'a stub movetext that does not replay is not a record this app stands behind');
+    assert(canonicalizeGameFile('chess', { ...withPgn,
+      lastGame: { id: 'ga', winner: 'bob', ended_at: T0, pgn: matePgn } }) === null,
+      'a retained movetext without its colours is refused: orientation reads them');
+    assert(canonicalizeGameFile('chess', { ...withPgn,
+      lastGame: { ...withPgn.lastGame, winner: 'amy' } }) === null,
+      'a stub whose movetext mates the recorded winner is refused');
+    assert(canonicalizeGameFile('chess', { ...withPgn,
+      lastGame: { ...withPgn.lastGame, pgn: '1. e4 e5' } })?.record.lastGame.pgn === '1. e4 e5',
+      'a resignation’s movetext proves nothing and is kept on the record’s word');
+
+    // The consistency tightening (the ddc64f9 audit's third
+    // finding): claims the record itself can judge are now judged —
+    // a resignation's winner, the stamps against the status, the
+    // stub against the live game, and the tallies' own arithmetic.
+    // Each record below passed canonicalization before and now
+    // classifies invalid; its honest twin still passes.
+    const liveChess = (extra = {}) => ({ ...emptyGameFile('chess', pair),
+      game: { id: 'g1', players: { w: 'amy', b: 'bob' }, pgn: '1. e4', status: 'playing',
+        winner: null, created_by: 'amy', started_at: T0, ended_at: null, ...extra } });
+    // A resignation uploads on the resigner's turn: after 1. e4
+    // Black is to move, so bob's resignation names amy the winner.
+    const honestResign = liveChess({ status: 'resigned', winner: 'amy', ended_at: T0 });
+    assert(canonicalizeGameFile('chess', honestResign)?.record.game.winner === 'amy',
+      'an honest resignation canonicalizes: the winner is the player not to move');
+    assert(canonicalizeGameFile('chess',
+      liveChess({ status: 'resigned', winner: 'bob', ended_at: T0 })) === null,
+      'a resignation naming the side to move as winner contradicts its transcript');
+    // The stamps against the status.
+    assert(canonicalizeGameFile('chess', liveChess({ ended_at: T0 })) === null,
+      'a game still being played carries no ended_at');
+    assert(canonicalizeGameFile('chess',
+      liveChess({ status: 'resigned', winner: 'amy' })) === null,
+      'a finished game carries its ended_at');
+    const mateGame = liveChess({ pgn: matePgn, status: 'checkmate', winner: 'bob', ended_at: T0 });
+    assert(canonicalizeGameFile('chess', mateGame)?.record.game.status === 'checkmate',
+      'a proven mate standing as the live game canonicalizes with its stamp');
+    assert(canonicalizeGameFile('chess',
+      { ...mateGame, game: { ...mateGame.game, ended_at: null } }) === null,
+      'the same mate without its ended_at is refused');
+    // The stub never names the live game.
+    assert(canonicalizeGameFile('chess', { ...liveChess(),
+      lastGame: { id: 'g1', winner: 'bob', ended_at: T0 } }) === null,
+      'a stub naming the live game contradicts the record');
+    assert(canonicalizeGameFile('chess', { ...liveChess(),
+      lastGame: { id: 'g0', winner: 'bob', ended_at: T0 } })?.record.lastGame.id === 'g0',
+      'a stub naming the previous game stands');
+    const tarotStubRec = (stubId) => ({ ...emptyGameFile('tarot', pair),
+      game: { id: 't1', players: { w: 'amy', b: 'bob' }, seed: 42, starter: 'w',
+        plays: '', status: 'playing', matchPoints: null },
+      lastGame: { id: stubId, winner: 'amy', matchPoints: 25, ended_at: T0 } });
+    assert(canonicalizeGameFile('tarot', tarotStubRec('t1')) === null,
+      'the tarot stub naming the live game is refused the same way');
+    assert(canonicalizeGameFile('tarot', tarotStubRec('t0'))?.record.lastGame.id === 't0',
+      'the tarot stub naming the previous game stands');
+    const bgStubRec = (stubId) => ({ ...emptyGameFile('backgammon', pair),
+      match: { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' }, score: { w: 0, b: 0 },
+        crawfordUsed: false, gamesPlayed: 1, over: false, winner: null },
+      game: { id: 'b1', matchId: 'm1', events: ['o36'] },
+      lastGame: { id: stubId, winner: 'amy', points: 1, kind: 'single', ended_at: T0 } });
+    assert(canonicalizeGameFile('backgammon', bgStubRec('b1')) === null,
+      'the backgammon stub naming the live game is refused the same way');
+    assert(canonicalizeGameFile('backgammon', bgStubRec('b0'))?.record.lastGame.id === 'b0',
+      'the backgammon stub naming the previous game stands');
+    // The tallies' arithmetic: outcomes never outnumber played,
+    // in the game tallies and the match tallies alike; points are
+    // a score, not a game count, and stay out of the sum.
+    assert(canonicalizeGameFile('chess', { ...emptyGameFile('chess', pair),
+      stats: { amy: { played: 1, won: 1, lost: 1, drawn: 0 },
+        bob: { played: 0, won: 0, lost: 0, drawn: 0 } } }) === null,
+      'a chess row whose outcomes outnumber its played count is refused');
+    assert(canonicalizeGameFile('tarot', { ...emptyGameFile('tarot', pair),
+      stats: { amy: { played: 1, won: 0, lost: 0, drawn: 2, points: 0 },
+        bob: { played: 0, won: 0, lost: 0, drawn: 0, points: 0 } } }) === null,
+      'drawn counts in the sum like won and lost');
+    assert(canonicalizeGameFile('tarot', { ...emptyGameFile('tarot', pair),
+      stats: { amy: { played: 1, won: 1, lost: 0, drawn: 0, points: 500 },
+        bob: { played: 0, won: 0, lost: 0, drawn: 0, points: 0 } } }) !== null,
+      'points are a score, not a game count: a rich points row stands');
+    assert(canonicalizeGameFile('backgammon', { ...emptyGameFile('backgammon', pair),
+      matchStats: { amy: { played: 1, won: 1, lost: 1 },
+        bob: { played: 0, won: 0, lost: 0 } } }) === null,
+      'the match tallies obey the same arithmetic');
+    // Points are a score, not a count: the folds move them net,
+    // so a negative tally is a member who is behind — it stands.
+    // Every count keeps its floor.
+    assert(canonicalizeGameFile('backgammon', { ...emptyGameFile('backgammon', pair),
+      stats: { amy: { played: 2, won: 0, lost: 2, points: -5 },
+        bob: { played: 2, won: 2, lost: 0, points: 5 } } })?.record.stats.amy.points === -5,
+      'a negative points tally canonicalizes, its value intact: net is a standing score');
+    assert(canonicalizeGameFile('tarot', { ...emptyGameFile('tarot', pair),
+      stats: { amy: { played: 1, won: 0, lost: 1, drawn: 0, points: -25 },
+        bob: { played: 1, won: 1, lost: 0, drawn: 0, points: 25 } } }) !== null,
+      'the tarot points tally is a signed score the same way');
+    assert(canonicalizeGameFile('backgammon', { ...emptyGameFile('backgammon', pair),
+      stats: { amy: { played: -1, won: 0, lost: 0, points: 0 },
+        bob: { played: 0, won: 0, lost: 0, points: 0 } } }) === null,
+      'a negative played count is still refused: counts keep their floor');
+    assert(canonicalizeGameFile('chess', { ...emptyGameFile('chess', pair),
+      stats: { amy: { played: 1, won: -1, lost: 0, drawn: 0 },
+        bob: { played: 0, won: 0, lost: 0, drawn: 0 } } }) === null,
+      'a negative won count is refused the same way');
+    assert(canonicalizeGameFile('backgammon', { ...emptyGameFile('backgammon', pair),
+      matchStats: { amy: { played: -1, won: 0, lost: 0 },
+        bob: { played: 0, won: 0, lost: 0 } } }) === null,
+      'the match tallies’ counts keep their floor too');
+    // A record written while the folds were gross (the winner’s
+    // points in, the loser’s unmoved) is all-positive tallies:
+    // it canonicalizes and plays on — no migration, the early
+    // points simply stand in the tally.
+    assert(canonicalizeGameFile('backgammon', { ...emptyGameFile('backgammon', pair),
+      stats: { amy: { played: 2, won: 0, lost: 2, points: 0 },
+        bob: { played: 2, won: 2, lost: 0, points: 5 } } }) !== null,
+      'a gross-written record (loser’s tally unmoved) still canonicalizes');
+
+    // The reset (D8): garbage on the store freezes the file; a
+    // non-reset write is refused and the garbage kept byte for
+    // byte; a reset with a wrong tip is refused too; the reset
+    // bound to the standing damage — its empty tip and its
+    // fingerprint — is the one write that lands.
+    const garbage = { v: 1, pair, game: { id: 'x' } };
+    store.set('extra_2', structuredClone(garbage));
+    err = null;
+    try {
+      await amy.uploadGroupGame('g', 'chess',
+        createAs('gc', 'amy', { w: 'amy', b: 'bob' }), { baseTip: afterFold.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_invalid_remote' && err.gameState.state === 'invalid'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(garbage),
+      'a frozen file refuses a creation and keeps the damaged record untouched');
+    const frozen = amy.getGroupGame('g', 'chess');
+    assert(frozen.state === 'invalid' && frozen.tip.id === null && frozen.pendingActor === null
+      && typeof frozen.fingerprint === 'string',
+      'the frozen read: no record, an empty tip, nobody to act — and the damage’s fingerprint');
+    err = null;
+    try {
+      await bob.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+        { baseTip: { id: 'zz', length: 3, last: 'e4' } });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_invalid_remote', 'a reset against a wrong tip is refused like any write');
+    const reset = await bob.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+      { baseTip: frozen.tip, baseFingerprint: frozen.fingerprint });
+    assert(reset.record.game === null && reset.record.lastGame === null
+      && reset.record.stats.amy.played === 0 && reset.pendingActor === 'either'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(emptyGameFile('chess', pair)),
+      'the damage-bound reset lands: the fresh empty schema, either member may create');
+  });
+
+  test('group games engine: primitives freeze, the frozen reset binds to the damage', async () => {
+    const { createGroupGames, emptyGameFile, installGameFile, gameFingerprint } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const T0 = '2026-12-30T14:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const entry = { group };
+    const store = new Map();
+    const engine = createGroupGames({
+      entry: () => entry,
+      me: async () => group.members.find(m => m.member_id === 'amy') || null,
+      myId: () => 'amy',
+      flush: async (groupId, fileKey) => {
+        const spec = engine.fileSpec(groupId, fileKey);
+        const remote = store.has(fileKey) ? store.get(fileKey) : [];
+        const local = spec.readLocal();
+        spec.install(spec.merge(local, remote), local);
+        store.set(fileKey, structuredClone(spec.readLocal()));
+      },
+      emit: () => {},
+    });
+    const chessRec = (pgn) => ({ ...emptyGameFile('chess', pair),
+      game: { id: 'g1', players: { w: 'amy', b: 'bob' }, pgn, status: 'playing',
+        winner: null, created_by: 'amy', started_at: T0, ended_at: null } });
+
+    // A primitive where a record should be installs like any other
+    // damage (the e8b1edc audit's P2a): classification is the only
+    // judge of shape, so the poll path — installRemote — lands it
+    // as 'invalid' and the pane's frozen state is reachable. The
+    // install reports a change once; the same damage again is no
+    // change, so a poll that stamped the version seen is done with
+    // it — never a re-download loop. Null keeps its standing
+    // meaning (nothing there), it does not freeze.
+    engine.installRemote('g', 'extra_2', chessRec('1. e4'));
+    assert(engine.getGroupGame('g', 'chess').state === 'ok', 'a played game stands');
+    assert(engine.installRemote('g', 'extra_2', 'oops') === true,
+      'a string in the file installs — the install reports the change');
+    const frozenStr = engine.getGroupGame('g', 'chess');
+    assert(frozenStr.state === 'invalid' && frozenStr.record === null
+      && typeof frozenStr.fingerprint === 'string',
+      'the string freezes the file: no record, a fingerprint for the damage');
+    assert(engine.installRemote('g', 'extra_2', 'oops') === false,
+      'the same damage installed again is no change — the version stands seen');
+    assert(engine.installRemote('g', 'extra_2', 42) === true
+      && engine.getGroupGame('g', 'chess').state === 'invalid'
+      && engine.getGroupGame('g', 'chess').fingerprint !== frozenStr.fingerprint,
+      'a number freezes it too, under its own fingerprint');
+    engine.installRemote('g', 'extra_2', null);
+    assert(engine.getGroupGame('g', 'chess').state === 'empty',
+      'null still reads as nothing there — it never froze anything');
+
+    // The fingerprint names the content, not the text: a rewrite
+    // that only reorders keys hashes the same.
+    assert(gameFingerprint({ v: 1, pair, game: { id: 'x' } })
+      === gameFingerprint({ game: { id: 'x' }, pair, v: 1 }),
+      'key order is not content: the fingerprint is order-blind');
+
+    // The frozen reset binds to the damage it was composed against
+    // (the audit's P2c): every damaged record shares the empty
+    // tip, so the tip alone let a reset confirmed against damage A
+    // land over a different damage B that replaced it meanwhile.
+    const damageA = { v: 1, pair, game: { id: 'x' } };
+    const damageB = { v: 99, pair, game: 'totally different damage', extra: [1, 2, 3] };
+    store.set('extra_2', structuredClone(damageA));
+    engine.installRemote('g', 'extra_2', structuredClone(damageA));
+    const frozenA = engine.getGroupGame('g', 'chess');
+    assert(frozenA.state === 'invalid' && frozenA.fingerprint === gameFingerprint(damageA),
+      'the installed fingerprint is the standing damage’s');
+    store.set('extra_2', structuredClone(damageB));
+    let err = null;
+    try {
+      await engine.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+        { baseTip: frozenA.tip, baseFingerprint: frozenA.fingerprint });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(damageB),
+      'the reset composed against A aborts over B: a moved tip by another name, B untouched');
+    const frozenB = engine.getGroupGame('g', 'chess');
+    assert(frozenB.state === 'invalid' && frozenB.fingerprint === gameFingerprint(damageB)
+      && err.gameState.fingerprint === frozenB.fingerprint,
+      'the refusal installs the fresh damage — the pane, and the next confirm, see B');
+    err = null;
+    try {
+      await engine.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+        { baseTip: frozenB.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(damageB),
+      'a reset naming no fingerprint binds to no damage and is refused the same way');
+    // A key-reordered rewrite of B is the same content: the reset
+    // composed against B lands over it.
+    const damageB2 = { extra: [1, 2, 3], game: 'totally different damage', pair, v: 99 };
+    store.set('extra_2', structuredClone(damageB2));
+    const landed = await engine.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+      { baseTip: frozenB.tip, baseFingerprint: frozenB.fingerprint });
+    assert(landed.state === 'ok'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(emptyGameFile('chess', pair)),
+      'the reset bound to the standing damage lands: the fresh empty schema');
+
+    // A primitive standing on the store is judged, not deferred:
+    // the file spec admits every parsed value to the merge, a
+    // creation over it is refused like any frozen write, and the
+    // fingerprint-bound reset lands over it.
+    assert(engine.fileSpec('g', 'extra_2').remoteUsable('oops') === true
+      && engine.fileSpec('g', 'extra_2').remoteUsable(42) === true,
+      'the game file spec defers no parsed shape — the merge is the judge');
+    store.set('extra_2', 'oops');
+    engine.installRemote('g', 'extra_2', 'oops');
+    const frozenPrim = engine.getGroupGame('g', 'chess');
+    err = null;
+    try { await engine.uploadGroupGame('g', 'chess', chessRec(''), { baseTip: frozenPrim.tip }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_invalid_remote' && store.get('extra_2') === 'oops',
+      'a creation over a primitive is refused and the primitive stands');
+    const primReset = await engine.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+      { baseTip: frozenPrim.tip, baseFingerprint: frozenPrim.fingerprint });
+    assert(primReset.state === 'ok'
+      && JSON.stringify(store.get('extra_2')) === JSON.stringify(emptyGameFile('chess', pair)),
+      'the reset lands over the primitive it was bound to');
+
+    // The local settle (no transport — the demo host) judges its
+    // installed frozen slot by the same rules, not by the implied
+    // empty schema its null record would otherwise suggest.
+    const localEntry = { group: structuredClone(group) };
+    const local = createGroupGames({
+      entry: () => localEntry,
+      me: async () => localEntry.group.members.find(m => m.member_id === 'amy') || null,
+      myId: () => 'amy',
+      emit: () => {},
+    });
+    installGameFile(localEntry, 'chess', 'oops');
+    const localFrozen = local.getGroupGame('g', 'chess');
+    assert(localFrozen.state === 'invalid' && typeof localFrozen.fingerprint === 'string',
+      'a primitive installed in a local entry freezes it, fingerprint and all');
+    err = null;
+    try { await local.uploadGroupGame('g', 'chess', chessRec(''), { baseTip: localFrozen.tip }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_invalid_remote'
+      && local.getGroupGame('g', 'chess').state === 'invalid',
+      'locally, a creation over the frozen slot is refused and the slot stays frozen');
+    const localReset = await local.uploadGroupGame('g', 'chess', emptyGameFile('chess', pair),
+      { baseTip: localFrozen.tip, baseFingerprint: localFrozen.fingerprint });
+    assert(localReset.state === 'ok', 'locally, the damage-bound reset lands');
+  });
+
+  test('group games P5 engine: the stale-pair reset, the membership wipe, the self-heal', async () => {
+    const { createGroupGames, emptyGameFile, installGameFile, gameWipeFacts } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const T0 = '2026-12-30T13:00:00.000Z';
+    // The heal is fire-and-forget over pure microtasks (the fake
+    // flush never touches a timer): pump the microtask queue until
+    // the healing engine's upload queue drains. Real timers are
+    // unusable here — a batch-mate stubs them with fakes.
+    const settle = async (engine) => {
+      for (let i = 0; i < 200 && engine.queuedUploadCount() > 0; i++) await Promise.resolve();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    // One harness per scenario: a roster (mutated in place, as the
+    // membership flows mutate it), one entry, one store standing in
+    // for Drive, and an engine per member over all three.
+    const mkHarness = (members) => {
+      const group = { id: 'g', name: 'Games', created_by: 'amy', members };
+      const entry = { group };
+      const store = new Map();
+      const mk = (myId) => {
+        const engine = createGroupGames({
+          entry: () => entry,
+          me: async () => group.members.find(m => m.member_id === myId) || null,
+          myId: () => myId,
+          flush: async (groupId, fileKey) => {
+            const spec = engine.fileSpec(groupId, fileKey);
+            const remote = store.has(fileKey) ? store.get(fileKey) : [];
+            const local = spec.readLocal();
+            spec.install(spec.merge(local, remote), local);
+            store.set(fileKey, structuredClone(spec.readLocal()));
+          },
+          emit: () => {},
+        });
+        return engine;
+      };
+      return { group, entry, store, mk };
+    };
+    const member = (id, role, status) => ({ member_id: id, role, status, display_name: id });
+    const createAs = (pair, id, creator, players) => ({ ...emptyGameFile('chess', pair),
+      game: { id, players, pgn: '', status: 'playing', winner: null, created_by: creator, started_at: T0, ended_at: null } });
+    const moveAs = (record, pgn) => ({ ...record, game: { ...record.game, pgn } });
+
+    // ── The membership wipe over a live file (leave / remove): the
+    // fresh schema is accepted from the member who does NOT hold
+    // the turn — the wipe is the roster change's own write.
+    const h1 = mkHarness([member('amy', 'creator', 'joined'), member('bob', 'member', 'joined'),
+      member('carol', 'member', 'pending')]);
+    const pairAB = ['amy', 'bob'];
+    const amy = h1.mk('amy'), bob = h1.mk('bob'), carol = h1.mk('carol');
+    let cur = await amy.uploadGroupGame('g', 'chess',
+      createAs(pairAB, 'g1', 'amy', { w: 'amy', b: 'bob' }), { baseTip: amy.getGroupGame('g', 'chess').tip });
+    cur = await amy.uploadGroupGame('g', 'chess', moveAs(cur.record, '1. e4'), { baseTip: cur.tip });
+    cur = await bob.uploadGroupGame('g', 'chess', moveAs(cur.record, '1. e4 e5'), { baseTip: cur.tip });
+    const liveFacts = gameWipeFacts('chess', amy.getGroupGame('g', 'chess'));
+    assert(liveFacts?.live === true, 'wipe facts: a live game is what a membership change would lose');
+    const folded = { ...cur.record, game: null,
+      lastGame: { id: 'g1', winner: 'bob', ended_at: T0, players: { w: 'amy', b: 'bob' }, pgn: '1. e4 e5' },
+      stats: { amy: { played: 1, won: 0, lost: 1, drawn: 0 }, bob: { played: 1, won: 1, lost: 0, drawn: 0 } } };
+    cur = await amy.uploadGroupGame('g', 'chess', folded, { baseTip: cur.tip });
+    const scoreFacts = gameWipeFacts('chess', amy.getGroupGame('g', 'chess'));
+    assert(scoreFacts?.live === false && scoreFacts?.anyStats === true
+      && scoreFacts?.won.amy === 0 && scoreFacts?.won.bob === 1,
+      'wipe facts: with no live game, the standing score is what would be lost');
+    cur = await bob.uploadGroupGame('g', 'chess',
+      createAs(pairAB, 'g2', 'bob', { w: 'bob', b: 'amy' }), { baseTip: cur.tip });
+    cur = await bob.uploadGroupGame('g', 'chess', moveAs(cur.record, '1. d4'), { baseTip: cur.tip });
+    assert(cur.pendingActor === 'amy', 'the second game stands on amy’s move');
+    const wiped = await bob.uploadGroupGame('g', 'chess', emptyGameFile('chess', pairAB), { baseTip: cur.tip });
+    assert(wiped.record.game === null && wiped.record.lastGame === null
+      && wiped.record.stats.bob.played === 0
+      && JSON.stringify(h1.store.get('extra_2')) === JSON.stringify(emptyGameFile('chess', pairAB)),
+      'the wipe lands from the member without the turn: game, stub and tallies all go');
+
+    // ── A leaves (no wipe landed), C joins — pin (a): the stale
+    // game is still present at the join; the joiner's reset is the
+    // carve-out's one accepted write, and the new pair starts clean.
+    cur = await amy.uploadGroupGame('g', 'chess',
+      createAs(pairAB, 'g4', 'amy', { w: 'amy', b: 'bob' }), { baseTip: wiped.tip });
+    cur = await amy.uploadGroupGame('g', 'chess', moveAs(cur.record, '1. e4'), { baseTip: cur.tip });
+    const staleTip = cur.tip;
+    h1.group.members.find(m => m.member_id === 'bob').status = 'left';
+    // Classification runs at install: the next load (or download)
+    // re-judges the standing file against the new roster.
+    installGameFile(h1.entry, 'chess', h1.store.get('extra_2'));
+    const staleRead = amy.getGroupGame('g', 'chess');
+    assert(staleRead.state === 'stale-pair' && staleRead.record.game.id === 'g4',
+      'pin (a): after the leave, the old pair’s game still stands, classified stale-pair');
+    h1.group.members.find(m => m.member_id === 'carol').status = 'joined';
+    const pairAC = ['amy', 'carol'];
+    let err = null;
+    try {
+      await amy.uploadGroupGame('g', 'chess',
+        createAs(pairAC, 'g5', 'amy', { w: 'amy', b: 'carol' }), { baseTip: staleTip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_pair_mismatch'
+      && h1.store.get('extra_2').game?.id === 'g4',
+      'a creation against a stale-pair file aborts like any foreign write; the stale game is untouched');
+    err = null;
+    try {
+      await carol.uploadGroupGame('g', 'chess', emptyGameFile('chess', pairAB), { baseTip: staleTip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_pair_mismatch',
+      'pin (b): a reset stamped with the previous pair is refused by the local pair check');
+    err = null;
+    try {
+      await carol.uploadGroupGame('g', 'chess', emptyGameFile('chess', pairAC),
+        { baseTip: { id: null, length: 0, last: null } });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_pair_mismatch'
+      && h1.store.get('extra_2').game?.id === 'g4',
+      'a reset composed against the wrong tip is refused by the carve-out’s tip guard');
+    const healed = await carol.uploadGroupGame('g', 'chess', emptyGameFile('chess', pairAC), { baseTip: staleTip });
+    assert(healed.state === 'ok' && healed.record.game === null && healed.record.lastGame === null
+      && healed.record.stats.amy.played === 0 && healed.record.stats.carol.played === 0
+      && JSON.stringify(h1.store.get('extra_2')) === JSON.stringify(emptyGameFile('chess', pairAC)),
+      'pin (a): the joiner’s tip-checked reset lands — the new pair gets clean records and zero statistics');
+
+    // ── Pin (b), second half: a delayed reset from the previous
+    // era, stamped with the CURRENT pair but composed against the
+    // stale tip, meets the new pair’s first game and aborts.
+    cur = await amy.uploadGroupGame('g', 'chess',
+      createAs(pairAC, 'g6', 'amy', { w: 'amy', b: 'carol' }), { baseTip: healed.tip });
+    cur = await amy.uploadGroupGame('g', 'chess', moveAs(cur.record, '1. e4'), { baseTip: cur.tip });
+    err = null;
+    try {
+      await carol.uploadGroupGame('g', 'chess', emptyGameFile('chess', pairAC), { baseTip: staleTip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved'
+      && h1.store.get('extra_2').game?.id === 'g6'
+      && h1.store.get('extra_2').game?.pgn === '1. e4',
+      'pin (b): the delayed reset aborts game_tip_moved; the new pair’s game is untouched');
+
+    // ── Pin (e): the self-heal. A client outside the pair does not
+    // spend the attempt; a pair member’s client resets the file
+    // through the engine; the other member then plays on it, and a
+    // redundant re-install of the same stale record does not fire
+    // a second heal over the new pair’s game.
+    const h2 = mkHarness([member('amy', 'creator', 'joined'), member('bob', 'member', 'joined'),
+      member('carol', 'member', 'left')]);
+    const staleRaw = { ...emptyGameFile('chess', ['amy', 'zoe']),
+      game: { id: 'g9', players: { w: 'amy', b: 'zoe' }, pgn: '1. e4', status: 'playing',
+        winner: null, created_by: 'amy', started_at: T0, ended_at: null } };
+    h2.store.set('extra_2', structuredClone(staleRaw));
+    const amy2 = h2.mk('amy'), bob2 = h2.mk('bob'), carol2 = h2.mk('carol');
+    carol2.installRemote('g', 'extra_2', structuredClone(staleRaw));
+    await settle(carol2);
+    assert(h2.store.get('extra_2').game?.id === 'g9',
+      'pin (e): a client outside the current pair does not heal the file');
+    amy2.installRemote('g', 'extra_2', structuredClone(staleRaw));
+    await settle(amy2);
+    assert(JSON.stringify(h2.store.get('extra_2')) === JSON.stringify(emptyGameFile('chess', pairAB))
+      && amy2.getGroupGame('g', 'chess').state === 'ok',
+      'pin (e): loading a stale-pair file heals it — the fresh schema for the current pair is installed');
+    let cur2 = await bob2.uploadGroupGame('g', 'chess',
+      createAs(pairAB, 'g10', 'bob', { w: 'bob', b: 'amy' }), { baseTip: bob2.getGroupGame('g', 'chess').tip });
+    cur2 = await bob2.uploadGroupGame('g', 'chess', moveAs(cur2.record, '1. e4'), { baseTip: cur2.tip });
+    amy2.installRemote('g', 'extra_2', structuredClone(staleRaw));
+    await settle(amy2);
+    assert(h2.store.get('extra_2').game?.id === 'g10'
+      && h2.store.get('extra_2').game?.pgn === '1. e4',
+      'pin (e): one heal attempt per stale tip — the re-installed stale record fires no second heal over the new game');
+
+    // ── Wipe facts, the remaining shapes (pin (d)’s facts half):
+    // a bare stub names a finished game; pristine and unreadable
+    // files hold nothing to warn about.
+    const stubFacts = gameWipeFacts('chess', { state: 'ok',
+      record: { ...emptyGameFile('chess', pairAC), lastGame: { id: 'g0', winner: 'amy', ended_at: T0 } } });
+    assert(stubFacts?.live === false && stubFacts?.anyStats === false && stubFacts?.stub === true,
+      'wipe facts: a bare lastGame stub is a finished game on record');
+    assert(gameWipeFacts('chess', { state: 'ok', record: emptyGameFile('chess', pairAC) }) === null
+      && gameWipeFacts('chess', { state: 'invalid', record: null }) === null
+      && gameWipeFacts('tarot', amy.getGroupGame('g', 'tarot')) === null,
+      'wipe facts: pristine and unreadable files hold nothing to warn about');
+    const bgFacts = gameWipeFacts('backgammon', { state: 'ok',
+      record: { ...emptyGameFile('backgammon', pairAC), game: null,
+        match: { id: 'm1', length: 11, players: { w: 'amy', b: 'carol' }, score: { w: 0, b: 0 },
+          crawfordUsed: false, gamesPlayed: 0, over: false, winner: null } } });
+    assert(bgFacts?.live === true, 'wipe facts: a live backgammon match counts even between its games');
+  });
+
+  // The fetch-stubbing Drive tests each get their own batch (the
+  // checkpoints above): two live in one batch would interleave their
+  // stubs. The two-client game below is another, so the batch ends
+  // here first.
+  await Promise.all(pendingAsyncTests);
+
+  test('group chess on Drive: two clients play a full game to mate', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) saved[k] = globalThis[k];
+    const realSetTimeout = saved.setTimeout;
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const creatorId = memberId('creator@example.com');
+      const selfId = memberId('self@example.com');
+      const pair = [creatorId, selfId].sort();
+      const T0 = '2026-12-30T09:00:00.000Z';
+      const files = new Map();
+      const uploads = [];
+      let stamp = 0;
+      const nextStamp = () => `2026-12-30T14:${String(++stamp).padStart(2, '0')}:00.000Z`;
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      const parsePayload = (body) => {
+        const i = body.lastIndexOf('\r\n\r\n');
+        const j = body.lastIndexOf('\r\n');
+        return JSON.parse(body.slice(i + 4, j));
+      };
+      // One fake Drive, two clients: the about endpoint answers for
+      // whichever client is being built, and each adapter caches its
+      // own identity from then on.
+      let aboutEmail = 'creator@example.com';
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: aboutEmail, display_name: 'User', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          const payload = parsePayload(init.body);
+          uploads.push({ id, payload });
+          files.set(id, { data: structuredClone(payload), modifiedTime: nextStamp() });
+          return reply({ id, modifiedTime: files.get(id).modifiedTime, md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') return reply(files.get(id).data);
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events', 'messages', 'extra_1', 'extra_2', 'extra_3', 'extra_4']) fileIds[key] = `g-${key}`;
+      files.set(fileIds.group, { modifiedTime: T0, data: {
+        id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+        members: [
+          { member_id: creatorId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: selfId, role: 'member', status: 'joined', display_name: 'Self', joined_at: T0 },
+        ],
+      } });
+      for (const key of ['todos', 'habits', 'lists', 'events', 'messages', 'extra_1', 'extra_2', 'extra_3', 'extra_4']) {
+        files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      }
+      const mkDb = (myMemberId) => {
+        const rows = [{ id: 'g', kind: 'joined', folder_id: 'g-folder', name: 'Group g', file_ids: fileIds, member_id: myMemberId, joined_at: T0, updated_at: T0 }];
+        const settings = new Map();
+        return { from: (table) => {
+          if (table === 'settings') return {
+            select: () => ({ eq: async (col, key) => ({ data: settings.has(key) ? [{ value: settings.get(key) }] : [], error: null }) }),
+            upsert: async (row) => { settings.set(row.key, row.value); return { error: null }; },
+          };
+          assert(table === 'groups', `unexpected table ${table}`);
+          return {
+            select: async () => ({ data: structuredClone(rows), error: null }),
+            update: () => ({ eq: async () => ({ error: null }) }),
+            delete: () => ({ eq: async () => ({ error: null }) }),
+          };
+        } };
+      };
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const { foldFinishedChessGame, groupChessResultKind, groupYourMoveGames } = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+      const { replayPgn, gameResult } = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+      const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+
+      aboutEmail = 'creator@example.com';
+      const clientA = createDriveSharing(async () => 'token', 'personal-folder', {}, mkDb(creatorId));
+      await clientA.loadAll();
+      aboutEmail = 'self@example.com';
+      const clientB = createDriveSharing(async () => 'token', 'personal-folder', {}, mkDb(selfId));
+      await clientB.loadAll();
+      const groupObj = { id: 'g', members: [
+        { member_id: creatorId, status: 'joined' }, { member_id: selfId, status: 'joined' },
+      ] };
+      const move = (client, base, pgn) => client.uploadGroupGame('g', 'chess',
+        { ...base.record, game: { ...base.record.game, pgn } }, { baseTip: base.tip });
+
+      // Fool's mate, the creator as White. Creation first.
+      const empty0 = clientA.getGroupGame('g', 'chess');
+      const create = { v: 1, pair, lastGame: null, stats: {},
+        game: { id: 'g1', players: { w: creatorId, b: selfId }, pgn: '', status: 'playing',
+          winner: null, created_by: creatorId, started_at: T0, ended_at: null } };
+      const created = await clientA.uploadGroupGame('g', 'chess', create, { baseTip: empty0.tip });
+      assert(created.pendingActor === creatorId, 'creation lands; White (the creator) holds the action');
+      // The opponent's client polls the one file — the fast loop's
+      // call — and is dealt in.
+      await clientB.pollGroupGame('g', 'chess');
+      const bStart = clientB.getGroupGame('g', 'chess');
+      assert(bStart.record.game.id === 'g1' && bStart.pendingActor === creatorId,
+        'the one-file poll installs the creation on the other client');
+
+      const afterF3 = await move(clientA, created, '1. f3');
+      await clientB.pollGroupGame('g', 'chess');
+      const bTurn = clientB.getGroupGame('g', 'chess');
+      assert(bTurn.pendingActor === selfId && bTurn.record.game.pgn === '1. f3',
+        'f3 lands; the action crosses to Black');
+      stateMod.sharing = clientB;
+      assert(JSON.stringify(groupYourMoveGames(groupObj, selfId)) === '["chess"]',
+        'the your-move derivation names the group for Black');
+      assert(groupYourMoveGames(groupObj, creatorId).length === 0,
+        'and not for White, who just moved');
+      const afterE5 = await move(clientB, bTurn, '1. f3 e5');
+      assert(afterE5.pendingActor === creatorId, 'e5 lands; White to move');
+
+      // A mid-game reload: a fresh client for Self reads the same
+      // position back by replay alone — the record holds no snapshot.
+      aboutEmail = 'self@example.com';
+      const clientB2 = createDriveSharing(async () => 'token', 'personal-folder', {}, mkDb(selfId));
+      await clientB2.loadAll();
+      const reloaded = clientB2.getGroupGame('g', 'chess');
+      assert(reloaded.record.game.pgn === '1. f3 e5' && reloaded.view.turn === 'w'
+        && reloaded.view.board[36] === 'p' && reloaded.view.board[21] === 'P',
+        'a fresh client replays the movetext into the same position');
+
+      await clientA.pollGroupGame('g', 'chess');
+      const aTurn = clientA.getGroupGame('g', 'chess');
+      const afterG4 = await move(clientA, aTurn, '1. f3 e5 2. g4');
+      assert(afterG4.pendingActor === selfId, 'g4 lands; mate is Black’s to play');
+      await clientB.pollGroupGame('g', 'chess');
+      const bMate = clientB.getGroupGame('g', 'chess');
+      // Qh4 is mate: the terminal upload folds the tallies in the
+      // same record, composed by the pane's own fold.
+      const finished = { ...bMate.record.game, pgn: '1. f3 e5 2. g4 Qh4#',
+        status: 'checkmate', winner: selfId, ended_at: '2026-12-30T14:30:00.000Z' };
+      const folded = foldFinishedChessGame(bMate.record, finished);
+      const endState = await clientB.uploadGroupGame('g', 'chess', folded, { baseTip: bMate.tip });
+      const onDrive = files.get('g-extra_2').data;
+      assert(endState.record.game === null && onDrive.game === null
+        && onDrive.lastGame.winner === selfId && onDrive.lastGame.players.w === creatorId
+        && onDrive.stats[creatorId].played === 1 && onDrive.stats[creatorId].lost === 1
+        && onDrive.stats[creatorId].won === 0 && onDrive.stats[selfId].won === 1
+        && onDrive.stats[selfId].played === 1,
+        'mate folds in one upload: transcript dropped to the stub, tallies moved, colours stamped');
+      const finalView = replayPgn(onDrive.lastGame.pgn);
+      assert(onDrive.lastGame.pgn === '1. f3 e5 2. g4 Qh4#'
+        && gameResult(finalView)?.type === 'checkmate' && finalView.board[31] === 'q',
+        'the stub keeps the movetext: it replays to the terminal position, the black queen on h4');
+      assert(groupChessResultKind(endState.record, selfId) === 'win'
+        && groupChessResultKind(endState.record, creatorId) === 'loss',
+        'the result kind is the viewer’s: the winner wins, the loser loses');
+      stateMod.sharing = clientB;
+      assert(groupYourMoveGames(groupObj, selfId).length === 0
+        && groupYourMoveGames(groupObj, creatorId).length === 0,
+        'between games, the your-move surface is quiet for both');
+      // A retry of the terminal upload is tip-checked away — the
+      // fold cannot land twice.
+      let err = null;
+      try { await clientB.uploadGroupGame('g', 'chess', folded, { baseTip: bMate.tip }); }
+      catch (e) { err = e; }
+      assert(err?.code === 'game_tip_moved'
+        && files.get('g-extra_2').data.stats[selfId].played === 1,
+        'the same fold cannot land twice: stats folded exactly once');
+      // The rematch: the creator creates again, colours swapped off
+      // the stub (D3) — Self holds White and the action.
+      await clientA.pollGroupGame('g', 'chess');
+      const aBetween = clientA.getGroupGame('g', 'chess');
+      const prev = aBetween.record.lastGame.players;
+      const rematch = { ...aBetween.record,
+        game: { id: 'g2', players: { w: prev.b, b: prev.w }, pgn: '', status: 'playing',
+          winner: null, created_by: creatorId, started_at: '2026-12-30T14:31:00.000Z', ended_at: null } };
+      const remade = await clientA.uploadGroupGame('g', 'chess', rematch, { baseTip: aBetween.tip });
+      assert(remade.record.game.players.w === selfId && remade.pendingActor === selfId,
+        'the rematch swaps colours: Self holds White and the action');
+      stateMod.sharing = null;
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  test('group games P2: the deep link parses, the gate counts joined only, the pane states render', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const { parseGroupGameHash, groupGameHash } = await import(pathToFileURL(path.join(JS_DIR, 'utils.js')).href);
+    const { joinedPairOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+
+    // The parser: the new family lands, the solo family and the
+    // reserved segments never parse as a group link.
+    assert(JSON.stringify(parseGroupGameHash('#groups/abc123/games/chess')) === '{"groupId":"abc123","game":"chess"}',
+      'a group-game link parses to its group and game');
+    assert(parseGroupGameHash('#groups/abc123/games/tarot')?.game === 'tarot'
+      && parseGroupGameHash('#groups/abc123/games/backgammon')?.game === 'backgammon',
+      'all three game names parse (their panes land in later phases)');
+    assert(parseGroupGameHash('#groups/games/chess') === null
+      && parseGroupGameHash('#groups/tips') === null
+      && parseGroupGameHash('#groups/abc123/games/chess/extra') === null
+      && parseGroupGameHash('#groups/abc123/games') === null
+      && parseGroupGameHash('#todo/abc123') === null,
+      'the solo links, the Tips link and malformed shapes never parse as a group link');
+    assert(groupGameHash('abc123', 'chess') === '#groups/abc123/games/chess',
+      'the hash builder round-trips the parser');
+
+    // The gate counts joined members only: an invitee and a
+    // departed member do not make a pair.
+    const roster = (rows) => ({ id: 'g', members: rows });
+    const m = (id, status) => ({ member_id: id, status });
+    assert(joinedPairOf(roster([m('a', 'joined'), m('b', 'invited')])).length === 1,
+      'an invited member does not count toward the pair');
+    assert(joinedPairOf(roster([m('a', 'joined'), m('b', 'joined'), m('c', 'left')])).length === 2,
+      'a departed member does not count toward the pair');
+    assert(joinedPairOf(roster([m('a', 'joined'), m('a', 'joined'), m('b', 'joined')])).length === 2,
+      'a duplicated roster row counts once');
+
+    // The pane states, rendered by the module itself: explained at
+    // 1 and at 3 joined, live (creation) at exactly 2, frozen with
+    // its reset only, and a stale-pair file as no games at all.
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const groupOf = (rows) => ({ id: 'g', name: 'G', created_by: 'amy', members: rows });
+    const emptyState = { game: 'chess', fileKey: 'extra_2', state: 'empty',
+      record: { v: 1, pair: ['amy', 'bob'], game: null, lastGame: null,
+        stats: { amy: { played: 0, won: 0, lost: 0, drawn: 0 }, bob: { played: 0, won: 0, lost: 0, drawn: 0 } } },
+      view: null, tip: { id: null, length: 0, last: null }, pendingActor: 'either' };
+    let canned = emptyState;
+    const prevSharing = stateMod.sharing;
+    stateMod.sharing = {
+      getAllGroups: () => [groupOf([member('amy', 'Amy'), member('bob', 'Bob')])],
+      getGroupGame: () => canned,
+    };
+    try {
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      gc.setGroupGamesGame('chess');
+      const one = gc.groupGamesHtml(groupOf([member('amy', 'Amy')]));
+      assert(one.includes('Games need exactly two') && one.includes('this group has 1')
+        && !one.includes('group-chess-new') && !one.includes('chess-board'),
+        'explained at 1 joined: the count is stated, no board, no creation');
+      const three = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob'), member('cyd', 'Cyd')]));
+      assert(three.includes('Games need exactly two') && three.includes('this group has 3')
+        && !three.includes('group-chess-new'),
+        'explained at 3 joined: the count is stated, no creation');
+      const two = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(two.includes('group-chess-new') && two.includes('group-chess-side')
+        && !two.includes('Games need exactly two'),
+        'at exactly 2 joined the pane is live: the first game offers its colour pick and creation');
+      canned = { ...emptyState, state: 'invalid', record: null, pendingActor: null };
+      const frozen = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(frozen.includes('group-chess-reset') && frozen.includes('can’t be read')
+        && !frozen.includes('chess-board') && !frozen.includes('group-chess-new'),
+        'frozen: no board from an unreadable record, the reset is the only action');
+      canned = { ...emptyState, state: 'stale-pair', pendingActor: null,
+        record: { ...emptyState.record, pair: ['amy', 'zoe'],
+          game: { id: 'dead', players: { w: 'amy', b: 'zoe' }, pgn: '1. e4', status: 'playing',
+            winner: null, created_by: 'amy', started_at: '2026-12-30T00:00:00.000Z', ended_at: null },
+          stats: { amy: { played: 9, won: 9, lost: 0, drawn: 0 }, zoe: { played: 9, won: 0, lost: 9, drawn: 0 } } } };
+      const stale = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(!stale.includes('chess-board') && !stale.includes('9 played')
+        && stale.includes('group-chess-new'),
+        'stale-pair renders as no games: the dead roster’s board and tallies never show');
+      // Between games: a stub carrying its movetext holds the
+      // final board beside the creation card — the position the
+      // game ended on, oriented to the viewer's colour in that
+      // game, the last move washed — while a pre-retention stub
+      // renders exactly as before, with no board.
+      const playedStats = { amy: { played: 1, won: 0, lost: 1, drawn: 0 },
+        bob: { played: 1, won: 1, lost: 0, drawn: 0 } };
+      canned = { ...emptyState, state: 'ok', pendingActor: 'either',
+        record: { ...emptyState.record, stats: playedStats,
+          lastGame: { id: 'g1', winner: 'bob', ended_at: '2026-12-30T00:00:00.000Z',
+            players: { w: 'amy', b: 'bob' }, pgn: '1. f3 e5 2. g4 Qh4#' } } };
+      const between = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(between.includes('chess-board') && between.includes('h4 — black queen')
+        && between.includes('--chess-lastmove')
+        && between.includes('group-chess-new') && between.includes('Colours swap'),
+        'between games: the final board stands (the mating queen on h4, the last move washed), the creation card beside it');
+      assert(between.indexOf('a8 — black rook') < between.indexOf('a1 — white rook'),
+        'the final board is oriented to the viewer’s colour in the finished game: White (amy) reads from the bottom');
+      gc.setGroupGamesContext('g', member('bob', 'Bob'));
+      const betweenBob = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(betweenBob.indexOf('a1 — white rook') < betweenBob.indexOf('a8 — black rook'),
+        'and for Black (bob) the same board reads from Black’s side');
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      canned = { ...emptyState, state: 'ok', pendingActor: 'either',
+        record: { ...emptyState.record, stats: playedStats,
+          lastGame: { id: 'g1', winner: 'bob', ended_at: '2026-12-30T00:00:00.000Z',
+            players: { w: 'amy', b: 'bob' } } } };
+      const legacy = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(!legacy.includes('chess-board') && legacy.includes('group-chess-new'),
+        'a pre-retention stub renders as before: no board, the creation card alone');
+      // Backgammon has its pane now (P3): its deep link lands on
+      // the match creation card. Tarot has its pane now too (P4):
+      // its deep link lands on the tarot creation card, and the
+      // not-yet note is retired for all three games.
+      gc.setGroupGamesGame('backgammon');
+      const bgPane = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(bgPane.includes('group-bg-match-start') && !bgPane.includes('not available in group games yet'),
+        'a backgammon deep link lands on the backgammon pane: the match creation card (P3)');
+      gc.setGroupGamesGame('tarot');
+      const tarotPane = gc.groupGamesHtml(groupOf([member('amy', 'Amy'), member('bob', 'Bob')]));
+      assert(tarotPane.includes('group-tarot-new') && !tarotPane.includes('not available in group games yet'),
+        'a tarot deep link lands on the tarot pane: its creation card, no not-yet note (P4)');
+      gc.setGroupGamesGame('chess');
+    } finally {
+      stateMod.sharing = prevSharing;
+    }
+
+    // Structural pins for the phase: the interface carries the
+    // one-file poll, every adapter answers it, the module is
+    // precached, and the new strings exist in all three languages.
+    const iface = jsFiles['sharing-interface.js'];
+    assert(iface.includes('pollGroupGame:'), 'the fast loop’s poll is in the interface');
+    assert(jsFiles['sharing-drive.js'].includes('pollGroupGame:') && jsFiles['sharing.js'].includes('pollGroupGame'),
+      'Drive polls the one file; the stubs answer false');
+    assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/group-chess.js'"),
+      'the group games module is precached');
+    const main = jsFiles['main.js'];
+    assert(main.includes('parseGroupGameHash(window.location.hash)') && main.includes('navigateToGroupGame')
+      && jsFiles['groups.js'].includes('openGroupGame'),
+      'the group-game hash survives the gate and routes to the group landing');
+    for (const key of ['games_need_two_title', 'games_need_two_body', 'games_your_move', 'games_waiting_for',
+      'games_sending', 'games_move_failed', 'games_moved_on', 'games_unreadable_title', 'games_reset',
+      'games_not_yet', 'games_next_colours', 'games_pick_colour', 'games_score_line',
+      'games_bg_first_colours', 'games_bg_next_match_colours', 'games_bg_they_conceded',
+      'games_bg_stats_line', 'games_bg_matches_line']) {
+      assert((jsFiles['i18n.js'].match(new RegExp(key + ':', 'g')) || []).length === 3,
+        `i18n key groups.${key} in all three languages`);
+    }
+  });
+
+  test('group games glide: only a single remote move over the painted game glides', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const { replayPgn } = await import(pathToFileURL(path.join(JS_DIR, 'chess.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+    const snap = (id, pgn) => ({ id, pgn });
+    const glide = gc.groupChessGlideMoves;
+
+    // The trigger, decided on the two movetexts alone: the
+    // incoming game is the painted game plus exactly one move.
+    assert(glide(null, snap('g1', '1. e4')) === null,
+      'no painted game (initial load) earns no glide');
+    assert(glide(snap('g1', '1. e4'), snap('g2', '1. e4 e5')) === null,
+      'a different game earns no glide');
+    assert(glide(snap('g1', '1. e4'), snap('g1', '1. e4')) === null,
+      'an unchanged movetext earns no glide');
+    assert(glide(snap('g1', '1. e4'), snap('g1', '1. e4 e5 2. Nf3')) === null,
+      'a two-move catch-up earns no glide — it lands instantly');
+    assert(glide(snap('g1', '1. e4 e5'), snap('g1', '1. e4 d5 2. Nf3')) === null,
+      'a diverged movetext (not an append) earns no glide');
+    assert(JSON.stringify(glide(snap('g1', '1. e4'), snap('g1', '1. e4 e5'))) === '[{"from":52,"to":36}]',
+      'one appended move glides: the pawn travels e7→e5');
+    assert(JSON.stringify(glide(
+      snap('g1', '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5'),
+      snap('g1', '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O'))) === '[{"from":4,"to":6},{"from":7,"to":5}]',
+      'castling glides both pieces: king e1→g1, rook h1→f1');
+    assert(JSON.stringify(glide(
+      snap('g1', '1. a4 b5 2. axb5 a6 3. bxa6 Bb7 4. axb7 Nc6'),
+      snap('g1', '1. a4 b5 2. axb5 a6 3. bxa6 Bb7 4. axb7 Nc6 5. b8=Q'))) === '[{"from":49,"to":57}]',
+      'a promotion glides the pawn’s square to the promoted piece’s');
+    assert(JSON.stringify(glide(
+      snap('g1', '1. e4 a6 2. e5 d5'),
+      snap('g1', '1. e4 a6 2. e5 d5 3. exd6'))) === '[{"from":36,"to":43}]',
+      'en passant glides the taker; the victim simply is not in the new position');
+
+    // The armed glide reaches the board render; an unarmed paint
+    // of the same position is static, and reduced motion lands
+    // even an armed glide at once.
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const group = { id: 'g', name: 'G', created_by: 'amy', members: [member('amy', 'Amy'), member('bob', 'Bob')] };
+    const live = { game: 'chess', fileKey: 'extra_2', state: 'ok',
+      record: { v: 1, pair: ['amy', 'bob'], lastGame: null,
+        stats: { amy: { played: 0, won: 0, lost: 0, drawn: 0 }, bob: { played: 0, won: 0, lost: 0, drawn: 0 } },
+        game: { id: 'g1', players: { w: 'amy', b: 'bob' }, pgn: '1. e4 e5', status: 'playing',
+          winner: null, created_by: 'amy', started_at: '2026-12-30T00:00:00.000Z', ended_at: null } },
+      view: replayPgn('1. e4 e5'), tip: { id: 'g1', length: 2, last: 'e5' }, pendingActor: 'amy' };
+    const prevSharing = stateMod.sharing;
+    stateMod.sharing = { getAllGroups: () => [group], getGroupGame: () => live };
+    try {
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      gc.setGroupGamesGame('chess');
+      const armed = gc.groupGamesHtml(group, [{ from: 52, to: 36 }]);
+      assert(armed.includes('chess-board') && armed.includes('animateTransform'),
+        'an armed glide renders the SMIL glide on the moved piece');
+      const plain = gc.groupGamesHtml(group);
+      assert(plain.includes('chess-board') && !plain.includes('animateTransform'),
+        'the same paint unarmed is static');
+      globalThis.matchMedia = () => ({ matches: true });
+      const reduced = gc.groupGamesHtml(group, [{ from: 52, to: 36 }]);
+      assert(reduced.includes('chess-board') && !reduced.includes('animateTransform'),
+        'reduced motion suppresses the glide — the move lands at once');
+      delete globalThis.matchMedia;
+    } finally {
+      stateMod.sharing = prevSharing;
+    }
+  });
+
+  test('group games fast loop: 1s to 30s, 4s to 90s, then retired to the 15s poll', async () => {
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const d = gc.fastLoopDelay;
+    assert(typeof d === 'function', 'the fast loop cadence is an exported pure helper');
+    // The first band: one second, from the wait's start to 30s.
+    assert(d(0) === 1000 && d(999) === 1000 && d(29999) === 1000,
+      'the first 30 seconds poll every 1s');
+    // The second band: 4s from 30s to 90s.
+    assert(d(30000) === 4000 && d(60000) === 4000 && d(89999) === 4000,
+      'from 30s to 90s the loop polls every 4s');
+    // Past 90s the fast loop retires; the standing 15s group
+    // poll is the cadence, however long the wait runs.
+    assert(d(90000) === 0 && d(15 * 60 * 1000) === 0,
+      'past 90s the fast loop retires (delay 0)');
+    // The loop feeds the helper the pane's last-activity age —
+    // the schedule changed, the clock did not.
+    assert(jsFiles['group-chess.js'].includes('fastLoopDelay(Date.now() - _lastActivityAt)'),
+      'the loop delay derives from the last-activity clock through the helper');
+  });
+
+  test('group games URL: switching games promotes the plain hash and keeps the address current', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    // The pane switch's hash rule, exercised on the module itself:
+    // groupGamesSwitch runs the internal _syncHash on every switch,
+    // and a stubbed window/history records what it writes.
+    const prevWindow = globalThis.window;
+    const prevHistory = globalThis.history;
+    const prevCSS = globalThis.CSS;
+    const replaced = [];
+    const win = { location: { hash: '#groups' } };
+    globalThis.window = win;
+    globalThis.history = { replaceState: (a, b, url) => { replaced.push(url); win.location.hash = url; } };
+    globalThis.CSS = { escape: (s) => s };
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const group = { id: 'g-rizome', name: 'rizome', created_by: 'amy', members: [member('amy', 'Amy'), member('bob', 'Bob')] };
+    const prevSharing = stateMod.sharing;
+    stateMod.sharing = { getAllGroups: () => [group], getGroupGame: () => null };
+    try {
+      gc.setGroupGamesContext('g-rizome', member('amy', 'Amy'));
+      gc.setGroupGamesGame('chess');
+      // From the plain Groups hash, a switch promotes to the
+      // group's own address for the game switched to.
+      gc.groupGamesSwitch('backgammon');
+      assert(win.location.hash === '#groups/g-rizome/games/backgammon' && replaced.length === 1,
+        'switching games from #groups promotes to the group-game address');
+      // Already current: the same switch writes nothing.
+      gc.groupGamesSwitch('backgammon');
+      assert(replaced.length === 1, 'an already-current address is not rewritten');
+      // A foreign hash is never rewritten.
+      win.location.hash = '#todo/abc123';
+      gc.groupGamesSwitch('tarot');
+      assert(win.location.hash === '#todo/abc123' && replaced.length === 1,
+        'an item deep link standing is left exactly as it stands');
+      // Another group's game address re-points at the open group.
+      win.location.hash = '#groups/g-other/games/chess';
+      gc.groupGamesSwitch('chess');
+      assert(win.location.hash === '#groups/g-rizome/games/chess' && replaced.length === 2,
+        'a group-game hash for another group re-points at the open group and game');
+      // The announcements family's own addresses re-point too:
+      // they are hashes the Groups view owns, and one left
+      // standing over a real group would route a refresh to the
+      // solo pane instead of this one.
+      win.location.hash = '#groups/games/backgammon';
+      gc.groupGamesSwitch('tarot');
+      assert(win.location.hash === '#groups/g-rizome/games/tarot' && replaced.length === 3,
+        'a solo game address standing re-points at the open group and game');
+      win.location.hash = '#groups/tips';
+      gc.groupGamesSwitch('chess');
+      assert(win.location.hash === '#groups/g-rizome/games/chess' && replaced.length === 4,
+        'the tips address standing re-points at the open group and game');
+    } finally {
+      stateMod.sharing = prevSharing;
+      globalThis.window = prevWindow;
+      globalThis.history = prevHistory;
+      globalThis.CSS = prevCSS;
+    }
+    // The selection side, pinned as wiring (the suite does not
+    // import groups.js): one helper, the owned-hashes guard, the
+    // effective game in the address, and a call on both selection
+    // paths — the real-group selection and the announcements one
+    // (where the helper can only drop a standing group address).
+    const groups = jsFiles['groups.js'];
+    assert(groups.includes('function syncGroupGameHash()'),
+      'groups.js carries the one hash-sync helper for real groups');
+    assert(groups.includes("hash !== '#groups' && !parseGroupGameHash(hash) && !announceAddr"),
+      'the helper rewrites only the hashes the Groups view owns');
+    assert(groups.includes("announceAddr = hash === ANNOUNCE_TIPS_HASH || !!parseGamesHash(hash)")
+      && groups.includes("announceAddr && selectedGroupId === ANNOUNCE_GROUP_ID"),
+      'the owned set includes the announcements family’s addresses, which stand on that group itself');
+    assert(groups.includes('groupGameHash(selectedGroupId, groupGamesEffectiveGame() || groupGamesActiveGame())'),
+      'the promoted address names the pane’s effective game');
+    assert((groups.match(/syncGroupGameHash\(\);/g) || []).length === 2,
+      'the helper runs on both selection paths');
+    assert(jsFiles['group-chess.js'].includes("hash === '#groups' || hash === '#groups/tips' || parseGamesHash(hash) || parseGroupGameHash(hash)"),
+      'the pane switch promotes from the Groups view’s own hashes only');
+  });
+
+  // The membership flows stub fetch too: their own batch.
+  await Promise.all(pendingAsyncTests);
+
+  test('group games P5 on Drive: membership flows wipe the game files', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) saved[k] = globalThis[k];
+    const realSetTimeout = saved.setTimeout;
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const T0 = '2026-12-30T09:00:00.000Z';
+      const KEYS = ['group', 'todos', 'habits', 'lists', 'events',
+        ...Array.from({ length: 10 }, (_, i) => `extra_${i + 1}`), 'messages', 'games'];
+      const fileIdsFor = gid => Object.fromEntries(KEYS.map(k => [k, `${gid}-${k}`]));
+      const member = (email, role, status) => ({ member_id: memberId(email), role, status,
+        display_name: email.split('@')[0], joined_at: T0, left_at: status === 'left' ? T0 : null });
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      const parsePayload = (body) => {
+        const i = body.lastIndexOf('\r\n\r\n');
+        const j = body.lastIndexOf('\r\n');
+        return JSON.parse(body.slice(i + 4, j));
+      };
+      // One fake Drive per scenario: a files map, an upload log, a
+      // set of file ids whose uploads fail, and the client's email.
+      const buildClient = async (selfEmail, { failUploads = new Set(), failPlan = new Map() } = {}) => {
+        const files = new Map();
+        const uploads = [];
+        const rows = [];
+        const settings = new Map();
+        let stamp = 0;
+        const nextStamp = () => `2026-12-30T15:${String(++stamp).padStart(2, '0')}:00.000Z`;
+        globalThis.fetch = async (url, init = {}) => {
+          url = String(url);
+          if (url.includes('/drive/v3/about')) {
+            return reply({ user: { emailAddress: selfEmail, display_name: 'User', photoLink: '' } });
+          }
+          if (url.includes('/permissions/')) return reply({});
+          const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+          if (upload) {
+            const id = upload[1];
+            if (failUploads.has(id)) return reply({ error: 'boom' }, 500);
+            const plan = failPlan.get(id);
+            if (plan && plan.length && plan.shift()) return reply({ error: 'boom' }, 500);
+            const payload = parsePayload(init.body);
+            uploads.push({ id, payload });
+            files.set(id, { data: structuredClone(payload), modifiedTime: nextStamp() });
+            return reply({ id, modifiedTime: files.get(id).modifiedTime, md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+          }
+          const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+          assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+          const [, id, query] = file;
+          if (query === 'alt=media') return reply(files.get(id).data);
+          assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+          return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        };
+        const db = { from: (table) => {
+          if (table === 'settings') return {
+            select: () => ({ eq: async (col, key) => ({ data: settings.has(key) ? [{ value: settings.get(key) }] : [], error: null }) }),
+            upsert: async (row) => { settings.set(row.key, row.value); return { error: null }; },
+          };
+          assert(table === 'groups', `unexpected table ${table}`);
+          return {
+            select: async () => ({ data: structuredClone(rows), error: null }),
+            upsert: async (row) => {
+              const i = rows.findIndex(r => r.id === row.id);
+              if (i >= 0) rows[i] = structuredClone(row); else rows.push(structuredClone(row));
+              return { error: null };
+            },
+            update: () => ({ eq: async () => ({ error: null }) }),
+            delete: () => ({ eq: async (id, val) => {
+              const i = rows.findIndex(r => r.id === val);
+              if (i >= 0) rows.splice(i, 1);
+              return { error: null };
+            } }),
+          };
+        } };
+        const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+        const sharing = createDriveSharing(async () => 'token', 'personal-folder', {}, db);
+        const seedGroup = (gid, groupData, gameData = {}) => {
+          const ids = fileIdsFor(gid);
+          for (const k of KEYS) {
+            const data = k === 'group' ? groupData : (gameData[k] !== undefined ? gameData[k] : []);
+            files.set(ids[k], { data: structuredClone(data), modifiedTime: T0 });
+          }
+          rows.push({ id: gid, kind: 'joined', folder_id: `${gid}-folder`, name: groupData.name,
+            file_ids: ids, member_id: memberId(selfEmail), joined_at: T0, updated_at: T0 });
+          return ids;
+        };
+        return { sharing, files, uploads, rows, seedGroup };
+      };
+      const chessLive = (pair, w, b) => ({ v: 1, pair, lastGame: null, stats: {},
+        game: { id: 'g1', players: { w, b }, pgn: '1. e4', status: 'playing',
+          winner: null, created_by: w, started_at: T0, ended_at: null } });
+      const freshFor = (pair, game) => {
+        const zero = game === 'tarot'
+          ? { played: 0, won: 0, lost: 0, drawn: 0, points: 0 } : { played: 0, won: 0, lost: 0, drawn: 0 };
+        const rec = { v: 1, pair, game: null, lastGame: null,
+          stats: Object.fromEntries(pair.map(mid => [mid, { ...zero }])) };
+        if (game === 'backgammon') {
+          rec.match = null;
+          rec.matchStats = Object.fromEntries(pair.map(mid => [mid, { played: 0, won: 0, lost: 0 }]));
+        }
+        return rec;
+      };
+      const isFresh = (data, pair, game) => JSON.stringify(data) === JSON.stringify(freshFor(pair, game));
+
+      const CREATOR = 'creator@example.com', BOB = 'bob@example.com', CAROL = 'carol@example.com';
+      const creatorId = memberId(CREATOR), bobId = memberId(BOB), carolId = memberId(CAROL);
+      const pairCB = [creatorId, bobId].sort();
+
+      // ── Removal: the wipe lands first, for every file holding
+      // anything; the pristine file costs no write; the roster
+      // change follows the games, never precedes them.
+      {
+        const c = await buildClient(CREATOR);
+        const tarotSeed = { v: 1, pair: pairCB, game: null,
+          lastGame: { id: 't0', winner: creatorId, matchPoints: 25, ended_at: T0 },
+          stats: { [creatorId]: { played: 1, won: 1, lost: 0, drawn: 0, points: 25 },
+            [bobId]: { played: 1, won: 0, lost: 1, drawn: 0, points: -25 } } };
+        const ids = c.seedGroup('g', {
+          id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+          members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'joined')],
+        }, { extra_2: chessLive(pairCB, creatorId, bobId), extra_4: tarotSeed });
+        await c.sharing.loadAll();
+        await c.sharing.removeUser('g', bobId);
+        assert(isFresh(c.files.get(ids.extra_2).data, pairCB, 'chess'),
+          'removal wipes the live chess game to the fresh schema for the pair it dissolves');
+        assert(isFresh(c.files.get(ids.extra_4).data, pairCB, 'tarot'),
+          'removal wipes the tarot tallies and stub too — the whole file goes (D10)');
+        assert(JSON.stringify(c.files.get(ids.extra_3).data) === '[]'
+          && !c.uploads.some(u => u.id === ids.extra_3),
+          'a pristine game file costs no write on a removal');
+        const gIdx = c.uploads.findIndex(u => u.id === ids.group);
+        assert(gIdx > -1 && c.uploads.findIndex(u => u.id === ids.extra_2) < gIdx
+          && c.uploads.findIndex(u => u.id === ids.extra_4) < gIdx,
+          'the games uploads land before the group.json that removes the member');
+        assert(!c.files.get(ids.group).data.members.some(m => m.member_id === bobId),
+          'the member row is gone once the wipe has landed');
+      }
+
+      // ── Pin (c): a failed games reset aborts the removal — the
+      // roster change must not complete while the games survive.
+      {
+        const ids0 = fileIdsFor('g');
+        const c = await buildClient(CREATOR, { failUploads: new Set([ids0.extra_2]) });
+        const tarotSeed = { v: 1, pair: pairCB, game: null,
+          lastGame: { id: 't0', winner: creatorId, matchPoints: 25, ended_at: T0 },
+          stats: { [creatorId]: { played: 1, won: 1, lost: 0, drawn: 0, points: 25 },
+            [bobId]: { played: 1, won: 0, lost: 1, drawn: 0, points: -25 } } };
+        const ids = c.seedGroup('g', {
+          id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+          members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'joined')],
+        }, { extra_2: chessLive(pairCB, creatorId, bobId), extra_4: tarotSeed });
+        assert(ids.extra_2 === ids0.extra_2, 'the failing file id is the seeded chess file');
+        await c.sharing.loadAll();
+        let err = null;
+        try { await c.sharing.removeUser('g', bobId); } catch (e) { err = e; }
+        assert(!!err, 'pin (c): removeUser rejects when the games reset fails');
+        assert(c.files.get(ids.group).data.members.some(m => m.member_id === bobId)
+          && !c.uploads.some(u => u.id === ids.group),
+          'pin (c): the roster is untouched — no group.json upload, the member still stands');
+        assert(c.files.get(ids.extra_2).data.game?.id === 'g1'
+          && c.files.get(ids.extra_4).data.stats[creatorId].points === 25,
+          'pin (c): the games survive the aborted removal');
+      }
+
+      // ── Restore-on-failure (P2b): the wipe runs chess →
+      // backgammon → tarot, so a mid-sequence failure must not
+      // leave the earlier files wiped behind an aborted removal.
+      // The chess seed is written in canonical shape, exactly as
+      // the app itself would have written the file, so a restored
+      // file can be compared byte-for-byte.
+      const chessSeedP2b = { v: 1, pair: pairCB,
+        game: { id: 'g1', players: { w: creatorId, b: bobId }, pgn: '1. e4', status: 'playing',
+          winner: null, created_by: creatorId, started_at: T0, ended_at: null },
+        lastGame: null,
+        stats: Object.fromEntries(pairCB.map(mid => [mid, { played: 0, won: 0, lost: 0, drawn: 0 }])) };
+      const bgSeedP2b = { v: 1, pair: pairCB, match: null, game: null,
+        lastGame: { id: 'bg0', winner: creatorId, points: 2, kind: 'single', ended_at: T0 },
+        stats: Object.fromEntries(pairCB.map(mid => [mid,
+          mid === creatorId ? { played: 1, won: 1, lost: 0, points: 2 } : { played: 1, won: 0, lost: 1, points: 0 }])),
+        matchStats: Object.fromEntries(pairCB.map(mid => [mid, { played: 0, won: 0, lost: 0 }])) };
+      const tarotSeedP2b = { v: 1, pair: pairCB, game: null,
+        lastGame: { id: 't0', winner: creatorId, matchPoints: 25, ended_at: T0 },
+        stats: { [creatorId]: { played: 1, won: 1, lost: 0, drawn: 0, points: 25 },
+          [bobId]: { played: 1, won: 0, lost: 1, drawn: 0, points: -25 } } };
+      const seedRemovalP2b = (c) => c.seedGroup('g', {
+        id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+        members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'joined')],
+      }, { extra_2: chessSeedP2b, extra_3: bgSeedP2b, extra_4: tarotSeedP2b });
+
+      // ── Pin P2b (a): chess reset succeeds, backgammon reset
+      // fails ⇒ the removal aborts and the chess file is restored
+      // to its original records; tarot is never attempted.
+      {
+        const ids0 = fileIdsFor('g');
+        const c = await buildClient(CREATOR, { failUploads: new Set([ids0.extra_3]) });
+        const ids = seedRemovalP2b(c);
+        await c.sharing.loadAll();
+        let err = null;
+        try { await c.sharing.removeUser('g', bobId); } catch (e) { err = e; }
+        assert(!!err, 'pin P2b (a): removeUser rejects when a mid-sequence games reset fails');
+        assert(c.files.get(ids.group).data.members.some(m => m.member_id === bobId)
+          && !c.uploads.some(u => u.id === ids.group),
+          'pin P2b (a): the roster is untouched — no group.json upload, the member still stands');
+        assert(JSON.stringify(c.files.get(ids.extra_2).data) === JSON.stringify(chessSeedP2b),
+          'pin P2b (a): the wiped chess file is restored byte-for-byte from its pre-wipe record');
+        assert(JSON.stringify(c.files.get(ids.extra_3).data) === JSON.stringify(bgSeedP2b),
+          'pin P2b (a): the failed backgammon file keeps its records');
+        assert(JSON.stringify(c.files.get(ids.extra_4).data) === JSON.stringify(tarotSeedP2b)
+          && !c.uploads.some(u => u.id === ids.extra_4),
+          'pin P2b (a): tarot, later in the sequence, is never attempted');
+        assert(!err.unrestored, 'pin P2b (a): a clean restore names nothing unrestored');
+      }
+
+      // ── Pin P2b (b): chess reset succeeds, backgammon reset
+      // fails, and the chess RESTORE fails too ⇒ the removal still
+      // aborts, and the error names chess as unrestored.
+      {
+        const ids0 = fileIdsFor('g');
+        const c = await buildClient(CREATOR, {
+          failUploads: new Set([ids0.extra_3]),
+          failPlan: new Map([[ids0.extra_2, [false, true]]]),
+        });
+        const ids = seedRemovalP2b(c);
+        await c.sharing.loadAll();
+        let err = null;
+        try { await c.sharing.removeUser('g', bobId); } catch (e) { err = e; }
+        assert(!!err, 'pin P2b (b): removeUser still rejects when the restore fails');
+        assert(JSON.stringify(err.unrestored) === JSON.stringify(['chess']),
+          'pin P2b (b): the error carries the unrestored games by name');
+        assert(err.message.includes('chess') && err.message.includes('could not be restored'),
+          'pin P2b (b): the surfaced message says plainly that the chess records could not be restored');
+        assert(c.files.get(ids.group).data.members.some(m => m.member_id === bobId)
+          && !c.uploads.some(u => u.id === ids.group),
+          'pin P2b (b): the roster is untouched — the member still stands');
+        assert(isFresh(c.files.get(ids.extra_2).data, pairCB, 'chess'),
+          'pin P2b (b): the chess file stands wiped — the wipe landed, the restore did not');
+      }
+      // ── Removal over a frozen file: the wipe's reset composes
+      // from the loaded state — the damage's fingerprint included —
+      // and lands over the damage the load installed; a file
+      // damaged differently after the load refuses the reset, and
+      // the required wipe aborts the removal over it.
+      {
+        const garbage = { v: 1, pair: pairCB, game: { id: 'x' } };
+        const c = await buildClient(CREATOR);
+        const ids = c.seedGroup('g', {
+          id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+          members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'joined')],
+        }, { extra_2: garbage });
+        await c.sharing.loadAll();
+        await c.sharing.removeUser('g', bobId);
+        assert(isFresh(c.files.get(ids.extra_2).data, pairCB, 'chess'),
+          'removal wipes a frozen file: the reset bound to the loaded damage lands');
+        assert(!c.files.get(ids.group).data.members.some(m => m.member_id === bobId),
+          'the removal completes over the wiped frozen file');
+      }
+      {
+        const garbageA = { v: 1, pair: pairCB, game: { id: 'x' } };
+        const garbageB = { v: 99, pair: pairCB, game: 'different damage', extra: [1, 2, 3] };
+        const c = await buildClient(CREATOR);
+        const ids = c.seedGroup('g', {
+          id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+          members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'joined')],
+        }, { extra_2: garbageA });
+        await c.sharing.loadAll();
+        c.files.get(ids.extra_2).data = structuredClone(garbageB);
+        let err = null;
+        try { await c.sharing.removeUser('g', bobId); } catch (e) { err = e; }
+        assert(!!err && err.code === 'game_tip_moved',
+          'damage that changed after the load refuses the wipe’s reset');
+        assert(c.files.get(ids.group).data.members.some(m => m.member_id === bobId)
+          && JSON.stringify(c.files.get(ids.extra_2).data) === JSON.stringify(garbageB),
+          'the removal aborts: the roster stands and the newer damage is untouched');
+      }
+
+      // ── Pin (a) on Drive: A’s pair with B is over (B left, the
+      // wipe never landed); C completes the join and the joiner’s
+      // reset gives the new pair clean records, zero statistics.
+      {
+        const c = await buildClient(CAROL);
+        const ids = c.seedGroup('g', {
+          id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+          members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'left'),
+            member(CAROL, 'member', 'pending')],
+        }, { extra_2: chessLive(pairCB, creatorId, bobId) });
+        // The join persists its own pointer; the seeded row stands
+        // in for the groups table only.
+        c.rows.length = 0;
+        assert(c.files.get(ids.extra_2).data.game?.id === 'g1',
+          'pin (a): the stale game is still present when the join begins');
+        await c.sharing.joinWithFileIds('g-folder', ids);
+        const pairAC = [creatorId, carolId].sort();
+        assert(isFresh(c.files.get(ids.extra_2).data, pairAC, 'chess'),
+          'pin (a): after the join, the file holds the fresh schema for the new pair — clean records, zero statistics');
+        const joinedRow = c.files.get(ids.group).data.members.find(m => m.member_id === carolId);
+        assert(joinedRow?.status === 'joined', 'the join flip itself landed');
+        const gIdx = c.uploads.findIndex(u => u.id === ids.group);
+        assert(gIdx > -1 && c.uploads.findIndex(u => u.id === ids.extra_2) > gIdx,
+          'the joiner’s reset runs after the roster flip that makes them a joined member');
+      }
+
+      // ── Leave: the leaver wipes BEFORE the ’left’ flip, while
+      // still a joined member of the pair — here without holding
+      // the turn (the creator is to move in the seeded game).
+      {
+        const c = await buildClient(BOB);
+        const ids = c.seedGroup('g', {
+          id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+          members: [member(CREATOR, 'creator', 'joined'), member(BOB, 'member', 'joined')],
+        }, { extra_2: chessLive(pairCB, bobId, creatorId) });
+        await c.sharing.loadAll();
+        await c.sharing.unjoinGroup('g');
+        assert(isFresh(c.files.get(ids.extra_2).data, pairCB, 'chess'),
+          'the leave wipes the game files, stamped with the pair being dissolved');
+        const bobRow = c.files.get(ids.group).data.members.find(m => m.member_id === bobId);
+        assert(bobRow?.status === 'left', 'the ’left’ flip landed after the wipe');
+        const gIdx = c.uploads.findIndex(u => u.id === ids.group);
+        assert(gIdx > -1 && c.uploads.findIndex(u => u.id === ids.extra_2) < gIdx,
+          'the games upload precedes the group.json that flips the leaver to left');
+      }
+    } finally {
+      for (const k of Object.keys(saved)) {
+        if (saved[k] === undefined) delete globalThis[k];
+        else globalThis[k] = saved[k];
+      }
+      void realSetTimeout;
+    }
+  });
+
+  test('backgammon transcript: the recorded roll binds its turn', async () => {
+    const { replayTranscript, legalPlays, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const turnWith = (events, dice) => {
+      const view = replayTranscript(events);
+      const play = legalPlays(view.state, view.turn, dice)[0];
+      return `${dice[0]}${dice[1]}:${stepsToNotation(view.turn, play.steps)}`;
+    };
+    const opening = ['o36', turnWith(['o36'], [3, 6])]; // bob (6 over 3) plays the roll-off dice
+    // A roll stands, binds, and is spent by its turn.
+    const rolled = [...opening, 'r45'];
+    const rv = replayTranscript(rolled);
+    assert(rv && rv.turn === 'w' && rv.pendingDice?.[0] === 4 && rv.pendingDice?.[1] === 5,
+      'an r event records the roll: the dice stand as the side to move’s pending dice');
+    const played = [...rolled, turnWith(rolled, [4, 5])];
+    const pv = replayTranscript(played);
+    assert(pv && pv.turn === 'b' && pv.pendingDice === null,
+      'the turn that plays the recorded dice clears them and passes the move');
+    // The binding: a turn naming other dice is not a transcript —
+    // the recorded roll cannot be re-rolled into a better one.
+    assert(replayTranscript([...rolled, turnWith(rolled, [4, 6])]) === null,
+      'a turn whose dice differ from the recorded roll is rejected');
+    // Doubles are a real roll, unlike the roll-off.
+    assert(replayTranscript([...opening, 'r33'])?.pendingDice?.join() === '3,3',
+      'a recorded double stands (four moves of one die)');
+    // Nothing standing may be re-rolled, and a roll waits for the cube.
+    assert(replayTranscript(['o36', 'r45']) === null,
+      'a roll while the roll-off dice stand is a re-roll — rejected');
+    assert(replayTranscript([...rolled, 'r22']) === null,
+      'a second roll over a standing roll is rejected');
+    assert(replayTranscript([...opening, 'D', 'r22']) === null,
+      'no roll while a cube offer awaits its answer');
+    // Shape: before the roll-off, malformed, after the end.
+    assert(replayTranscript(['r45']) === null && replayTranscript(['C', 'r45']) === null,
+      'a roll before the roll-off is not a transcript');
+    assert(replayTranscript([...opening, 'r07']) === null && replayTranscript([...opening, 'r7']) === null
+      && replayTranscript([...opening, 'r123']) === null,
+      'recorded dice are dice: 1–6, exactly two');
+    const ended = [...opening, 'S'];
+    assert(replayTranscript(ended)?.status === 'over' && replayTranscript([...ended, 'r11']) === null,
+      'nothing follows the end of the game, a roll included');
+    // Solo transcripts carry no r and replay exactly as before.
+    const solo = replayTranscript(opening);
+    assert(solo && solo.turn === 'w' && solo.pendingDice === null && solo.status === 'playing',
+      'a transcript without a roll is untouched by the grammar addition');
+  });
+
+  test('backgammon transcript: the roll-off and the step grammar are exact', async () => {
+    const { replayTranscript } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    // The roll-off is exactly two dice and nothing after them:
+    // a lax prefix read once let trailing junk ride.
+    assert(replayTranscript(['o42junk']) === null, 'a roll-off with trailing junk is not a roll-off');
+    assert(replayTranscript(['o426']) === null, 'a three-digit roll-off is not a roll-off');
+    assert(replayTranscript(['o4']) === null, 'a one-digit roll-off is not a roll-off');
+    const ok = replayTranscript(['o42']);
+    assert(ok && ok.turn === 'w' && ok.pendingDice.join() === '4,2',
+      'the honest roll-off stands: White (4 over 2) opens with those dice');
+    assert(replayTranscript(['o44']) === null, 'a tied roll-off is still refused');
+    // A step is exactly <point>><point>: an extra segment or
+    // stray whitespace once decoded silently to the honest
+    // step, letting two strings denote one game.
+    assert(replayTranscript(['o36', '36:24>18>3,24>21']) === null,
+      'a step with an extra segment is refused whole');
+    assert(replayTranscript(['o36', '36:24>18,24>21 ']) === null,
+      'a step with trailing whitespace is refused whole');
+    assert(replayTranscript(['o36', '36:24>18,']) === null,
+      'a trailing comma is refused whole');
+    const honest = replayTranscript(['o36', '36:24>18,24>21']);
+    assert(honest && honest.turn === 'w' && honest.status === 'playing',
+      'the honest turn replays exactly as before');
+  });
+
+  test('group games P3 engine: the retained stub, the fold, the settle of an unfolded finish', async () => {
+    const { createGroupGames, emptyGameFile, canonicalizeGameFile, foldBgRecord, pendingActorOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTranscript } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const T0 = '2026-12-30T15:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const entry = { group };
+    const store = new Map();
+    const mkEngine = (myId) => {
+      const engine = createGroupGames({
+        entry: () => entry,
+        me: async () => group.members.find(m => m.member_id === myId) || null,
+        myId: () => myId,
+        flush: async (groupId, fileKey) => {
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        },
+        emit: () => {},
+      });
+      return engine;
+    };
+    const amy = mkEngine('amy'), bob = mkEngine('bob');
+    const match = { id: 'm1', length: 3, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const rec = (events, m = match) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(m), game: { id: 'b1', matchId: 'm1', events } });
+    const finEvents = ['o36', '36:24>18,24>21', 'S']; // bob opens, amy concedes: bob wins 1, resigned
+
+    // The stub proof: a retained transcript must agree with its
+    // stub, colours included; a legacy stub stands without one.
+    const stubBase = { id: 'b0', winner: 'bob', points: 1, kind: 'resigned', ended_at: T0 };
+    const withStub = (stub) => ({ ...emptyGameFile('backgammon', pair),
+      match: { ...structuredClone(match), score: { w: 0, b: 1 }, gamesPlayed: 1 }, lastGame: stub });
+    assert(canonicalizeGameFile('backgammon', withStub({ ...stubBase, players: { w: 'amy', b: 'bob' }, events: finEvents })) !== null,
+      'a stub whose retained transcript proves its result canonicalizes');
+    assert(canonicalizeGameFile('backgammon', withStub({ ...stubBase, winner: 'amy', players: { w: 'amy', b: 'bob' }, events: finEvents })) === null,
+      'a stub naming the loser as winner is refused — the transcript is the judge');
+    assert(canonicalizeGameFile('backgammon', withStub({ ...stubBase, points: 2, players: { w: 'amy', b: 'bob' }, events: finEvents })) === null,
+      'a stub whose points disagree with the replay is refused');
+    assert(canonicalizeGameFile('backgammon', withStub({ ...stubBase, events: finEvents })) === null,
+      'a retained transcript without its colours is refused');
+    assert(canonicalizeGameFile('backgammon', withStub(stubBase)) !== null,
+      'a pre-retention stub (no transcript, no colours) stays valid');
+
+    // Play to a finish, but land the ending upload UNFOLDED —
+    // the state P1 left frozen: the pane folds in the same
+    // upload, so this record is what a lost fold leaves behind.
+    const start = amy.getGroupGame('g', 'backgammon');
+    const created = await amy.uploadGroupGame('g', 'backgammon', rec(['o36']), { baseTip: start.tip });
+    const afterTurn = await bob.uploadGroupGame('g', 'backgammon', rec(['o36', '36:24>18,24>21']), { baseTip: created.tip });
+    const unfolded = await amy.uploadGroupGame('g', 'backgammon', rec(finEvents), { baseTip: afterTurn.tip });
+    assert(unfolded.record.game && unfolded.view.status === 'over' && unfolded.pendingActor === 'either',
+      'an unfolded finish stands in the file, and either member may settle it');
+    // Nothing but the fold may be written over it: a fresh match
+    // composed over the finish is refused like a foreign turn.
+    let err = null;
+    const freshMatch = { id: 'm2', length: 3, players: { w: 'bob', b: 'amy' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    try {
+      await bob.uploadGroupGame('g', 'backgammon',
+        { ...emptyGameFile('backgammon', pair), match: freshMatch, game: { id: 'b2', matchId: 'm2', events: ['o36'] } },
+        { baseTip: unfolded.tip });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').game.id === 'b1',
+      'a creation over an unfolded finish is refused — the fold must land first');
+    // The fold itself, uploaded by the OTHER member’s client.
+    const folded = foldBgRecord(unfolded.record, unfolded.view, '2026-12-30T15:05:00.000Z');
+    assert(folded && folded.game === null && folded.match.score.b === 1 && folded.match.gamesPlayed === 1
+      && folded.lastGame.winner === 'bob' && folded.lastGame.events.join('|') === finEvents.join('|')
+      && folded.lastGame.players.w === 'amy'
+      && folded.stats.bob.won === 1 && folded.stats.bob.points === 1 && folded.stats.amy.lost === 1
+      && folded.stats.amy.points === -1,
+      'the fold: score, tallies and the retained stub in one record — points net, the loser’s tally goes negative');
+    assert(canonicalizeGameFile('backgammon', folded)?.record.stats.amy.points === -1,
+      'the folded record re-reads as a record: the negative tally stands, floored at nothing');
+    const settled = await bob.uploadGroupGame('g', 'backgammon', folded, { baseTip: unfolded.tip });
+    assert(settled.record.game === null && settled.pendingActor === 'either'
+      && store.get('extra_3').lastGame.id === 'b1',
+      'the settle lands from either member and the stub stands in the file');
+    // Exactly once: the same fold retried is tip-checked away.
+    err = null;
+    try { await amy.uploadGroupGame('g', 'backgammon', folded, { baseTip: unfolded.tip }); }
+    catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved' && store.get('extra_3').stats.bob.played === 1,
+      'a retried fold cannot land twice: the tallies moved exactly once');
+    // The fold of a game still running is nothing.
+    assert(foldBgRecord(created.record, created.view, T0) === null,
+      'no fold for a live game');
+    // A match-ending fold names the winner by member id and
+    // folds the match tallies in the same record.
+    const endMatch = { ...structuredClone(match), score: { w: 0, b: 2 } };
+    const endFold = foldBgRecord(rec(finEvents, endMatch), replayTranscript(finEvents), T0);
+    assert(endFold.match.over === true && endFold.match.winner === 'bob'
+      && endFold.matchStats.bob.won === 1 && endFold.matchStats.amy.lost === 1
+      && endFold.matchStats.bob.played === 1
+      && endFold.stats.bob.points === 1 && endFold.stats.amy.points === -1,
+      'the match fold: winner by member id, match tallies moved once, game points net');
+    assert(pendingActorOf('backgammon', rec(finEvents, endMatch), replayTranscript(finEvents)) === 'either',
+      'the unfolded match-ending game is either member’s to settle too');
+  });
+
+  test('group games P3 engine: abandoning a match — the actor’s clearing write, judged exactly', async () => {
+    const { createGroupGames, emptyGameFile, foldBgRecord } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTranscript, legalPlays, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const T0 = '2026-12-30T15:30:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const entry = { group };
+    const store = new Map();
+    const mkEngine = (myId) => {
+      const engine = createGroupGames({
+        entry: () => entry,
+        me: async () => group.members.find(m => m.member_id === myId) || null,
+        myId: () => myId,
+        flush: async (groupId, fileKey) => {
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        },
+        emit: () => {},
+      });
+      return engine;
+    };
+    const amy = mkEngine('amy'), bob = mkEngine('bob');
+    const match = { id: 'm1', length: 3, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const rec = (events, m = match) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(m), game: { id: 'b1', matchId: m.id, events } });
+    const abandonOf = (record) => ({ ...record, match: null, game: null });
+    const foldWith = (record, events) => {
+      const raw = { ...record, game: { ...record.game, events } };
+      return foldBgRecord(raw, replayTranscript(events), T0);
+    };
+    const refuse = async (engine, record, baseTip) => {
+      let err = null;
+      try { await engine.uploadGroupGame('g', 'backgammon', record, { baseTip }); }
+      catch (e) { err = e; }
+      return err;
+    };
+
+    // Game 1: Bob opens, Amy concedes — folded in the ending
+    // upload, so its stats stand before any abandon is tried.
+    const start = amy.getGroupGame('g', 'backgammon');
+    const created = await amy.uploadGroupGame('g', 'backgammon', rec(['o36']), { baseTip: start.tip });
+    const opened = await bob.uploadGroupGame('g', 'backgammon', rec(['o36', '36:24>18,24>21']), { baseTip: created.tip });
+    const folded1 = await amy.uploadGroupGame('g', 'backgammon',
+      foldWith(opened.record, ['o36', '36:24>18,24>21', 'S']), { baseTip: opened.tip });
+    assert(folded1.record.match.score.b === 1 && folded1.record.stats.bob.won === 1,
+      'game 1 folds: Bob leads, his tally stands');
+
+    // Game 2: Bob creates it (either member may), Amy to open.
+    const inGame2 = await bob.uploadGroupGame('g', 'backgammon',
+      { ...folded1.record, game: { id: 'b2', matchId: 'm1', events: ['o54'] } }, { baseTip: folded1.tip });
+    assert(inGame2.pendingActor === 'amy', 'game 2 opens on Amy’s action');
+
+    // The non-actor’s abandon is refused; the match stands.
+    let err = await refuse(bob, abandonOf(inGame2.record), inGame2.tip);
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').match.id === 'm1',
+      'an abandon on the opponent’s action rejects — the match is untouched');
+
+    // A forged abandon — the match cleared and a tally quietly
+    // fattened — is refused with it: the write is judged exactly.
+    const forged = abandonOf(inGame2.record);
+    forged.stats = structuredClone(inGame2.record.stats);
+    forged.stats.bob.points = 99;
+    err = await refuse(amy, forged, inGame2.tip);
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').match.id === 'm1'
+      && store.get('extra_3').stats.bob.points === 1,
+      'an abandon that also alters stats is refused — nothing was written');
+
+    // Amy plays her opening turn; Bob, on his, offers the cube
+    // (an offer cannot ride the roll-off turn — its dice are
+    // already cast). The action passes to Amy, and neither
+    // member’s abandon is entertained while the offer stands:
+    // the offerer holds no action, and the offeree answers
+    // first — the concede gate, exactly.
+    const openView = replayTranscript(['o54']);
+    const openTurn = `54:${stepsToNotation('w', legalPlays(openView.state, 'w', [5, 4])[0].steps)}`;
+    const amyPlayed = await amy.uploadGroupGame('g', 'backgammon',
+      { ...inGame2.record, game: { ...inGame2.record.game, events: ['o54', openTurn] } }, { baseTip: inGame2.tip });
+    const offered = await bob.uploadGroupGame('g', 'backgammon',
+      { ...amyPlayed.record, game: { ...amyPlayed.record.game, events: ['o54', openTurn, 'D'] } }, { baseTip: amyPlayed.tip });
+    assert(offered.pendingActor === 'amy' && offered.view.pendingOffer === true,
+      'the offer is Amy’s to answer');
+    err = await refuse(bob, abandonOf(offered.record), offered.tip);
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').match.id === 'm1',
+      'an abandon during your own pending offer is refused — the offeree holds the action');
+    err = await refuse(amy, abandonOf(offered.record), offered.tip);
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').match.id === 'm1',
+      'the offeree’s abandon is refused too — the offer is answered before anything else');
+    // Amy refuses: game 2 folds to Bob at the standing cube.
+    const folded2 = await amy.uploadGroupGame('g', 'backgammon',
+      foldWith(offered.record, ['o54', openTurn, 'D', 'R']), { baseTip: offered.tip });
+    assert(folded2.record.game === null && folded2.record.match.gamesPlayed === 2
+      && folded2.record.match.score.w === 0 && folded2.record.match.score.b === 2,
+      'the refusal folds game 2: Bob two up, Amy yet to score');
+
+    // Between games the slot is either member’s: Amy’s abandon
+    // lands, carrying the stub and both tallies byte-identical —
+    // the finished games keep their stats, the abandoned match
+    // counts nothing (no match tally ever moved).
+    const before = folded2.record;
+    const abandoned = await amy.uploadGroupGame('g', 'backgammon', abandonOf(before), { baseTip: folded2.tip });
+    assert(abandoned.record.match === null && abandoned.record.game === null
+      && abandoned.pendingActor === 'either',
+      'the abandon lands between games: no match, no game');
+    assert(JSON.stringify(abandoned.record.stats) === JSON.stringify(before.stats)
+      && JSON.stringify(abandoned.record.matchStats) === JSON.stringify(before.matchStats)
+      && JSON.stringify(abandoned.record.lastGame) === JSON.stringify(before.lastGame)
+      && abandoned.record.stats.amy.played === 2 && abandoned.record.stats.bob.played === 2
+      && abandoned.record.matchStats.amy.played === 0 && abandoned.record.matchStats.bob.played === 0,
+      'the abandoned match counts nothing: finished games keep their stats, the match tallies never moved');
+
+    // A new match follows at once from the cleared record,
+    // colours swapped off the retained stub (D3).
+    const match2 = { id: 'm2', length: 3, players: { w: 'bob', b: 'amy' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const remade = await bob.uploadGroupGame('g', 'backgammon',
+      { ...abandoned.record, match: match2, game: { id: 'b3', matchId: 'm2', events: ['o36'] } },
+      { baseTip: abandoned.tip });
+    assert(remade.record.match.players.w === 'bob' && remade.record.lastGame.id === 'b2',
+      'a new match follows the abandon at once, colours swapped off the stub');
+
+    // Play m2 out: Amy (Black now) opens and Bob concedes; Bob
+    // (White) concedes the second at once; the third is the
+    // Crawford game and Amy’s win ends the match.
+    const m2opened = await amy.uploadGroupGame('g', 'backgammon',
+      { ...remade.record, game: { ...remade.record.game, events: ['o36', '36:24>18,24>21'] } },
+      { baseTip: remade.tip });
+    const m2g1 = await bob.uploadGroupGame('g', 'backgammon',
+      foldWith(m2opened.record, ['o36', '36:24>18,24>21', 'S']), { baseTip: m2opened.tip });
+    const m2g2made = await amy.uploadGroupGame('g', 'backgammon',
+      { ...m2g1.record, game: { id: 'b4', matchId: 'm2', events: ['o54'] } }, { baseTip: m2g1.tip });
+    const m2g2 = await bob.uploadGroupGame('g', 'backgammon',
+      foldWith(m2g2made.record, ['o54', 'S']), { baseTip: m2g2made.tip });
+    assert(m2g2.record.match.score.b === 2 && m2g2.record.match.gamesPlayed === 2,
+      'm2 stands at matchpoint for Amy after two concessions');
+    const m2g3made = await amy.uploadGroupGame('g', 'backgammon',
+      { ...m2g2.record, match: { ...m2g2.record.match, crawfordUsed: true },
+        game: { id: 'b5', matchId: 'm2', events: ['C', 'o36'] } }, { baseTip: m2g2.tip });
+    const m2g3opened = await amy.uploadGroupGame('g', 'backgammon',
+      { ...m2g3made.record, game: { ...m2g3made.record.game, events: ['C', 'o36', '36:24>18,24>21'] } },
+      { baseTip: m2g3made.tip });
+    const m2done = await bob.uploadGroupGame('g', 'backgammon',
+      foldWith(m2g3opened.record, ['C', 'o36', '36:24>18,24>21', 'S']), { baseTip: m2g3opened.tip });
+    assert(m2done.record.match.over === true && m2done.record.match.winner === 'amy'
+      && m2done.record.matchStats.amy.won === 1,
+      'the Crawford game ends m2: Amy takes the match, the match tallies fold');
+
+    // A folded match is history, not a match to abandon.
+    err = await refuse(amy, abandonOf(m2done.record), m2done.tip);
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').match.id === 'm2'
+      && store.get('extra_3').match.over === true,
+      'an abandon over an already-folded match is refused');
+
+    // Nor can an abandon skip a fold: a finished game standing
+    // unfolded in a fresh match refuses it like any other
+    // non-fold write — the fold must land first.
+    const match3 = { id: 'm3', length: 3, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const m3made = await amy.uploadGroupGame('g', 'backgammon',
+      { ...m2done.record, match: match3, game: { id: 'b6', matchId: 'm3', events: ['o36'] } },
+      { baseTip: m2done.tip });
+    const m3opened = await bob.uploadGroupGame('g', 'backgammon',
+      { ...m3made.record, game: { ...m3made.record.game, events: ['o36', '36:24>18,24>21'] } },
+      { baseTip: m3made.tip });
+    const unfolded = await amy.uploadGroupGame('g', 'backgammon',
+      { ...m3opened.record, game: { ...m3opened.record.game, events: ['o36', '36:24>18,24>21', 'S'] } },
+      { baseTip: m3opened.tip });
+    assert(unfolded.view.status === 'over' && unfolded.record.game,
+      'the finish stands unfolded in the fresh match');
+    err = await refuse(bob, abandonOf(unfolded.record), unfolded.tip);
+    assert(err?.code === 'game_not_your_turn' && store.get('extra_3').game.id === 'b6',
+      'an abandon over an unfolded finish is refused — the fold must land first');
+  });
+
+  test('group games P3 engine: transitions are judged — a canonical record is not enough', async () => {
+    const { createGroupGames, emptyGameFile, canonicalizeGameFile, foldBgRecord, gameTipOf, classifyGameFile } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTranscript, legalPlays, stepsToNotation, startBgState, bgOutcome } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const T0 = '2026-12-31T00:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    // One world per case group — two engines over one store,
+    // the suite's standing pattern. A judged refusal must leave
+    // the stored file byte-identical, so every case snapshots it.
+    const world = () => {
+      const entry = { group };
+      const store = new Map();
+      const mk = (myId) => {
+        const engine = createGroupGames({
+          entry: () => entry,
+          me: async () => group.members.find(m => m.member_id === myId) || null,
+          myId: () => myId,
+          flush: async (groupId, fileKey) => {
+            const spec = engine.fileSpec(groupId, fileKey);
+            const remote = store.has(fileKey) ? store.get(fileKey) : [];
+            const local = spec.readLocal();
+            spec.install(spec.merge(local, remote), local);
+            store.set(fileKey, structuredClone(spec.readLocal()));
+          },
+          emit: () => {},
+        });
+        return engine;
+      };
+      return { store, amy: mk('amy'), bob: mk('bob') };
+    };
+    const match0 = (over = {}) => ({ id: 'm1', length: 3, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null, ...over });
+    const rec = (events, m) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(m), game: { id: 'b1', matchId: m.id, events } });
+    const tipOfStore = (store) => gameTipOf('backgammon',
+      classifyGameFile('backgammon', store.has('extra_3') ? store.get('extra_3') : [], pair).record);
+    const snap = (store) => JSON.stringify(store.has('extra_3') ? store.get('extra_3') : null);
+    const refused = async (w, engine, record, tip, label) => {
+      const before = snap(w.store);
+      let err = null;
+      try { await engine.uploadGroupGame('g', 'backgammon', record, { baseTip: tip }); }
+      catch (e) { err = e; }
+      assert(err?.code === 'game_not_your_turn', `${label}: refused by the transition judge`);
+      assert(snap(w.store) === before, `${label}: the file is byte-identical after the refusal`);
+    };
+    // Honest play to between games: creation, Bob opens, Amy
+    // concedes on her turn and folds it in the ending upload.
+    const betweenGames = async (w) => {
+      const start = w.amy.getGroupGame('g', 'backgammon');
+      const created = await w.amy.uploadGroupGame('g', 'backgammon', rec(['o36'], match0()), { baseTip: start.tip });
+      const opened = await w.bob.uploadGroupGame('g', 'backgammon', rec(['o36', '36:24>18,24>21'], match0()), { baseTip: created.tip });
+      const rawFold = { ...opened.record, game: { ...opened.record.game, events: ['o36', '36:24>18,24>21', 'S'] } };
+      const folded = await w.amy.uploadGroupGame('g', 'backgammon',
+        foldBgRecord(rawFold, replayTranscript(rawFold.game.events), T0), { baseTip: opened.tip });
+      return { base: folded.record, tip: folded.tip };
+    };
+    // Honest play to Bob two up in the race to 3: game 2 (Amy
+    // opens and plays, Bob plays, Amy concedes) folds the same.
+    const twoUp = async (w) => {
+      const g1 = await betweenGames(w);
+      const made = await w.bob.uploadGroupGame('g', 'backgammon',
+        { ...g1.base, game: { id: 'b2', matchId: 'm1', events: ['o54'] } }, { baseTip: g1.tip });
+      const v1 = replayTranscript(['o54']);
+      const amyTurn = `54:${stepsToNotation('w', legalPlays(v1.state, 'w', [5, 4])[0].steps)}`;
+      const afterAmy = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...made.record, game: { ...made.record.game, events: ['o54', amyTurn] } }, { baseTip: made.tip });
+      const v2 = replayTranscript(['o54', amyTurn]);
+      const bobTurn = `36:${stepsToNotation('b', legalPlays(v2.state, 'b', [3, 6])[0].steps)}`;
+      const afterBob = await w.bob.uploadGroupGame('g', 'backgammon',
+        { ...afterAmy.record, game: { ...afterAmy.record.game, events: ['o54', amyTurn, bobTurn] } },
+        { baseTip: afterAmy.tip });
+      const rawFold = { ...afterBob.record, game: { ...afterBob.record.game, events: ['o54', amyTurn, bobTurn, 'S'] } };
+      const folded = await w.amy.uploadGroupGame('g', 'backgammon',
+        foldBgRecord(rawFold, replayTranscript(rawFold.game.events), T0), { baseTip: afterBob.tip });
+      return { base: folded.record, tip: folded.tip };
+    };
+
+    // ── Creation: a match is born scoreless or not at all.
+    {
+      const w = world();
+      const start = w.amy.getGroupGame('g', 'backgammon');
+      const forged = { ...emptyGameFile('backgammon', pair),
+        match: match0({ score: { w: 100, b: 0 }, gamesPlayed: 7, crawfordUsed: true, over: true, winner: 'amy' }),
+        game: null };
+      assert(canonicalizeGameFile('backgammon', forged) !== null,
+        'the fabricated creation is canonical — shape alone was never the judge');
+      await refused(w, w.amy, forged, start.tip,
+        'a match created already over, winner named, 100–0 with no games played');
+    }
+    {
+      const w = world();
+      const start = w.bob.getGroupGame('g', 'backgammon');
+      await refused(w, w.bob, rec(['o36'], match0({ score: { w: 2, b: 0 }, gamesPlayed: 2 })), start.tip,
+        'a match created mid-history (score 2–0, two games "played", game 1 live)');
+    }
+
+    // ── Next game: the standing match is continued, not edited.
+    {
+      const w = world();
+      const { base, tip } = await betweenGames(w);
+      const landed = await w.bob.uploadGroupGame('g', 'backgammon',
+        { ...base, game: { id: 'b2', matchId: 'm1', events: ['o54'] } }, { baseTip: tip });
+      assert(landed.record.game.id === 'b2' && landed.record.match.score.b === 1,
+        'control: the unaltered next game lands, the standing score untouched');
+    }
+    for (const [label, alter] of [
+      ['an unearned point (score 1→2)', m => { m.score = { w: 0, b: 2 }; }],
+      ['the length changed mid-match (3→11)', m => { m.length = 11; }],
+      ['the players swapped between games', m => { m.players = { w: 'bob', b: 'amy' }; }],
+      ['gamesPlayed skipped (1→5)', m => { m.gamesPlayed = 5; }],
+      ['Crawford pre-marked as used', m => { m.crawfordUsed = true; }],
+    ]) {
+      const w = world();
+      const { base, tip } = await betweenGames(w);
+      const m = structuredClone(base.match); alter(m);
+      await refused(w, w.bob, { ...base, match: m, game: { id: 'b2', matchId: 'm1', events: ['o54'] } }, tip,
+        `next game with ${label}`);
+    }
+
+    // ── The Crawford arm: spent exactly when its game starts.
+    {
+      const w = world();
+      const { base, tip } = await twoUp(w);
+      const landed = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...base, match: { ...base.match, crawfordUsed: true },
+          game: { id: 'b3', matchId: 'm1', events: ['C', 'o54'] } }, { baseTip: tip });
+      assert(landed.view.crawford === true && landed.record.match.crawfordUsed === true,
+        'control: at matchpoint the Crawford game arms — C in the transcript, the arm spent');
+    }
+    {
+      const w = world();
+      const { base, tip } = await twoUp(w);
+      await refused(w, w.amy, { ...base, game: { id: 'b3', matchId: 'm1', events: ['C', 'o54'] } }, tip,
+        'a Crawford game whose arm was never spent on the match');
+    }
+    {
+      const w = world();
+      const { base, tip } = await twoUp(w);
+      await refused(w, w.amy, { ...base, match: { ...base.match, crawfordUsed: true },
+        game: { id: 'b3', matchId: 'm1', events: ['o54'] } }, tip,
+        'the arm spent on a game that is not the Crawford game');
+    }
+
+    // ── A completed match is history: rewritten by nobody.
+    const completedMatch = async (w) => {
+      const g2 = await twoUp(w);
+      const made = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...g2.base, match: { ...g2.base.match, crawfordUsed: true },
+          game: { id: 'b3', matchId: 'm1', events: ['C', 'o54'] } }, { baseTip: g2.tip });
+      const rawFold = { ...made.record, game: { ...made.record.game, events: ['C', 'o54', 'S'] } };
+      const folded = await w.amy.uploadGroupGame('g', 'backgammon',
+        foldBgRecord(rawFold, replayTranscript(rawFold.game.events), T0), { baseTip: made.tip });
+      assert(folded.record.match.over === true && folded.record.match.winner === 'bob',
+        'control flow: the Crawford concession completes the match for Bob');
+      return { base: folded.record, tip: folded.tip };
+    };
+    {
+      const w = world();
+      const { base } = await completedMatch(w);
+      const forged = structuredClone(base);
+      forged.match = { ...forged.match, winner: 'amy', score: { w: 3, b: 0 } };
+      await refused(w, w.amy, forged, tipOfStore(w.store),
+        'a completed match with its winner and score rewritten');
+    }
+    {
+      const w = world();
+      const { base } = await completedMatch(w);
+      const forged = { ...base,
+        match: { id: 'm9', length: 11, players: { w: 'amy', b: 'bob' }, score: { w: 11, b: 0 },
+          crawfordUsed: true, gamesPlayed: 4, over: true, winner: 'amy' },
+        game: null };
+      await refused(w, w.amy, forged, tipOfStore(w.store),
+        'a completed match replaced wholesale by a fabricated finished one');
+    }
+    {
+      const w = world();
+      const { base, tip } = await completedMatch(w);
+      const match2 = { id: 'm2', length: 3, players: { w: 'bob', b: 'amy' },
+        score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+      const landed = await w.bob.uploadGroupGame('g', 'backgammon',
+        { ...base, match: match2, game: { id: 'b9', matchId: 'm2', events: ['o45'] } }, { baseTip: tip });
+      assert(landed.record.match.id === 'm2' && landed.record.match.players.w === 'bob'
+        && landed.record.stats.bob.won === 3,
+        'control: the new match lands — pristine, colours swapped off the finished one, tallies carried');
+    }
+
+    // ── Mid-game: an action appends to the transcript, and
+    // moves nothing else.
+    const liveWorld = async () => {
+      const w = world();
+      const start = w.amy.getGroupGame('g', 'backgammon');
+      const created = await w.amy.uploadGroupGame('g', 'backgammon', rec(['o36'], match0()), { baseTip: start.tip });
+      const opened = await w.bob.uploadGroupGame('g', 'backgammon', rec(['o36', '36:24>18,24>21'], match0()), { baseTip: created.tip });
+      return { w, live: opened.record, tip: opened.tip };
+    };
+    {
+      const { w, live, tip } = await liveWorld();
+      const view = replayTranscript(live.game.events);
+      const play = legalPlays(view.state, 'w', [6, 3])[0];
+      const staged = { ...live, match: { ...live.match, score: { w: 2, b: 0 } },
+        game: { ...live.game, events: [...live.game.events, `63:${stepsToNotation('w', play.steps)}`] } };
+      await refused(w, w.amy, staged, tip,
+        'a legal move with the match score smuggled into the same upload (D1)');
+    }
+    {
+      const { w, live, tip } = await liveWorld();
+      const play = legalPlays(startBgState(), 'w', [4, 5])[0];
+      const staged = { ...live, game: { ...live.game, events: ['o45', `45:${stepsToNotation('w', play.steps)}`] } };
+      await refused(w, w.amy, staged, tip,
+        'the live transcript replaced wholesale under the same game id (D2)');
+    }
+    {
+      const { w, live, tip } = await liveWorld();
+      const staged = { ...live, game: null,
+        match: { ...live.match, score: { w: 3, b: 0 }, gamesPlayed: 1, over: true, winner: 'amy' },
+        lastGame: { id: 'b1', winner: 'amy', points: 3, kind: 'single', ended_at: T0 },
+        stats: { amy: { played: 1, won: 1, lost: 0, points: 3 }, bob: { played: 1, won: 0, lost: 1, points: -3 } },
+        matchStats: { amy: { played: 1, won: 1, lost: 0 }, bob: { played: 1, won: 0, lost: 1 } } };
+      assert(canonicalizeGameFile('backgammon', staged) !== null,
+        'the forged fold is canonical — a stub without a transcript is a readable record');
+      await refused(w, w.amy, staged, tip,
+        'a finisher’s fold forged over a game still standing, its stub carrying no transcript (D3)');
+    }
+
+    // ── The Crawford game is owed: at matchpoint, a plain
+    // opening is not a next game — the cube does not slip
+    // back into the one game the rule protects.
+    {
+      const w = world();
+      const { base, tip } = await twoUp(w);
+      await refused(w, w.amy, { ...base, game: { id: 'b3', matchId: 'm1', events: ['o54'] } }, tip,
+        'the Crawford game bypassed — a plain opening at matchpoint, the arm left unspent');
+    }
+
+    // ── A fold finishes the game that stands: the retained
+    // transcript extends the live one, never replaces it.
+    {
+      const { w, live, tip } = await liveWorld();
+      const vF = replayTranscript(['o63']);
+      const forgedTurn = `63:${stepsToNotation('w', legalPlays(vF.state, 'w', [6, 3])[0].steps)}`;
+      const forgedEvents = ['o63', forgedTurn, 'S'];
+      const rawForged = { ...live, game: { ...live.game, events: forgedEvents } };
+      const forged = foldBgRecord(rawForged, replayTranscript(forgedEvents), T0);
+      assert(canonicalizeGameFile('backgammon', forged) !== null,
+        'the replacement fold is canonical — its transcript is a finished game, just not this one');
+      await refused(w, w.amy, forged, tip,
+        'a finisher’s fold whose stub carries a different finished game under the same id');
+    }
+
+    // ── One upload is one action: an event is appended, a
+    // whole exchange is not.
+    {
+      const { w, live, tip } = await liveWorld();
+      const landed = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...live, game: { ...live.game, events: [...live.game.events, 'r52'] } }, { baseTip: tip });
+      assert(landed.record.game.events.length === live.game.events.length + 1,
+        'control: a single appended event — Amy’s roll — lands');
+    }
+    {
+      const { w, live, tip } = await liveWorld();
+      const v1 = replayTranscript([...live.game.events, 'r52']);
+      const amyTurn = `52:${stepsToNotation('w', legalPlays(v1.state, 'w', [5, 2])[0].steps)}`;
+      const v2 = replayTranscript([...live.game.events, 'r52', amyTurn, 'r36']);
+      const bobTurn = `36:${stepsToNotation('b', legalPlays(v2.state, 'b', [3, 6])[0].steps)}`;
+      const staged = { ...live, game: { ...live.game,
+        events: [...live.game.events, 'r52', amyTurn, 'r36', bobTurn] } };
+      await refused(w, w.amy, staged, tip,
+        'one upload appending two full turns — Amy’s roll and turn, then Bob’s roll and turn');
+    }
+    {
+      const { w, live, tip } = await liveWorld();
+      const staged = { ...live, game: { ...live.game, events: [...live.game.events, 'D', 'A'] } };
+      await refused(w, w.amy, staged, tip,
+        'one upload appending a double and the opponent’s answer to it');
+    }
+
+    // ── The fold is bounded too: it extends the standing
+    // game by its finishing action, or by the one combined
+    // pair — never by a sequence spanning both players. The
+    // merge's actor check reads the fresh record alone, so
+    // an unbounded fold would fold the opponent's own
+    // actions — even their resignation — on the writer's
+    // word alone. The shapes come from an offline simulation
+    // (fixed dice cycle, first legal play), each played
+    // honestly one action per upload before the fold is
+    // attempted.
+    const CYCLE = [[6, 5], [3, 4], [2, 6], [5, 5], [1, 3], [4, 4], [6, 2], [3, 3], [5, 1], [2, 2], [6, 6], [4, 1], [1, 6], [3, 5], [6, 3], [4, 2]];
+    const prefixes = [];
+    {
+      let events = ['o42'], view = replayTranscript(events), di = 0;
+      prefixes.push({ events: [...events], view });
+      for (let guard = 0; guard < 500 && view && view.status === 'playing'; guard++) {
+        if (!view.pendingDice) {
+          const d = CYCLE[di++ % CYCLE.length];
+          events = [...events, `r${d[0]}${d[1]}`];
+        } else {
+          const p = legalPlays(view.state, view.turn, view.pendingDice)[0];
+          events = [...events, `${view.pendingDice[0]}${view.pendingDice[1]}:${stepsToNotation(view.turn, p.steps)}`];
+        }
+        view = replayTranscript(events);
+        prefixes.push({ events: [...events], view });
+      }
+    }
+    const turnEv = (side, dice, play) => `${dice[0]}${dice[1]}:${stepsToNotation(side, play.steps)}`;
+    const memberOf = (side) => (side === 'w' ? 'amy' : 'bob');
+    const playHistory = async (w, events) => {
+      const start = w.amy.getGroupGame('g', 'backgammon');
+      let cur = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...emptyGameFile('backgammon', pair), match: match0(), game: { id: 'b1', matchId: 'm1', events: [events[0]] } },
+        { baseTip: start.tip });
+      for (let i = 1; i < events.length; i++) {
+        const actor = cur.pendingActor === 'amy' ? w.amy : w.bob;
+        cur = await actor.uploadGroupGame('g', 'backgammon',
+          { ...cur.record, game: { ...cur.record.game, events: [...cur.record.game.events, events[i]] } },
+          { baseTip: cur.tip });
+      }
+      return cur;
+    };
+    const foldOf = (record, events) => {
+      const raw = { ...record, game: { ...record.game, events } };
+      return foldBgRecord(raw, replayTranscript(events), T0);
+    };
+    // A 3-event shape: a roll point, the writer's
+    // non-finishing turn, then the opponent's resignation.
+    let shapeA = null;
+    for (const p of prefixes) {
+      if (p.view.status !== 'playing' || p.view.pendingDice || p.events.length < 5) continue;
+      const side = p.view.turn;
+      for (let d1 = 1; d1 <= 6 && !shapeA; d1++) for (let d2 = 1; d2 <= 6 && !shapeA; d2++) {
+        const play = legalPlays(p.view.state, side, [d1, d2]).find(pl => !bgOutcome(pl.state));
+        if (play) shapeA = { prefix: p.events, side, ext: [`r${d1}${d2}`, turnEv(side, [d1, d2], play), 'S'] };
+      }
+      if (shapeA) break;
+    }
+    // A 4-event shape: the writer's turn, then the
+    // opponent's roll and game-winning turn.
+    let shapeB = null;
+    for (let i = prefixes.length - 1; i >= 0 && !shapeB; i--) {
+      const p = prefixes[i];
+      if (p.view.status !== 'playing' || p.view.pendingDice) continue;
+      const side = p.view.turn, opp = side === 'w' ? 'b' : 'w';
+      outer:
+      for (let d1 = 1; d1 <= 6; d1++) for (let d2 = 1; d2 <= 6; d2++) {
+        for (const play of legalPlays(p.view.state, side, [d1, d2])) {
+          if (bgOutcome(play.state)) continue;
+          for (let e1 = 1; e1 <= 6; e1++) for (let e2 = 1; e2 <= 6; e2++) {
+            const fin = legalPlays(play.state, opp, [e1, e2]).find(pl => bgOutcome(pl.state));
+            if (fin) {
+              shapeB = { prefix: p.events, side, ext: [`r${d1}${d2}`, turnEv(side, [d1, d2], play), `r${e1}${e2}`, turnEv(opp, [e1, e2], fin)] };
+              break outer;
+            }
+          }
+        }
+      }
+    }
+    // The controls: a finishing turn over standing dice
+    // (the one-event fold) and a finishing play from a roll
+    // point (the two-event combined fold).
+    let shapeC1 = null, shapeC2 = null;
+    for (const p of prefixes) {
+      if (p.view.status !== 'playing' || !p.view.pendingDice) continue;
+      const fin = legalPlays(p.view.state, p.view.turn, p.view.pendingDice).find(pl => bgOutcome(pl.state));
+      if (fin) { shapeC1 = { prefix: p.events, side: p.view.turn, ext: [turnEv(p.view.turn, p.view.pendingDice, fin)] }; break; }
+    }
+    for (const p of prefixes) {
+      if (p.view.status !== 'playing' || p.view.pendingDice) continue;
+      for (let d1 = 1; d1 <= 6 && !shapeC2; d1++) for (let d2 = 1; d2 <= 6 && !shapeC2; d2++) {
+        const fin = legalPlays(p.view.state, p.view.turn, [d1, d2]).find(pl => bgOutcome(pl.state));
+        if (fin) shapeC2 = { prefix: p.events, side: p.view.turn, ext: [`r${d1}${d2}`, turnEv(p.view.turn, [d1, d2], fin)] };
+      }
+      if (shapeC2) break;
+    }
+    assert(shapeA && shapeB && shapeC1 && shapeC2,
+      'the simulation yields all four fold shapes — the 3- and 4-event folds and both controls');
+    {
+      const w = world();
+      const cur = await playHistory(w, shapeA.prefix);
+      assert(cur.pendingActor === memberOf(shapeA.side),
+        'the 3-event case stands at the writer’s roll point, the action theirs');
+      const staged = foldOf(cur.record, [...shapeA.prefix, ...shapeA.ext]);
+      assert(staged !== null && canonicalizeGameFile('backgammon', staged) !== null,
+        'the 3-event fold is canonical — its transcript finishes, just across both players');
+      await refused(w, w[memberOf(shapeA.side)], staged, cur.tip,
+        'a fold extending the game by three events — the writer’s roll and turn, then the opponent’s resignation');
+    }
+    {
+      const w = world();
+      const cur = await playHistory(w, shapeB.prefix);
+      assert(cur.pendingActor === memberOf(shapeB.side),
+        'the 4-event case stands at the writer’s roll point, the action theirs');
+      const staged = foldOf(cur.record, [...shapeB.prefix, ...shapeB.ext]);
+      assert(staged !== null && canonicalizeGameFile('backgammon', staged) !== null,
+        'the 4-event fold is canonical — the opponent’s whole turn rides inside it');
+      await refused(w, w[memberOf(shapeB.side)], staged, cur.tip,
+        'a fold extending the game by four events — the writer’s turn, then the opponent’s roll and winning turn');
+    }
+    {
+      const w = world();
+      const cur = await playHistory(w, shapeC1.prefix);
+      const landed = await w[memberOf(shapeC1.side)].uploadGroupGame('g', 'backgammon',
+        foldOf(cur.record, [...shapeC1.prefix, ...shapeC1.ext]), { baseTip: cur.tip });
+      assert(landed.record.game === null
+        && landed.record.lastGame.events.length === shapeC1.prefix.length + 1,
+        'control: the one-event fold lands — a finishing turn over standing dice');
+    }
+    {
+      const w = world();
+      const cur = await playHistory(w, shapeC2.prefix);
+      const landed = await w[memberOf(shapeC2.side)].uploadGroupGame('g', 'backgammon',
+        foldOf(cur.record, [...shapeC2.prefix, ...shapeC2.ext]), { baseTip: cur.tip });
+      assert(landed.record.game === null
+        && landed.record.lastGame.events.length === shapeC2.prefix.length + 2,
+        'control: the two-event combined fold lands — the auto-play finisher, roll and turn together');
+    }
+  });
+
+  await Promise.all(pendingAsyncTests);
+
+  test('group games P3 engine: the combined append — a roll and its turn in one upload', async () => {
+    const { createGroupGames, emptyGameFile, canonicalizeGameFile, foldBgRecord } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTranscript, legalPlays, stepsToNotation, bgOutcome } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const T0 = '2026-12-31T00:00:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const world = () => {
+      const entry = { group };
+      const store = new Map();
+      const mk = (myId) => {
+        const engine = createGroupGames({
+          entry: () => entry,
+          me: async () => group.members.find(m => m.member_id === myId) || null,
+          myId: () => myId,
+          flush: async (groupId, fileKey) => {
+            const spec = engine.fileSpec(groupId, fileKey);
+            const remote = store.has(fileKey) ? store.get(fileKey) : [];
+            const local = spec.readLocal();
+            spec.install(spec.merge(local, remote), local);
+            store.set(fileKey, structuredClone(spec.readLocal()));
+          },
+          emit: () => {},
+        });
+        return engine;
+      };
+      return { store, amy: mk('amy'), bob: mk('bob') };
+    };
+    const match0 = () => ({ id: 'm1', length: 3, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null });
+    const snap = (w) => JSON.stringify(w.store.has('extra_3') ? w.store.get('extra_3') : null);
+    const refused = async (w, engine, record, tip, code, label) => {
+      const before = snap(w);
+      let err = null;
+      try { await engine.uploadGroupGame('g', 'backgammon', record, { baseTip: tip }); }
+      catch (e) { err = e; }
+      assert(err?.code === code, `${label}: refused (${code})`);
+      assert(snap(w) === before, `${label}: the file is byte-identical after the refusal`);
+    };
+    // The live world of the sibling pins: Bob opened, Amy
+    // stands at a roll point.
+    const liveWorld = async () => {
+      const w = world();
+      const start = w.amy.getGroupGame('g', 'backgammon');
+      const created = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...emptyGameFile('backgammon', pair), match: match0(), game: { id: 'b1', matchId: 'm1', events: ['o36'] } },
+        { baseTip: start.tip });
+      const opened = await w.bob.uploadGroupGame('g', 'backgammon',
+        { ...created.record, game: { ...created.record.game, events: ['o36', '36:24>18,24>21'] } },
+        { baseTip: created.tip });
+      return { w, live: opened.record, tip: opened.tip };
+    };
+    const turnAfter = (events, dice, side) => {
+      const v = replayTranscript([...events, `r${dice[0]}${dice[1]}`]);
+      return `${dice[0]}${dice[1]}:${stepsToNotation(side, legalPlays(v.state, side, dice)[0].steps)}`;
+    };
+
+    // ── The pair lands: roll and turn in one upload, the
+    // record otherwise untouched, the action handed over.
+    {
+      const { w, live, tip } = await liveWorld();
+      const turn = turnAfter(live.game.events, [5, 2], 'w');
+      const landed = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...live, game: { ...live.game, events: [...live.game.events, 'r52', turn] } }, { baseTip: tip });
+      assert(landed.record.game.events.length === live.game.events.length + 2
+        && landed.record.game.events.at(-2) === 'r52' && landed.record.game.events.at(-1) === turn,
+        'the combined append lands: the pair stands in the record, in order');
+      assert(JSON.stringify(landed.record.match) === JSON.stringify(live.match)
+        && JSON.stringify(landed.record.stats) === JSON.stringify(live.stats)
+        && JSON.stringify(landed.record.matchStats) === JSON.stringify(live.matchStats)
+        && JSON.stringify(landed.record.lastGame) === JSON.stringify(live.lastGame),
+        'the pair rides byte-identical: match, tallies and stub untouched');
+      assert(landed.pendingActor === 'bob', 'the action passes to Bob');
+    }
+    // ── The pair is the actor's: Bob staging Amy's exact
+    // pair is refused by the standing actor check.
+    {
+      const { w, live, tip } = await liveWorld();
+      const turn = turnAfter(live.game.events, [5, 2], 'w');
+      await refused(w, w.bob,
+        { ...live, game: { ...live.game, events: [...live.game.events, 'r52', turn] } }, tip,
+        'game_not_your_turn', 'a combined append by the non-actor');
+    }
+    // ── The pair moves the transcript and nothing else.
+    {
+      const { w, live, tip } = await liveWorld();
+      const turn = turnAfter(live.game.events, [5, 2], 'w');
+      await refused(w, w.amy,
+        { ...live, match: { ...live.match, score: { w: 2, b: 0 } },
+          game: { ...live.game, events: [...live.game.events, 'r52', turn] } }, tip,
+        'game_not_your_turn', 'a combined append with the match score smuggled into the same upload');
+    }
+    // ── Two turns are not a pair: bare turns with
+    // self-declared dice replay (the grammar allows a turn
+    // with no roll standing), so the record is canonical —
+    // and the judge still refuses it: a pair opens with the
+    // roll itself.
+    {
+      const { w, live, tip } = await liveWorld();
+      const amyTurn = turnAfter(live.game.events, [5, 2], 'w');
+      const vB = replayTranscript([...live.game.events, amyTurn]);
+      const bobTurn = `36:${stepsToNotation('b', legalPlays(vB.state, 'b', [3, 6])[0].steps)}`;
+      const staged = { ...live, game: { ...live.game, events: [...live.game.events, amyTurn, bobTurn] } };
+      assert(canonicalizeGameFile('backgammon', staged) !== null,
+        'the two-turn record is canonical — shape alone was never the judge');
+      await refused(w, w.amy, staged, tip, 'game_not_your_turn',
+        'one upload appending a turn and the opponent’s turn');
+    }
+    // ── Pairs that never replay die at canonicalization,
+    // before the judge: a second roll, a turn bound to other
+    // dice, a turn cut short of a whole legal play.
+    {
+      const { w, live, tip } = await liveWorld();
+      const t36 = turnAfter(live.game.events, [3, 6], 'w');
+      const v52 = replayTranscript([...live.game.events, 'r52']);
+      const short = `52:${stepsToNotation('w', [legalPlays(v52.state, 'w', [5, 2])[0].steps[0]])}`;
+      for (const [label, evs] of [
+        ['a roll followed by another roll', ['r52', 'r36']],
+        ['a roll followed by a turn bound to other dice', ['r52', t36]],
+        ['a roll followed by a voluntarily short turn', ['r52', short]],
+      ]) {
+        await refused(w, w.amy,
+          { ...live, game: { ...live.game, events: [...live.game.events, ...evs] } }, tip,
+          'game_invalid_local', label);
+      }
+    }
+    // ── Longer histories, played honestly one action per
+    // upload off a deterministic simulation (fixed dice
+    // cycle, first legal play): the first roll point where a
+    // roll strands a die, and the brink of a finish.
+    const CYCLE = [[6, 5], [3, 4], [2, 6], [5, 5], [1, 3], [4, 4], [6, 2], [3, 3], [5, 1], [2, 2], [6, 6], [4, 1], [1, 6], [3, 5], [6, 3], [4, 2]];
+    const simulate = () => {
+      let events = ['o42'], view = replayTranscript(events), di = 0, stranded = null, brink = null;
+      for (let guard = 0; guard < 500 && view && view.status === 'playing' && !brink; guard++) {
+        if (!view.pendingDice) {
+          if (!stranded) {
+            outer: for (let d1 = 1; d1 <= 6; d1++) for (let d2 = d1; d2 <= 6; d2++) {
+              const plays = legalPlays(view.state, view.turn, [d1, d2]);
+              const mx = Math.max(...plays.map(p => p.steps.length));
+              if (mx > 0 && mx < (d1 === d2 ? 4 : 2)) {
+                stranded = { prefix: [...events], dice: [d1, d2],
+                  turnEv: `${d1}${d2}:${stepsToNotation(view.turn, plays[0].steps)}` };
+                break outer;
+              }
+            }
+          }
+          let win = null;
+          outer2: for (let d1 = 1; d1 <= 6 && !win; d1++) for (let d2 = 1; d2 <= 6; d2++) {
+            const play = legalPlays(view.state, view.turn, [d1, d2]).find(p => bgOutcome(p.state));
+            if (play) { win = { dice: [d1, d2], play }; break; }
+          }
+          if (win) {
+            brink = { prefix: [...events], dice: win.dice,
+              turnEv: `${win.dice[0]}${win.dice[1]}:${stepsToNotation(view.turn, win.play.steps)}` };
+            break;
+          }
+          const d = CYCLE[di++ % CYCLE.length];
+          events = [...events, `r${d[0]}${d[1]}`];
+        } else {
+          const p = legalPlays(view.state, view.turn, view.pendingDice)[0];
+          events = [...events, `${view.pendingDice[0]}${view.pendingDice[1]}:${stepsToNotation(view.turn, p.steps)}`];
+        }
+        view = replayTranscript(events);
+      }
+      return { stranded, brink };
+    };
+    const { stranded, brink } = simulate();
+    assert(stranded && brink, 'the simulation finds its stranded roll and its brink');
+    const playHistory = async (w, events) => {
+      const start = w.amy.getGroupGame('g', 'backgammon');
+      let cur = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...emptyGameFile('backgammon', pair), match: match0(), game: { id: 'b1', matchId: 'm1', events: [events[0]] } },
+        { baseTip: start.tip });
+      for (let i = 1; i < events.length; i++) {
+        const actor = cur.pendingActor === 'amy' ? w.amy : w.bob;
+        cur = await actor.uploadGroupGame('g', 'backgammon',
+          { ...cur.record, game: { ...cur.record.game, events: [...cur.record.game.events, events[i]] } },
+          { baseTip: cur.tip });
+      }
+      return cur;
+    };
+    // ── A stranded remainder is complete: the doubles roll
+    // whose best play spends three of its four moves lands
+    // as a pair — the unspent die has no legal step on the
+    // position the turn reaches.
+    {
+      const w = world();
+      const cur = await playHistory(w, stranded.prefix);
+      assert(cur.pendingActor === 'amy', 'the stranded roll point stands on Amy');
+      const landed = await w.amy.uploadGroupGame('g', 'backgammon',
+        { ...cur.record, game: { ...cur.record.game,
+          events: [...cur.record.game.events, `r${stranded.dice.join('')}`, stranded.turnEv] } },
+        { baseTip: cur.tip });
+      assert(landed.record.game.events.at(-1) === stranded.turnEv && landed.pendingActor === 'bob',
+        'the stranded pair lands: three moves of four, the fourth die stranded');
+    }
+    // ── The pair composes with the fold: a finishing turn
+    // lands as its fold in the same upload, the stub
+    // retaining roll and turn with the transcript.
+    {
+      const w = world();
+      const cur = await playHistory(w, brink.prefix);
+      assert(cur.pendingActor === 'amy', 'the brink stands on Amy');
+      const raw = { ...cur.record, game: { ...cur.record.game,
+        events: [...cur.record.game.events, `r${brink.dice.join('')}`, brink.turnEv] } };
+      const staged = foldBgRecord(raw, replayTranscript(raw.game.events), T0);
+      const landed = await w.amy.uploadGroupGame('g', 'backgammon', staged, { baseTip: cur.tip });
+      assert(landed.record.game === null && landed.record.lastGame.events.length === raw.game.events.length
+        && landed.record.lastGame.events.at(-2) === `r${brink.dice.join('')}`
+        && landed.record.lastGame.events.at(-1) === brink.turnEv,
+        'the combined fold lands: no game stands, the stub retains the pair');
+      assert(landed.record.stats.amy.won === 1 && landed.record.match.score.w === 1,
+        'the finish folds into the tallies in the same upload');
+    }
+    // ── The same finish staged unfolded — the pair standing
+    // as a game — is refused: a finishing pair lands as its
+    // fold or not at all.
+    {
+      const w = world();
+      const cur = await playHistory(w, brink.prefix);
+      const staged = { ...cur.record, game: { ...cur.record.game,
+        events: [...cur.record.game.events, `r${brink.dice.join('')}`, brink.turnEv] } };
+      assert(canonicalizeGameFile('backgammon', staged) !== null,
+        'the unfolded finish is canonical — it stands in real files, which is why the settle gate exists');
+      await refused(w, w.amy, staged, cur.tip, 'game_not_your_turn',
+        'a combined finish staged as a standing game, not its fold');
+    }
+    // ── A fold may not carry any other pair: an offer and
+    // its refusal, a roll and a concession, are two actions
+    // however exactly the fold recomputes over them.
+    {
+      const { w, live, tip } = await liveWorld();
+      for (const [label, evs] of [
+        ['an offer and its refusal', ['D', 'R']],
+        ['a roll and a concession', ['r52', 'S']],
+      ]) {
+        const raw = { ...live, game: { ...live.game, events: [...live.game.events, ...evs] } };
+        const staged = foldBgRecord(raw, replayTranscript(raw.game.events), T0);
+        assert(canonicalizeGameFile('backgammon', staged) !== null, `${label}: the fold is canonical`);
+        await refused(w, w.amy, staged, tip, 'game_not_your_turn', `a fold carrying ${label}`);
+      }
+    }
+    // ── The driver's wiring: the roll is held on the working
+    // turn, the commit dispatches on it, the judge admits
+    // the pair by name.
+    const gbg = jsFiles['group-backgammon.js'];
+    assert(gbg.includes('if (work.localRoll) { _commitCombinedWork(s, work); return; }'),
+      'the pane’s commit dispatches a locally-rolled composition to the combined commit');
+    assert(gbg.includes('_startWork(dice, dv, dice)'),
+      'the driver’s roll starts the working turn with its dice held on it — no upload carries the roll alone');
+    assert(jsFiles['group-games.js'].includes('bgCombinedAppendRefusal'),
+      'the merge’s judge names the combined-append class');
+  });
+
+  test('group backgammon on Drive: two clients play a full match to 3', async () => {
+    const saved = {};
+    for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) saved[k] = globalThis[k];
+    globalThis.document = { addEventListener: () => {}, dispatchEvent: () => true, documentElement: { style: { setProperty: () => {} } }, body: { addEventListener: () => {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ style: {} }) };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    const timers = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    try {
+      const memberId = email => crypto.createHash('sha256').update(email).digest('hex').slice(0, 16);
+      const creatorId = memberId('creator@example.com');
+      const selfId = memberId('self@example.com');
+      const pair = [creatorId, selfId].sort();
+      const T0 = '2026-12-30T16:00:00.000Z';
+      const files = new Map();
+      const uploads = [];
+      let stamp = 0;
+      const nextStamp = () => `2026-12-30T17:${String(++stamp).padStart(2, '0')}:00.000Z`;
+      const reply = (data, status = 200) => ({
+        ok: status < 300, status,
+        headers: { get: () => null },
+        json: async () => structuredClone(data),
+        text: async () => (typeof data === 'string' ? data : JSON.stringify(data)),
+      });
+      const parsePayload = (body) => {
+        const i = body.lastIndexOf('\r\n\r\n');
+        const j = body.lastIndexOf('\r\n');
+        return JSON.parse(body.slice(i + 4, j));
+      };
+      let aboutEmail = 'creator@example.com';
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url);
+        if (url.includes('/drive/v3/about')) {
+          return reply({ user: { emailAddress: aboutEmail, display_name: 'User', photoLink: '' } });
+        }
+        const upload = url.match(/\/upload\/drive\/v3\/files\/([^?]+)/);
+        if (upload) {
+          const id = upload[1];
+          const payload = parsePayload(init.body);
+          uploads.push({ id, payload });
+          files.set(id, { data: structuredClone(payload), modifiedTime: nextStamp() });
+          return reply({ id, modifiedTime: files.get(id).modifiedTime, md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+        }
+        const file = url.match(/\/drive\/v3\/files\/([^?]+)\?(.+)$/);
+        assert(file && files.has(file[1]), `stubbed Drive: unexpected fetch ${url}`);
+        const [, id, query] = file;
+        if (query === 'alt=media') return reply(files.get(id).data);
+        assert(query === 'fields=modifiedTime,size,md5Checksum', `stubbed Drive: unexpected query ${query}`);
+        return reply({ modifiedTime: files.get(id).modifiedTime, size: String(JSON.stringify(files.get(id).data).length), md5Checksum: crypto.createHash('md5').update(JSON.stringify(files.get(id).data)).digest('hex') });
+      };
+      const fileIds = {};
+      for (const key of ['group', 'todos', 'habits', 'lists', 'events', 'messages', 'extra_1', 'extra_2', 'extra_3', 'extra_4']) fileIds[key] = `g-${key}`;
+      files.set(fileIds.group, { modifiedTime: T0, data: {
+        id: 'g', name: 'Group g', created_by: creatorId, created_at: T0,
+        members: [
+          { member_id: creatorId, role: 'creator', status: 'joined', display_name: 'Creator', joined_at: T0 },
+          { member_id: selfId, role: 'member', status: 'joined', display_name: 'Self', joined_at: T0 },
+        ],
+      } });
+      for (const key of ['todos', 'habits', 'lists', 'events', 'messages', 'extra_1', 'extra_2', 'extra_3', 'extra_4']) {
+        files.set(fileIds[key], { modifiedTime: T0, data: [] });
+      }
+      const mkDb = (myMemberId) => {
+        const rows = [{ id: 'g', kind: 'joined', folder_id: 'g-folder', name: 'Group g', file_ids: fileIds, member_id: myMemberId, joined_at: T0, updated_at: T0 }];
+        const settings = new Map();
+        return { from: (table) => {
+          if (table === 'settings') return {
+            select: () => ({ eq: async (col, key) => ({ data: settings.has(key) ? [{ value: settings.get(key) }] : [], error: null }) }),
+            upsert: async (row) => { settings.set(row.key, row.value); return { error: null }; },
+          };
+          assert(table === 'groups', `unexpected table ${table}`);
+          return {
+            select: async () => ({ data: structuredClone(rows), error: null }),
+            update: () => ({ eq: async () => ({ error: null }) }),
+            delete: () => ({ eq: async () => ({ error: null }) }),
+          };
+        } };
+      };
+      const { createDriveSharing } = await import(pathToFileURL(path.join(JS_DIR, 'sharing-drive.js')).href);
+      const { foldFinishedBgGame, groupBgResultKind } = await import(pathToFileURL(path.join(JS_DIR, 'group-backgammon.js')).href);
+      const { groupYourMoveGames } = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+      const { replayTranscript, legalPlays, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+      const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+
+      aboutEmail = 'creator@example.com';
+      const clientA = createDriveSharing(async () => 'token', 'personal-folder', {}, mkDb(creatorId));
+      await clientA.loadAll();
+      aboutEmail = 'self@example.com';
+      const clientB = createDriveSharing(async () => 'token', 'personal-folder', {}, mkDb(selfId));
+      await clientB.loadAll();
+      const groupObj = { id: 'g', members: [
+        { member_id: creatorId, status: 'joined' }, { member_id: selfId, status: 'joined' },
+      ] };
+      const get = (client) => client.getGroupGame('g', 'backgammon');
+      const up = (client, base, record) => client.uploadGroupGame('g', 'backgammon', record, { baseTip: base.tip });
+      const withEvents = (base, events) => ({ ...base.record, game: { ...base.record.game, events } });
+      // A legal turn for the side to move, on the given dice (the
+      // standing roll when none are named).
+      const playTurn = (events, dice) => {
+        const view = replayTranscript(events);
+        const d = dice || view.pendingDice;
+        const play = legalPlays(view.state, view.turn, d)[0];
+        return [...events, `${d[0]}${d[1]}:${stepsToNotation(view.turn, play.steps)}`];
+      };
+
+      // The match: race to 3, the creator (A) plays White (D3).
+      const match = { id: 'm1', length: 3, players: { w: creatorId, b: selfId },
+        score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+      const empty0 = get(clientA);
+      const createRec = { v: 1, pair, match, game: { id: 'b1', matchId: 'm1', events: ['o36'] },
+        lastGame: null, stats: empty0.record.stats, matchStats: empty0.record.matchStats };
+      const created = await up(clientA, empty0, createRec);
+      assert(created.pendingActor === selfId && created.record.match.players.w === creatorId,
+        'creation lands: the creator holds White for the match, the roll-off (6 over 3) gives Self the first turn');
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bStart = get(clientB);
+      assert(bStart.record.game.id === 'b1' && bStart.pendingActor === selfId,
+        'the one-file poll installs the creation on the other client');
+      stateMod.sharing = clientB;
+      assert(JSON.stringify(groupYourMoveGames(groupObj, selfId)) === '["backgammon"]',
+        'the your-move derivation names the group for the first mover');
+
+      // Game 1: Self opens, the cube is offered, accepted,
+      // offered again and refused — Self takes 2 points.
+      const afterOpen = await up(clientB, bStart, withEvents(bStart, playTurn(['o36'])));
+      assert(afterOpen.pendingActor === creatorId, 'the opening turn passes the action to White');
+      // A mid-game reload: a fresh client for Self reads the same
+      // position back by replay alone.
+      aboutEmail = 'self@example.com';
+      const clientB2 = createDriveSharing(async () => 'token', 'personal-folder', {}, mkDb(selfId));
+      await clientB2.loadAll();
+      const reloaded = get(clientB2);
+      assert(reloaded.record.game.events.join('|') === afterOpen.record.game.events.join('|')
+        && reloaded.view.turn === 'w' && reloaded.view.cube.value === 1,
+        'a fresh client replays the transcript into the same position');
+      await clientA.pollGroupGame('g', 'backgammon');
+      const aTurn = get(clientA);
+      const offered = await up(clientA, aTurn, withEvents(aTurn, [...aTurn.record.game.events, 'D']));
+      assert(offered.pendingActor === selfId && offered.view.pendingOffer === true,
+        'the double spends the offerer’s action: the answer is the offeree’s');
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bAnswer = get(clientB);
+      const accepted = await up(clientB, bAnswer, withEvents(bAnswer, [...bAnswer.record.game.events, 'A']));
+      assert(accepted.view.cube.value === 2 && accepted.view.cube.owner === 'b'
+        && accepted.pendingActor === creatorId,
+        'the accept doubles the cube, hands it to the accepter, and returns the action to the offerer');
+      // White rolls — the roll is its own upload, and it binds.
+      await clientA.pollGroupGame('g', 'backgammon');
+      const aRoll = get(clientA);
+      const rolled = await up(clientA, aRoll, withEvents(aRoll, [...aRoll.record.game.events, 'r45']));
+      assert(rolled.view.pendingDice?.join() === '4,5' && rolled.pendingActor === creatorId,
+        'the recorded roll stands in the file, the turn still White’s to play');
+      let err = null;
+      try {
+        await up(clientA, rolled, withEvents(rolled, playTurn(rolled.record.game.events, [4, 6])));
+      } catch (e) { err = e; }
+      assert(err?.code === 'game_invalid_local',
+        'a turn naming other dice than the recorded roll never stages — the roll cannot be re-rolled');
+      err = null;
+      try {
+        await up(clientA, rolled, withEvents(rolled, [...rolled.record.game.events, 'r33']));
+      } catch (e) { err = e; }
+      assert(err?.code === 'game_invalid_local', 'a second roll over a standing roll never stages');
+      const afterTurn = await up(clientA, rolled, withEvents(rolled, playTurn(rolled.record.game.events)));
+      assert(afterTurn.pendingActor === selfId, 'the played turn passes the action to Self');
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bTurn = get(clientB);
+      const offered2 = await up(clientB, bTurn, withEvents(bTurn, [...bTurn.record.game.events, 'D']));
+      assert(offered2.pendingActor === creatorId, 'Self (the cube’s owner) offers again; White answers');
+      await clientA.pollGroupGame('g', 'backgammon');
+      const aAnswer = get(clientA);
+      const finEvents1 = [...aAnswer.record.game.events, 'R'];
+      const folded1 = foldFinishedBgGame(aAnswer.record, finEvents1, '2026-12-30T17:30:00.000Z');
+      const end1 = await up(clientA, aAnswer, folded1);
+      const drive1 = files.get('g-extra_3').data;
+      assert(end1.record.game === null && drive1.match.score.b === 2 && drive1.match.gamesPlayed === 1
+        && drive1.lastGame.kind === 'double-refused' && drive1.lastGame.points === 2
+        && drive1.lastGame.events.join('|') === finEvents1.join('|')
+        && drive1.stats[selfId].won === 1 && drive1.stats[selfId].points === 2
+        && drive1.stats[creatorId].lost === 1 && drive1.stats[creatorId].points === -2,
+        'the refusal folds in the same upload: 2 points net — Self +2, the Creator −2 — the transcript retained on the stub');
+
+      // Game 2 is the Crawford game (Self at matchpoint): the
+      // cube is dead in it, and White’s concession ends the match.
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bBetween = get(clientB);
+      assert(bBetween.state === 'ok' && bBetween.record.stats[creatorId].points === -2
+        && bBetween.record.stats[selfId].points === 2,
+        'the negative tally installs on the other client as a standing record, not a freeze');
+      const match2 = { ...bBetween.record.match, crawfordUsed: true };
+      const game2 = { id: 'b2', matchId: 'm1', events: ['C', 'o54'] };
+      const created2 = await up(clientB, bBetween, { ...bBetween.record, match: match2, game: game2 });
+      assert(created2.view.crawford === true && created2.pendingActor === creatorId,
+        'the Crawford game arms on creation: C in the transcript, White (5 over 4) to open');
+      err = null;
+      try {
+        await up(clientA, created2, withEvents(created2, [...created2.record.game.events, 'D']));
+      } catch (e) { err = e; }
+      assert(err?.code === 'game_invalid_local', 'a double in the Crawford game never stages — the cube is dead');
+      await clientA.pollGroupGame('g', 'backgammon');
+      const aCraw = get(clientA);
+      const afterOpen2 = await up(clientA, aCraw, withEvents(aCraw, playTurn(['C', 'o54'])));
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bTurn2 = get(clientB);
+      const bRolled = await up(clientB, bTurn2, withEvents(bTurn2, [...bTurn2.record.game.events, 'r62']));
+      const afterTurn2 = await up(clientB, bRolled, withEvents(bRolled, playTurn(bRolled.record.game.events)));
+      assert(afterTurn2.pendingActor === creatorId, 'the Crawford game plays on, cube dead');
+      await clientA.pollGroupGame('g', 'backgammon');
+      const aTurn2 = get(clientA);
+      const finEvents2 = [...aTurn2.record.game.events, 'S'];
+      const folded2 = foldFinishedBgGame(aTurn2.record, finEvents2, '2026-12-30T17:45:00.000Z');
+      const end2 = await up(clientA, aTurn2, folded2);
+      const drive2 = files.get('g-extra_3').data;
+      assert(end2.record.match.over === true && drive2.match.winner === selfId
+        && drive2.matchStats[selfId].won === 1 && drive2.matchStats[selfId].played === 1
+        && drive2.matchStats[creatorId].lost === 1
+        && drive2.stats[selfId].played === 2 && drive2.stats[selfId].won === 2 && drive2.stats[selfId].points === 3
+        && drive2.stats[creatorId].played === 2 && drive2.stats[creatorId].lost === 2
+        && drive2.stats[creatorId].points === -3
+        && drive2.lastGame.id === 'b2' && drive2.lastGame.kind === 'resigned',
+        'the match fold: winner by member id, match tallies and game tallies moved in the one upload');
+      assert(groupBgResultKind(end2.record, selfId) === 'win' && groupBgResultKind(end2.record, creatorId) === 'loss',
+        'the result kind is the viewer’s: the winner wins, the loser loses');
+      stateMod.sharing = clientB;
+      await clientB.pollGroupGame('g', 'backgammon');
+      assert(groupYourMoveGames(groupObj, selfId).length === 0
+        && groupYourMoveGames(groupObj, creatorId).length === 0,
+        'between matches, the your-move surface is quiet for both');
+      // A retry of the terminal upload is tip-checked away — the
+      // match cannot fold twice.
+      err = null;
+      try { await up(clientA, aTurn2, folded2); } catch (e) { err = e; }
+      assert(err?.code === 'game_tip_moved' && files.get('g-extra_3').data.stats[selfId].played === 2,
+        'the same fold cannot land twice: the match folded exactly once');
+      // The new match swaps the colours (D3): Self holds White
+      // now, the tallies carry over, the stub still stands.
+      await clientA.pollGroupGame('g', 'backgammon');
+      const aBetween = get(clientA);
+      const match3 = { id: 'm2', length: 3, players: { w: selfId, b: creatorId },
+        score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+      const remade = await up(clientA, aBetween, { ...aBetween.record, match: match3,
+        game: { id: 'b3', matchId: 'm2', events: ['o36'] } });
+      assert(remade.record.match.players.w === selfId && remade.pendingActor === creatorId
+        && remade.record.matchStats[selfId].played === 1 && remade.record.lastGame.id === 'b2',
+        'the new match swaps colours: Self holds White, the first turn is the new Black’s');
+      // Abandon: the match is the actor’s to clear, and only
+      // theirs. Self does not hold the action in the new match
+      // (the roll-off gave it to the Creator), so Self’s abandon
+      // is refused and the match stands; the Creator’s lands in
+      // one upload — stub and both tallies untouched, the
+      // abandoned match counting nothing more.
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bRemade = get(clientB);
+      err = null;
+      try { await up(clientB, bRemade, { ...bRemade.record, match: null, game: null }); }
+      catch (e) { err = e; }
+      assert(err?.code === 'game_not_your_turn' && files.get('g-extra_3').data.match.id === 'm2',
+        'an abandon on the opponent’s action is refused — the match stands');
+      const aRemade = get(clientA);
+      const abandonedDrive = await up(clientA, aRemade, { ...aRemade.record, match: null, game: null });
+      const driveAb = files.get('g-extra_3').data;
+      assert(abandonedDrive.record.match === null && driveAb.match === null && driveAb.game === null
+        && driveAb.lastGame.id === 'b2'
+        && driveAb.stats[selfId].played === 2 && driveAb.stats[selfId].won === 2 && driveAb.stats[selfId].points === 3
+        && driveAb.matchStats[selfId].played === 1 && driveAb.matchStats[selfId].won === 1,
+        'the actor’s abandon clears the match in one upload: the stub and the tallies stand byte-for-byte, the match counts nothing more');
+      // And a fresh match is either member’s to create from the
+      // cleared record — Self creates this one, colours swapped
+      // off the retained stub.
+      await clientB.pollGroupGame('g', 'backgammon');
+      const bCleared = get(clientB);
+      const match4 = { id: 'm3', length: 3, players: { w: selfId, b: creatorId },
+        score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+      const remade2 = await up(clientB, bCleared, { ...bCleared.record, match: match4,
+        game: { id: 'b4', matchId: 'm3', events: ['o36'] } });
+      assert(remade2.record.match.id === 'm3' && remade2.pendingActor === creatorId,
+        'a new match follows the abandon at once, created by the other member');
+      stateMod.sharing = null;
+    } finally {
+      for (const k of ['document', 'localStorage', 'window', 'addEventListener', 'fetch', 'setTimeout', 'clearTimeout']) {
+        if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+      }
+    }
+  });
+
+  await Promise.all(pendingAsyncTests);
+
+  test('group games P3 pane: orientation, the offer banner, the final board, the glide trigger', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const gb = await import(pathToFileURL(path.join(JS_DIR, 'group-backgammon.js')).href);
+    const games = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const { replayTranscript, legalPlays, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const { emptyGameFile, pendingActorOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { MASCOT_NAME } = await import(pathToFileURL(path.join(JS_DIR, 'announcements.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const groupOf = (rows) => ({ id: 'g', name: 'G', created_by: 'amy', members: rows });
+    const group = groupOf([member('amy', 'Amy'), member('bob', 'Bob')]);
+    const pair = ['amy', 'bob'];
+    const match = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const stateFor = (record) => {
+      const view = record.game ? replayTranscript(record.game.events) : null;
+      return { game: 'backgammon', fileKey: 'extra_3', state: 'ok', record, view,
+        tip: { id: record.game?.id ?? record.match.id, length: 0, last: null },
+        pendingActor: pendingActorOf('backgammon', record, view), fingerprint: null };
+    };
+    const recWith = (events) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(match), game: { id: 'b1', matchId: 'm1', events } });
+    let canned = stateFor(recWith(['o36', '36:24>18,24>21']));
+    const prevSharing = stateMod.sharing;
+    stateMod.sharing = { getAllGroups: () => [group], getGroupGame: () => canned };
+    try {
+      gc.setGroupGamesGame('backgammon');
+      // Amy to move, nothing rolled: her pane offers the roll,
+      // names her turn, and shows no banner.
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      const amyPane = gc.groupGamesHtml(group);
+      assert(amyPane.includes('group-bg-roll') && amyPane.includes('Your turn — roll the dice')
+        && amyPane.includes('bg-board') && !amyPane.includes('bg-offer-banner'),
+        'the side to move gets the roll on the board, her turn named, no banner');
+      // Bob waits, and his board is the same position from his
+      // side: a white stack low on Amy’s board stands high on his.
+      gc.setGroupGamesContext('g', member('bob', 'Bob'));
+      const bobPane = gc.groupGamesHtml(group);
+      assert(bobPane.includes('Waiting for Amy') && !bobPane.includes('group-bg-roll'),
+        'the waiting member is named the waiter, with no roll offered');
+      // Abandon match rides the same gate as the concede flag:
+      // enabled for the holder of the action, disabled for the
+      // member waiting on it.
+      assert(amyPane.includes('data-action="group-bg-abandon">') && amyPane.includes('Abandon match'),
+        'the holder of the action gets an enabled Abandon match in the match card');
+      assert(bobPane.includes('data-action="group-bg-abandon" disabled'),
+        'the waiting member’s Abandon match renders disabled — the action is not theirs');
+      const viewA = replayTranscript(['o36', '36:24>18,24>21']);
+      const xyA = games.bgStackXY(viewA.state, 'w', 5, 0);
+      assert(amyPane.includes(`cx="${xyA.cx}" cy="${xyA.cy}"`),
+        'Amy’s board paints her home-board stack where the shared geometry puts it');
+      const dispB = ['o63', '63:24>18,24>21'];
+      const viewB = replayTranscript(dispB);
+      const xyB = games.bgStackXY(viewB.state, 'w', 18, 0);
+      assert(bobPane.includes(`cx="${xyB.cx}" cy="${xyB.cy}"`) && xyB.cy !== xyA.cy,
+        'Bob’s board paints the same white checkers on the flipped point — orientation is the viewer’s');
+      // The cube offer: a banner for the offeree only, inline —
+      // the offerer sees the waiting line instead.
+      canned = stateFor(recWith(['o36', '36:24>18,24>21', 'D']));
+      const bobOffer = gc.groupGamesHtml(group);
+      assert(bobOffer.includes('bg-offer-banner') && bobOffer.includes('group-bg-cube-accept')
+        && bobOffer.includes('group-bg-cube-refuse') && bobOffer.includes('Amy offers a double'),
+        'the offeree gets the inline offer banner with both answers');
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      const amyOffer = gc.groupGamesHtml(group);
+      assert(!amyOffer.includes('bg-offer-banner') && amyOffer.includes('Your double is on the table'),
+        'the offerer gets no banner — the offer is theirs, the wait is stated');
+      assert(bobOffer.includes('data-action="group-bg-abandon" disabled')
+        && amyOffer.includes('data-action="group-bg-abandon" disabled'),
+        'a standing offer disables Abandon match for both — the offeree answers, the offerer waits');
+      // Between games: the retained stub holds the final board
+      // beside the next-game action and the result.
+      const finEvents = ['o36', '36:24>18,24>21', 'S'];
+      canned = stateFor({ ...emptyGameFile('backgammon', pair),
+        match: { ...structuredClone(match), score: { w: 0, b: 1 }, gamesPlayed: 1 },
+        game: null,
+        lastGame: { id: 'b1', winner: 'bob', points: 1, kind: 'resigned', ended_at: '2026-12-30T16:00:00.000Z',
+          players: { w: 'amy', b: 'bob' }, events: finEvents },
+        stats: { amy: { played: 1, won: 0, lost: 1, points: -1 }, bob: { played: 1, won: 1, lost: 0, points: 1 } } });
+      const between = gc.groupGamesHtml(group);
+      assert(between.includes('bg-board') && between.includes('group-bg-next-game')
+        && between.includes('You conceded — Bob wins 1 point'),
+        'between games: the final board stands from the retained transcript, the result and the next game beside it');
+      assert(between.includes('lost · -1 pts'),
+        'the net tally renders signed: the loser’s line shows the minus, no absolute value, no clamp');
+      assert(between.includes('data-action="group-bg-abandon">'),
+        'between games the abandon stands enabled beside Next game — the slot is either member’s');
+      // The glide trigger: exactly one new turn (a roll may ride
+      // with it) over the painted game.
+      const t1 = (() => { const v = replayTranscript(['o36']); const p = legalPlays(v.state, 'b', [3, 6])[0]; return `36:${stepsToNotation('b', p.steps)}`; })();
+      const base = ['o36', t1];
+      const rolledEv = [...base, 'r45'];
+      const t2 = (() => { const v = replayTranscript(rolledEv); const p = legalPlays(v.state, 'w', [4, 5])[0]; return `45:${stepsToNotation('w', p.steps)}`; })();
+      const glide = gb.groupBgGlideFor({ id: 'b1', events: base }, { id: 'b1', events: [...rolledEv, t2] });
+      assert(glide && glide.side === 'w' && glide.steps.length >= 1,
+        'a roll and its turn landing together glide the turn');
+      assert(gb.groupBgGlideFor({ id: 'b1', events: base }, { id: 'b1', events: rolledEv }) === null,
+        'a roll alone glides nothing — the dice simply appear');
+      assert(gb.groupBgGlideFor({ id: 'b1', events: base }, { id: 'b1', events: [...base, 'D'] }) === null,
+        'a cube event lands instantly');
+      assert(gb.groupBgGlideFor({ id: 'b1', events: base }, { id: 'b2', events: [...rolledEv, t2] }) === null,
+        'a different game lands instantly');
+      // Renderer parity: the parameterised label is the solo
+      // label when fed the solo pane’s own inputs.
+      const start = replayTranscript(['o36']).state;
+      for (const key of [0, 5, 'bar', 'off']) {
+        assert(games.bgCellAriaLabel(key, start)
+          === games.bgCellAriaLabelFor(key, start, { sel: null, isTarget: false, isCombined: false, oppName: MASCOT_NAME }),
+          `the shared cell label agrees with the solo one (${key})`);
+      }
+      assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/group-backgammon.js'"),
+        'the group backgammon module is precached');
+    } finally {
+      stateMod.sharing = prevSharing;
+    }
+  });
+
+  test('group games P3: the committed turn event takes its dice prefix from the canonical record', async () => {
+    if (!globalThis.document) globalThis.document = { addEventListener: () => {}, querySelectorAll: () => [] };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const gb = await import(pathToFileURL(path.join(JS_DIR, 'group-backgammon.js')).href);
+    const { replayTranscript, legalPlays, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const { emptyGameFile, pendingActorOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const pair = ['amy', 'bob'];
+    const match = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const recWith = (events) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(match), game: { id: 'b1', matchId: 'm1', events } });
+    // Compose exactly as the pane does: the seat's display
+    // replay deals the turn, its first legal play is the
+    // composition, and the committed event is built by the
+    // pane's own builder from the CANONICAL view — then judged
+    // by replaying it onto the canonical record and asking
+    // whose action follows.
+    const compose = (record, seat) => {
+      const view = replayTranscript(record.game.events);
+      const mySide = record.match.players.w === seat ? 'w' : 'b';
+      const dv = replayTranscript(gb.groupBgDisplayEvents(record.game.events, mySide));
+      const play = legalPlays(dv.state, 'w', dv.pendingDice)[0];
+      return { view, dv, play, ev: gb.groupBgTurnEvent(view, play.steps) };
+    };
+    const lands = (record, ev, nextActor) => {
+      const next = { ...record, game: { ...record.game, events: [...record.game.events, ev] } };
+      const nv = replayTranscript(next.game.events);
+      return !!nv && pendingActorOf('backgammon', next, nv) === nextActor;
+    };
+    // White wins the roll-off (o42): Amy holds the action, and
+    // her display dice are already the canonical order.
+    {
+      const rec = recWith(['o42']);
+      assert(pendingActorOf('backgammon', rec, replayTranscript(rec.game.events)) === 'amy',
+        'o42: the action is the white seat’s — the black seat composes nothing');
+      const { dv, ev } = compose(rec, 'amy');
+      assert(String(dv.pendingDice) === '4,2' && ev.startsWith('42:'),
+        'o42: Amy’s committed prefix is the roll-off in record order (42)');
+      assert(lands(rec, ev, 'bob'), 'o42: Amy’s opening turn replays and hands the action to Bob');
+    }
+    // Black wins the roll-off (o24): Bob holds the action, but
+    // his display replay dealt the dice swapped — the prefix
+    // must still be the canonical 24, or the replay refuses
+    // the turn and it dies unbuilt (the shipped dead end).
+    {
+      const rec = recWith(['o24']);
+      assert(pendingActorOf('backgammon', rec, replayTranscript(rec.game.events)) === 'bob',
+        'o24: the action is the black seat’s — the white seat composes nothing');
+      const { dv, play, ev } = compose(rec, 'bob');
+      assert(String(dv.pendingDice) === '4,2',
+        'o24: Bob’s display dice stand swapped (4,2) — the order his composition walked');
+      assert(ev.startsWith('24:'),
+        'o24: the committed prefix is the canonical order (24), not the display order');
+      assert(lands(rec, ev, 'amy'), 'o24: Bob’s opening turn replays and hands the action to Amy');
+      const displayBuilt = `42:${stepsToNotation('w', play.steps)}`;
+      assert(replayTranscript(['o24', displayBuilt]) === null,
+        'o24: the display-built event (42 prefix) replays to nothing — the pin catches the shipped bug');
+    }
+    // An r-bound turn from the black seat: the roll event is
+    // the mover’s own and never swaps, so the canonical
+    // pending dice are the order the composition walked, and
+    // the same builder path serves it unchanged.
+    {
+      const opening = compose(recWith(['o42']), 'amy').ev;
+      const rec = recWith(['o42', opening, 'r35']);
+      const view = replayTranscript(rec.game.events);
+      assert(view.turn === 'b' && String(view.pendingDice) === '3,5',
+        'r35: the canonical record binds Bob to the rolled dice in rolled order');
+      const { dv, ev } = compose(rec, 'bob');
+      assert(String(dv.pendingDice) === '3,5' && ev.startsWith('35:'),
+        'r35: Bob’s committed prefix is the rolled dice (35), display and canonical in agreement');
+      assert(lands(rec, ev, 'amy'), 'r35: Bob’s regular turn replays and hands the action to Amy');
+    }
+    assert(gb.groupBgTurnEvent(null, []) === null && gb.groupBgTurnEvent({ pendingDice: null }, []) === null,
+      'with no standing roll on the canonical view, no turn event is built');
+  });
+
+  test('group games: a composed backgammon turn waits for Validate, and Cancel discards it locally', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const gb = await import(pathToFileURL(path.join(JS_DIR, 'group-backgammon.js')).href);
+    const { replayTranscript, legalPlays, applyStep, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const { emptyGameFile, pendingActorOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+
+    // The Cancel reset, pinned where it is written (the pure
+    // helper the action applies): the working turn rebuilt
+    // from its own base, the composed steps gone.
+    const mkWork = (view) => ({
+      dice: view.pendingDice, base: view.state, state: view.state,
+      plays: legalPlays(view.state, 'w', view.pendingDice), steps: [],
+    });
+    const stepOnce = (work) => {
+      const longest = work.plays.reduce((a, p) => (p.steps.length > (a?.steps.length || 0) ? p : a), null);
+      const step = longest.steps[work.steps.length];
+      return { ...work,
+        plays: work.plays.filter(p => {
+          const st = p.steps[work.steps.length];
+          return st && st.from === step.from && st.to === step.to;
+        }),
+        steps: [...work.steps, step],
+        state: applyStep(work.state, 'w', step) };
+    };
+    {
+      // One step of a two-dice turn (the o24 opening, composed
+      // on Bob's display board as the pane composes it).
+      const dv = replayTranscript(gb.groupBgDisplayEvents(['o24'], 'b'));
+      let work = mkWork(dv);
+      work = stepOnce(work);
+      assert(work.steps.length === 1, 'the fixture composition holds one step');
+      const reset = gb.groupBgResetWork(work);
+      assert(reset && reset.steps.length === 0 && reset.state === work.base && reset.base === work.base
+        && reset.dice === work.dice
+        && reset.plays.length === legalPlays(work.base, 'w', work.dice).length,
+        'cancel after one step restores the post-roll position — base, dice and the full play set');
+      assert(gb.groupBgResetWork(reset) === null && gb.groupBgResetWork(null) === null,
+        'with no composed step there is nothing to discard');
+    }
+    {
+      // Three steps into a doubles composition (r66 standing
+      // after Black's opening turn): the same reset.
+      const open = legalPlays(replayTranscript(['o36']).state, 'b', [3, 6])[0];
+      const events = ['o36', `36:${stepsToNotation('b', open.steps)}`, 'r66'];
+      const view = replayTranscript(events);
+      assert(view && view.turn === 'w' && String(view.pendingDice) === '6,6',
+        'the fixture stands at a doubles roll for White');
+      let work = mkWork(view);
+      assert(work.plays.some(p => p.steps.length === 4), 'the doubles fixture offers a four-step play');
+      work = stepOnce(stepOnce(stepOnce(work)));
+      assert(work.steps.length === 3, 'the fixture composition holds three of the four steps');
+      const reset = gb.groupBgResetWork(work);
+      assert(reset && reset.steps.length === 0 && reset.state === work.base
+        && reset.plays.length === legalPlays(work.base, 'w', work.dice).length,
+        'cancel inside a doubles composition restores the post-roll position whole');
+    }
+
+    // The pane renders neither control before a step is
+    // composed — and none once the turn stands in the record:
+    // the cluster exists only over a live composition (the
+    // harness drives the taps that raise it).
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const group = { id: 'g', name: 'G', created_by: 'amy', members: [member('amy', 'Amy'), member('bob', 'Bob')] };
+    const pair = ['amy', 'bob'];
+    const match = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const stateFor = (record) => {
+      const view = record.game ? replayTranscript(record.game.events) : null;
+      return { game: 'backgammon', fileKey: 'extra_3', state: 'ok', record, view,
+        tip: { id: record.game?.id ?? record.match.id, length: 0, last: null },
+        pendingActor: pendingActorOf('backgammon', record, view), fingerprint: null };
+    };
+    const recWith = (events) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(match), game: { id: 'b1', matchId: 'm1', events } });
+    let canned = stateFor(recWith(['o42']));
+    const prevSharing = stateMod.sharing;
+    stateMod.sharing = { getAllGroups: () => [group], getGroupGame: () => canned };
+    try {
+      gc.setGroupGamesGame('backgammon');
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      const fresh = gc.groupGamesHtml(group);
+      assert(!fresh.includes('group-bg-cancel-turn') && !fresh.includes('group-bg-validate'),
+        'a standing roll with nothing composed renders no Cancel and no Validate');
+      assert(!fresh.includes('bg-combined-ring'),
+        'with nothing selected, no combined ring is offered — combined offers are scoped to the selection, as solo’s are');
+      const opening = legalPlays(replayTranscript(['o42']).state, 'w', [4, 2])[0];
+      canned = stateFor(recWith(['o42', `42:${stepsToNotation('w', opening.steps)}`]));
+      gc.setGroupGamesContext('g', member('bob', 'Bob'));
+      const waiting = gc.groupGamesHtml(group);
+      assert(!waiting.includes('group-bg-cancel-turn') && !waiting.includes('group-bg-validate'),
+        'once the turn stands in the record, the waiting pane renders no composition controls');
+    } finally {
+      stateMod.sharing = prevSharing;
+      // The render above started Amy's (empty) composition in
+      // the module — leave the pane as the test found it, or
+      // the next pane test inherits a standing _work and loses
+      // its Roll button to it.
+      gb.resetGroupBgInteraction();
+    }
+
+    // The wiring: both actions are delegation cases and window
+    // exports, and Validate's label resolves in all three
+    // languages (Cancel rides the standing common key).
+    const delegation = fs.readFileSync(path.join(JS_DIR, 'delegation.js'), 'utf-8');
+    assert(delegation.includes("case 'group-bg-validate': callWindow('groupBgValidate'")
+      && delegation.includes("case 'group-bg-cancel-turn': callWindow('groupBgCancelTurn'"),
+      'both composition actions are explicit delegation cases');
+    const paneSrc = fs.readFileSync(path.join(JS_DIR, 'group-backgammon.js'), 'utf-8');
+    assert(paneSrc.includes('window.groupBgValidate = groupBgValidate')
+      && paneSrc.includes('window.groupBgCancelTurn = groupBgCancelTurn')
+      && paneSrc.includes('data-action="group-bg-validate"') && paneSrc.includes('data-action="group-bg-cancel-turn"'),
+      'the pane exports both actions and renders both controls');
+    // The pair are icons, not words — the Roll pattern: a
+    // jump-back arrow for Cancel, a tick for Validate, each
+    // button's localized word riding as aria-label + title.
+    assert(paneSrc.includes('data-action="group-bg-cancel-turn" aria-label="${esc(t(\'common.cancel\'))}" title="${esc(t(\'common.cancel\'))}"')
+      && paneSrc.includes("lucideIcon('undo-2', 24, 'currentColor')"),
+      'Cancel is the undo-2 arrow, its word on aria-label and title');
+    assert(paneSrc.includes('data-action="group-bg-validate" aria-label="${esc(t(\'games.bg_validate\'))}" title="${esc(t(\'games.bg_validate\'))}"')
+      && paneSrc.includes("lucideIcon('check', 24, 'currentColor')"),
+      'Validate is the check tick, its word on aria-label and title');
+    assert(!paneSrc.includes('>${esc(t(\'common.cancel\'))}</button>')
+      && !paneSrc.includes('>${esc(t(\'games.bg_validate\'))}</button>'),
+      'no visible Cancel or Validate word remains on the buttons');
+    const styleCss = fs.readFileSync(STYLE_FILE, 'utf-8');
+    assert(styleCss.includes('.bg-board-action-go{background:var(--accent)}')
+      && !styleCss.includes('.bg-board-action-go{background:#c1272d}'),
+      'Validate wears the primary blue (--accent), not the board red');
+    for (const [lang, word] of [['en', 'Validate'], ['fr', 'Valider'], ['es', 'Validar']]) {
+      i18n.setLang(lang);
+      assert(i18n.t('games.bg_validate') === word, `Validate's label resolves in ${lang}`);
+    }
+    i18n.setLang('en');
+  });
+
+  test('group games: a backgammon composition runs while its roll upload is still in flight', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    if (!globalThis.window) globalThis.window = globalThis;
+    // Reduced motion lands every glide instantly, so a tap's
+    // step is composed synchronously — the suite's taps never
+    // wait out an animation.
+    const prevMatchMedia = globalThis.matchMedia;
+    globalThis.matchMedia = () => ({ matches: true });
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const gb = await import(pathToFileURL(path.join(JS_DIR, 'group-backgammon.js')).href);
+    const { replayTranscript, legalPlays, stepsToNotation } = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const { emptyGameFile, pendingActorOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+
+    // The Cancel reset carries the flight binding: a reset
+    // composition stands on the same travelling premise as the
+    // one it replaces.
+    {
+      const view = replayTranscript(['o42']);
+      const token = { promise: Promise.resolve('landed') };
+      const work = { dice: view.pendingDice, base: view.state, state: view.state,
+        plays: legalPlays(view.state, 'w', view.pendingDice),
+        steps: [{ from: 24, to: 18, die: 4 }], localRoll: null, flight: token };
+      const reset = gb.groupBgResetWork(work);
+      assert(reset && reset.flight === token && reset.steps.length === 0,
+        'the Cancel reset carries the composition’s flight binding onto the rebuilt work');
+    }
+
+    // The wiring, pinned where it is written: board input and
+    // Validate gate on the base flight, not on any flight; the
+    // commit chains; the failed roll suspends and restores.
+    const paneSrc = fs.readFileSync(path.join(JS_DIR, 'group-backgammon.js'), 'utf-8');
+    assert(paneSrc.includes('function _workOnBaseFlight()')
+      && paneSrc.includes('if (_sending && !_workOnBaseFlight()) return;'),
+      'board input and Validate refuse only a flight that is not the composition’s own base');
+    assert(paneSrc.includes('flight.promise.then(() => {'),
+      'a commit called mid-flight chains behind the base upload’s promise');
+    assert(paneSrc.includes('_suspendedWork = _work;')
+      && paneSrc.includes('if (flight && _suspendedWork) _suspendedWork.flight = flight;')
+      && paneSrc.includes('_suspendedWork = null;\n  _paintBgNow();'),
+      'a transport-failed roll suspends its composition, Retry rebinds it, Dismiss discards it');
+
+    // The behaviour, driven through the pane's own actions
+    // against a sharing stub whose upload the test holds open:
+    // the roll is cast, the upload hangs, and the composition
+    // must run anyway — with no second upload until the roll
+    // lands and the chained Validate commits the turn.
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const group = { id: 'g', name: 'G', created_by: 'amy', members: [member('amy', 'Amy'), member('bob', 'Bob')] };
+    const pair = ['amy', 'bob'];
+    const match = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const stateFor = (record) => {
+      const view = record.game ? replayTranscript(record.game.events) : null;
+      return { game: 'backgammon', fileKey: 'extra_3', state: 'ok', record, view,
+        tip: { id: record.game?.id ?? record.match.id, length: record.game?.events.length ?? 0, last: record.game?.events.at(-1) ?? null },
+        pendingActor: pendingActorOf('backgammon', record, view), fingerprint: null };
+    };
+    const recWith = (events) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(match), game: { id: 'b1', matchId: 'm1', events } });
+    // A game at Amy's roll point: the opening turns are played.
+    const openW = legalPlays(replayTranscript(['o42']).state, 'w', [4, 2])[0];
+    const afterW = replayTranscript(['o42', `42:${stepsToNotation('w', openW.steps)}`]);
+    const openB = legalPlays(afterW.state, 'b', [4, 2])[0];
+    const events = ['o42', `42:${stepsToNotation('w', openW.steps)}`, `42:${stepsToNotation('b', openB.steps)}`];
+    let canned = stateFor(recWith(events));
+    const uploads = [];
+    let gate = null;
+    const prevSharing = stateMod.sharing;
+    const prevRandom = Math.random;
+    stateMod.sharing = {
+      getAllGroups: () => [group],
+      getGroupGame: () => canned,
+      // Only the roll's upload is held open — the window the
+      // test lives in. Every later upload (the chained turn)
+      // lands at once: a promise left pending here would hold
+      // the pane's sending state into the next test's renders,
+      // as a genuinely hung upload should.
+      uploadGroupGame: (gid, game, record) => {
+        uploads.push(record);
+        if (!gate) {
+          return new Promise((resolve) => {
+            gate = { land: () => { canned = stateFor(record); resolve(canned); } };
+          });
+        }
+        canned = stateFor(record);
+        return Promise.resolve(canned);
+      },
+    };
+    try {
+      gc.setGroupGamesGame('backgammon');
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      Math.random = () => 0.4; // the cast is 3·3 — a doubles with a full four-step play
+      gb.groupBgRoll();
+      Math.random = prevRandom;
+      assert(uploads.length === 1 && gate, 'the roll uploads at once and hangs in flight');
+      assert(String(uploads[0].game.events) === String([...events, 'r33']),
+        'the in-flight upload carries exactly the roll');
+      const midFlight = gc.groupGamesHtml(group);
+      assert(!midFlight.includes('Sending…') && midFlight.includes('play your dice'),
+        'while the roll travels, the status is the composition’s, not “Sending…”');
+      // Compose the whole turn against the travelling roll,
+      // tapping as the pane's model is driven: a source tap
+      // only when the live selection is not already that
+      // source (a re-tap would clear it), then the step's
+      // destination.
+      const view = replayTranscript([...events, 'r33']);
+      const play = legalPlays(view.state, 'w', [3, 3]).find(p => p.steps.length === 4)
+        || legalPlays(view.state, 'w', [3, 3])[0];
+      const keyOf = (slot) => (slot === 24 ? 'bar' : slot === -1 ? 'off' : String(slot));
+      const selOf = (html) => {
+        const m = /aria-selected="true"[^>]*data-pt="([^"]+)"/.exec(html);
+        return m ? m[1] : null;
+      };
+      for (const step of play.steps) {
+        if (selOf(gc.groupGamesHtml(group)) !== keyOf(step.from)) gb.groupBgPoint(keyOf(step.from));
+        gb.groupBgPoint(keyOf(step.to));
+      }
+      assert(uploads.length === 1, 'the full composition uploads nothing — it is local');
+      const composed = gc.groupGamesHtml(group);
+      assert(composed.includes('group-bg-validate') && composed.includes('group-bg-cancel-turn'),
+        'the finishable composition offers Validate and Cancel mid-flight');
+      gb.groupBgValidate();
+      assert(uploads.length === 1, 'Validate mid-flight commits nothing yet — it chains');
+      gate.land();
+      await new Promise(r => setTimeout(r, 30));
+      assert(uploads.length === 2, 'once the roll lands, the chained commit uploads the turn');
+      assert(String(uploads[1].game.events) === String([...events, 'r33', `33:${stepsToNotation('w', play.steps)}`]),
+        'the file gains roll then turn, in order, exactly once each');
+      const settled = gc.groupGamesHtml(group);
+      assert(!settled.includes('Sending…') && settled.includes('Waiting for Bob'),
+        'both uploads settled: the pane is the waiting pane, no sending state left standing');
+    } finally {
+      stateMod.sharing = prevSharing;
+      Math.random = prevRandom;
+      globalThis.matchMedia = prevMatchMedia;
+      gb.resetGroupBgInteraction();
+    }
+  });
+
+  test('group games: race auto-play — eligibility on the pane’s own replay, the Hard choice through its builder, session-only wiring', async () => {
+    if (!globalThis.document) globalThis.document = { addEventListener: () => {}, querySelectorAll: () => [] };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const gb = await import(pathToFileURL(path.join(JS_DIR, 'group-backgammon.js')).href);
+    const bg = await import(pathToFileURL(path.join(JS_DIR, 'backgammon.js')).href);
+    const { emptyGameFile, pendingActorOf } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const pair = ['amy', 'bob'];
+    const match = { id: 'm1', length: 11, players: { w: 'amy', b: 'bob' },
+      score: { w: 0, b: 0 }, crawfordUsed: false, gamesPlayed: 0, over: false, winner: null };
+    const recWith = (events) => ({ ...emptyGameFile('backgammon', pair),
+      match: structuredClone(match), game: { id: 'b1', matchId: 'm1', events } });
+    // Stage positions by playing the engine against itself:
+    // both sides run for home (the legal play minimising the
+    // mover's pip count), the dice on a fixed cycle, until the
+    // snapshots the assertions need appear.
+    const DICE = [[6, 5], [3, 4], [2, 6], [5, 5], [1, 3], [4, 4], [6, 2], [3, 3], [5, 1], [2, 2], [6, 6], [4, 1], [1, 6], [3, 5]];
+    const greedyTurn = (view) => {
+      const plays = bg.legalPlays(view.state, view.turn, view.pendingDice);
+      let best = plays[0], bestKey = Infinity;
+      for (const p of plays) {
+        const key = bg.pipCount(p.state, view.turn) * 100 - p.state.off[view.turn];
+        if (key < bestKey) { bestKey = key; best = p; }
+      }
+      return `${view.pendingDice[0]}${view.pendingDice[1]}:${bg.stepsToNotation(view.turn, best.steps)}`;
+    };
+    const stepGame = (events, view, di) => {
+      if (view.pendingOffer) {
+        const next = [...events, 'A'];
+        return { events: next, view: bg.replayTranscript(next), di };
+      }
+      if (!view.pendingDice) {
+        const d = DICE[di % DICE.length];
+        const next = [...events, `r${d[0]}${d[1]}`];
+        return { events: next, view: bg.replayTranscript(next), di: di + 1 };
+      }
+      const next = [...events, greedyTurn(view)];
+      return { events: next, view: bg.replayTranscript(next), di };
+    };
+    let st = { events: ['o42'], view: bg.replayTranscript(['o42']), di: 0 };
+    let asym = null, race = null;
+    for (let guard = 0; guard < 600 && st.view?.status === 'playing' && !race; guard++) {
+      st = stepGame(st.events, st.view, st.di);
+      if (!st.view || st.view.status !== 'playing' || st.view.pendingDice) continue;
+      const rec = recWith(st.events);
+      const amyOk = gb.groupBgRaceEligible(rec, 'amy');
+      const bobOk = gb.groupBgRaceEligible(rec, 'bob');
+      if (amyOk && !bobOk && !asym) asym = [...st.events];
+      if (amyOk && bobOk) race = [...st.events];
+    }
+    assert(race, 'the staged game reaches a position that is a pure race for both seats');
+    assert(asym, 'the staged game passes a one-sided window: White home and separated while Black is still mid-board');
+    assert(gb.groupBgRaceEligible(recWith(asym), 'amy') === true && gb.groupBgRaceEligible(recWith(asym), 'bob') === false,
+      'eligibility is judged from the viewer’s own seat: the same position is a race for White and not yet for Black');
+    const raceRec = recWith(race);
+    assert(gb.groupBgRaceEligible(raceRec, 'amy') && gb.groupBgRaceEligible(raceRec, 'bob'),
+      'the two-sided race admits both seats');
+    assert(pendingActorOf('backgammon', raceRec, bg.replayTranscript(race)) === 'amy',
+      'the staged race stands with the action on Amy');
+    // The interleaved opening — armies in contact, the shape
+    // of a live game long before any race: no entry for
+    // either seat.
+    const opening = stepGame(['o42'], bg.replayTranscript(['o42']), 0).events;
+    assert(!gb.groupBgRaceEligible(recWith(opening), 'amy') && !gb.groupBgRaceEligible(recWith(opening), 'bob'),
+      'the interleaved opening admits neither seat — the entry stays hidden');
+    assert(!gb.groupBgRaceEligible(recWith(race), 'carol') && !gb.groupBgRaceEligible({ ...emptyGameFile('backgammon', pair) }, 'amy'),
+      'no game, no eligibility; a non-player is never eligible');
+    // Play the race out: a finished game admits no one — the
+    // mode ends with the game.
+    let fin = { events: [...race], view: bg.replayTranscript(race), di: st.di };
+    for (let guard = 0; guard < 600 && fin.view?.status === 'playing'; guard++) fin = stepGame(fin.events, fin.view, fin.di);
+    assert(fin.view?.status === 'over', 'the staged race plays out to a finish');
+    assert(!gb.groupBgRaceEligible(recWith(fin.events), 'amy') && !gb.groupBgRaceEligible(recWith(fin.events), 'bob'),
+      'a finished game is no one’s race');
+    // The driver's own composition, at engine level: for the
+    // seat to move, the Hard choice on that seat's display
+    // replay, committed through the pane's canonical builder —
+    // the event replays and hands the action over, for both
+    // seats in turn. The black seat is the v2.66.1 case: its
+    // display dice may stand swapped against the record, and
+    // only the canonical builder keeps the turn legal.
+    const autoTurn = (events, seat, dice) => {
+      const withRoll = [...events, `r${dice[0]}${dice[1]}`];
+      const view = bg.replayTranscript(withRoll);
+      const dv = bg.replayTranscript(gb.groupBgDisplayEvents(withRoll, seat === 'amy' ? 'w' : 'b'));
+      const play = bg.botChoosePlay(dv.state, 'w', dv.pendingDice, 3);
+      const ev = gb.groupBgTurnEvent(view, play.steps);
+      return { events: [...withRoll, ev], ev };
+    };
+    const t1 = autoTurn(race, 'amy', [6, 3]);
+    assert(/^63:/.test(t1.ev), 'Amy’s auto turn is an ordinary turn event on her roll');
+    assert(pendingActorOf('backgammon', recWith(t1.events), bg.replayTranscript(t1.events)) === 'bob',
+      'Amy’s auto turn replays and hands the action to Bob');
+    const t2 = autoTurn(t1.events, 'bob', [5, 2]);
+    assert(/^52:/.test(t2.ev), 'Bob’s auto turn is an ordinary turn event on his roll');
+    assert(pendingActorOf('backgammon', recWith(t2.events), bg.replayTranscript(t2.events)) === 'amy',
+      'Bob’s auto turn — composed from his swapped seat — replays and hands the action back');
+    assert(!JSON.stringify(recWith(t2.events)).includes('auto'),
+      'nothing of the mode reaches the record: an auto-played transcript is ordinary r/turn events');
+    // The wiring: solo's strings, the pane's own machinery,
+    // the failure halt, the session-only flag.
+    const gbg = jsFiles['group-backgammon.js'];
+    assert(gbg.includes("botChoosePlay(work.base, 'w', work.dice, 3)"),
+      'the driver composes through botChoosePlay at Hard on the working turn’s base');
+    assert(gbg.includes('function _autoCommit() {\n  groupBgValidate();\n}') && gbg.includes('_glideSteps(before, play.steps'),
+      'the composed turn glides, then commits through the Validate action — the one commit trigger a composition has');
+    assert(gbg.includes('data-action="group-bg-auto"') && gbg.includes('data-action="group-bg-auto-stop"'),
+      'the entry and Stop buttons render in the pane');
+    assert(gbg.includes('groupBgRaceEligible(record, _ctx.memberId)') && gbg.includes('groupBgRaceEligible(s.record, _ctx.memberId)'),
+      'the entry, the driver and the stop conditions all read the one eligibility derivation');
+    assert(gbg.includes('if (_auto && !opts.quiet) _stopAuto();'),
+      'a failed upload halts the driver — the failed bar is left to the user, never a silent retry');
+    assert(gbg.includes('String(_work.dice) !== String(dv.pendingDice)'),
+      'the driver composes only on the standing roll’s own work — a composition left over from another position is never driven');
+    assert(gbg.includes('let _auto = false;') && !jsFiles['group-games.js'].includes('_auto'),
+      'the mode is pane session state — the record layer never sees it');
+    assert(jsFiles['delegation.js'].includes("case 'group-bg-auto'") && jsFiles['delegation.js'].includes("case 'group-bg-auto-stop'"),
+      'delegation routes both auto-play actions');
+    assert(gbg.includes("t('games.bg_auto_status')") && gbg.includes("t('games.bg_auto_play')") && gbg.includes("t('games.bg_auto_stop')"),
+      'the mode speaks with solo’s strings — no new keys');
+  });
+
+  test('group games P4 engine: the tarot fold, the recomputed concession stake, the replay-proven stub', async () => {
+    const { canonicalizeGameFile, foldTarotRecord, emptyGameFile } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTarot, tarotLegalPlays, tarotEncodeCard, tarotThreshold } = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const T0 = '2026-12-31T01:00:00.000Z';
+    const pair = ['amy', 'bob'];
+    const gameOf = (plays, over = {}) => ({ id: 't1', players: { w: 'amy', b: 'bob' }, seed: 424242, starter: 'w',
+      plays, status: 'playing', matchPoints: null, conceded_by: null, ...over });
+    const grow = (plays, n) => {
+      let p = plays;
+      while (p.length < n) {
+        const v = replayTarot({ seed: 424242, starter: 'w', plays: p });
+        p += tarotEncodeCard(tarotLegalPlays(v, v.turn)[0].card);
+      }
+      return p;
+    };
+    const full = grow('', 78);
+    const fullView = replayTarot({ seed: 424242, starter: 'w', plays: full });
+    assert(fullView.over && fullView.matchPoints !== 0, 'the fixture game plays out to a scored finish');
+
+    // The natural finish: canonical only with the replayed score.
+    const overRec = { ...emptyGameFile('tarot', pair),
+      game: gameOf(full, { status: 'over', matchPoints: fullView.matchPoints }) };
+    assert(canonicalizeGameFile('tarot', overRec) !== null, 'a finished game with its replayed score canonicalizes');
+    assert(canonicalizeGameFile('tarot', { ...overRec,
+      game: { ...overRec.game, matchPoints: fullView.matchPoints + 1 } }) === null,
+      'a finished game whose score disagrees with the replay is refused');
+
+    // The concession: the stake is recomputed from the taken
+    // tallies at that moment — 10 plus the winner’s margin over
+    // the winner’s own threshold, floored at 10 — and a record
+    // whose number disagrees is refused (§3.7).
+    const mid = grow('', 12);
+    const midView = replayTarot({ seed: 424242, starter: 'w', plays: mid });
+    const conceder = midView.turn, winnerSide = conceder === 'w' ? 'b' : 'w';
+    const stake = 10 + Math.max(0, midView.taken[winnerSide].points - tarotThreshold(midView.taken[winnerSide].bouts));
+    const signed = winnerSide === 'w' ? stake : -stake;
+    const concededGame = gameOf(mid, { status: 'conceded', conceded_by: conceder, matchPoints: signed });
+    const concededRec = { ...emptyGameFile('tarot', pair), game: concededGame };
+    assert(canonicalizeGameFile('tarot', concededRec)?.record.game.matchPoints === signed,
+      'a concession carrying the recomputed stake canonicalizes');
+    assert(canonicalizeGameFile('tarot', { ...concededRec, game: { ...concededGame, matchPoints: signed + 1 } }) === null,
+      'a forged concession stake is refused — the number is proven, not trusted');
+    assert(canonicalizeGameFile('tarot', { ...concededRec, game: { ...concededGame, matchPoints: -signed } }) === null,
+      'a concession stake signed from the wrong seat is refused');
+    assert(canonicalizeGameFile('tarot', { ...concededRec, game: { ...concededGame, conceded_by: null } }) === null,
+      'a concession that names no conceder is refused');
+    assert(canonicalizeGameFile('tarot', { ...concededRec, game: { ...concededGame, status: 'playing', matchPoints: null } }) === null,
+      'a live game carrying a conceder is refused');
+
+    // The fold: stats exactly once, signed points, and the stub
+    // retains the whole transcript — seed, starter, seats, plays.
+    const folded = foldTarotRecord(overRec, fullView, T0);
+    const winnerId = fullView.winner === 'draw' ? 'draw' : overRec.game.players[fullView.winner];
+    assert(folded && folded.game === null && folded.lastGame.winner === winnerId
+      && folded.lastGame.matchPoints === fullView.matchPoints
+      && folded.lastGame.plays === full && folded.lastGame.seed === 424242 && folded.lastGame.starter === 'w'
+      && folded.lastGame.players.w === 'amy' && !('conceded_by' in folded.lastGame),
+      'the fold retains the full transcript on the stub — the tarot stub is replay-provable');
+    const loserId = winnerId === 'amy' ? 'bob' : 'amy';
+    assert(folded.stats.amy.played === 1 && folded.stats.bob.played === 1
+      && folded.stats[winnerId].won === 1 && folded.stats[winnerId].points === Math.abs(fullView.matchPoints)
+      && folded.stats[loserId].lost === 1 && folded.stats[loserId].points === -Math.abs(fullView.matchPoints),
+      'the fold moves both tallies once, points signed — the loser’s line goes negative');
+    assert(canonicalizeGameFile('tarot', folded) !== null, 'the folded record re-reads as a record');
+    assert(foldTarotRecord({ ...emptyGameFile('tarot', pair), game: gameOf(mid) }, midView, T0) === null,
+      'no fold for a game still running');
+
+    // The stub is judged by its transcript: winner, score and
+    // concession all re-derived; a legacy stub stands without one.
+    assert(canonicalizeGameFile('tarot', { ...folded, lastGame: { ...folded.lastGame, winner: loserId } }) === null,
+      'a stub naming the loser as winner is refused — the transcript is the judge');
+    assert(canonicalizeGameFile('tarot', { ...folded, lastGame: { ...folded.lastGame, matchPoints: folded.lastGame.matchPoints + 1 } }) === null,
+      'a stub whose score disagrees with its transcript is refused');
+    assert(canonicalizeGameFile('tarot', { ...folded, lastGame: { ...folded.lastGame, plays: full.slice(0, 77) } }) === null,
+      'a stub whose transcript stops short of the finish is refused');
+    assert(canonicalizeGameFile('tarot', { ...folded,
+      lastGame: { id: 't0', winner: 'amy', matchPoints: 14, ended_at: T0 } }) !== null,
+      'a pre-retention stub (no transcript) stays valid');
+    const concededFold = foldTarotRecord(concededRec, midView, T0);
+    assert(concededFold && concededFold.lastGame.conceded_by === conceder
+      && concededFold.lastGame.winner === concededRec.game.players[winnerSide]
+      && concededFold.lastGame.matchPoints === signed && concededFold.lastGame.plays === mid
+      && concededFold.stats[concededRec.game.players[winnerSide]].points === stake
+      && concededFold.stats[concededRec.game.players[conceder]].points === -stake,
+      'the concession fold: conceder named, stake folded signed, transcript retained');
+    assert(canonicalizeGameFile('tarot', concededFold) !== null,
+      'the conceded stub proves itself by replay plus the stake recomputation');
+    assert(canonicalizeGameFile('tarot', { ...concededFold, lastGame: { ...concededFold.lastGame, conceded_by: undefined } }) === null,
+      'a conceded stub that drops its conceder is refused');
+    assert(canonicalizeGameFile('tarot', { ...concededFold,
+      lastGame: { id: 't9', winner: 'amy', matchPoints: 12, ended_at: T0, conceded_by: 'w' } }) === null,
+      'a conceder without the transcript that proves the stake is refused');
+  });
+
+  test('group games P4 engine: tarot transitions are judged from day one', async () => {
+    const { createGroupGames, emptyGameFile, foldTarotRecord } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTarot, tarotLegalPlays, tarotEncodeCard } = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const T0 = '2026-12-31T01:10:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const entry = { group };
+    const store = new Map();
+    const mkEngine = (myId) => {
+      const engine = createGroupGames({
+        entry: () => entry,
+        me: async () => group.members.find(m => m.member_id === myId) || null,
+        myId: () => myId,
+        flush: async (groupId, fileKey) => {
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        },
+        emit: () => {},
+      });
+      return engine;
+    };
+    const amy = mkEngine('amy'), bob = mkEngine('bob');
+    const seed = 777001;
+    const gameOf = (plays, over = {}) => ({ id: 't1', players: { w: 'amy', b: 'bob' }, seed, starter: 'w',
+      plays, status: 'playing', matchPoints: null, conceded_by: null, ...over });
+    const recOf = (game, extra = {}) => ({ ...emptyGameFile('tarot', pair), game, ...extra });
+    const viewOf = (plays) => replayTarot({ seed, starter: 'w', plays });
+    const nextChar = (plays) => { const v = viewOf(plays); return tarotEncodeCard(tarotLegalPlays(v, v.turn)[0].card); };
+    const refused = async (engine, record, baseTip, code = 'game_not_your_turn') => {
+      let err = null;
+      try { await engine.uploadGroupGame('g', 'tarot', record, { baseTip }); } catch (e) { err = e; }
+      assert(err?.code === code, `the write is refused (${code}) — got ${err?.code || 'no refusal'}`);
+    };
+    const start = amy.getGroupGame('g', 'tarot');
+    // A creation is pristine: no plays yet, tallies carried.
+    await refused(amy, recOf(gameOf(nextChar('') + nextChar(nextChar('')))), start.tip);
+    await refused(amy, recOf(gameOf(''), { stats: { amy: { played: 1, won: 0, lost: 0, drawn: 0, points: 0 },
+      bob: { played: 0, won: 0, lost: 0, drawn: 0, points: 0 } } }), start.tip);
+    assert(!store.has('extra_4'), 'the refused creations never reached the file');
+    const created = await amy.uploadGroupGame('g', 'tarot', recOf(gameOf('')), { baseTip: start.tip });
+    assert(created.record.game.plays === '' && created.pendingActor === 'amy',
+      'the honest creation lands; the starter’s seat holds the first action');
+    // An ordinary action appends exactly one card, nothing else.
+    const one = nextChar('');
+    await refused(bob, recOf(gameOf(one)), created.tip); // not Bob’s turn
+    const afterOne = await amy.uploadGroupGame('g', 'tarot', recOf(gameOf(one)), { baseTip: created.tip });
+    const two = one + nextChar(one);
+    await refused(bob, recOf(gameOf(two + nextChar(two))), afterOne.tip); // two cards at once
+    // A rewritten transcript: a different legal opening and its
+    // legal follow-up — canonical on its own, but not the one
+    // card the standing game allows next.
+    const altFirst = tarotEncodeCard(tarotLegalPlays(viewOf(''), 'w')[1].card);
+    await refused(bob, recOf(gameOf(altFirst + nextChar(altFirst))), afterOne.tip);
+    await refused(bob, recOf(gameOf(two), { stats: { amy: { played: 0, won: 0, lost: 0, drawn: 0, points: 0 },
+      bob: { played: 1, won: 0, lost: 0, drawn: 0, points: 0 } } }), afterOne.tip); // tallies smuggled
+    const afterTwo = await bob.uploadGroupGame('g', 'tarot', recOf(gameOf(two)), { baseTip: afterOne.tip });
+    assert(afterTwo.record.game.plays === two, 'the honest single-card actions land in turn');
+    // Play through to the last card, then judge the fold: it is
+    // composed from the 77-card state and appends exactly the
+    // terminal card, folded in the same upload.
+    let cur = afterTwo, playsNow = two;
+    while (playsNow.length < 77) {
+      const eng = cur.pendingActor === 'amy' ? amy : bob;
+      playsNow += nextChar(playsNow);
+      cur = await eng.uploadGroupGame('g', 'tarot', recOf(gameOf(playsNow)), { baseTip: cur.tip });
+    }
+    const rest = playsNow + nextChar(playsNow);
+    const finView = viewOf(rest);
+    const overRec = { ...cur.record, game: gameOf(rest, { status: 'over', matchPoints: finView.matchPoints }) };
+    const honestFold = foldTarotRecord(overRec, finView, T0);
+    const actor = cur.pendingActor === 'amy' ? amy : bob;
+    await refused(actor, { ...honestFold, stats: { ...honestFold.stats,
+      amy: { ...honestFold.stats.amy, points: honestFold.stats.amy.points + 5 } } }, cur.tip);
+    await refused(actor, { ...honestFold, lastGame: { id: 't1', winner: honestFold.lastGame.winner,
+      matchPoints: honestFold.lastGame.matchPoints, ended_at: T0 } }, cur.tip);
+    const folded = await actor.uploadGroupGame('g', 'tarot', honestFold, { baseTip: cur.tip });
+    assert(folded.record.game === null && folded.record.lastGame.plays === rest
+      && store.get('extra_4').stats.amy.played === 1 && store.get('extra_4').stats.bob.played === 1,
+      'the honest fold lands: transcript retained, tallies moved once');
+    // Game 2: seats fixed, the starter flips — judged both ways.
+    const g2 = { id: 't2', players: { w: 'amy', b: 'bob' }, seed: 777002, starter: 'b',
+      plays: '', status: 'playing', matchPoints: null, conceded_by: null };
+    await refused(bob, { ...folded.record, game: { ...g2, players: { w: 'bob', b: 'amy' } } }, folded.tip);
+    await refused(bob, { ...folded.record, game: { ...g2, starter: 'w' } }, folded.tip);
+    const created2 = await bob.uploadGroupGame('g', 'tarot', { ...folded.record, game: g2 }, { baseTip: folded.tip });
+    assert(created2.record.game.starter === 'b' && created2.pendingActor === 'bob',
+      'game 2: the same seats, the starter flipped — the other member opens');
+    // The concession fold: only the side to move, only its stake.
+    let p2 = '';
+    const v2Of = (plays) => replayTarot({ seed: 777002, starter: 'b', plays });
+    const next2 = (plays) => { const v = v2Of(plays); return tarotEncodeCard(tarotLegalPlays(v, v.turn)[0].card); };
+    let tip = created2.tip, cur2 = created2;
+    for (let i = 0; i < 4; i++) {
+      const eng = cur2.pendingActor === 'amy' ? amy : bob;
+      p2 += next2(p2);
+      cur2 = await eng.uploadGroupGame('g', 'tarot', { ...cur2.record, game: { ...g2, plays: p2 } }, { baseTip: tip });
+      tip = cur2.tip;
+    }
+    const cv = v2Of(p2), conceder = cv.turn, winnerSide = conceder === 'w' ? 'b' : 'w';
+    const { tarotThreshold } = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const stake = 10 + Math.max(0, cv.taken[winnerSide].points - tarotThreshold(cv.taken[winnerSide].bouts));
+    const signed = winnerSide === 'w' ? stake : -stake;
+    const concededGame = { ...g2, plays: p2, status: 'conceded', conceded_by: conceder, matchPoints: signed };
+    const concedeFold = foldTarotRecord({ ...cur2.record, game: concededGame }, cv, T0);
+    const concederEngine = conceder === 'w' ? amy : bob;
+    const otherEngine = conceder === 'w' ? bob : amy;
+    const before = created2.record.stats;
+    await refused(otherEngine, concedeFold, tip); // the action is the conceder’s alone
+    await refused(concederEngine, { ...cur2.record,
+      game: { ...concededGame, matchPoints: signed + 1 } }, tip, 'game_invalid_local'); // forged stake
+    // A fold naming the winner as the conceder, with the numbers
+    // that naming would honestly carry: canonical, and still
+    // refused — the concession belongs to the side to move.
+    const stakeC = 10 + Math.max(0, cv.taken[conceder].points - tarotThreshold(cv.taken[conceder].bouts));
+    const wrongFold = foldTarotRecord({ ...cur2.record, game: { ...g2, plays: p2, status: 'conceded',
+      conceded_by: winnerSide, matchPoints: conceder === 'w' ? stakeC : -stakeC } }, cv, T0);
+    assert(wrongFold !== null, 'the wrongly-named concession fold is composable and canonical');
+    await refused(concederEngine, wrongFold, tip);
+    const conceded = await concederEngine.uploadGroupGame('g', 'tarot', concedeFold, { baseTip: tip });
+    assert(conceded.record.game === null && conceded.record.lastGame.conceded_by === conceder
+      && conceded.record.lastGame.matchPoints === signed
+      && conceded.record.stats[g2.players[winnerSide]].points === before[g2.players[winnerSide]].points + stake
+      && conceded.record.stats[g2.players[conceder]].points === before[g2.players[conceder]].points - stake
+      && store.get('extra_4').stats.amy.played === 2,
+      'the concession folds in the conceder’s own upload, at the recomputed stake');
+  });
+
+  test('group games P4 on Drive: a full 39-trick game, a reload, a concession, the flipped starter', async () => {
+    const { createGroupGames, foldTarotRecord } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const { replayTarot, tarotLegalPlays, tarotEncodeCard, tarotThreshold } = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const T0 = '2026-12-31T01:20:00.000Z';
+    const group = { id: 'g', name: 'Games', created_by: 'amy', members: [
+      { member_id: 'amy', role: 'creator', status: 'joined', display_name: 'Amy' },
+      { member_id: 'bob', role: 'member', status: 'joined', display_name: 'Bob' },
+    ] };
+    const pair = ['amy', 'bob'];
+    const entry = { group };
+    const store = new Map();
+    const mkEngine = (myId) => {
+      const engine = createGroupGames({
+        entry: () => entry,
+        me: async () => group.members.find(m => m.member_id === myId) || null,
+        myId: () => myId,
+        flush: async (groupId, fileKey) => {
+          const spec = engine.fileSpec(groupId, fileKey);
+          const remote = store.has(fileKey) ? store.get(fileKey) : [];
+          const local = spec.readLocal();
+          spec.install(spec.merge(local, remote), local);
+          store.set(fileKey, structuredClone(spec.readLocal()));
+        },
+        emit: () => {},
+      });
+      return engine;
+    };
+    const amy = mkEngine('amy'), bob = mkEngine('bob');
+    const engines = { amy, bob };
+    const seed = 20261231;
+    // Game 1: Amy creates (she takes the w seat, the deal names
+    // the starter), then every card is played by its holder’s
+    // own engine, one upload per card, to the fold.
+    let s = amy.getGroupGame('g', 'tarot');
+    s = await amy.uploadGroupGame('g', 'tarot', { ...s.record, game: { id: 't1',
+      players: { w: 'amy', b: 'bob' }, seed, starter: 'w', plays: '', status: 'playing',
+      matchPoints: null, conceded_by: null } }, { baseTip: s.tip });
+    let uploads = 0, reloaded = null;
+    while (s.record.game) {
+      const actor = s.pendingActor;
+      const eng = engines[actor];
+      const view = s.view;
+      const ch = tarotEncodeCard(tarotLegalPlays(view, view.turn)[0].card);
+      const plays = s.record.game.plays + ch;
+      const v2 = replayTarot({ seed, starter: 'w', plays });
+      const next = v2.over
+        ? foldTarotRecord({ ...s.record, game: { ...s.record.game, plays, status: 'over', matchPoints: v2.matchPoints } }, v2, T0)
+        : { ...s.record, game: { ...s.record.game, plays } };
+      assert(next !== null, 'every composed upload is well-formed');
+      s = await eng.uploadGroupGame('g', 'tarot', next, { baseTip: s.tip });
+      uploads++;
+      if (plays.length === 40) {
+        // A fresh client mid-game: install the file cold and
+        // recover the whole position by replay alone.
+        const carol = mkEngine('amy');
+        await carol.installRemote('g', 'extra_4', store.get('extra_4'));
+        reloaded = carol.getGroupGame('g', 'tarot');
+      }
+    }
+    assert(uploads === 78, `the full game took one upload per card (78), got ${uploads}`);
+    assert(reloaded && reloaded.record.game.plays.length === 40 && reloaded.view.tricks === 20
+      && reloaded.view.taken.w.points + reloaded.view.taken.b.points > 0,
+      'the mid-game reload recovered the position — 20 tricks in, tallies standing — by replay alone');
+    const fin = s.record;
+    const finView = replayTarot({ seed, starter: 'w', plays: fin.lastGame.plays });
+    assert(fin.game === null && fin.lastGame.plays.length === 78 && finView.over
+      && fin.lastGame.winner === fin.lastGame.players[finView.winner]
+      && fin.lastGame.matchPoints === finView.matchPoints,
+      'the fold stands in the file, its stub replay-provable end to end');
+    const winnerId = fin.lastGame.winner, loserId = winnerId === 'amy' ? 'bob' : 'amy';
+    assert(fin.stats.amy.played === 1 && fin.stats.bob.played === 1
+      && fin.stats[winnerId].won === 1 && fin.stats[winnerId].points === Math.abs(finView.matchPoints)
+      && fin.stats[loserId].lost === 1 && fin.stats[loserId].points === -Math.abs(finView.matchPoints),
+      'the tallies moved exactly once, points signed');
+    // The same fold retried is tip-checked away.
+    let err = null;
+    try {
+      await amy.uploadGroupGame('g', 'tarot',
+        foldTarotRecord({ ...fin, game: { id: 't1', players: { w: 'amy', b: 'bob' }, seed, starter: 'w',
+          plays: fin.lastGame.plays, status: 'over', matchPoints: finView.matchPoints, conceded_by: null } }, finView, T0),
+        { baseTip: { id: 't1', length: 77, last: fin.lastGame.plays[76] } });
+    } catch (e) { err = e; }
+    assert(err?.code === 'game_tip_moved' && store.get('extra_4').stats.amy.played === 1,
+      'a retried fold refuses game_tip_moved — the game cannot be counted twice');
+    // Game 2: Bob creates under the either rule; the seats carry,
+    // the starter flips. Six cards in, the side to move concedes.
+    let s2 = bob.getGroupGame('g', 'tarot');
+    s2 = await bob.uploadGroupGame('g', 'tarot', { ...s2.record, game: { id: 't2',
+      players: { w: 'amy', b: 'bob' }, seed: seed + 1, starter: 'b', plays: '', status: 'playing',
+      matchPoints: null, conceded_by: null } }, { baseTip: s2.tip });
+    assert(s2.pendingActor === 'bob', 'game 2 opens on the flipped starter’s seat');
+    const v2Of = (plays) => replayTarot({ seed: seed + 1, starter: 'b', plays });
+    while (s2.record.game.plays.length < 6) {
+      const eng = engines[s2.pendingActor];
+      const ch = tarotEncodeCard(tarotLegalPlays(s2.view, s2.view.turn)[0].card);
+      s2 = await eng.uploadGroupGame('g', 'tarot',
+        { ...s2.record, game: { ...s2.record.game, plays: s2.record.game.plays + ch } }, { baseTip: s2.tip });
+    }
+    const cv = s2.view, conceder = cv.turn, winnerSide = conceder === 'w' ? 'b' : 'w';
+    const stake = 10 + Math.max(0, cv.taken[winnerSide].points - tarotThreshold(cv.taken[winnerSide].bouts));
+    const signed = winnerSide === 'w' ? stake : -stake;
+    const concededGame = { ...s2.record.game, status: 'conceded', conceded_by: conceder, matchPoints: signed };
+    const fold = foldTarotRecord({ ...s2.record, game: concededGame }, cv, T0);
+    const beforePts = { ...fin.stats };
+    s2 = await engines[s2.record.game.players[conceder]].uploadGroupGame('g', 'tarot', fold, { baseTip: s2.tip });
+    assert(s2.record.game === null && s2.record.lastGame.conceded_by === conceder
+      && s2.record.lastGame.matchPoints === signed && s2.record.lastGame.plays.length === 6
+      && s2.record.stats.amy.played === 2 && s2.record.stats.bob.played === 2
+      && s2.record.stats[s2.record.lastGame.winner].points === beforePts[s2.record.lastGame.winner].points + stake,
+      'game 2 ends by concession in the conceder’s upload, at the recomputed stake');
+    // Game 3: the starter flips back, the seats never moved.
+    let s3 = amy.getGroupGame('g', 'tarot');
+    s3 = await amy.uploadGroupGame('g', 'tarot', { ...s3.record, game: { id: 't3',
+      players: { w: 'amy', b: 'bob' }, seed: seed + 2, starter: 'w', plays: '', status: 'playing',
+      matchPoints: null, conceded_by: null } }, { baseTip: s3.tip });
+    assert(s3.record.game.starter === 'w' && s3.record.game.players.w === 'amy' && s3.pendingActor === 'amy',
+      'game 3: starter flipped back, seats exactly as the first game fixed them');
+  });
+
+  test('group games P4 pane: own hand face-up, the opponent’s backs, the final table between games', async () => {
+    if (!globalThis.localStorage) globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    globalThis.document = {
+      addEventListener: () => {},
+      documentElement: { style: { setProperty: () => {} } },
+      createElement: () => {
+        const el = { _t: '', style: {} };
+        Object.defineProperty(el, 'textContent', { set(v) { el._t = String(v ?? ''); } });
+        Object.defineProperty(el, 'innerHTML', { get() { return el._t.replace(/&/g, '&amp;').replace(/</g, '&gt;'); } });
+        return el;
+      },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+    };
+    if (!globalThis.window) globalThis.window = globalThis;
+    const gc = await import(pathToFileURL(path.join(JS_DIR, 'group-chess.js')).href);
+    const gt = await import(pathToFileURL(path.join(JS_DIR, 'group-tarot.js')).href);
+    const games = await import(pathToFileURL(path.join(JS_DIR, 'games.js')).href);
+    const { replayTarot, tarotLegalPlays, tarotEncodeCard, tarotCardName } = await import(pathToFileURL(path.join(JS_DIR, 'tarot.js')).href);
+    const { emptyGameFile, pendingActorOf, foldTarotRecord } = await import(pathToFileURL(path.join(JS_DIR, 'group-games.js')).href);
+    const stateMod = (await import(pathToFileURL(path.join(JS_DIR, 'state.js')).href)).default;
+    const i18n = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
+    i18n.setLang('en');
+    const member = (id, name) => ({ member_id: id, status: 'joined', display_name: name });
+    const group = { id: 'g', name: 'G', created_by: 'amy', members: [member('amy', 'Amy'), member('bob', 'Bob')] };
+    const pair = ['amy', 'bob'];
+    const seed = 987654;
+    let plays = '';
+    const viewAt = (p) => replayTarot({ seed, starter: 'w', plays: p });
+    while (plays.length < 5) {
+      const v = viewAt(plays);
+      plays += tarotEncodeCard(tarotLegalPlays(v, v.turn)[0].card);
+    }
+    const view = viewAt(plays);
+    const record = { ...emptyGameFile('tarot', pair), game: { id: 't1', players: { w: 'amy', b: 'bob' },
+      seed, starter: 'w', plays, status: 'playing', matchPoints: null, conceded_by: null } };
+    const stateFor = (rec) => {
+      const v = rec.game ? replayTarot({ seed: rec.game.seed, starter: rec.game.starter, plays: rec.game.plays })
+        : rec.lastGame?.plays ? replayTarot({ seed: rec.lastGame.seed, starter: rec.lastGame.starter, plays: rec.lastGame.plays }) : null;
+      return { game: 'tarot', fileKey: 'extra_4', state: 'ok', record: rec, view: v,
+        tip: { id: rec.game?.id ?? rec.lastGame?.id ?? null, length: rec.game?.plays.length ?? 0, last: null },
+        pendingActor: pendingActorOf('tarot', rec, v), fingerprint: null };
+    };
+    let canned = stateFor(record);
+    const prevSharing = stateMod.sharing;
+    stateMod.sharing = { getAllGroups: () => [group], getGroupGame: () => canned };
+    try {
+      gc.setGroupGamesGame('tarot');
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      const turnSide = view.turn, turnId = record.game.players[turnSide];
+      const amyPane = gc.groupGamesHtml(group);
+      // Every cell on a pane is one of the viewer’s own available
+      // cards (hand + stack tops); the playable ones — exactly the
+      // legal plays of the side to move, none for the waiter —
+      // carry the playable label. And none of the opponent’s hand
+      // cards is a cell anywhere in Amy’s pane: his hand renders
+      // as backs (D7: the pane never renders hidden information).
+      const cellsOf = (html) => [...html.matchAll(/aria-label="([^"]*)" data-action="group-tarot-play" data-board="group-tarot" data-card="(\d+)"/g)]
+        .map(m => ({ card: Number(m[2]), playable: m[1].endsWith('playable') }));
+      const availOf = (side) => new Set([...view.hand[side], ...view.stacks[side].map(st => st[st.length - 1])]);
+      const amyCells = cellsOf(amyPane);
+      assert(amyCells.length > 0 && amyCells.every(c => availOf('w').has(c.card)),
+        'every cell on Amy’s table is one of her own available cards');
+      const amyPlayable = amyCells.filter(c => c.playable).map(c => c.card);
+      if (turnId === 'amy') {
+        const legal = new Set(tarotLegalPlays(view, 'w').map(p => p.card));
+        assert(amyPlayable.length > 0 && amyPlayable.every(c => legal.has(c)),
+          'the holder’s playable cells are exactly her legal plays');
+      } else assert(amyPlayable.length === 0, 'the waiting member has no playable card');
+      assert(view.hand.b.every(c => !amyPane.includes(`data-card="${c}"`)),
+        'no cell anywhere plays a card out of the opponent’s hand');
+      assert(amyPane.includes('tarot-board') && amyPane.includes('data-board="group-tarot"'),
+        'the group table renders with its own board marker');
+      assert(amyPane.includes(turnId === 'amy' ? 'Your turn' : 'Waiting for Bob'),
+        'the status names whose turn it is');
+      // Bob’s pane: the same position from his side — his cells
+      // are his cards, the turn line mirrors.
+      gc.setGroupGamesContext('g', member('bob', 'Bob'));
+      const bobPane = gc.groupGamesHtml(group);
+      const bobCells = cellsOf(bobPane);
+      assert(bobCells.length > 0 && bobCells.every(c => availOf('b').has(c.card)),
+        'every cell on Bob’s table is one of his own available cards');
+      const bobPlayable = bobCells.filter(c => c.playable).map(c => c.card);
+      if (turnId === 'bob') {
+        const legal = new Set(tarotLegalPlays(view, 'b').map(p => p.card));
+        assert(bobPlayable.length > 0 && bobPlayable.every(c => legal.has(c)),
+          'the opponent’s pane offers his own legal plays, from his own hand');
+      } else assert(bobPlayable.length === 0, 'the waiting member has no playable card on either pane');
+      assert(bobPane.includes(turnId === 'bob' ? 'Your turn' : 'Waiting for Amy'),
+        'the waiting line mirrors across the two panes');
+      // The display view is the canonical view from the other
+      // seat: hands, stacks, tallies and the turn all swap, card
+      // identities untouched.
+      const dv = gt.groupTarotDisplayView(view, 'b');
+      assert(dv.turn === (view.turn === 'w' ? 'b' : 'w') && dv.hand.w === view.hand.b && dv.taken.w === view.taken.b
+        && dv.stacks.w === view.stacks.b && dv.starter !== view.starter,
+        'the display swap exchanges the seats and nothing else');
+      assert(gt.groupTarotDisplayView(view, 'w') === view, 'the w viewer reads the canonical view as-is');
+      // Between games: the folded record’s stub paints the final
+      // table beside the result and the next game.
+      let full = plays;
+      while (full.length < 78) {
+        const v = viewAt(full);
+        full += tarotEncodeCard(tarotLegalPlays(v, v.turn)[0].card);
+      }
+      const finView = viewAt(full);
+      const foldedRec = foldTarotRecord({ ...record, game: { ...record.game, plays: full,
+        status: 'over', matchPoints: finView.matchPoints } }, finView, '2026-12-31T01:30:00.000Z');
+      canned = stateFor(foldedRec);
+      gc.setGroupGamesContext('g', member('amy', 'Amy'));
+      const between = gc.groupGamesHtml(group);
+      assert(between.includes('tarot-board') && between.includes('group-tarot-new')
+        && !between.includes('group-tarot-play'),
+        'between games: the final table stands from the retained transcript (no cells left to carry the board marker), the next game beside it, nothing playable');
+      const amyWon = finView.winner === 'w';
+      assert(between.includes(amyWon ? 'You win' : 'Bob wins'),
+        'the result line names the replayed winner');
+      assert(between.includes(`Match points: ${amyWon ? Math.abs(finView.matchPoints) : -Math.abs(finView.matchPoints)}`),
+        'the match points stand signed from the viewer');
+      const nextStarterName = foldedRec.lastGame.starter === 'w' ? 'Bob' : 'Amy';
+      assert(between.includes(`${nextStarterName} leads this game`),
+        'the creation note names the flipped starter of the next game');
+      // Frozen: the reset is the only way forward.
+      canned = { ...stateFor(foldedRec), state: 'invalid' };
+      const frozen = gc.groupGamesHtml(group);
+      assert(frozen.includes('group-tarot-reset') && !frozen.includes('group-tarot-new'),
+        'the frozen pane offers the tarot reset and nothing else');
+      // Renderer parity: the parameterised cell label is the solo
+      // label when fed the solo pane’s own inputs (no session:
+      // nothing playable), and the solo table keeps its own
+      // action and help id.
+      const grid = games.tarotCellGrid(view);
+      for (const cell of grid) {
+        assert(games.tarotCellAriaLabel(cell.key, view)
+          === games.tarotCellAriaLabelFor(cell.key, view, new Set()),
+          `the shared cell label agrees with the solo one (${cell.key})`);
+      }
+      const soloShape = games.tarotBoardSvgFor(view, { playable: new Set(), focusKey: grid[0].key,
+        action: 'games-tarot-play', helpId: 'tarotBoardHelp', meName: 'You', oppName: 'Clawderlos' });
+      assert(soloShape.includes('data-action="games-tarot-play"') && !soloShape.includes('data-board'),
+        'the solo-shaped render keeps the solo action and no group marker');
+      assert(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8').includes("'js/group-tarot.js'"),
+        'the group tarot module is precached');
+      const i18nSrc = jsFiles['i18n.js'];
+      for (const key of ['games_tarot_stats_line:', 'games_tarot_they_conceded:', 'games_tarot_concede_body:', 'games_tarot_first:']) {
+        assert((i18nSrc.match(new RegExp(key, 'g')) || []).length === 3, `${key} exists in EN, FR and ES`);
+      }
+    } finally {
+      stateMod.sharing = prevSharing;
     }
   });
 

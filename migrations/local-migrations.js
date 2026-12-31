@@ -938,4 +938,14 @@ export const LOCAL_MIGRATIONS = {
   '2.32.338': `
     ALTER TABLE pao_stats ADD COLUMN wording TEXT;
   `,
+
+  // 2.43.0: per-bucket quick-add landing spot. lists and
+  // todo_categories gain a nullable `add_position` TEXT column:
+  // 'top' or 'bottom', NULL means the surface default (bottom on
+  // Lists, top on TODOs), which is how every existing row already
+  // behaves — so no backfill, exactly like `privacy` at 2.32.305.
+  '2.43.0': `
+    ALTER TABLE lists ADD COLUMN add_position TEXT;
+    ALTER TABLE todo_categories ADD COLUMN add_position TEXT;
+  `,
 };

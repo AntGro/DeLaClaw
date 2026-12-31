@@ -24,6 +24,11 @@ import {
   createGroupMessaging, ensureMessageState, sanitizeMessages, sanitizeCursors,
   pruneMessages, MESSAGE_FILES, CURSORS_FILE,
 } from './group-messages.js';
+import {
+  createGroupGames, ensureGameState, installGameFile,
+  emptyGameFile, joinedPairOf, isFreshReset,
+  GAME_FILES, GAME_FILE_KEYS, GAME_NAMES,
+} from './group-games.js';
 //
 // See sharing-interface.js for the abstract contract this implements.
 //
@@ -88,8 +93,9 @@ const EXTRA_FILES      = Array.from({ length: EXTRA_COUNT }, (_, i) => `extra_${
 // exactly like the extra_* files, and part of the required set so every
 // member's grant covers them from day one. messages.json is the group
 // conversation now (js/group-messages.js, with extra_1.json claimed for
-// its read cursors); games.json is still a placeholder no sync logic
-// reads or writes.
+// its read cursors); games.json is still a reserved placeholder no
+// sync logic reads or writes — the group games claimed extra_2/3/4
+// instead, one file per game (js/group-games.js).
 const RESERVED_FILES   = ['messages', 'games'];
 // The complete file set a group folder must contain. Joining is gated on ALL of
 // these: the pending → 'joined' flip only happens when the joiner has access to
@@ -698,6 +704,16 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     ensureMessageState(entry);
     entry.messages = pruneMessages(sanitizeMessages(entry.messages));
     entry.readCursors = sanitizeCursors(entry.readCursors);
+    // The game files as loaded: classified against the roster just
+    // normalized (the pair stamp reads it), frozen or stale records
+    // installed exactly as classified — never repaired, never reset
+    // here. A stale file's reset is the engine's self-heal, offered
+    // by the load paths once the entry is published (noteLoaded).
+    ensureGameState(entry);
+    for (const game of GAME_NAMES) {
+      installGameFile(entry, game, entry.gamesRaw?.[GAME_FILES[game]]);
+    }
+    delete entry.gamesRaw;
     // In-memory sync intents (createdIds/deletedIds) start empty on every
     // load: they only track mutations made by this tab since the load.
     // memberIntents covers the group.json roster; typeIntents covers item files.
@@ -1053,7 +1069,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       fileIds.group
         ? driveDownloadWithMeta(tok, fileIds.group).catch(err => { throw downloadError(`group.json for joined group ${groupId}`, err); })
         : Promise.resolve(null),
-      ...[...ITEM_TYPES, ...MESSAGE_FILES].map(type =>
+      ...[...ITEM_TYPES, ...MESSAGE_FILES, ...GAME_FILE_KEYS].map(type =>
         fileIds[type]
           ? driveDownloadWithMeta(tok, fileIds[type]).catch(err => { throw downloadError(`${type}.json for joined group ${groupId}`, err); })
           : Promise.resolve(null)
@@ -1071,12 +1087,17 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     const typeData = {};
     const typeMeta = {};
     const loaded = {};
-    const fileKeys = [...ITEM_TYPES, ...MESSAGE_FILES];
+    const gamesRaw = {};
+    const fileKeys = [...ITEM_TYPES, ...MESSAGE_FILES, ...GAME_FILE_KEYS];
     for (let i = 0; i < fileKeys.length; i++) {
       const type = fileKeys[i];
       const r = typeResults[i];
       if (r) {
-        loaded[type] = Array.isArray(r.data) ? r.data : [];
+        // A game file is an object once played (the pristine
+        // placeholder is the array []): its data is kept raw for the
+        // games engine to classify, never coerced to an item array.
+        if (GAME_FILE_KEYS.includes(type)) gamesRaw[type] = r.data;
+        else loaded[type] = Array.isArray(r.data) ? r.data : [];
         typeMeta[type] = { fileId: fileIds[type], etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum };
       } else {
         // File absent (not failed — a failed download throws above).
@@ -1091,11 +1112,16 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     }
     const entry = await normalizeEntry({
       folderId, group, typeData, typeMeta, gMeta, joinedViaLink: true,
-      messages: loaded.messages, readCursors: loaded.extra_1,
+      messages: loaded.messages, readCursors: loaded.extra_1, gamesRaw,
     });
     entry.owned = false; // joined group: files live on the creator's Drive, excluded from storage figure
     if (opts.cache !== false) {
       _groups.set(groupId, entry);
+      // A game file the load found stale gets its self-heal offer
+      // now the entry is published (the join flow's own reset runs
+      // later, once this member's flip lands — a pending member is
+      // outside the pair, so the heal cannot fire early).
+      _games.noteLoaded(groupId);
       // A legacy oversized avatar on a group this user created is
       // downscaled and saved back here (creator-gated, best-effort).
       await maybeMigrateGroupAvatar(groupId);
@@ -1119,7 +1145,7 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     // Find all core files in parallel. A throw here means the listing itself
     // failed ("couldn't look properly") — the caller isolates it per folder and
     // must NOT treat the group as incomplete.
-    const fileKeys = [...ITEM_TYPES, ...MESSAGE_FILES];
+    const fileKeys = [...ITEM_TYPES, ...MESSAGE_FILES, ...GAME_FILE_KEYS];
     const [gFile, ...typeFiles] = await Promise.all([
       driveFindFile(tok, folderId, 'group.json'),
       ...fileKeys.map(type => driveFindFile(tok, folderId, `${type}.json`)),
@@ -1161,11 +1187,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     const typeData = {};
     const typeMeta = {};
     const loaded = {};
+    const gamesRaw = {};
     for (let i = 0; i < fileKeys.length; i++) {
       const type = fileKeys[i];
       const r = typeResults[i];
       if (r) {
-        loaded[type] = Array.isArray(r.data) ? r.data : [];
+        // Game files keep their raw data for the games engine, like
+        // the joined load — an object once played, [] while pristine.
+        if (GAME_FILE_KEYS.includes(type)) gamesRaw[type] = r.data;
+        else loaded[type] = Array.isArray(r.data) ? r.data : [];
         typeMeta[type] = { fileId: r.file.id, etag: r.etag, modifiedTime: r.file.modifiedTime, size: Number(r.file.size || 0), md5Checksum: r.file.md5Checksum };
       } else {
         // File absent (not failed — a failed download throws above).
@@ -1177,10 +1207,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
 
     const entry = await normalizeEntry({
       folderId, group, typeData, typeMeta, gMeta,
-      messages: loaded.messages, readCursors: loaded.extra_1,
+      messages: loaded.messages, readCursors: loaded.extra_1, gamesRaw,
     });
     entry.owned = owned; // owned=true only for the user's own groups: their files live on the user's own Drive
     _groups.set(groupId, entry);
+
+    // A game file the load found stale gets its self-heal offer now
+    // the entry is published — the poll recorded its version as
+    // seen, so it will not download the file again to offer it.
+    _games.noteLoaded(groupId);
 
     // Creator-only hygiene: reap folder writer grants with no member row
     // (orphans from failed invite writes or failed revocations). Best-effort,
@@ -1583,6 +1618,154 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     }, { bestEffort });
   }
 
+  /** Persist one game file through the same pre-flush download as
+   *  every group file: the engine (js/group-games.js) supplies the
+   *  spec — verify-and-append, so the reconcile's download is judged
+   *  (tip, pair, pending actor) before anything uploads, and a
+   *  mismatch aborts with the fresh file installed instead. */
+  async function saveGameFile(groupId, fileKey) {
+    const e = _groups.get(groupId);
+    if (!e) return;
+    const tok = await token();
+    const fileName = `${fileKey}.json`;
+    if (!e.typeMeta[fileKey]) e.typeMeta[fileKey] = {};
+    const meta = e.typeMeta[fileKey];
+    if (!meta.fileId) {
+      const existing = await driveFindFile(tok, e.folderId, fileName);
+      if (existing) meta.fileId = existing.id;
+    }
+    await reconcileAndUploadGroupFile(tok, {
+      folderId: e.folderId,
+      fileName,
+      meta,
+      ..._games.fileSpec(groupId, fileKey),
+    });
+  }
+
+  /**
+   * A game upload is immediate — a move is a discrete action its
+   * player waits to see land, never a debounced coalesce. Whole
+   * upload transactions serialize per file in the engine
+   * (js/group-games.js), so at most one run per file is ever live
+   * from it; this chain serializes the flush runs themselves the
+   * same way, so a flush requested while one is in flight waits it
+   * out, then runs its own verify against the file that landed.
+   * The in-flight run is registered in _sharedFlushing under the
+   * flush key, so the 15s poll skips the file while it is ours to
+   * write, and forceSave can wait it out. The returned promise
+   * settles with this caller's own upload.
+   */
+  function flushGameFileNow(groupId, fileKey) {
+    const key = _sharedFlushKey(groupId, fileKey);
+    const run = (async () => {
+      const inFlight = _sharedFlushing.get(key);
+      if (inFlight) await inFlight;
+      notifySyncActivity(true);
+      try {
+        await saveGameFile(groupId, fileKey);
+      } finally {
+        notifySyncActivity(false);
+      }
+    })();
+    // The registry holds a never-rejecting shadow of the run; the
+    // caller keeps the real promise and its coded rejection. The
+    // shadow clears itself once settled, unless a later flush for
+    // the same file has already replaced it.
+    const shadow = run.catch(() => {});
+    _sharedFlushing.set(key, shadow);
+    shadow.then(() => {
+      if (_sharedFlushing.get(key) === shadow) _sharedFlushing.delete(key);
+    });
+    return run;
+  }
+
+  /**
+   * The membership flows' games wipe (the pair-epoch rule): replace
+   * a group's three game files with the fresh empty schema for the
+   * pair the roster has at call time, each through the engine's
+   * verify-and-append — never a blind write — tip-checked against
+   * the installed record (and, over a frozen file, bound to the
+   * installed damage's fingerprint, so a file damaged differently
+   * since the load refuses and — under required — aborts like any
+   * failed reset). Callers place it against their roster
+   * change: the leaver and the remover run it while the pair being
+   * wiped is still the joined pair (everything goes, D10); the
+   * joiner runs it after their flip with onlyStalePair, against
+   * files a dead roster left behind. A file already holding the
+   * fresh schema (or the pristine placeholder) is left alone — a
+   * group that never played costs no writes.
+   *
+   * required: the first failed reset throws, so the caller can
+   * abort the roster change (the removal) — and restore-on-failure
+   * makes the abort whole: every file this call already wiped is
+   * written back from the record it was wiped from, newest first,
+   * before the error propagates, so an aborted removal leaves the
+   * games standing as they were. A restore is an engine write like
+   * any other and can itself fail; the abort still happens then,
+   * and the error names the games that could not be restored
+   * (err.unrestored, and in its message) — the one crack in the
+   * guarantee, surfaced rather than hidden. Only a record stamped
+   * with the pair being wiped (state 'ok') can be written back: a
+   * stale-pair or unreadable file wiped in the same call is not
+   * restorable — it held a dead roster's records, or none the app
+   * stands behind. Without required (join, leave) each file's
+   * failure is logged and the rest still run: a leave or a join
+   * must not fail over a games write, and the engine's self-heal
+   * is the backstop.
+   */
+  async function resetGroupGameFiles(groupId, { onlyStalePair = false, required = false } = {}) {
+    const e = _groups.get(groupId);
+    if (!e) return;
+    const pair = joinedPairOf(e.group);
+    if (pair.length !== 2) return;
+    // Pre-wipe records of the files this call takes, newest last —
+    // the required path's restore source (see the doc above). Only
+    // state 'ok' records are snapshotted: they alone can be
+    // written back through the engine.
+    const wiped = [];
+    for (const game of GAME_NAMES) {
+      const st = _games.getGroupGame(groupId, game);
+      if (!st || st.state === 'empty') continue;
+      if (onlyStalePair && st.state !== 'stale-pair') continue;
+      if (st.state === 'ok' && isFreshReset(game, st.record, pair)) continue;
+      try {
+        await _games.uploadGroupGame(groupId, game,
+          emptyGameFile(game, pair),
+          { baseTip: st.tip, baseFingerprint: st.fingerprint });
+        if (required && st.state === 'ok' && st.record) {
+          wiped.push({ game, record: st.record });
+        }
+      } catch (err) {
+        if (!required) {
+          console.warn(`sharing: games reset for ${game} in group ${groupId} failed (non-fatal):`, err);
+          continue;
+        }
+        // Restore-on-failure: write back every file this call
+        // already wiped, against the tip the wipe left standing,
+        // then let the original failure abort the caller. A failed
+        // restore is collected, not thrown — the abort must still
+        // happen — and named on the error that surfaces.
+        const unrestored = [];
+        for (let i = wiped.length - 1; i >= 0; i--) {
+          const snap = wiped[i];
+          try {
+            const cur = _games.getGroupGame(groupId, snap.game);
+            await _games.uploadGroupGame(groupId, snap.game, snap.record,
+              { baseTip: cur ? cur.tip : null });
+          } catch (restoreErr) {
+            unrestored.push(snap.game);
+            console.warn(`sharing: games restore for ${snap.game} in group ${groupId} failed:`, restoreErr);
+          }
+        }
+        if (unrestored.length) {
+          err.unrestored = unrestored;
+          err.message = `${err.message} The removal was aborted, but the ${unrestored.join(' and ')} records could not be restored.`;
+        }
+        throw err;
+      }
+    }
+  }
+
   /** One conversation file at a poll: metadata first, a download only
    *  for a version this tab has not seen, the engine's merge installed
    *  and announced. A dirty or flushing file is its flush's to own, as
@@ -1628,6 +1811,37 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     return changed;
   }
 
+  /** One game file at a poll: metadata first, a download only for a
+   *  version this tab has not seen, the engine's classification
+   *  installed and announced. A file this tab is flushing is its
+   *  flush's to own, as with the item and conversation files; a file
+   *  with no id yet waits for a flush to find or create it. */
+  async function _pollGameFile(tok, groupId, fileKey) {
+    const e = _groups.get(groupId);
+    if (!e) return false;
+    const fkey = _sharedFlushKey(groupId, fileKey);
+    if (_sharedDirty.has(fkey) || _sharedFlushing.has(fkey)) return false;
+    const meta = e.typeMeta[fileKey];
+    if (!meta?.fileId) return false;
+    const fileMeta = await driveFileMeta(tok, meta.fileId);
+    if (!driveFileChanged(fileMeta, meta)) return false;
+    const { data, etag } = await driveDownload(tok, meta.fileId);
+    const changed = _games.installRemote(groupId, fileKey, data);
+    // Seen either way, once applied — the item files' rule.
+    recordSeenVersion(e.typeMeta[fileKey], etag, fileMeta);
+    return changed;
+  }
+
+  async function _pollGameFiles(groupId, tok) {
+    const t = tok || await token();
+    let changed = false;
+    for (const fileKey of GAME_FILE_KEYS) {
+      try { changed = (await _pollGameFile(t, groupId, fileKey)) || changed; }
+      catch (err) { console.warn(`sharing poll ${fileKey} ${groupId}:`, err); }
+    }
+    return changed;
+  }
+
   // ── Group messages ──
   // The engine in js/group-messages.js, hosted here: entries in _groups,
   // identity from the roster, dirty files through the debounced flush
@@ -1657,6 +1871,22 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         { onConflict: 'key' });
       if (error) throw error;
     },
+  });
+
+  // ── Group games ──
+  // The engine in js/group-games.js, hosted here like the
+  // conversation: entries in _groups, identity from the roster, and
+  // uploads through flushGameFileNow — immediate, serialized per
+  // file, registered as flushing so the poll leaves the file to its
+  // writer. The 15s poll carries the three files' metadata for every
+  // group (below), which is what a later phase's your-move badge and
+  // the pair-mismatch detection read.
+  const _games = createGroupGames({
+    entry: (groupId) => _groups.get(groupId) || null,
+    me: (groupId) => getCurrentMemberInternal(groupId),
+    myId: () => _selfMemberId,
+    flush: (groupId, fileKey) => flushGameFileNow(groupId, fileKey),
+    emit,
   });
 
   // ── Public interface ──
@@ -1750,11 +1980,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         for (let i = 0; i < allFiles.length; i++) {
           const { key } = allFiles[i];
           const r = results[i];
-          if (ITEM_TYPES.includes(key) || MESSAGE_FILES.includes(key)) {
+          if (ITEM_TYPES.includes(key) || MESSAGE_FILES.includes(key) || GAME_FILE_KEYS.includes(key)) {
             typeMeta[key] = { fileId: r.id, etag: r.etag, modifiedTime: r.modifiedTime, size: r.size, md5Checksum: r.md5Checksum };
             if (ITEM_TYPES.includes(key)) typeData[key] = [];
           } else {
-            // The remaining placeholders (extra_2..10, games) are unused
+            // The remaining placeholders (extra_5..10, games) are unused
             // for now, but their bytes count toward the owned-group
             // storage total.
             typeMeta[key] = { fileId: r.id, size: r.size };
@@ -1775,6 +2005,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
           readCursors: [],
           owned: true,
         };
+        // The game files were just uploaded pristine ([]), the pair
+        // so far the creator alone: install them as such, the same
+        // classification a load would make.
+        ensureGameState(entry);
+        for (const game of GAME_NAMES) installGameFile(entry, game, []);
         // Record the created group in the groups table (kind 'created') BEFORE
         // it exists in memory or in the UX: loadAll discovers own groups from
         // these rows (each folder is found by its deterministic
@@ -2375,6 +2610,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       if (!member) throw new Error('Member not found');
       if (member.role === 'creator') throw new Error('Cannot remove the creator');
 
+      // 0. Wipe the pair's game files while the pair is still the
+      // joined pair (the pair-epoch rule). Required: a failed reset
+      // aborts the removal here, with the roster untouched, and
+      // restore-on-failure writes back any file the wipe already
+      // took — the games stand as they were, or the error names
+      // the ones that could not be restored. The member must not
+      // be removed while their games survive.
+      await resetGroupGameFiles(groupId, { required: true });
+
       // 1. Reassign the removed member's items to the creator, so no ghost
       // creator IDs linger in the shared files. A rewrite failure aborts the
       // removal with nothing changed. updated_at is bumped so the new owner
@@ -2781,6 +3025,20 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
     startMessagePolling: (groupId) => _messaging.startMessagePolling(groupId),
     stopMessagePolling: () => _messaging.stopMessagePolling(),
 
+    // ─── Group games ───
+    // The engine's surface (js/group-games.js; the interface
+    // documents each call).
+
+    getGroupGame: (groupId, game) => _games.getGroupGame(groupId, game),
+    uploadGroupGame: (groupId, game, next, opts) => _games.uploadGroupGame(groupId, game, next, opts),
+    // The fast loop's single-file poll: the same metadata-first
+    // check the 15s poll runs over all three files, for one.
+    pollGroupGame: async (groupId, game) => {
+      const fileKey = GAME_FILES[game];
+      if (!fileKey) return false;
+      return _pollGameFile(await token(), groupId, fileKey);
+    },
+
     // ─── Polling ───
 
     startPolling() {
@@ -2828,6 +3086,15 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
               console.warn(`sharing: force-save flush failed for ${groupId} ${type}:`, err);
             }
           }
+        }
+        // Game uploads are never staged-and-dirty — they run
+        // immediately — so there is nothing new to flush here; what
+        // force-save owes them is waiting out one already in flight,
+        // so a tab closing on a just-played move gives its upload
+        // the chance to land.
+        for (const fileKey of GAME_FILE_KEYS) {
+          const inFlight = _sharedFlushing.get(_sharedFlushKey(groupId, fileKey));
+          if (inFlight) await inFlight;
         }
       }
     },
@@ -2957,6 +3224,11 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
             // engine's timer); this is what keeps unread counts honest
             // for every other group.
             if (await _pollMessageFiles(groupId, tok)) changed = true;
+
+            // The game files ride the same tick: their metadata is
+            // what makes an opponent's move (and a roster change that
+            // strands a record) visible within one poll cycle.
+            if (await _pollGameFiles(groupId, tok)) changed = true;
 
             // Poll group.json (membership changes)
             if (e.gMeta.fileId) {
@@ -3192,6 +3464,13 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
         member.display_name = pseudo || user.name || fallbackDisplayName(user.email);
         markCreated(memberIntentsFor(e), member.member_id);
         await saveGroup(groupId);
+
+        // The flip landed: reset any game file a previous roster
+        // left behind, stamped now with the pair this join just
+        // formed (the pair-epoch rule). Best-effort — the join
+        // itself has completed, and the engine's self-heal is the
+        // backstop for a reset that does not land.
+        await resetGroupGameFiles(groupId, { onlyStalePair: true });
       }
 
       const group = _groups.get(groupId)?.group;
@@ -3213,6 +3492,13 @@ export function createDriveSharing(getToken, personalFolderId, capabilities = {}
       const e = _groups.get(groupId);
       if (opts.strict && !e) throw new Error(`Group ${groupId} is not loaded`);
       if (e) {
+        // Wipe the pair's game files BEFORE the 'left' flip, while
+        // this member is still a joined member of the pair being
+        // wiped (the pair-epoch rule). Best-effort like the flip
+        // itself — also in strict mode: the account-deletion path
+        // must not gain a new abort source here, and the remaining
+        // member's client heals a file the wipe missed.
+        await resetGroupGameFiles(groupId);
         try {
           const currentMember = await getCurrentMemberInternal(groupId);
           const self = currentMember && (e.group.members || []).find(m => m.member_id === currentMember.member_id);

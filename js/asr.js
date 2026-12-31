@@ -27,6 +27,135 @@ export function asrWordTokens(text) {
     normalizeAsrWord(tok).split(' ').filter(Boolean).map(n => ({ raw: tok, n })));
 }
 
+// ---- Number equivalence ----
+// A recognizer freely chooses digits or number words ("20" vs
+// "vingt"), and languages write compound numbers differently —
+// hyphenated, spaced, or as one word. Both token streams are
+// canonicalized before alignment: every maximal number phrase (digits
+// or number words in French, English, Spanish, German, Italian or
+// Portuguese) collapses to a single token whose normalized form is
+// the number itself. Non-number words pass through untouched.
+const ASR_NUM_SMALL = {
+  zero: 0, cero: 0, null: 0,
+  un: 1, une: 1, uno: 1, una: 1, um: 1, uma: 1, one: 1, ein: 1, eins: 1, eine: 1,
+  deux: 2, two: 2, dos: 2, duas: 2, dois: 2, due: 2, zwei: 2,
+  trois: 3, three: 3, tres: 3, tre: 3, drei: 3,
+  quatre: 4, four: 4, cuatro: 4, quatro: 4, quattro: 4, vier: 4,
+  cinq: 5, five: 5, cinco: 5, funf: 5, cinque: 5,
+  six: 6, seis: 6, sechs: 6, sei: 6,
+  sept: 7, seven: 7, siete: 7, sete: 7, sieben: 7, sette: 7,
+  huit: 8, eight: 8, ocho: 8, oito: 8, acht: 8, otto: 8,
+  neuf: 9, nine: 9, nueve: 9, nove: 9, neun: 9,
+  dix: 10, ten: 10, diez: 10, dez: 10, zehn: 10, dieci: 10,
+  onze: 11, eleven: 11, once: 11, elf: 11,
+  douze: 12, twelve: 12, doce: 12, zwolf: 12, dodici: 12,
+  treize: 13, thirteen: 13, trece: 13, treze: 13, dreizehn: 13, tredici: 13,
+  quatorze: 14, fourteen: 14, catorce: 14, catorze: 14, vierzehn: 14, quattordici: 14,
+  quinze: 15, fifteen: 15, quince: 15, funfzehn: 15, quindici: 15,
+  seize: 16, sixteen: 16, dieciseis: 16, dezasseis: 16, dezesseis: 16, sechzehn: 16, sedici: 16,
+  diecisiete: 17, dezassete: 17, dezessete: 17, siebzehn: 17, diciassette: 17,
+  dieciocho: 18, dezoito: 18, achtzehn: 18, diciotto: 18,
+  diecinueve: 19, dezanove: 19, dezenove: 19, neunzehn: 19, diciannove: 19,
+  veintiuno: 21, veintiun: 21, veintiuna: 21, veintidos: 22, veintitres: 23,
+  veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27,
+  veintiocho: 28, veintinueve: 29,
+  ventuno: 21, ventidue: 22, ventitre: 23, ventiquattro: 24, venticinque: 25,
+  ventisei: 26, ventisette: 27, ventotto: 28, ventinove: 29,
+  trentuno: 31, trentotto: 38,
+  // Precomputed hundreds (Spanish / Portuguese gendered forms are
+  // single words with a fixed value, unlike the generic hundred word).
+  doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300,
+  cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500,
+  seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700,
+  ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900,
+  duzentos: 200, duzentas: 200, trezentos: 300, trezentas: 300,
+  quatrocentos: 400, quatrocentas: 400, quinhentos: 500, quinhentas: 500,
+  seiscentos: 600, seiscentas: 600, setecentos: 700, setecentas: 700,
+  oitocentos: 800, oitocentas: 800, novecentos: 900, novecentas: 900,
+};
+const ASR_NUM_TENS = {
+  vingt: 20, vingts: 20, twenty: 20, veinte: 20, vinte: 20, zwanzig: 20, venti: 20,
+  trente: 30, thirty: 30, treinta: 30, trinta: 30, dreissig: 30, 'dreißig': 30, trenta: 30,
+  quarante: 40, forty: 40, cuarenta: 40, quarenta: 40, vierzig: 40, quaranta: 40,
+  cinquante: 50, fifty: 50, cincuenta: 50, cinquenta: 50, funfzig: 50, cinquanta: 50,
+  soixante: 60, sixty: 60, sesenta: 60, sessenta: 60, sechzig: 60, sessanta: 60,
+  septante: 70, seventy: 70, setenta: 70, siebzig: 70, settanta: 70,
+  huitante: 80, eighty: 80, ochenta: 80, oitenta: 80, achtzig: 80, ottanta: 80,
+  nonante: 90, ninety: 90, noventa: 90, neunzig: 90, novanta: 90,
+};
+const ASR_NUM_HUNDRED = new Set(['hundred', 'cent', 'cents', 'hundert', 'cento', 'cem', 'cien', 'ciento']);
+const ASR_NUM_THOUSAND = new Set(['thousand', 'mille', 'mil', 'tausend', 'mila']);
+const ASR_NUM_CONNECTORS = new Set(['et', 'y', 'e', 'und', 'and']);
+const ASR_DE_UNITS = { ein: 1, eins: 1, zwei: 2, drei: 3, vier: 4, funf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10 };
+const ASR_IT_UNITS = { uno: 1, due: 2, tre: 3, quattro: 4, cinque: 5, sei: 6, sette: 7, otto: 8, nove: 9, dieci: 10 };
+
+// Classify one normalized token as a number component, or null.
+// German compounds are single tokens (einundzwanzig, zweihundert,
+// dreitausend), as are Italian thousand compounds (duemila).
+function classifyAsrNumberWord(w) {
+  if (w in ASR_NUM_SMALL) return { type: 'add', v: ASR_NUM_SMALL[w] };
+  if (w in ASR_NUM_TENS) return { type: 'add', v: ASR_NUM_TENS[w] };
+  if (ASR_NUM_HUNDRED.has(w)) return { type: 'hundred' };
+  if (ASR_NUM_THOUSAND.has(w)) return { type: 'thousand' };
+  let m = w.match(/^([a-z]+)und([a-z]+)$/);
+  if (m && m[1] in ASR_DE_UNITS && m[2] in ASR_NUM_TENS) return { type: 'add', v: ASR_DE_UNITS[m[1]] + ASR_NUM_TENS[m[2]] };
+  m = w.match(/^([a-z]+)(hundert|tausend)$/);
+  if (m && m[1] in ASR_DE_UNITS) return { type: m[2] === 'hundert' ? 'scaled100' : 'scaled1000', v: ASR_DE_UNITS[m[1]] };
+  m = w.match(/^([a-z]+)mila$/);
+  if (m && m[1] in ASR_IT_UNITS) return { type: 'scaled1000', v: ASR_IT_UNITS[m[1]] };
+  return null;
+}
+
+// Parse the number phrase starting at tokens[i]; returns
+// { value, len } (len in tokens, connectors included) or null.
+function parseAsrNumber(tokens, i) {
+  let total = 0, current = 0, j = i, saw = false, prevQuatre = false;
+  while (j < tokens.length) {
+    const w = tokens[j].n;
+    if (/^\d+$/.test(w)) {
+      if (saw) break;
+      return { value: parseInt(w, 10), len: 1 };
+    }
+    const c = classifyAsrNumberWord(w);
+    if (!c) {
+      // A connector belongs to the phrase only when a number follows it.
+      if (saw && ASR_NUM_CONNECTORS.has(w) && j + 1 < tokens.length && classifyAsrNumberWord(tokens[j + 1].n)) { j++; continue; }
+      break;
+    }
+    if (c.type === 'add') {
+      // French quatre-vingt(s): 4 x 20, not 4 + 20.
+      if ((w === 'vingt' || w === 'vingts') && prevQuatre && current === 4) current = 80;
+      else current += c.v;
+      prevQuatre = w === 'quatre';
+    } else if (c.type === 'hundred') { current = (current || 1) * 100; prevQuatre = false; }
+    else if (c.type === 'thousand') { total += (current || 1) * 1000; current = 0; prevQuatre = false; }
+    else if (c.type === 'scaled100') { current += c.v * 100; prevQuatre = false; }
+    else if (c.type === 'scaled1000') { total += c.v * 1000; prevQuatre = false; }
+    saw = true; j++;
+  }
+  return saw ? { value: total + current, len: j - i } : null;
+}
+
+// Collapse every number phrase in a token stream to one token whose
+// normalized form is the number itself, so digits and number words
+// (in any supported language) align as equal.
+export function mergeAsrNumbers(tokens) {
+  const out = [];
+  let i = 0;
+  while (i < tokens.length) {
+    if (/^\d+$/.test(tokens[i].n) || classifyAsrNumberWord(tokens[i].n)) {
+      const p = parseAsrNumber(tokens, i);
+      if (p) {
+        out.push({ raw: tokens.slice(i, i + p.len).map(t => t.raw).join(' '), n: String(p.value) });
+        i += p.len;
+        continue;
+      }
+    }
+    out.push(tokens[i]); i++;
+  }
+  return out;
+}
+
 // Word-level Levenshtein alignment of the expected tokens (a) against
 // the heard tokens (b): ops are ok / sub (a replaced by b) / del (a
 // missing) / ins (b extra), in expected order with insertions placed
@@ -56,7 +185,7 @@ export function asrGradeForWer(wer) {
 }
 
 export function scoreAsrTranscript(expected, heard) {
-  const A = asrWordTokens(expected), B = asrWordTokens(heard);
+  const A = mergeAsrNumbers(asrWordTokens(expected)), B = mergeAsrNumbers(asrWordTokens(heard));
   const ops = alignAsrWords(A, B);
   const ok = ops.filter(o => o.t === 'ok').length;
   const sub = ops.filter(o => o.t === 'sub').length;

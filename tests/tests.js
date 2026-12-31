@@ -7886,6 +7886,45 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'grade boundaries sit at 5 and 20 percent WER');
     });
 
+    test('tinyasr scoring: digits and number words are interchangeable, in any supported language', async () => {
+      const { scoreAsrTranscript } = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const pairs = [
+        // The Hugo case that prompted this: the recognizer wrote "20".
+        ['Il fut, pendant vingt ans, bien heureux.', 'Il fut pendant 20 ans bien heureux'],
+        ['quatre-vingt-dix soldats marchaient', '90 soldats marchaient'],
+        ['soixante et onze jours de marche', '71 jours de marche'],
+        ['deux cents hommes et mille chevaux', '200 hommes et 1000 chevaux'],
+        ['twenty one pilots sang two hundred songs', '21 pilots sang 200 songs'],
+        ['treinta y uno días de viaje', '31 dias de viaje'],
+        ['einundzwanzig Jahre und zweihundert Tage', '21 Jahre und 200 Tage'],
+        ['ventotto giorni e cento notti', '28 giorni e 100 notti'],
+        ['vinte e um anos de exílio', '21 anos de exilio'],
+        ['cent vingt-trois pages', '123 pages'],
+      ];
+      for (const [expected, heard] of pairs) {
+        const s = scoreAsrTranscript(expected, heard);
+        assert(s.wer === 0, `number words must equal digits: "${expected}" vs "${heard}" scored WER ${s.wer}`);
+      }
+      const wrong = scoreAsrTranscript('vingt ans de mariage', 'trente ans de mariage');
+      assert(wrong.wer > 0 && wrong.sub >= 1, 'a genuinely different number still counts as an error');
+      const plain = scoreAsrTranscript('le vent se leve sur la plaine', 'le vent se leve sur la plaine');
+      assert(plain.wer === 0 && plain.total === 7, 'non-number text is untouched by the number pass');
+    });
+
+    test('scene spoken text: inline didascalies are not part of what must be pronounced', async () => {
+      const { parseSceneContent, sceneLineText, sceneLineSpokenText } =
+        await import(pathToFileURL(path.join(JS_DIR, 'scene-parse.js')).href);
+      const r = parseSceneContent('<YVAN: Viens ici. **(il sort)** Maintenant, écoute-moi.>');
+      assert(r.lines.length === 1 && r.lines[0].speaker === 'YVAN', 'the scene line parses');
+      assert(sceneLineText(r.lines[0]).includes('il sort'), 'plain text keeps the didascalie for display');
+      const spoken = sceneLineSpokenText(r.lines[0]);
+      assert(!spoken.includes('il sort') && spoken.includes('Viens ici') && spoken.includes('Maintenant'),
+        'spoken text drops the inline didascalie and keeps the dialogue');
+      const dir = parseSceneContent('<**Il fait nuit.**>');
+      assert(sceneLineSpokenText(dir.lines[0]) === 'Il fait nuit.',
+        'a direction block has no dir segments inside, so its spoken text is itself (it is excluded upstream by kind)');
+    });
+
     test('tinyasr integration: lazy module, delegation, CSP, dedicated cache', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes("await import('./asr.js')"), 'flashcards.js loads asr.js lazily, never at boot');

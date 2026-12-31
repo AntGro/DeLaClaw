@@ -194,6 +194,13 @@ export function sceneLineText(line) {
   return line.segments.map(s => s.text).join('');
 }
 
+// Spoken text of a parsed line: dialogue only, inline directions
+// (didascalies) removed — they are read silently, never pronounced,
+// so a speech check must not expect them.
+export function sceneLineSpokenText(line) {
+  return line.segments.filter(s => s.kind !== 'dir').map(s => s.text).join('');
+}
+
 // Block text of a parsed line, with inline directions re-wrapped in
 // **...** so it round-trips through parseSceneContent: editing a scene
 // chunk edits this text per block, never the speaker or the block wrapper.

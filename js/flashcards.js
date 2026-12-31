@@ -5,7 +5,7 @@ import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fe
 import { createRefreshGate } from './refresh-cooldown.js';
 import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
-import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
+import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
@@ -4225,7 +4225,7 @@ function buildChunkLines(text, chunkIndex, allChunks, pushLine, sceneMode) {
         }
       } else {
         openDir = null;
-        pushLine({ kind, speaker: ln.speaker, plain: sceneLineText(ln), html: content });
+        pushLine({ kind, speaker: ln.speaker, plain: sceneLineText(ln), spoken: sceneLineSpokenText(ln), html: content });
       }
     }
   } else {
@@ -4428,7 +4428,9 @@ async function loadAsrModule() {
 }
 
 function asrExpectedText() {
-  return trOverlayLines.filter(l => l.kind === 'mine').map(l => l.plain).join('\n');
+  // Spoken text only: inline didascalies are never pronounced, so
+  // they are not part of what the recognizer is checked against.
+  return trOverlayLines.filter(l => l.kind === 'mine').map(l => (l.spoken != null ? l.spoken : l.plain)).join('\n');
 }
 
 function setAsrStatus(text) {

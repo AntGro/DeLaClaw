@@ -1,6 +1,6 @@
 # Third-Party Attributions
 
-DeLaClaw uses the following third-party software and assets. No npm dependencies are installed at runtime and no external libraries are vendored into the app. The app itself loads five things from outside its own origin: Google Identity Services and the Google API client, which must remain on Google's CDN per Google ToS (no SRI allowed); DM Sans from Google Fonts (`fonts.googleapis.com`, font files from `fonts.gstatic.com`); the Cloudflare Web Analytics beacon (`static.cloudflareinsights.com`); and — only on demand, the first time the user taps Speak in a text revision session — the tinyasr speech-recognition engine and model from the project's GitHub Pages (`dkaraush.github.io`). Everything else in the app is self-hosted or embedded. The documentation site is separate and loads its libraries from jsDelivr and its fonts from Google Fonts (see Docs Site below).
+DeLaClaw uses the following third-party software and assets. No npm dependencies are installed at runtime and no external libraries are vendored into the app. The app itself loads five things from outside its own origin: Google Identity Services and the Google API client, which must remain on Google's CDN per Google ToS (no SRI allowed); DM Sans from Google Fonts (`fonts.googleapis.com`, font files from `fonts.gstatic.com`); the Cloudflare Web Analytics beacon (`static.cloudflareinsights.com`); and — only on demand, the first time the user taps Speak in a text revision session — the tinyasr speech-recognition engine and models from the app author's own GitHub Pages (`antgro.github.io`, the `delaclaw-asr-assets` repository: self-hosted copies of the upstream files). Everything else in the app is self-hosted or embedded. The documentation site is separate and loads its libraries from jsDelivr and its fonts from Google Fonts (see Docs Site below).
 
 ## Libraries
 
@@ -15,7 +15,7 @@ DeLaClaw uses the following third-party software and assets. No npm dependencies
 - **Library**: tinyasr (WebAssembly speech-recognition library and quantized INT4 models; voice activity detection uses Silero VAD, MIT)
 - **License**: Apache License 2.0
 - **Source**: https://github.com/dkaraush/tinyasr
-- **Loaded from**: `dkaraush.github.io` (the project's GitHub Pages) — on demand only, when the user first uses Speak in text revision; the engine (~1 MB) and the French model pack (~32 MB) are then cached on the device in Cache Storage. Nothing is loaded at app startup, and recognition runs entirely on-device: no audio leaves the device.
+- **Loaded from**: `antgro.github.io/delaclaw-asr-assets` (the app author's own GitHub Pages) — on demand only, when the user first uses Speak in text revision; the engine (~1 MB) and one model pack per dictation language (French, or the shared English/Spanish pack, ~31 MB each) are then cached on the device in Cache Storage. The hosted files are byte-identical copies of the upstream ones (verified against the upstream git blobs when copied), and the app pins the SHA-256 of every file and refuses to run bytes that do not match. Nothing is loaded at app startup, and recognition runs entirely on-device: no audio leaves the device.
 - **Purpose**: optional speech recognition for the "Speak your lines" check in text revision (Memory)
 
 ### Google API Client (GAPI)

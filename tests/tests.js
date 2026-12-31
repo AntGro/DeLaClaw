@@ -6421,14 +6421,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
       'the session content is clipped to the screen below the pinned 66px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -949.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1841.6 + 8 growth - 900 = 949.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -648.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1841.6 + 8 growth - 301 for the 7 per-line Speak rows that vanish as their lines reveal - 900 = 648.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
       'the session swaps out via one opacity animation (its lines animate their own visibility, which would override an inherited hidden)');
     assert((svg.match(/attributeName="width"/g) || []).length === 1, 'the progress bar fill steps at each tap');
-    assert((svg.match(/<animateTransform/g) || []).length === 20, 'the 19 blocks below the growing stage direction step down with it, plus the one scroll transform');
+    assert((svg.match(/<animateTransform/g) || []).length === 40, 'the 39 blocks below a height-changing reveal step with it (every vanished Speak row shifts what follows), plus the one scroll transform');
     assert(svg.includes('dur="18.4s"'), 'the master timeline is 18.4s (7 taps, submit at 13.8, summary holds 4.6)');
     const kit = require('../scripts/svg-kit.js');
     assert(svg.includes(kit.compositeOver([34, 197, 94, 0.1], kit.THEME.bg)),
@@ -6458,8 +6458,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1345.2'),
-      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 2165.2; 2165.2 - 820 = 1345.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1044.2'),
+      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 2165.2, minus 301 for the vanished Speak rows = 1864.2; 1864.2 - 820 = 1044.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -7942,7 +7942,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes("await import('./asr.js')"), 'flashcards.js loads asr.js lazily, never at boot');
       assert(flashJs.includes('window.toggleSpeakLine'), 'the speak toggle is exposed for delegation');
       assert(flashJs.includes('data-action="tr-speak-line"'), 'the speak button goes through delegation');
-      assert(flashJs.includes('asrAssetsCached()'), 'first use checks the cache before the download confirm');
+      assert(flashJs.includes('asrAssetsCached(_asrLang)'), 'first use checks the cache for the session language before the download confirm');
       const del = jsFiles['delegation.js'];
       assert(del.includes("case 'tr-speak-line': callWindow('toggleSpeakLine'"), 'delegation routes tr-speak-line to toggleSpeakLine');
       assert(del.includes("'tr-speak-line': 1"), 'speak stays available in read-only sessions (it writes nothing)');
@@ -7970,7 +7970,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the per-line stop path reveals the line with the shared diff and the WER preselect');
       assert(jsFiles['icons.js'].includes("'pause':"), 'the pause icon is registered');
       const index = fs.readFileSync(INDEX_FILE, 'utf-8');
-      assert(index.includes('https://dkaraush.github.io'), 'connect-src allows the tinyasr download host');
+      assert(index.includes('https://antgro.github.io'), 'connect-src allows the self-hosted tinyasr assets host');
+      assert(!index.includes('dkaraush.github.io'), 'connect-src no longer allows the upstream demo host');
       assert(index.includes("'wasm-unsafe-eval'"), 'script-src allows WebAssembly compilation for the tinyasr engine');
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
       assert(sw.includes("'js/asr.js'"), 'the asr module itself is precached like every app module');
@@ -7978,8 +7979,108 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const asr = jsFiles['asr.js'];
       assert(asr.includes("new URL('./asr-worklet.js', import.meta.url)"), 'the mic worklet loads same-origin (script-src refuses blob: modules)');
       assert(sw.includes("'js/asr-worklet.js'"), 'the mic worklet file is precached');
-      assert(asr.includes("ASR_CACHE_NAME = 'delaclaw-tinyasr-v1'"), 'engine assets live in the dedicated Cache Storage cache');
-      assert(asr.includes("ASR_MODEL_FILE = 'fr-de.tzf'") && asr.includes("ASR_LANG = 'fr'"), 'the French pack and language are fixed');
+      assert(asr.includes("ASR_CACHE_NAME = 'delaclaw-tinyasr-v2'"), 'engine assets live in the dedicated Cache Storage cache');
+      assert(asr.includes("ASR_WEB = 'https://antgro.github.io/delaclaw-asr-assets/web/'")
+        && asr.includes("ASR_MODELS = 'https://antgro.github.io/delaclaw-asr-assets/models/'"),
+        'the engine and packs are fetched from the self-hosted assets repo');
+      assert(!asr.includes('dkaraush.github.io'), 'nothing is fetched from the upstream demo host anymore');
+    });
+
+    test('tinyasr self-hosting: SHA-256 pins verify and fail closed', async () => {
+      const asr = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const fetchable = ['tinyasr-relaxed.wasm', 'tinyasr.wasm', 'fr-de.tzf.gz', 'en-es-it-pt.tzf.gz',
+        'silero_vad.onnx.gz', 'tinypar.tpar.gz'];
+      for (const name of fetchable) {
+        assert(/^[0-9a-f]{64}$/.test(asr.ASR_PINS[name] || ''), `a SHA-256 pin exists for ${name}`);
+      }
+      assert(await asr.sha256Hex(new TextEncoder().encode('abc').buffer)
+        === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+        'sha256Hex matches the known SHA-256 of "abc"');
+      assert((await asr.verifyAsrPin('tinypar.tpar.gz', new TextEncoder().encode('tampered bytes').buffer)) === false,
+        'bytes that differ from the pin do not verify');
+      assert((await asr.verifyAsrPin('no-such-file.bin', new TextEncoder().encode('x').buffer)) === false,
+        'a file with no pin never verifies (fail closed)');
+    });
+
+    test('tinyasr languages: per-text language picks the pack and the confirm copy', async () => {
+      const asr = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      assert(asr.asrPackForLang('fr').file === 'fr-de.tzf' && asr.asrPackForLang('fr').code === 'fr',
+        'French uses the fr-de pack');
+      assert(asr.asrPackForLang('en').file === 'en-es-it-pt.tzf' && asr.asrPackForLang('es').file === 'en-es-it-pt.tzf',
+        'English and Spanish share the en-es-it-pt pack');
+      assert(asr.asrPackForLang('de').code === 'fr' && asr.asrPackForLang(undefined).file === 'fr-de.tzf',
+        'an unknown or missing language resolves to French');
+      assert(asr.asrPackMb('fr') === 31 && asr.asrPackMb('en') === 31 && asr.asrPackMb('es') === 31,
+        'the confirm shows the real (rounded MiB) pack sizes');
+      const { textLanguage } = await import(pathToFileURL(path.join(JS_DIR, 'scene-parse.js')).href);
+      assert(textLanguage({ language: 'en' }) === 'en' && textLanguage({ language: 'es' }) === 'es'
+        && textLanguage({ language: 'fr' }) === 'fr', 'a stored language reads back');
+      assert(textLanguage({}) === 'fr' && textLanguage(null) === 'fr' && textLanguage({ language: 'de' }) === 'fr',
+        'a missing or unknown language falls back to French on read');
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('function asrSessionLang()') && flashJs.includes('textLanguage(tx || null)'),
+        'the Speak flow resolves the session text\'s language');
+      assert(flashJs.includes('ensureAsrEngine(_asrLang') && flashJs.includes('stopAsrRecording(_asrLang)'),
+        'the engine load and the transcription take the session language');
+      assert(flashJs.includes("t('text_revision.speak_download_msg', t('text_revision.asr_lang_' + _asrLang), asr.asrPackMb(_asrLang))"),
+        'the download confirm names the language and its pack size');
+      assert(!jsFiles['delegation.js'].includes('tr-asr-lang'), 'there is no in-session language picker action');
+    });
+
+    test('text language field: form, persistence, migration, demo data, import', async () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('id="newTextLanguage"') && flashJs.includes('id="editTextLanguage"'),
+        'the add and edit text forms carry the language select');
+      assert(flashJs.includes("document.getElementById('newTextLanguage').value")
+        && flashJs.includes("document.getElementById('editTextLanguage').value"),
+        'both saves read the language select');
+      assert(flashJs.includes('focus_role: role, language'), 'text creation stores the language');
+      assert(flashJs.includes('context_blocks: contextBlocks, language }'), 'text edit stores the language in updates');
+      assert(flashJs.includes('language: textLanguage(item)'), 'import stores the (validated) language of each imported text');
+      const schema = fs.readFileSync(path.join(__dirname, '..', 'server', 'schema.sql'), 'utf-8');
+      assert(schema.includes("language TEXT DEFAULT 'fr'"), 'the Local schema carries the texts.language column');
+      const localMig = fs.readFileSync(path.join(__dirname, '..', 'migrations', 'local-migrations.js'), 'utf-8');
+      assert(localMig.includes("'2.79.0'") && localMig.includes("ALTER TABLE texts ADD COLUMN language TEXT DEFAULT 'fr'"),
+        'the Local migration adds texts.language with the French default');
+      const { DRIVE_MIGRATIONS } = await import(pathToFileURL(path.join(__dirname, '..', 'migrations', 'drive-migrations.js')).href);
+      assert(typeof DRIVE_MIGRATIONS['2.79.0'] === 'function', 'the Drive migration 2.79.0 exists (it also keys the known schema version)');
+      const store = { texts: [{ id: 'a', language: 'es' }, { id: 'b', language: 'de' }, { id: 'c' }, null, { id: 'd', language: null }] };
+      await DRIVE_MIGRATIONS['2.79.0'](store);
+      assert(store.texts[0].language === 'es' && store.texts[1].language === null
+        && !('language' in store.texts[2]) && store.texts[4].language === null,
+        'the Drive migration keeps valid codes, scrubs values the app cannot mean, and leaves missing missing');
+      await DRIVE_MIGRATIONS['2.79.0']({});
+      await DRIVE_MIGRATIONS['2.79.0']({ texts: null });
+      const demo = jsFiles['demo-data.js'];
+      assert(demo.includes('language: contentLang'), 'every demo text carries its content language explicitly');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['language_label', 'asr_lang_fr', 'asr_lang_en', 'asr_lang_es']) {
+        assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
+      }
+      assert((i18n.match(/speak_download_msg:/g) || []).length === 3
+        && i18n.includes('downloads the {0} speech model once (about {1} MB)'),
+        'the download confirm copy is parameterized by language and size in all locales');
+    });
+
+    test('tinyasr result: compact inline diff and per-line button lifecycle', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('tr-asr-w-sub') && flashJs.includes('tr-asr-w-del') && flashJs.includes('tr-asr-w-add'),
+        'the result marks substitutions, misses and extras inline in the single rendered line');
+      assert(flashJs.includes('tr-asr-side-exp') && flashJs.includes('tr-asr-side-heard')
+        && flashJs.includes('Math.max(expWords.length, heardWords.length) <= 2'),
+        'a diverging run longer than 2 words breaks out into a side-by-side segment block instead');
+      assert(!flashJs.includes('tr-asr-diffrow') && !flashJs.includes('tr-asr-heard')
+        && !jsFiles['i18n.js'].includes('asr_heard_line'),
+        'no two-row duplication and no heard-paragraph blob presentation remains');
+      assert(flashJs.includes('function syncAsrLineRows()'), 'the per-line Speak row sync exists');
+      assert(flashJs.includes("el.classList.contains('tr-line-masked') ? '' : 'none'"),
+        'a revealed line hides its Speak row, a masked line shows it');
+      const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      assert(css.includes('.tr-asr-w-sub') && css.includes('.tr-asr-w-add') && !css.includes('.tr-asr-diffrow')
+        && !css.includes('.tr-asr-heard'), 'the inline marks are styled and the blob/row styles are gone');
+      assert(!/\.tr-asr-result \{[^}]*border/.test(css), 'the result is no longer a bordered card');
+      assert(css.includes('.tr-asr-side {') && css.includes('.tr-asr-side-exp') && css.includes('.tr-asr-side-heard'),
+        'the side-by-side segment block is styled');
     });
 
     test('chunk progress invalidated on any chunking-input change', async () => {
@@ -8337,7 +8438,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'EN label must say blocks, not lines');
       assert(!i18nJs.includes("'Lines per chunk'") && !i18nJs.includes("'Context lines'"),
         'old EN labels must be gone');
-      assert(flashJs.includes('blocks_per_chunk: blocksPerChunk, context_blocks: contextBlocks };'),
+      assert(flashJs.includes('blocks_per_chunk: blocksPerChunk, context_blocks: contextBlocks, language };'),
         'saveEditText must persist both settings');
       assert(flashJs.includes('{ content, blocks_per_chunk: blocksPerChunk, focus_role: role });'),
         'a changed blocks-per-chunk must invalidate chunk progress');
@@ -8351,7 +8452,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'text revision bar must not be hardcoded full');
       assert(flashJs.includes('  }\n  updateTextPracticeProgress();\n}'),
         'progress must update on overlay open (after auto-reveal)');
-      assert(flashJs.includes("    updateTextPracticeProgress();\n  } else {"),
+      assert(flashJs.includes("    updateTextPracticeProgress();\n    syncAsrLineRows();\n  } else {"),
         'progress must update on each tap-to-reveal');
     });
 
@@ -10895,7 +10996,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       if (!globalThis.document) globalThis.document = { documentElement: {} };
       const { t } = await import(pathToFileURL(path.join(JS_DIR, 'i18n.js')).href);
       const used = new Set();
-      const dynamicProbes = { 'habits.day_': 'habits.day_mon', 'habits.freq_': 'habits.freq_first' };
+      const dynamicProbes = { 'habits.day_': 'habits.day_mon', 'habits.freq_': 'habits.freq_first', 'text_revision.asr_lang_': 'text_revision.asr_lang_fr' };
       for (const [name, src] of Object.entries(jsFiles)) {
         for (const m of src.matchAll(/t\(\s*['"]([\w.]+)['"]/g)) {
           const prev = src[m.index - 1];

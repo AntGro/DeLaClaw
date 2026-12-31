@@ -27,6 +27,17 @@ export function sceneSpeakersEqual(a, b) {
   return norm(a) === norm(b);
 }
 
+// A text's language: 'fr' | 'en' | 'es' (DeLaClaw's three), stored on
+// the text and chosen in the text form. Anything missing or unknown
+// reads as French — the migration default for texts written before
+// the field existed. The language drives the dictation pack and the
+// transcription language of the Speak check. Pure — unit-tested.
+export const TEXT_LANGUAGES = ['fr', 'en', 'es'];
+export function textLanguage(tx) {
+  const lang = tx && tx.language;
+  return TEXT_LANGUAGES.includes(lang) ? lang : 'fr';
+}
+
 // text_line_progress is valid only for an unchanged
 // (content, blocks_per_chunk, focus_role) tuple: any change to the chunking
 // inputs orphans the stored FSRS state, so progress must be dropped and

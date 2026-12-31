@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS texts (
   blocks_per_chunk INTEGER NOT NULL DEFAULT 4,
   context_blocks INTEGER NOT NULL DEFAULT 3,
   focus_role TEXT,
+  language TEXT DEFAULT 'fr',
   owner_id TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );

@@ -475,6 +475,9 @@ export function getDemoData(lang) {
   // Settings — just the language
   data.settings = [{ id: 'demo-settings-1', key: 'lang', value: lang, created_at: d(-1), updated_at: d(-1) }];
 
+  // The demo content's own language: the variants below are keyed by
+  // it, and every demo text carries it explicitly as its `language`.
+  const contentLang = (lang === 'fr' || lang === 'es') ? lang : 'en';
   // Texts for revision — one poem per language
   const poems = {
     en: {
@@ -500,6 +503,7 @@ export function getDemoData(lang) {
   data.texts = [{
     id: 'demo-text-001', deck: poem.deck, title: poem.title, author: poem.author,
     content: poem.content, blocks_per_chunk: 4, context_blocks: 1,
+    language: contentLang,
     created_at: d(-20), updated_at: d(-3),
   }];
   // Generate chunk progress for the poem
@@ -583,6 +587,7 @@ Entonces empecemos.
     id: 'demo-text-002', deck: scene.deck, title: scene.title, author: scene.author,
     content: scene.content, blocks_per_chunk: 4, context_blocks: 1,
     focus_role: scene.focus_role,
+    language: contentLang,
     created_at: d(-15), updated_at: d(-2),
   });
   // Chunk progress via the real scene parser so chunk_index matches the app.
@@ -683,6 +688,7 @@ Entonces empecemos.
     id: 'demo-text-003', deck: rehearsal.deck, title: rehearsal.title, author: rehearsal.author,
     content: rehearsal.content, blocks_per_chunk: 22, context_blocks: 1,
     focus_role: rehearsal.focus_role,
+    language: contentLang,
     created_at: d(-15), updated_at: d(-2),
   });
   // One chunk of 22 lines (20 messages + 2 didascalies) — chunk progress

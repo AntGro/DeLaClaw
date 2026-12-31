@@ -4,10 +4,15 @@
 // quantized INT4 Zipformer models running as WebAssembly in a worker.
 // Nothing is loaded at app boot: flashcards.js imports this module
 // dynamically the first time the user taps Speak. The engine, the
-// VAD/paragraph helpers and the French model pack are fetched from
-// the project's GitHub Pages (CORS *) and kept in a dedicated Cache
-// Storage cache — never in the service worker precache, and no audio
-// ever leaves the device.
+// VAD/paragraph helpers and the model packs are fetched from the
+// user's own GitHub Pages (AntGro/delaclaw-asr-assets: byte-identical
+// copies of the upstream files, verified against the upstream git
+// blobs when copied) and kept in a dedicated Cache Storage cache —
+// never in the service worker precache, and no audio ever leaves the
+// device. Every fetched file is verified against a pinned SHA-256
+// before use (see ASR_PINS below): changed bytes fail the load
+// closed instead of running. The dictation language is the text's
+// own language — French, English or Spanish.
 // ===================================================================
 
 // ---- Pure scoring (imported by tests; no browser APIs below) ----
@@ -205,12 +210,57 @@ export function scoreAsrTranscript(expected, heard) {
 
 // ---- Engine (browser only; nothing here runs at import time) ----
 
-const ASR_WEB = 'https://dkaraush.github.io/tinyasr/web/';
-const ASR_MODELS = 'https://dkaraush.github.io/tinyasr/models/';
-const ASR_MODEL_FILE = 'fr-de.tzf'; // French + German pack, language fixed to French
-const ASR_LANG = 'fr';
-export const ASR_MODEL_MB = 32.3; // gzipped download, shown in the first-use confirm
-const ASR_CACHE_NAME = 'delaclaw-tinyasr-v1';
+const ASR_WEB = 'https://antgro.github.io/delaclaw-asr-assets/web/';
+const ASR_MODELS = 'https://antgro.github.io/delaclaw-asr-assets/models/';
+const ASR_CACHE_NAME = 'delaclaw-tinyasr-v2';
+
+// Dictation languages = DeLaClaw's three languages. French has its
+// own pack; English and Spanish share one. `mb` is the pack's real
+// gzipped size in MiB, shown in the first-use download confirm.
+export const ASR_PACKS = {
+  fr: { file: 'fr-de.tzf', mb: 30.8 },
+  en: { file: 'en-es-it-pt.tzf', mb: 30.7 },
+  es: { file: 'en-es-it-pt.tzf', mb: 30.7 },
+};
+
+// The pack a dictation language resolves to; anything unknown
+// resolves to French (the default text language).
+export function asrPackForLang(lang) {
+  const known = Object.prototype.hasOwnProperty.call(ASR_PACKS, lang);
+  const p = known ? ASR_PACKS[lang] : ASR_PACKS.fr;
+  return { code: known ? lang : 'fr', file: p.file, mb: p.mb };
+}
+
+// Whole-MB download size of a language's pack, for the confirm copy.
+export function asrPackMb(lang) { return Math.round(asrPackForLang(lang).mb); }
+
+// SHA-256 of every fetchable asset, taken from the bytes the
+// self-hosted copies serve (themselves verified byte-identical to
+// the upstream dkaraush/tinyasr git blobs when copied). Every fetch
+// — network or Cache Storage — is checked against its pin before
+// the bytes are used; a mismatch throws and nothing runs.
+export const ASR_PINS = {
+  'tinyasr-relaxed.wasm': '02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d',
+  'tinyasr.wasm': 'feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7',
+  'fr-de.tzf.gz': 'bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226',
+  'en-es-it-pt.tzf.gz': '7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20',
+  'silero_vad.onnx.gz': '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13',
+  'tinypar.tpar.gz': 'e8b35212b43fd673de7fd86ced813fe44a2b126132a52b1c394d227e04917f4c',
+};
+
+export async function sha256Hex(buf) {
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// True when buf is exactly the pinned bytes for fileName. A file
+// with no pin is never genuine: the assets origin serves only the
+// pinned set, so anything else fails closed.
+export async function verifyAsrPin(fileName, buf) {
+  const pin = ASR_PINS[fileName];
+  if (!pin || !buf) return false;
+  return (await sha256Hex(buf)) === pin;
+}
 
 const THREADS_SRC = `// Each engine has its own memory and helpers: live recognition and language ID can run concurrently.
 let MEM, H = 0, ctl, runTask;
@@ -393,22 +443,32 @@ async function openAsrCache() {
   try { return await caches.open(ASR_CACHE_NAME); } catch { return null; }
 }
 
-// True when the engine + model already sit in Cache Storage, so the
-// first-use download confirm can be skipped.
-export async function asrAssetsCached() {
+// True when the engine + the language's pack already sit in Cache
+// Storage, so the first-use download confirm can be skipped.
+export async function asrAssetsCached(lang) {
+  const pack = asrPackForLang(lang);
   const cache = await openAsrCache();
   if (!cache) return false;
   const has = async url => !!(await cache.match(url));
-  return (await has(ASR_MODELS + ASR_MODEL_FILE + '.gz') || await has(ASR_MODELS + ASR_MODEL_FILE))
+  return (await has(ASR_MODELS + pack.file + '.gz') || await has(ASR_MODELS + pack.file))
     && (await has(ASR_WEB + 'tinyasr-relaxed.wasm') || await has(ASR_WEB + 'tinyasr.wasm'))
     && (await has(ASR_MODELS + 'silero_vad.onnx.gz') || await has(ASR_MODELS + 'silero_vad.onnx'));
 }
 
+// Fetch one asset, from Cache Storage when present, verifying the
+// bytes against their SHA-256 pin either way (a poisoned cache
+// entry fails closed exactly like a tampered download). Only
+// verified bytes are ever cached or returned.
 async function fetchCached(url, onProgress) {
+  const fileName = url.split('/').pop();
   const cache = await openAsrCache();
   if (cache) {
     const hit = await cache.match(url);
-    if (hit) return hit.arrayBuffer();
+    if (hit) {
+      const buf = await hit.arrayBuffer();
+      if (await verifyAsrPin(fileName, buf)) return buf;
+      throw new Error('tinyasr integrity check failed: ' + fileName);
+    }
   }
   const r = await fetch(url);
   if (!r.ok) throw new Error(url + ': ' + r.status);
@@ -422,6 +482,7 @@ async function fetchCached(url, onProgress) {
   } else {
     buf = await r.arrayBuffer();
   }
+  if (!(await verifyAsrPin(fileName, buf))) throw new Error('tinyasr integrity check failed: ' + fileName);
   if (cache) {
     try { await cache.put(url, new Response(buf.slice(0))); } catch { /* cache full/blocked: the bytes are in hand anyway */ }
   }
@@ -475,47 +536,66 @@ function onAsrWorkerMessage(ev) {
   }
 }
 
-// Load the engine and the French model once; later calls reuse the
-// running worker. onProgress(downloadedBytes, totalBytes) reports the
-// model download only (the small files are not worth a progress bar).
-export function ensureAsrEngine(onProgress) {
-  if (enginePromise) return enginePromise;
-  enginePromise = (async () => {
-    const [wasm, vad, para] = await Promise.all([
-      pickAsrWasm('tinyasr'),
-      fetchAsrFile(ASR_MODELS, 'silero_vad.onnx'),
-      fetchAsrFile(ASR_MODELS, 'tinypar.tpar').catch(() => null),
-    ]);
-    const src = URL.createObjectURL(new Blob([THREADS_SRC, WORKER_SRC], { type: 'text/javascript' }));
-    asrWorker = new Worker(src);
-    asrWorker.onmessage = onAsrWorkerMessage;
-    const ready = new Promise((resolve, reject) => { readyWaiter = { resolve, reject }; });
-    // Single-threaded on purpose: the multi-threaded build needs
-    // cross-origin isolation, whose COOP/COEP headers would endanger
-    // the Google Identity / Drive flows. Short lines transcribe
-    // several times faster than real time on one thread.
-    asrWorker.postMessage(
-      { type: 'init', wasm, vad, para, mt: null, threads: 1, helper: HELPER_SRC },
-      [wasm, vad].concat(para ? [para] : []));
-    await ready;
-    const buf = await fetchAsrFile(ASR_MODELS, ASR_MODEL_FILE, onProgress);
-    const loaded = new Promise((resolve, reject) => { loadedWaiter = { resolve, reject }; });
-    asrWorker.postMessage({ type: 'model', file: ASR_MODEL_FILE, buf }, [buf]);
-    await loaded;
-  })().catch(e => { enginePromise = null; throw e; });
-  return enginePromise;
+// Load the engine once and the pack for `lang` on top of it; later
+// calls reuse the running worker, and a second language's pack is
+// just a second model load in the same worker (the worker keeps one
+// model per file). onProgress(downloadedBytes, totalBytes) reports
+// the pack download only (the small files are not worth a bar).
+const packPromises = new Map();
+let packChain = Promise.resolve();
+export function ensureAsrEngine(lang, onProgress) {
+  const pack = asrPackForLang(lang);
+  if (packPromises.has(pack.file)) return packPromises.get(pack.file);
+  const p = (async () => {
+    if (!enginePromise) {
+      enginePromise = (async () => {
+        const [wasm, vad, para] = await Promise.all([
+          pickAsrWasm('tinyasr'),
+          fetchAsrFile(ASR_MODELS, 'silero_vad.onnx'),
+          fetchAsrFile(ASR_MODELS, 'tinypar.tpar').catch(() => null),
+        ]);
+        const src = URL.createObjectURL(new Blob([THREADS_SRC, WORKER_SRC], { type: 'text/javascript' }));
+        asrWorker = new Worker(src);
+        asrWorker.onmessage = onAsrWorkerMessage;
+        const ready = new Promise((resolve, reject) => { readyWaiter = { resolve, reject }; });
+        // Single-threaded on purpose: the multi-threaded build needs
+        // cross-origin isolation, whose COOP/COEP headers would endanger
+        // the Google Identity / Drive flows. Short lines transcribe
+        // several times faster than real time on one thread.
+        asrWorker.postMessage(
+          { type: 'init', wasm, vad, para, mt: null, threads: 1, helper: HELPER_SRC },
+          [wasm, vad].concat(para ? [para] : []));
+        await ready;
+      })().catch(e => { enginePromise = null; throw e; });
+    }
+    await enginePromise;
+    // Pack loads serialize: the worker answers one 'loaded' at a
+    // time and loadedWaiter is a single slot.
+    const load = async () => {
+      const buf = await fetchAsrFile(ASR_MODELS, pack.file, onProgress);
+      const loaded = new Promise((resolve, reject) => { loadedWaiter = { resolve, reject }; });
+      asrWorker.postMessage({ type: 'model', file: pack.file, buf }, [buf]);
+      await loaded;
+    };
+    const chained = packChain.then(load, load);
+    packChain = chained.catch(() => {});
+    await chained;
+  })().catch(e => { packPromises.delete(pack.file); throw e; });
+  packPromises.set(pack.file, p);
+  return p;
 }
 
 // Transcribe 16 kHz mono samples through the worker's file path (the
-// full-context second pass — the accurate one). Resolves with the
-// transcript text.
-export async function transcribeAsrSamples(samples) {
+// full-context second pass — the accurate one), with the pack and
+// language the samples were spoken in. Resolves with the transcript.
+export async function transcribeAsrSamples(samples, lang) {
   if (!asrWorker) throw new Error('tinyasr engine is not ready');
   if (fileJob) throw new Error('tinyasr is already transcribing');
+  const pack = asrPackForLang(lang);
   return new Promise((resolve, reject) => {
     fileJob = { words: [], resolve, reject, onProgress: null };
     const x = samples instanceof Float32Array ? samples : Float32Array.from(samples);
-    try { asrWorker.postMessage({ type: 'file', file: ASR_MODEL_FILE, x, lang: ASR_LANG }, [x.buffer]); }
+    try { asrWorker.postMessage({ type: 'file', file: pack.file, x, lang: pack.code }, [x.buffer]); }
     catch (e) { fileJob = null; reject(e); }
   });
 }
@@ -581,8 +661,9 @@ export function cancelAsrRecording() {
   recState = null;
 }
 
-// Stop the recording and transcribe what was said.
-export async function stopAsrRecording() {
+// Stop the recording and transcribe what was said, in the language
+// the session's text is written in.
+export async function stopAsrRecording(lang) {
   if (!recState) return '';
   const { chunks } = recState;
   closeAsrMic();
@@ -591,9 +672,9 @@ export async function stopAsrRecording() {
   const all = new Float32Array(n);
   let o = 0;
   for (const c of chunks) { all.set(c, o); o += c.length; }
-  return transcribeAsrSamples(all);
+  return transcribeAsrSamples(all, lang);
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, ASR_MODEL_MB };
+  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, verifyAsrPin, asrPackForLang, asrPackMb };
 }

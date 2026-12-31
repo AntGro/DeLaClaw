@@ -948,4 +948,15 @@ export const LOCAL_MIGRATIONS = {
     ALTER TABLE lists ADD COLUMN add_position TEXT;
     ALTER TABLE todo_categories ADD COLUMN add_position TEXT;
   `,
+
+  // 2.79.0: a text's language ('fr' | 'en' | 'es'), chosen in the
+  // text form and used to pick the dictation pack + transcription
+  // language for the Speak check. DEFAULT 'fr' backfills every
+  // existing row with the migration default the user chose (the
+  // installed base is French-speaking); the app also falls back to
+  // 'fr' on read for backends without the column (Drive/Demo store
+  // the field in the text's JSON, absent = 'fr').
+  '2.79.0': `
+    ALTER TABLE texts ADD COLUMN language TEXT DEFAULT 'fr';
+  `,
 };

@@ -5,7 +5,7 @@ import { esc, escQ, renderMd, showToast, showConfirmAction, applySectionGrid, fe
 import { createRefreshGate } from './refresh-cooldown.js';
 import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragDrop, reorderItems, bulkSortOrder, initNavBtnReorder, snapshotBuckets, animateBucketsFromSnapshot, captureInnerScrollPositions, restoreInnerScrollPositions, animateItemRemoval, overflowActionsHtml } from './item-utils.js';
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
-import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit } from './scene-parse.js';
+import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
@@ -3854,6 +3854,14 @@ window.openAddTextModal = function(deck) {
           <input type="text" id="newTextRole" list="newTextRoleList" placeholder="${t('text_revision.my_role_placeholder')}" data-action="update-scene-preview" autocomplete="off">
           <datalist id="newTextRoleList"></datalist>
         </div>
+        <div class="tr-modal-field">
+          <label>${t('text_revision.language_label')}</label>
+          <select id="newTextLanguage">
+            <option value="fr" selected>${t('text_revision.asr_lang_fr')}</option>
+            <option value="en">${t('text_revision.asr_lang_en')}</option>
+            <option value="es">${t('text_revision.asr_lang_es')}</option>
+          </select>
+        </div>
       </div>
       <div class="tr-format-hint">${t('text_revision.scene_format_hint')}</div>
       <div class="tr-scene-preview" id="newTextScenePreview"></div>
@@ -3889,6 +3897,7 @@ window.saveNewText = async function() {
   const blocksPerChunk = parseInt(document.getElementById('newTextBlocksPerChunk').value) || 4;
   const contextBlocks = parseInt(document.getElementById('newTextContextBlocks').value) || 3;
   const role = document.getElementById('newTextRole').value.trim() || null;
+  const language = document.getElementById('newTextLanguage').value;
 
   if (!title) { showToast(t('toast.name_required')); return; }
   if (!content.trim()) { showToast(t('toast.content_required')); return; }
@@ -3901,7 +3910,7 @@ window.saveNewText = async function() {
   // Insert text
   const { data: inserted } = await state.db.from('texts').insert({
     deck, title, author, content, blocks_per_chunk: blocksPerChunk, context_blocks: contextBlocks, deck_id: deckId || null,
-    focus_role: role
+    focus_role: role, language
   }).select('*');
 
   if (!inserted || inserted.length === 0) { showToast(t('toast.failed_to_add')); return; }
@@ -3996,6 +4005,14 @@ window.openEditTextModal = function(id) {
           <input type="text" id="editTextRole" list="editTextRoleList" placeholder="${t('text_revision.my_role_placeholder')}" value="${esc(tx.focus_role || '')}" data-action="update-scene-preview" autocomplete="off">
           <datalist id="editTextRoleList"></datalist>
         </div>
+        <div class="tr-modal-field">
+          <label>${t('text_revision.language_label')}</label>
+          <select id="editTextLanguage">
+            <option value="fr"${textLanguage(tx) === 'fr' ? ' selected' : ''}>${t('text_revision.asr_lang_fr')}</option>
+            <option value="en"${textLanguage(tx) === 'en' ? ' selected' : ''}>${t('text_revision.asr_lang_en')}</option>
+            <option value="es"${textLanguage(tx) === 'es' ? ' selected' : ''}>${t('text_revision.asr_lang_es')}</option>
+          </select>
+        </div>
       </div>
       <div class="tr-format-hint">${t('text_revision.scene_format_hint')}</div>
       <div class="tr-scene-preview" id="editTextScenePreview"></div>
@@ -4038,10 +4055,14 @@ window.saveEditText = async function() {
   const content = document.getElementById('editTextContent').value;
   if (!title || !content.trim()) { showToast('Title and content are required'); return; }
   const role = document.getElementById('editTextRole').value.trim() || null;
+  const language = document.getElementById('editTextLanguage').value;
   const blocksPerChunk = Math.max(1, parseInt(document.getElementById('editTextBlocksPerChunk').value, 10) || 4);
   const contextBlocks = Math.max(0, parseInt(document.getElementById('editTextContextBlocks').value, 10) || 0);
+  // Language is not a chunking input: it rides in updates only, so
+  // changing it never drops chunk progress — it just re-aims the
+  // dictation pack at the next Speak tap.
   const updates = { deck, title, author: author || null, content, deck_id: deckId, focus_role: role,
-    blocks_per_chunk: blocksPerChunk, context_blocks: contextBlocks };
+    blocks_per_chunk: blocksPerChunk, context_blocks: contextBlocks, language };
   if (state.db.connected) {
     // A changed blocks-per-chunk invalidates chunk progress via
     // isTextChunkingStale, so auto-repair regenerates it.
@@ -4373,6 +4394,7 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
     </div>`;
   initMarquee();
   renderAsrControls();
+  syncAsrLineRows();
 
   // Auto-reveal leading cues/directions up to the first line of the
   // revised role (no-op when the chunk opens with the role's line).
@@ -4440,15 +4462,26 @@ function updateStopButton() {
 // other roles' cues and are rehearsed one at a time. _asrTarget
 // says which shape is live: null for the session button, a line
 // idx for a per-line button. While a target records, its button is
-// replaced by the Pause/Stop/Cancel/Restart cluster.
+// replaced by the Pause/Stop/Cancel/Restart cluster. The dictation
+// language is the session text's own language (its `language`
+// field, French by default): it picks the model pack and the
+// transcription language, captured into _asrLang at the Speak tap.
 let _asrModule = null;
 let _asrState = 'idle'; // idle | loading | recording | processing
 let _asrTarget = null; // null = whole session; otherwise a line idx
 let _asrPaused = false;
+let _asrLang = 'fr'; // the session text's language, captured at Speak tap
 
 async function loadAsrModule() {
   if (!_asrModule) _asrModule = await import('./asr.js');
   return _asrModule;
+}
+
+// The dictation language of the open session: the session text's own
+// language (chosen in its edit form), French when it carries none.
+function asrSessionLang() {
+  const tx = allTexts.find(t => t.id === trSessionTextId);
+  return textLanguage(tx || null);
 }
 
 function asrExpectedText() {
@@ -4509,20 +4542,51 @@ function renderAsrControls() {
     render(el, parseInt(el.dataset.asrTarget, 10)));
 }
 
-// The word-level diff of a score: expected words plain when heard
-// right, substitutions underlined with the heard word as a tooltip,
-// missed words struck through. Shared by the result panel and the
-// revealed line box of the per-line flow.
+// The score as one compact diff, presented per diverging segment:
+// the alignment is split into maximal runs of matching words and
+// diverging runs (consecutive substitutions / misses / extras).
+// Matching words render once, plain. A SHORT diverging run (at
+// most 2 words on its longer side) is marked inline at its
+// position: a substituted word shows the expected word struck
+// through in red immediately followed by the heard word in green,
+// a missed word is struck through in red, an extra heard word is
+// inserted in green. A LONG diverging run breaks the flow and
+// shows just that segment side by side — expected in red with a
+// − prefix, heard in green with a + prefix (an empty side, for a
+// pure skip or a pure extra passage, shows a muted dash) — because
+// a long chain of strikethroughs is unreadable. Nothing correct is
+// ever duplicated. Shared by the result panel and the revealed
+// line box of the per-line flow.
 function buildAsrDiffHtml(score) {
-  return score.ops.map(o => {
-    if (o.t === 'ok') return esc(o.a.raw);
-    if (o.t === 'sub') return `<span class="tr-asr-sub" title="${esc(t('text_revision.asr_heard', o.b.raw))}">${esc(o.a.raw)}</span>`;
-    if (o.t === 'del') return `<span class="tr-asr-miss">${esc(o.a.raw)}</span>`;
-    return '';
-  }).join(' ');
+  const inlineOp = o => {
+    if (o.t === 'sub') return `<span class="tr-asr-w-sub">${esc(o.a.raw)}</span> <span class="tr-asr-w-add">${esc(o.b.raw)}</span>`;
+    if (o.t === 'del') return `<span class="tr-asr-w-del">${esc(o.a.raw)}</span>`;
+    return `<span class="tr-asr-w-add">${esc(o.b.raw)}</span>`;
+  };
+  const chunks = [];
+  let run = [];
+  const flushRun = () => {
+    if (!run.length) return;
+    const expWords = run.filter(o => o.t !== 'ins');
+    const heardWords = run.filter(o => o.t !== 'del');
+    if (Math.max(expWords.length, heardWords.length) <= 2) {
+      chunks.push(run.map(inlineOp).join(' '));
+    } else {
+      const exp = expWords.length ? expWords.map(o => esc(o.a.raw)).join(' ') : '<span class="tr-asr-none">—</span>';
+      const heard = heardWords.length ? heardWords.map(o => esc(o.b.raw)).join(' ') : '<span class="tr-asr-none">—</span>';
+      chunks.push(`<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">-</span><span>${exp}</span></span><span class="tr-asr-side-heard"><span class="tr-asr-sign">+</span><span>${heard}</span></span></span>`);
+    }
+    run = [];
+  };
+  for (const o of score.ops) {
+    if (o.t === 'ok') { flushRun(); chunks.push(esc(o.a.raw)); }
+    else run.push(o);
+  }
+  flushRun();
+  return chunks.join(' ');
 }
 
-function renderAsrResult(score, heard) {
+function renderAsrResult(score) {
   const el = document.getElementById(_asrTarget == null ? 'trAsrResult' : `trAsrResult-${_asrTarget}`);
   if (!el) return;
   const ratingLabels = { 1: t('flashcards.again'), 2: t('flashcards.hard'), 3: t('flashcards.good') };
@@ -4530,17 +4594,30 @@ function renderAsrResult(score, heard) {
   el.innerHTML = `
     <div class="tr-asr-diff">${buildAsrDiffHtml(score)}</div>
     <div class="tr-asr-summary">${esc(t('text_revision.asr_score', score.ok, score.total, score.wer))}${extra.length ? ` · ${esc(t('text_revision.asr_extra', extra.join(', ')))}` : ''}</div>
-    <div class="tr-asr-heard">${esc(t('text_revision.asr_heard_line', heard))}</div>
     <div class="tr-asr-grade">${esc(t('text_revision.asr_suggested', ratingLabels[score.grade]))}</div>`;
   el.style.display = 'block';
 }
 
+// A revealed line has nothing left to dictate: its per-line Speak
+// row hides. A re-masked line (rollback) gets its row back. Synced
+// from the lines' masked state after every reveal path — a manual
+// tap, the cascade, a rollback, an ASR reveal — so the rule holds
+// however the line changed state. The chunk-level Speak button is
+// not per-line and is never touched here.
+function syncAsrLineRows() {
+  document.querySelectorAll('#trLinesContainer .tr-line').forEach(el => {
+    const controls = document.getElementById(`trAsrControls-${el.dataset.lineIdx}`);
+    const row = controls && controls.closest('.tr-asr-linerow');
+    if (row) row.style.display = el.classList.contains('tr-line-masked') ? '' : 'none';
+  });
+}
+
 // Reveal a dictated line with its score, mirroring a tap reveal:
-// the box shows the word diff instead of the plain line, in the
-// state the WER preselects (known at 20% or under, failed above —
-// a tap still flips it, and a further tap rolls back as usual),
-// and the cues/directions that follow cascade open like they do
-// after a manual reveal of an own line.
+// the box shows the compact inline word diff instead of the plain
+// line, in the state the WER preselects (known at 20% or under,
+// failed above — a tap still flips it, and a further tap rolls
+// back as usual), and the cues/directions that follow cascade
+// open like they do after a manual reveal of an own line.
 function applyAsrLineReveal(idx, score, asr) {
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
@@ -4550,7 +4627,8 @@ function applyAsrLineReveal(idx, score, asr) {
   const stateCls = asr.asrLineStateForWer(score.wer) === 'known' ? 'tr-line-known' : 'tr-line-failed';
   el.classList.remove('tr-line-masked', 'tr-line-next', 'tr-line-known', 'tr-line-failed', 'tr-line-shown');
   el.classList.add(stateCls);
-  el.innerHTML = `<span class="tr-asr-diff">${buildAsrDiffHtml(score)}</span>`;
+  el.innerHTML = buildAsrDiffHtml(score);
+  syncAsrLineRows();
   if (!wasMasked) return;
   const lines = container.querySelectorAll('.tr-line');
   const follow = trailingRevealCount(trOverlayLines.map(l => l.kind), idx);
@@ -4582,7 +4660,7 @@ async function loadAsrEngineAndRecord(asr) {
   renderAsrControls();
   setAsrStatus(t('text_revision.speak_loading'));
   try {
-    await asr.ensureAsrEngine((got, total) => {
+    await asr.ensureAsrEngine(_asrLang, (got, total) => {
       if (total > 0) setAsrStatus(t('text_revision.speak_downloading', (got / 1e6).toFixed(1), (total / 1e6).toFixed(1)));
     });
     setAsrStatus(t('text_revision.speak_starting'));
@@ -4599,16 +4677,18 @@ async function loadAsrEngineAndRecord(asr) {
 
 async function startSpeakLine(target) {
   _asrTarget = target;
+  _asrLang = asrSessionLang();
   let asr;
   try {
     asr = await loadAsrModule();
-    if (!(await asr.asrAssetsCached())) {
-      // First use: the one-time model download gets its own confirm.
-      // The confirm's execute path is guard()-wrapped in main.js, so a
+    if (!(await asr.asrAssetsCached(_asrLang))) {
+      // First use of this language: its one-time pack download gets
+      // its own confirm, naming the language and its size. The
+      // confirm's execute path is guard()-wrapped in main.js, so a
       // double tap cannot start two downloads.
       showConfirmAction(
         t('text_revision.speak_download_title'),
-        t('text_revision.speak_download_msg'),
+        t('text_revision.speak_download_msg', t('text_revision.asr_lang_' + _asrLang), asr.asrPackMb(_asrLang)),
         async () => { await loadAsrEngineAndRecord(asr); },
         null,
         { variant: 'neutral', btnText: t('text_revision.speak_download_btn'), iconSvg: lucideIcon('mic', 28), btnIconSvg: lucideIcon('mic', 15, 'currentColor'), cancelLabel: t('common.cancel') });
@@ -4632,13 +4712,13 @@ async function stopSpeakAndScore() {
   renderAsrControls();
   setAsrStatus(t('text_revision.speak_transcribing'));
   try {
-    const heard = await asr.stopAsrRecording();
+    const heard = await asr.stopAsrRecording(_asrLang);
     _asrState = 'idle';
     renderAsrControls();
     if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); return; }
     setAsrStatus('');
     const score = asr.scoreAsrTranscript(asrTargetText(), heard);
-    renderAsrResult(score, heard);
+    renderAsrResult(score);
     if (target != null) applyAsrLineReveal(target, score, asr);
   } catch (e) {
     _asrState = 'idle';
@@ -4792,6 +4872,7 @@ window.handleLineClick = function(el) {
     }
     updateStopButton();
     updateTextPracticeProgress();
+    syncAsrLineRows();
   } else {
     // Already revealed: the click cycles the line forward — an own line
     // goes known -> failed, and a further click rolls back; a cue or
@@ -4838,6 +4919,8 @@ function rollbackTextPracticeFrom(fromIdx) {
   if (submit) submit.style.display = 'none';
   updateStopButton();
   updateTextPracticeProgress();
+  // Re-masked lines get their Speak rows back.
+  syncAsrLineRows();
 }
 
 // Shared per-chunk scoring for single and all-chunks sessions: append the
@@ -5222,13 +5305,15 @@ Output a JSON array. Each element must have:
 - "title": string (the text's title)
 - "author": string or null
 - "content": string (the full text, with line breaks as \\n)
+- "language": "fr", "en" or "es" — the language the text is written in (it drives speech recognition); omit it and the text counts as French
 
 Example:
 [
   {
     "title": "Le Lac",
     "author": "Alphonse de Lamartine",
-    "content": "Ainsi, toujours poussés vers de nouveaux rivages,\\nDans la nuit éternelle emportés sans retour,\\nNe pourrons-nous jamais sur l'océan des âges\\nJeter l'ancre un seul jour ?"
+    "content": "Ainsi, toujours poussés vers de nouveaux rivages,\\nDans la nuit éternelle emportés sans retour,\\nNe pourrons-nous jamais sur l'océan des âges\\nJeter l'ancre un seul jour ?",
+    "language": "fr"
   }
 ]
 
@@ -5250,13 +5335,15 @@ Output a JSON array. Each element must have:
 - "title": string
 - "author": string or null
 - "content": string (the full text, line breaks as \\n)
+- "language": "fr", "en" or "es" — the language the text is written in (it drives speech recognition); omit it and the text counts as French
 
 Example:
 [
   {
     "title": "Le Lac",
     "author": "Alphonse de Lamartine",
-    "content": "Ainsi, toujours poussés vers de nouveaux rivages,\\nDans la nuit éternelle emportés sans retour,\\nNe pourrons-nous jamais sur l'océan des âges\\nJeter l'ancre un seul jour ?"
+    "content": "Ainsi, toujours poussés vers de nouveaux rivages,\\nDans la nuit éternelle emportés sans retour,\\nNe pourrons-nous jamais sur l'océan des âges\\nJeter l'ancre un seul jour ?",
+    "language": "fr"
   }
 ]
 
@@ -5765,7 +5852,8 @@ window.openImportModal = async function() {
           const blocksPerChunk = 4;
           const { data: inserted } = await state.db.from('texts').insert({
             deck: deckName, title: item.title, author: item.author || null,
-            content: item.content, blocks_per_chunk: blocksPerChunk, context_blocks: 3, deck_id: deckId
+            content: item.content, blocks_per_chunk: blocksPerChunk, context_blocks: 3, deck_id: deckId,
+            language: textLanguage(item)
           }).select('*');
           if (inserted && inserted.length > 0) {
             const textRow = inserted[0];

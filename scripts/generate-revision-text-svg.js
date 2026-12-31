@@ -406,7 +406,7 @@ function renderTextRevisionSvg(input, opts = {}) {
   model.groups.forEach((g, gi) => {
     if (gi > 0) linesH += 4;
     if (g.header) linesH += 14 + 4;
-    g.lines.forEach((l, li) => { if (li > 0) linesH += 4; linesH += lineBoxH(l) + (l.speak ? SPEAK_ROW_EXTRA : 0); });
+    g.lines.forEach((l, li) => { if (li > 0) linesH += 4; linesH += lineBoxH(l) + (l.speak && l.state === 'masked' ? SPEAK_ROW_EXTRA : 0); });
   });
   // The hint wraps inside the reading area (at phone widths it
   // takes two rows); the Submit button centres on its block.
@@ -549,7 +549,7 @@ function renderTextRevisionSvg(input, opts = {}) {
 
   const blocks = [];
   const batchTop = []; // unfolded y of each tap batch's own line (viewport scroll targets)
-  const diffs = []; // { f, dh }: reveal steps that push later blocks down
+  const diffs = []; // { f, dh }: reveal steps that shift later blocks (down for box growth, up when a Speak row vanishes)
   for (const g of model.groups) {
     if (g.header) {
       const anchor = g.header.align === 'left' ? 'start' : g.header.align === 'right' ? 'end' : 'middle';
@@ -573,12 +573,13 @@ function renderTextRevisionSvg(input, opts = {}) {
           const next = []; paintLine(next, l, y, 'masked', true);
           const known = []; paintLine(known, l, y, 'known', false);
           if (l.speak) {
-            // The Speak row is always visible under the box, in
-            // every state — each state group carries it at that
-            // state's box bottom.
+            // The Speak row sits under the box only while the line
+            // is masked: a revealed line has nothing left to
+            // dictate, so the row is gone from the known/failed
+            // states (and the reveal's diff below also removes its
+            // height from the flow, like the app).
             const rowM = paintSpeakRow(y + maskedH(l) + 6);
             plain.push(rowM); next.push(rowM);
-            known.push(paintSpeakRow(y + shownH(l) + 6));
           }
           const from = b === 0 ? null : frac(batchFrac(b - 1));
           const parts = [];
@@ -586,7 +587,6 @@ function renderTextRevisionSvg(input, opts = {}) {
           parts.push(`<g>${visAnim(from ? 'hidden;visible;hidden' : 'visible;hidden', from ? `0;${from};${at}` : `0;${at}`)}${next.join('\n')}</g>`);
           if (failedLines.has(l)) {
             const failed = []; paintLine(failed, l, y, 'failed', false);
-            if (l.speak) failed.push(paintSpeakRow(y + shownH(l) + 6));
             const fAt = frac(failFrac(b));
             parts.push(`<g>${visAnim('hidden;visible;hidden', `0;${at};${fAt}`)}${known.join('\n')}</g>`);
             parts.push(`<g>${visAnim('hidden;visible', `0;${fAt}`)}${failed.join('\n')}</g>`);
@@ -604,15 +604,18 @@ function renderTextRevisionSvg(input, opts = {}) {
       } else {
         const single = [];
         paintLine(single, l, y, l.state, l.next);
-        if (l.speak) single.push(paintSpeakRow(y + lineBoxH(l) + 6));
+        if (l.speak && l.state === 'masked') single.push(paintSpeakRow(y + lineBoxH(l) + 6));
         html = single.join('\n');
       }
       blocks.push({ html, diffsBefore: diffs.length });
       if (l.state === 'masked' && lineBatch.has(l)) {
-        const dh = shownH(l) - maskedH(l);
+        // The reveal moves later blocks by the box growth minus,
+        // for a Speak line, the height of the row that disappears
+        // with the reveal.
+        const dh = shownH(l) - maskedH(l) - (l.speak ? SPEAK_ROW_EXTRA : 0);
         if (dh !== 0) diffs.push({ f: batchFrac(lineBatch.get(l)), dh, b: lineBatch.get(l) });
       }
-      y += h + 4 + (l.speak ? SPEAK_ROW_EXTRA : 0);
+      y += h + 4 + (l.speak && l.state === 'masked' ? SPEAK_ROW_EXTRA : 0);
     }
     y -= 4; // the container gap replaces the trailing line gap
     y += 4;

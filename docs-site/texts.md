@@ -39,7 +39,7 @@ Editing one chunk is wording only: the speakers and direction wrappers are prese
 
 | Table | Contents |
 |---|---|
-| `texts` | id, deck_id (FK, CASCADE on delete), title, author, content, blocks_per_chunk, context_blocks, focus_role (null for a plain text), owner_id |
+| `texts` | id, deck_id (FK, CASCADE on delete), title, author, content, blocks_per_chunk, context_blocks, focus_role (null for a plain text), language ('fr', 'en' or 'es'; the dictation language of the Speak check, French when unset), owner_id |
 | `text_line_progress` | id, text_id (FK, CASCADE on delete), chunk_index, the shared FSRS fields, recent_scores (the last twenty ratios), owner_id |
 
 Scene parsing, chunking, reveal cascades, revise modes and chunk edits are pure helpers in `js/scene-parse.js`, tested without a browser. Text fields have no length limit — see [Character Limits](char-limits.md). Texts are private: there is no sharing for Memory.

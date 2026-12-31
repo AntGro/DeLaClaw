@@ -830,4 +830,23 @@ export const DRIVE_MIGRATIONS = {
       }
     }
   },
+
+  '2.79.0': async (store) => {
+    // 2.79.0: a text's language ('fr' / 'en' / 'es'), chosen in the
+    // text form; it picks the dictation pack + transcription
+    // language for the Speak check. Drive rows need no field added —
+    // the field rides in the text's JSON and a missing one reads as
+    // 'fr' (textLanguage in js/scene-parse.js) — so this only scrubs
+    // a value the app cannot mean, the 2.43.0 pattern: anything
+    // present that isn't one of the three codes becomes null, which
+    // reads as 'fr' too. Missing stays missing, and a sparse store
+    // is skipped rather than thrown on.
+    const rows = Array.isArray(store.texts) ? store.texts : [];
+    for (const row of rows) {
+      if (!row || !('language' in row)) continue;
+      if (row.language !== 'fr' && row.language !== 'en' && row.language !== 'es' && row.language !== null) {
+        row.language = null;
+      }
+    }
+  },
 };

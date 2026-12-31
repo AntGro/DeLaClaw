@@ -786,7 +786,7 @@ body.paused-mode:has(.schema-banner) .schema-banner{top:var(--paused-banner-h,36
    (z-index 200) and blurred, so exiting the item modal returns to it. */
 #calendarDayOverlay.cal-day-behind{z-index:150;}
 #calendarDayOverlay.cal-day-behind .modal{filter:blur(4px);}
-#confirmActionModal{z-index:9900;}
+#confirmActionModal{z-index:10002;}
 .modal{background:var(--dropdown-bg);border:1px solid var(--border);border-radius:var(--modal-radius,16px);padding:28px;--modal-pad-x:28px;--modal-pad-top:28px;--modal-radius:16px;max-width:440px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.4),0 0 60px rgba(100,108,255,0.05);max-height:85vh;overflow-y:auto;animation:modalSlideIn 0.25s ease-out;}
 /* Category-colored modal: solid header, tinted body */
 .modal-overlay[style*="--cat-color"] .modal{background:color-mix(in srgb, var(--cat-color) 6%, var(--dropdown-bg));border-color:color-mix(in srgb, var(--cat-color) 20%, var(--border));}

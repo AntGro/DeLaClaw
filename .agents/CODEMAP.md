@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 76 modules (v2.76.0). Total LOC 68669. Do not hand-edit.
+> Generated from 76 modules (v2.76.1). Total LOC 68669. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)

@@ -118,7 +118,7 @@ function buildLines(tx, chunkIndex, allChunks, sceneMode) {
         }
       } else {
         openDir = null;
-        lines.push({ kind, speaker: ln.speaker, plain: SCENE.sceneLineText(ln), parts: null, segments: ln.segments });
+        lines.push({ kind, speaker: ln.speaker, plain: SCENE.sceneLineText(ln), spoken: SCENE.sceneLineSpokenText(ln), parts: null, segments: ln.segments });
       }
     }
   } else {
@@ -172,6 +172,10 @@ function buildModel(input) {
   lines.forEach((l, i) => {
     l.state = i < autoReveal ? 'shown' : 'masked';
     l.next = i === autoReveal && autoReveal < lines.length;
+    // Scene mode only: a Speak row sits under each block of the
+    // revised role whose spoken text is non-empty (the app's
+    // per-line button); plain sessions keep the one bottom button.
+    l.speak = sceneMode && l.kind === 'mine' && (l.spoken != null ? l.spoken : l.plain).trim() !== '';
   });
   const revealed = lines.filter(l => l.state === 'shown').length;
   const pct = lines.length > 0 ? Math.round((revealed / lines.length) * 100) : 100;
@@ -225,6 +229,7 @@ function buildModel(input) {
     chunkIndex: picked.chunk.chunk_index,
     hint: S('text_revision.tap_to_reveal'),
     speak: S('text_revision.speak_line'),
+    speakOne: S('text_revision.speak_one_line'),
     beginningLabel: S('text_revision.beginning'),
   };
 }
@@ -241,6 +246,7 @@ let AREA_W = 800;
 let PHONE = false;
 const MASKED_LH = 23.12;   // 13.6px × 1.7 (masked and shown line boxes)
 const LINE_PAD = 6;
+const SPEAK_ROW_EXTRA = 4 + 2 + 35 + 2; // group gap + the row's 2px margins + the 35px .btn
 
 function roundRect(x, y, w, h, r) {
   return `M ${r1(x + r)} ${r1(y)} H ${r1(x + w - r)} A ${r} ${r} 0 0 1 ${r1(x + w)} ${r1(y + r)} V ${r1(y + h - r)} A ${r} ${r} 0 0 1 ${r1(x + w - r)} ${r1(y + h)} H ${r1(x + r)} A ${r} ${r} 0 0 1 ${r1(x)} ${r1(y + h - r)} V ${r1(y + r)} A ${r} ${r} 0 0 1 ${r1(x + r)} ${r1(y)} Z`;
@@ -400,15 +406,19 @@ function renderTextRevisionSvg(input, opts = {}) {
   model.groups.forEach((g, gi) => {
     if (gi > 0) linesH += 4;
     if (g.header) linesH += 14 + 4;
-    g.lines.forEach((l, li) => { if (li > 0) linesH += 4; linesH += lineBoxH(l); });
+    g.lines.forEach((l, li) => { if (li > 0) linesH += 4; linesH += lineBoxH(l) + (l.speak ? SPEAK_ROW_EXTRA : 0); });
   });
   // The hint wraps inside the reading area (at phone widths it
   // takes two rows); the Submit button centres on its block.
   const hintRows = wrapText(model.hint, AREA_W, 12.8, 400);
-  // The Speak row sits under the hint (its section's margin-top in
-  // the app): a plain .btn — mic icon + label — always visible.
+  // A .btn (7px/14px padding, 0.82rem label) is 35 tall. A plain
+  // session's single Speak button sits under the hint (its
+  // section's 14px margin-top in the app). A scene session has no
+  // bottom section: each of the role's blocks carries its own
+  // Speak row inside linesH (the group's 4px gap, the row's 2px
+  // margins and the 35px button).
   const speakBtnH = 35;
-  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + 14 + speakBtnH;
+  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + (model.sceneMode ? 0 : 14 + speakBtnH);
   const contentH = HEADER_H + areaH + 20;
   const H = VIEWPORT ? VH : contentH;
 
@@ -527,6 +537,16 @@ function renderTextRevisionSvg(input, opts = {}) {
     }
   }
 
+  // A per-line Speak row (scene sessions): the same plain .btn as
+  // the bottom button — mic icon + label — left-aligned under its
+  // line box (the gap and the row's top margin put it at box + 6).
+  function paintSpeakRow(topY) {
+    const label = model.speakOne;
+    const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
+    const btnX = AREA_X, iconX = btnX + 14, textX = iconX + 16 + 8;
+    return `${pathEl(roundRect(btnX, topY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg('mic', 16, T.text, iconX, topY + (btnH - 16) / 2)}\n${textEl(textX, baseline(topY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
+  }
+
   const blocks = [];
   const batchTop = []; // unfolded y of each tap batch's own line (viewport scroll targets)
   const diffs = []; // { f, dh }: reveal steps that push later blocks down
@@ -552,12 +572,21 @@ function renderTextRevisionSvg(input, opts = {}) {
           const plain = []; paintLine(plain, l, y, 'masked', false);
           const next = []; paintLine(next, l, y, 'masked', true);
           const known = []; paintLine(known, l, y, 'known', false);
+          if (l.speak) {
+            // The Speak row is always visible under the box, in
+            // every state — each state group carries it at that
+            // state's box bottom.
+            const rowM = paintSpeakRow(y + maskedH(l) + 6);
+            plain.push(rowM); next.push(rowM);
+            known.push(paintSpeakRow(y + shownH(l) + 6));
+          }
           const from = b === 0 ? null : frac(batchFrac(b - 1));
           const parts = [];
           if (from) parts.push(`<g>${visAnim('visible;hidden', `0;${from}`)}${plain.join('\n')}</g>`);
           parts.push(`<g>${visAnim(from ? 'hidden;visible;hidden' : 'visible;hidden', from ? `0;${from};${at}` : `0;${at}`)}${next.join('\n')}</g>`);
           if (failedLines.has(l)) {
             const failed = []; paintLine(failed, l, y, 'failed', false);
+            if (l.speak) failed.push(paintSpeakRow(y + shownH(l) + 6));
             const fAt = frac(failFrac(b));
             parts.push(`<g>${visAnim('hidden;visible;hidden', `0;${at};${fAt}`)}${known.join('\n')}</g>`);
             parts.push(`<g>${visAnim('hidden;visible', `0;${fAt}`)}${failed.join('\n')}</g>`);
@@ -575,6 +604,7 @@ function renderTextRevisionSvg(input, opts = {}) {
       } else {
         const single = [];
         paintLine(single, l, y, l.state, l.next);
+        if (l.speak) single.push(paintSpeakRow(y + lineBoxH(l) + 6));
         html = single.join('\n');
       }
       blocks.push({ html, diffsBefore: diffs.length });
@@ -582,7 +612,7 @@ function renderTextRevisionSvg(input, opts = {}) {
         const dh = shownH(l) - maskedH(l);
         if (dh !== 0) diffs.push({ f: batchFrac(lineBatch.get(l)), dh, b: lineBatch.get(l) });
       }
-      y += h + 4;
+      y += h + 4 + (l.speak ? SPEAK_ROW_EXTRA : 0);
     }
     y -= 4; // the container gap replaces the trailing line gap
     y += 4;
@@ -601,10 +631,12 @@ function renderTextRevisionSvg(input, opts = {}) {
     const btn = `${pathEl(roundRect(btnX, btnY, btnW, btnH, 10), T.accent)}\n${textEl(W / 2, baseline(btnY, btnH, 16), label, { size: 16, weight: 500, fill: '#ffffff', anchor: 'middle' })}`;
     endHtml = `<g>${visAnim('visible;hidden', `0;${fLast}`)}${hintHtml}</g>\n<g>${visAnim('hidden;visible', `0;${fLast}`)}${btn}</g>`;
   }
-  // Speak your lines: a plain .btn (surface2, border, radius 8,
-  // 7px/14px padding, 0.82rem label) with the mic icon — it stays
-  // under the hint in every session state.
-  {
+  // Speak your lines (plain sessions only): a plain .btn
+  // (surface2, border, radius 8, 7px/14px padding, 0.82rem label)
+  // with the mic icon — it stays under the hint in every session
+  // state. Scene sessions have no bottom button: their Speak rows
+  // sit under the role's own blocks (painted with the lines).
+  if (!model.sceneMode) {
     const label = model.speak;
     const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
     const btnX = (W - btnW) / 2, btnY = y + hintRows.length * 15 + 14;

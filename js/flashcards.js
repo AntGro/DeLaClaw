@@ -4241,6 +4241,7 @@ function buildChunkLines(text, chunkIndex, allChunks, pushLine, sceneMode) {
 // session. Each line carries its chunk's session position so the stop
 // button and the per-chunk scoring know where it belongs.
 function practiceLinesHtml(lines, roleColorMap, text, multi, totalChunks) {
+  const sceneMode = !!text.focus_role;
   const groupsHtml = (chunkLines) => groupLinesBySpeaker(chunkLines).map(group => {
     let header = '';
     if (group.speaker) {
@@ -4257,7 +4258,14 @@ function practiceLinesHtml(lines, roleColorMap, text, multi, totalChunks) {
             ${header}
             ${group.lines.map(line => {
               const bullets = maskedLineBullets(line.plain);
-              return `<div class="tr-line tr-line-masked${line.idx === 0 ? ' tr-line-next' : ''}" data-line-idx="${line.idx}" data-chunk-pos="${line.chunkPos ?? 0}" data-kind="${line.kind}" data-action="handle-line-click">${bullets}</div>`;
+              // Scene mode: each of the revised role's blocks carries
+              // its own Speak row — the lines are interleaved with the
+              // other roles' cues, so they are rehearsed (and checked)
+              // one block at a time, never as one continuous take.
+              const speakRow = sceneMode && line.kind === 'mine' && (line.spoken != null ? line.spoken : line.plain).trim() !== ''
+                ? `<div class="tr-asr-linerow"><button class="btn tr-asr-btn tr-asr-btn-line" data-action="tr-speak-line-at" data-line-idx="${line.idx}">${lucideIcon('mic', 16)} ${t('text_revision.speak_one_line')}</button><div class="tr-asr-status" id="trAsrStatus-${line.idx}" style="display:none;"></div><div class="tr-asr-result" id="trAsrResult-${line.idx}" style="display:none;"></div></div>`
+                : '';
+              return `<div class="tr-line tr-line-masked${line.idx === 0 ? ' tr-line-next' : ''}" data-line-idx="${line.idx}" data-chunk-pos="${line.chunkPos ?? 0}" data-kind="${line.kind}" data-action="handle-line-click">${bullets}</div>${speakRow}`;
             }).join('')}
           </div>`;
   }).join('');
@@ -4351,11 +4359,11 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
         ${practiceLinesHtml(chunkLines, roleColorMap, text, trAllChunks, allChunks.length)}
       </div>
       <div class="tr-hint" id="trHint">${t('text_revision.tap_to_reveal')}</div>
-      <div class="tr-asr-section" id="trAsrSection">
+      ${sceneMode ? '' : `<div class="tr-asr-section" id="trAsrSection">
         <button class="btn tr-asr-btn" data-action="tr-speak-line" id="trAsrBtn">${lucideIcon('mic', 16)} ${t('text_revision.speak_line')}</button>
         <div class="tr-asr-status" id="trAsrStatus" style="display:none;"></div>
         <div class="tr-asr-result" id="trAsrResult" style="display:none;"></div>
-      </div>
+      </div>`}
       <div class="tr-submit-section" id="trSubmitSection" style="display:none;">
         ${trAllChunks
           ? `<button class="btn practice-done-btn" data-action="submit-all-chunks-review">${t('text_revision.submit')}</button>`
@@ -4413,14 +4421,23 @@ function updateStopButton() {
 
 // ── Speak your line (tinyasr, on-device ASR) ──
 // An optional recall check inside the revision overlay: the user says
-// the session's lines aloud, the on-device recognizer transcribes
-// them, and the diff against the expected lines is rendered with a
-// suggested rating. It never touches the line states, the score
-// history or the FSRS path: the user still marks lines and submits
-// exactly as before. The engine module (js/asr.js) loads lazily on
-// the first tap; any failure leaves the session fully usable.
+// lines aloud, the on-device recognizer transcribes them, and the
+// diff against the expected lines is rendered with a suggested
+// rating. It never touches the line states, the score history or the
+// FSRS path: the user still marks lines and submits exactly as
+// before. The engine module (js/asr.js) loads lazily on the first
+// tap; any failure leaves the session fully usable.
+//
+// Two shapes, one engine: plain texts get a single button that
+// checks the whole session in one take (continuous recitation is
+// the natural mode there); scene texts get one button per block of
+// the revised role, because those blocks are interleaved with the
+// other roles' cues and are rehearsed one at a time. _asrTarget
+// says which shape is live: null for the session button, a line
+// idx for a per-line button.
 let _asrModule = null;
 let _asrState = 'idle'; // idle | loading | recording | processing
+let _asrTarget = null; // null = whole session; otherwise a line idx
 
 async function loadAsrModule() {
   if (!_asrModule) _asrModule = await import('./asr.js');
@@ -4433,26 +4450,43 @@ function asrExpectedText() {
   return trOverlayLines.filter(l => l.kind === 'mine').map(l => (l.spoken != null ? l.spoken : l.plain)).join('\n');
 }
 
+// The expected text for the active target: the whole session for
+// the session button, the single block for a per-line button.
+function asrTargetText() {
+  if (_asrTarget == null) return asrExpectedText();
+  const line = trOverlayLines[_asrTarget];
+  return line ? (line.spoken != null ? line.spoken : line.plain) : '';
+}
+
 function setAsrStatus(text) {
-  const el = document.getElementById('trAsrStatus');
+  const el = document.getElementById(_asrTarget == null ? 'trAsrStatus' : `trAsrStatus-${_asrTarget}`);
   if (!el) return;
   el.textContent = text || '';
   el.style.display = text ? 'block' : 'none';
 }
 
+// Every speak button reflects the shared engine state: while the
+// engine loads or transcribes all are disabled; while a recording
+// runs, only the button that started it stays live, as Stop.
 function setAsrButton() {
-  const btn = document.getElementById('trAsrBtn');
-  if (!btn) return;
+  const busy = _asrState === 'loading' || _asrState === 'processing';
   const recording = _asrState === 'recording';
-  btn.disabled = _asrState === 'loading' || _asrState === 'processing';
-  btn.innerHTML = recording
-    ? `${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}`
-    : `${lucideIcon('mic', 16)} ${t('text_revision.speak_line')}`;
-  btn.classList.toggle('tr-asr-recording', recording);
+  const apply = (btn, target, label) => {
+    const active = recording && _asrTarget === target;
+    btn.disabled = busy || (recording && !active);
+    btn.innerHTML = active
+      ? `${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}`
+      : `${lucideIcon('mic', 16)} ${label}`;
+    btn.classList.toggle('tr-asr-recording', active);
+  };
+  const sessionBtn = document.getElementById('trAsrBtn');
+  if (sessionBtn) apply(sessionBtn, null, t('text_revision.speak_line'));
+  document.querySelectorAll('.tr-asr-btn-line').forEach(btn =>
+    apply(btn, parseInt(btn.dataset.lineIdx, 10), t('text_revision.speak_one_line')));
 }
 
 function renderAsrResult(score, heard) {
-  const el = document.getElementById('trAsrResult');
+  const el = document.getElementById(_asrTarget == null ? 'trAsrResult' : `trAsrResult-${_asrTarget}`);
   if (!el) return;
   const ratingLabels = { 1: t('flashcards.again'), 2: t('flashcards.hard'), 3: t('flashcards.good') };
   const diff = score.ops.map(o => {
@@ -4482,7 +4516,7 @@ async function loadAsrEngineAndRecord(asr) {
     await asr.startAsrRecording();
     _asrState = 'recording';
     setAsrButton();
-    setAsrStatus(t('text_revision.speak_listening'));
+    setAsrStatus(t(_asrTarget == null ? 'text_revision.speak_listening' : 'text_revision.speak_listening_one'));
   } catch (e) {
     _asrState = 'idle';
     setAsrButton();
@@ -4490,7 +4524,8 @@ async function loadAsrEngineAndRecord(asr) {
   }
 }
 
-async function startSpeakLine() {
+async function startSpeakLine(target) {
+  _asrTarget = target;
   let asr;
   try {
     asr = await loadAsrModule();
@@ -4513,34 +4548,52 @@ async function startSpeakLine() {
   await loadAsrEngineAndRecord(asr);
 }
 
-window.toggleSpeakLine = async function() {
+// Stop the running recording and score it against the active target.
+async function stopSpeakAndScore() {
+  const asr = await loadAsrModule();
+  _asrState = 'processing';
+  setAsrButton();
+  setAsrStatus(t('text_revision.speak_transcribing'));
+  try {
+    const heard = await asr.stopAsrRecording();
+    _asrState = 'idle';
+    setAsrButton();
+    if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); return; }
+    setAsrStatus('');
+    renderAsrResult(asr.scoreAsrTranscript(asrTargetText(), heard), heard);
+  } catch (e) {
+    _asrState = 'idle';
+    setAsrButton();
+    setAsrStatus(t('text_revision.asr_error'));
+  }
+}
+
+window.toggleSpeakLine = function() {
   if (_asrState === 'loading' || _asrState === 'processing') return;
   if (_asrState === 'recording') {
-    const asr = await loadAsrModule();
-    _asrState = 'processing';
-    setAsrButton();
-    setAsrStatus(t('text_revision.speak_transcribing'));
-    try {
-      const heard = await asr.stopAsrRecording();
-      _asrState = 'idle';
-      setAsrButton();
-      if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); return; }
-      setAsrStatus('');
-      renderAsrResult(asr.scoreAsrTranscript(asrExpectedText(), heard), heard);
-    } catch (e) {
-      _asrState = 'idle';
-      setAsrButton();
-      setAsrStatus(t('text_revision.asr_error'));
-    }
+    if (_asrTarget !== null) return; // a per-line recording is running
+    stopSpeakAndScore();
     return;
   }
-  startSpeakLine();
+  startSpeakLine(null);
+};
+
+window.toggleSpeakLineAt = function(el) {
+  const idx = parseInt(el.dataset.lineIdx, 10);
+  if (_asrState === 'loading' || _asrState === 'processing') return;
+  if (_asrState === 'recording') {
+    if (_asrTarget !== idx) return; // busy with another target
+    stopSpeakAndScore();
+    return;
+  }
+  startSpeakLine(idx);
 };
 
 // Leaving or replacing a session must never leave the microphone open.
 function stopSpeakIfActive() {
   if (_asrModule && _asrModule.asrIsRecording()) _asrModule.cancelAsrRecording();
   _asrState = 'idle';
+  _asrTarget = null;
 }
 
 // Progress bar for text revision: fills as blocks are revealed.

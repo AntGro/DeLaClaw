@@ -6376,7 +6376,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1589.6"'), 'the golden canvas is 1440×1589.6 (the session scrolls past one screen; the Speak row under the hint adds 49)');
+    assert(first.includes('viewBox="0 0 1440 1841.6"'), 'the golden canvas is 1440×1841.6 (the session scrolls past one screen; scene mode drops the bottom Speak section, -49, and the role\'s 7 blocks each carry a per-line Speak row at 43, +301)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6417,12 +6417,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1589.6)');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1841.6)');
     assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
       'the session content is clipped to the screen below the pinned 66px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -697.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1589.6 + 8 growth - 900 = 697.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -949.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1841.6 + 8 growth - 900 = 949.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
@@ -6458,8 +6458,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1093.2'),
-      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 1913.2; 1913.2 - 820 = 1093.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1345.2'),
+      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 2165.2; 2165.2 - 820 = 1345.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -7934,6 +7934,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const del = jsFiles['delegation.js'];
       assert(del.includes("case 'tr-speak-line': callWindow('toggleSpeakLine'"), 'delegation routes tr-speak-line to toggleSpeakLine');
       assert(del.includes("'tr-speak-line': 1"), 'speak stays available in read-only sessions (it writes nothing)');
+      assert(flashJs.includes('window.toggleSpeakLineAt'), 'the per-line speak toggle is exposed for delegation');
+      assert(flashJs.includes('data-action="tr-speak-line-at"'), 'per-line speak buttons go through delegation');
+      assert(flashJs.includes("sceneMode && line.kind === 'mine'"), 'per-line speak rows render only for the revised role\'s lines in scene mode');
+      assert(flashJs.includes("sceneMode ? '' : `<div class=\"tr-asr-section\""), 'the chunk-level speak section renders only outside scene mode');
+      assert(del.includes("case 'tr-speak-line-at': callWindow('toggleSpeakLineAt'"), 'delegation routes tr-speak-line-at to toggleSpeakLineAt');
+      assert(del.includes("'tr-speak-line-at': 1"), 'per-line speak stays available in read-only sessions (it writes nothing)');
       const index = fs.readFileSync(INDEX_FILE, 'utf-8');
       assert(index.includes('https://dkaraush.github.io'), 'connect-src allows the tinyasr download host');
       assert(index.includes("'wasm-unsafe-eval'"), 'script-src allows WebAssembly compilation for the tinyasr engine');

@@ -1889,6 +1889,8 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-asr-summary { margin-top:6px; font-weight:600; }
 .tr-asr-heard { margin-top:2px; color:var(--muted); font-size:0.88rem; }
 .tr-asr-grade { margin-top:6px; font-size:0.9rem; }
+.tr-asr-linerow { margin:2px 0; text-align:left; }
+.tr-asr-linerow .tr-asr-result { margin-left:0; margin-right:0; max-width:none; }
 
 /* Scene (role-based) text revision */
 .tr-role-badge { display:inline-block; font-size:0.72rem; font-weight:600; color:var(--accent); background:rgba(100,108,255,0.1); border:1px solid rgba(100,108,255,0.3); border-radius:20px; padding:1px 8px; margin-left:6px; vertical-align:1px; }

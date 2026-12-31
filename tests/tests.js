@@ -7925,6 +7925,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'a direction block has no dir segments inside, so its spoken text is itself (it is excluded upstream by kind)');
     });
 
+    test('tinyasr dictation: line-state preselect boundaries and idle pause controls', async () => {
+      const asr = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      assert(asr.asrLineStateForWer(0) === 'known' && asr.asrLineStateForWer(20) === 'known',
+        'WER at or under 20 preselects the line as known');
+      assert(asr.asrLineStateForWer(21) === 'failed' && asr.asrLineStateForWer(100) === 'failed',
+        'WER over 20 preselects the line as failed');
+      assert(typeof asr.pauseAsrRecording === 'function' && typeof asr.resumeAsrRecording === 'function'
+        && typeof asr.asrIsPaused === 'function', 'the pause controls are exported');
+      assert(asr.pauseAsrRecording() === false && asr.resumeAsrRecording() === false && asr.asrIsPaused() === false,
+        'pause/resume are safe no-ops with no recording running');
+    });
+
     test('tinyasr integration: lazy module, delegation, CSP, dedicated cache', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes("await import('./asr.js')"), 'flashcards.js loads asr.js lazily, never at boot');
@@ -7940,6 +7952,23 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes("sceneMode ? '' : `<div class=\"tr-asr-section\""), 'the chunk-level speak section renders only outside scene mode');
       assert(del.includes("case 'tr-speak-line-at': callWindow('toggleSpeakLineAt'"), 'delegation routes tr-speak-line-at to toggleSpeakLineAt');
       assert(del.includes("'tr-speak-line-at': 1"), 'per-line speak stays available in read-only sessions (it writes nothing)');
+      assert(del.includes("case 'tr-asr-pause': callWindow('asrPauseToggle'"), 'delegation routes tr-asr-pause to asrPauseToggle');
+      assert(del.includes("case 'tr-asr-stop': callWindow('asrStop'"), 'delegation routes tr-asr-stop to asrStop');
+      assert(del.includes("case 'tr-asr-cancel': callWindow('asrCancel'"), 'delegation routes tr-asr-cancel to asrCancel');
+      assert(del.includes("case 'tr-asr-restart': callWindow('asrRestart'"), 'delegation routes tr-asr-restart to asrRestart');
+      assert(del.includes("'tr-asr-pause': 1") && del.includes("'tr-asr-stop': 1")
+        && del.includes("'tr-asr-cancel': 1") && del.includes("'tr-asr-restart': 1"),
+        'the recording cluster stays available in read-only sessions (it writes nothing)');
+      assert(flashJs.includes('window.asrPauseToggle') && flashJs.includes('window.asrStop')
+        && flashJs.includes('window.asrCancel') && flashJs.includes('window.asrRestart'),
+        'the cluster handlers are exposed for delegation');
+      assert(flashJs.includes('data-action="tr-asr-pause"') && flashJs.includes('data-action="tr-asr-stop"')
+        && flashJs.includes('data-action="tr-asr-cancel"') && flashJs.includes('data-action="tr-asr-restart"'),
+        'the cluster buttons go through delegation');
+      assert(flashJs.includes('applyAsrLineReveal') && flashJs.includes('asrLineStateForWer')
+        && flashJs.includes('buildAsrDiffHtml'),
+        'the per-line stop path reveals the line with the shared diff and the WER preselect');
+      assert(jsFiles['icons.js'].includes("'pause':"), 'the pause icon is registered');
       const index = fs.readFileSync(INDEX_FILE, 'utf-8');
       assert(index.includes('https://dkaraush.github.io'), 'connect-src allows the tinyasr download host');
       assert(index.includes("'wasm-unsafe-eval'"), 'script-src allows WebAssembly compilation for the tinyasr engine');

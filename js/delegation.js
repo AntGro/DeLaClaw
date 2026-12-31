@@ -75,6 +75,7 @@
     'start-text-practice': 1, 'start-text-practice-for-text': 1, 'start-text-practice-all-chunks': 1, 'handle-line-click': 1,
     'submit-text-review': 1, 'submit-all-chunks-review': 1, 'stop-all-chunks-review': 1, 'continue-text-same-text': 1,
     'toggle-chunk-summary-stats': 1, 'revise-from-chunk': 1, 'tr-speak-line': 1, 'tr-speak-line-at': 1,
+    'tr-asr-pause': 1, 'tr-asr-stop': 1, 'tr-asr-cancel': 1, 'tr-asr-restart': 1,
     'open-chunk-panel': 1, 'show-chunk-stats': 1, 'back-to-chunk-panel': 1, 'toggle-chunk-bar': 1, 'revise-chunk': 1,
     // A PAO export only reads the grid, like export-backup; editing a
     // cell and importing stay blocked in read-only.
@@ -307,6 +308,10 @@
       case 'submit-text-review': callWindow('submitTextReview', [getId(el), parseInt(el.dataset.lines || '0', 10)]); break;
       case 'tr-speak-line': callWindow('toggleSpeakLine', [el]); break;
       case 'tr-speak-line-at': callWindow('toggleSpeakLineAt', [el]); break;
+      case 'tr-asr-pause': callWindow('asrPauseToggle', [el]); break;
+      case 'tr-asr-stop': callWindow('asrStop', [el]); break;
+      case 'tr-asr-cancel': callWindow('asrCancel', [el]); break;
+      case 'tr-asr-restart': callWindow('asrRestart', [el]); break;
       case 'submit-all-chunks-review': callWindow('submitAllChunksReview', []); break;
       case 'stop-all-chunks-review': callWindow('stopAllChunksReview', []); break;
       case 'toggle-chunk-summary-stats': callWindow('toggleChunkSummaryStats', [el]); break;

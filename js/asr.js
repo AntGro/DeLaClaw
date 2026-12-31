@@ -184,6 +184,14 @@ export function asrGradeForWer(wer) {
   return wer <= 5 ? 3 : wer <= 20 ? 2 : 1;
 }
 
+// Per-line preselect for the scene flow: a dictated line is revealed
+// known when the transcript is close enough, failed otherwise. The
+// user can still flip it with a tap — a starting state, not a verdict,
+// and Submit remains the only path that records anything.
+export function asrLineStateForWer(wer) {
+  return wer <= 20 ? 'known' : 'failed';
+}
+
 export function scoreAsrTranscript(expected, heard) {
   const A = mergeAsrNumbers(asrWordTokens(expected)), B = mergeAsrNumbers(asrWordTokens(heard));
   const ops = alignAsrWords(A, B);
@@ -535,13 +543,32 @@ export async function startAsrRecording() {
   // blob: worklet modules, and the CSP is not widened for this.
   await ctx.audioWorklet.addModule(new URL('./asr-worklet.js', import.meta.url).href);
   const chunks = [];
+  const rec = { stream, ctx, chunks, paused: false };
   const srcNode = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'p');
-  node.port.onmessage = ev => chunks.push(ev.data);
+  // While paused the mic stays open but the audio is dropped, so a
+  // pause leaves no gap (and no trace) in the recording.
+  node.port.onmessage = ev => { if (!rec.paused) chunks.push(ev.data); };
   srcNode.connect(node);
   if (ctx.state === 'suspended') await ctx.resume();
-  recState = { stream, ctx, chunks };
+  recState = rec;
 }
+
+// Pause / resume sample accumulation. Safe no-ops (returning false)
+// when there is no recording to act on.
+export function pauseAsrRecording() {
+  if (!recState || recState.paused) return false;
+  recState.paused = true;
+  return true;
+}
+
+export function resumeAsrRecording() {
+  if (!recState || !recState.paused) return false;
+  recState.paused = false;
+  return true;
+}
+
+export function asrIsPaused() { return !!(recState && recState.paused); }
 
 function closeAsrMic() {
   if (!recState) return;
@@ -568,5 +595,5 @@ export async function stopAsrRecording() {
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, scoreAsrTranscript, ASR_MODEL_MB };
+  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, ASR_MODEL_MB };
 }

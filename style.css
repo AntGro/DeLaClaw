@@ -1880,6 +1880,9 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-submit-section { margin-top:16px; text-align:center; }
 .tr-asr-section { margin-top:14px; text-align:center; }
 .tr-asr-btn { display:inline-flex; align-items:center; gap:8px; }
+.tr-asr-controls { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.tr-asr-cluster { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.tr-asr-linerow .tr-asr-controls { display:flex; }
 .tr-asr-btn.tr-asr-recording { color:var(--danger,#e74c3c); border-color:color-mix(in srgb, var(--danger,#e74c3c) 55%, var(--border)); }
 .tr-asr-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
 .tr-asr-result { margin:12px auto 0; max-width:640px; text-align:left; border:1px solid var(--border); border-radius:10px; padding:10px 14px; background:var(--surface); }

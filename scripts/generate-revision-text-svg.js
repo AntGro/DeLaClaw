@@ -224,6 +224,7 @@ function buildModel(input) {
     sceneMode, lines, groups, context, pct,
     chunkIndex: picked.chunk.chunk_index,
     hint: S('text_revision.tap_to_reveal'),
+    speak: S('text_revision.speak_line'),
     beginningLabel: S('text_revision.beginning'),
   };
 }
@@ -404,7 +405,10 @@ function renderTextRevisionSvg(input, opts = {}) {
   // The hint wraps inside the reading area (at phone widths it
   // takes two rows); the Submit button centres on its block.
   const hintRows = wrapText(model.hint, AREA_W, 12.8, 400);
-  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15;
+  // The Speak row sits under the hint (its section's margin-top in
+  // the app): a plain .btn — mic icon + label — always visible.
+  const speakBtnH = 35;
+  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + 14 + speakBtnH;
   const contentH = HEADER_H + areaH + 20;
   const H = VIEWPORT ? VH : contentH;
 
@@ -596,6 +600,16 @@ function renderTextRevisionSvg(input, opts = {}) {
     const btnX = (W - btnW) / 2, btnY = y + hintRows.length * 15 / 2 - btnH / 2;
     const btn = `${pathEl(roundRect(btnX, btnY, btnW, btnH, 10), T.accent)}\n${textEl(W / 2, baseline(btnY, btnH, 16), label, { size: 16, weight: 500, fill: '#ffffff', anchor: 'middle' })}`;
     endHtml = `<g>${visAnim('visible;hidden', `0;${fLast}`)}${hintHtml}</g>\n<g>${visAnim('hidden;visible', `0;${fLast}`)}${btn}</g>`;
+  }
+  // Speak your lines: a plain .btn (surface2, border, radius 8,
+  // 7px/14px padding, 0.82rem label) with the mic icon — it stays
+  // under the hint in every session state.
+  {
+    const label = model.speak;
+    const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
+    const btnX = (W - btnW) / 2, btnY = y + hintRows.length * 15 + 14;
+    const iconX = btnX + 14, textX = iconX + 16 + 8;
+    endHtml += `\n${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg('mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
   }
   blocks.push({ html: endHtml, diffsBefore: diffs.length });
 

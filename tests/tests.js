@@ -6376,7 +6376,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1540.6"'), 'the golden canvas is 1440×1540.6 (the session scrolls past one screen)');
+    assert(first.includes('viewBox="0 0 1440 1589.6"'), 'the golden canvas is 1440×1589.6 (the session scrolls past one screen; the Speak row under the hint adds 49)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6417,12 +6417,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1540.6)');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1589.6)');
     assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
       'the session content is clipped to the screen below the pinned 66px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -648.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1540.6 + 8 growth - 900 = 648.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -697.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1589.6 + 8 growth - 900 = 697.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
@@ -6458,8 +6458,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1044.2'),
-      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 1864.2; 1864.2 - 820 = 1044.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1093.2'),
+      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 1913.2; 1913.2 - 820 = 1093.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -7864,6 +7864,48 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const flashJs = jsFiles['flashcards.js'];
       assert((flashJs.match(/chunkHasRoleLines\(/g) || []).length >= 3,
         'all text-revision pickers must skip chunks without the role\'s lines');
+    });
+
+    test('tinyasr scoring: normalization, alignment, WER and grade', async () => {
+      const { scoreAsrTranscript, asrGradeForWer, normalizeAsrWord } =
+        await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const line = 'Oui, puisque je retrouve un ami si fidèle, ma fortune va prendre une face nouvelle.';
+      const perfect = scoreAsrTranscript(line, line);
+      assert(perfect.ok === 15 && perfect.total === 15 && perfect.wer === 0 && perfect.grade === 3,
+        'a perfect transcript scores 15/15, WER 0, Good');
+      const noPunct = scoreAsrTranscript(line, 'oui puisque je retrouve un ami si fidele ma fortune va prendre une face nouvelle');
+      assert(noPunct.wer === 0, 'case, accents and punctuation are ignored by the comparison');
+      assert(normalizeAsrWord('Œuvre') === 'oeuvre', 'ligatures fold in normalization');
+      const sub = scoreAsrTranscript('Crois-tu donc renverser ma ville avec du vent ?', 'Crois-tu donc renverser ma ville avec du feu ?');
+      assert(sub.ops.some(o => o.t === 'sub' && o.a.n === 'vent' && o.b.n === 'feu'),
+        'a substituted word aligns as a sub carrying the heard word');
+      assert(sub.ok === 8 && sub.total === 9, 'one substitution in nine words');
+      const miss = scoreAsrTranscript(line, 'Oui, puisque je retrouve un ami');
+      assert(miss.del > 0 && miss.wer > 20 && miss.grade === 1, 'a truncated recitation grades Again');
+      assert(asrGradeForWer(5) === 3 && asrGradeForWer(6) === 2 && asrGradeForWer(20) === 2 && asrGradeForWer(21) === 1,
+        'grade boundaries sit at 5 and 20 percent WER');
+    });
+
+    test('tinyasr integration: lazy module, delegation, CSP, dedicated cache', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes("await import('./asr.js')"), 'flashcards.js loads asr.js lazily, never at boot');
+      assert(flashJs.includes('window.toggleSpeakLine'), 'the speak toggle is exposed for delegation');
+      assert(flashJs.includes('data-action="tr-speak-line"'), 'the speak button goes through delegation');
+      assert(flashJs.includes('asrAssetsCached()'), 'first use checks the cache before the download confirm');
+      const del = jsFiles['delegation.js'];
+      assert(del.includes("case 'tr-speak-line': callWindow('toggleSpeakLine'"), 'delegation routes tr-speak-line to toggleSpeakLine');
+      assert(del.includes("'tr-speak-line': 1"), 'speak stays available in read-only sessions (it writes nothing)');
+      const index = fs.readFileSync(INDEX_FILE, 'utf-8');
+      assert(index.includes('https://dkaraush.github.io'), 'connect-src allows the tinyasr download host');
+      assert(index.includes("'wasm-unsafe-eval'"), 'script-src allows WebAssembly compilation for the tinyasr engine');
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/asr.js'"), 'the asr module itself is precached like every app module');
+      assert(!sw.includes('fr-de.tzf') && !sw.includes('dkaraush'), 'the speech model and engine assets are NOT precached');
+      const asr = jsFiles['asr.js'];
+      assert(asr.includes("new URL('./asr-worklet.js', import.meta.url)"), 'the mic worklet loads same-origin (script-src refuses blob: modules)');
+      assert(sw.includes("'js/asr-worklet.js'"), 'the mic worklet file is precached');
+      assert(asr.includes("ASR_CACHE_NAME = 'delaclaw-tinyasr-v1'"), 'engine assets live in the dedicated Cache Storage cache');
+      assert(asr.includes("ASR_MODEL_FILE = 'fr-de.tzf'") && asr.includes("ASR_LANG = 'fr'"), 'the French pack and language are fixed');
     });
 
     test('chunk progress invalidated on any chunking-input change', async () => {

@@ -4274,6 +4274,7 @@ function practiceLinesHtml(lines, roleColorMap, text, multi, totalChunks) {
 }
 
 function showTextPracticeOverlay(text, chunk, opts = {}) {
+  stopSpeakIfActive();
   trAllChunks = !!opts.allChunks;
   trAllChunksFrom = trAllChunks ? (opts.fromChunkIndex || 0) : 0;
   trSessionChunks = trAllChunks ? (opts.chunks || []) : [];
@@ -4350,6 +4351,11 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
         ${practiceLinesHtml(chunkLines, roleColorMap, text, trAllChunks, allChunks.length)}
       </div>
       <div class="tr-hint" id="trHint">${t('text_revision.tap_to_reveal')}</div>
+      <div class="tr-asr-section" id="trAsrSection">
+        <button class="btn tr-asr-btn" data-action="tr-speak-line" id="trAsrBtn">${lucideIcon('mic', 16)} ${t('text_revision.speak_line')}</button>
+        <div class="tr-asr-status" id="trAsrStatus" style="display:none;"></div>
+        <div class="tr-asr-result" id="trAsrResult" style="display:none;"></div>
+      </div>
       <div class="tr-submit-section" id="trSubmitSection" style="display:none;">
         ${trAllChunks
           ? `<button class="btn practice-done-btn" data-action="submit-all-chunks-review">${t('text_revision.submit')}</button>`
@@ -4403,6 +4409,136 @@ function updateStopButton() {
   if (!sep) { stop.style.display = 'none'; return; }
   stop.style.display = 'block';
   sep.after(stop);
+}
+
+// ── Speak your line (tinyasr, on-device ASR) ──
+// An optional recall check inside the revision overlay: the user says
+// the session's lines aloud, the on-device recognizer transcribes
+// them, and the diff against the expected lines is rendered with a
+// suggested rating. It never touches the line states, the score
+// history or the FSRS path: the user still marks lines and submits
+// exactly as before. The engine module (js/asr.js) loads lazily on
+// the first tap; any failure leaves the session fully usable.
+let _asrModule = null;
+let _asrState = 'idle'; // idle | loading | recording | processing
+
+async function loadAsrModule() {
+  if (!_asrModule) _asrModule = await import('./asr.js');
+  return _asrModule;
+}
+
+function asrExpectedText() {
+  return trOverlayLines.filter(l => l.kind === 'mine').map(l => l.plain).join('\n');
+}
+
+function setAsrStatus(text) {
+  const el = document.getElementById('trAsrStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.style.display = text ? 'block' : 'none';
+}
+
+function setAsrButton() {
+  const btn = document.getElementById('trAsrBtn');
+  if (!btn) return;
+  const recording = _asrState === 'recording';
+  btn.disabled = _asrState === 'loading' || _asrState === 'processing';
+  btn.innerHTML = recording
+    ? `${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}`
+    : `${lucideIcon('mic', 16)} ${t('text_revision.speak_line')}`;
+  btn.classList.toggle('tr-asr-recording', recording);
+}
+
+function renderAsrResult(score, heard) {
+  const el = document.getElementById('trAsrResult');
+  if (!el) return;
+  const ratingLabels = { 1: t('flashcards.again'), 2: t('flashcards.hard'), 3: t('flashcards.good') };
+  const diff = score.ops.map(o => {
+    if (o.t === 'ok') return esc(o.a.raw);
+    if (o.t === 'sub') return `<span class="tr-asr-sub" title="${esc(t('text_revision.asr_heard', o.b.raw))}">${esc(o.a.raw)}</span>`;
+    if (o.t === 'del') return `<span class="tr-asr-miss">${esc(o.a.raw)}</span>`;
+    return '';
+  }).join(' ');
+  const extra = score.ops.filter(o => o.t === 'ins').map(o => o.b.raw);
+  el.innerHTML = `
+    <div class="tr-asr-diff">${diff}</div>
+    <div class="tr-asr-summary">${esc(t('text_revision.asr_score', score.ok, score.total, score.wer))}${extra.length ? ` · ${esc(t('text_revision.asr_extra', extra.join(', ')))}` : ''}</div>
+    <div class="tr-asr-heard">${esc(t('text_revision.asr_heard_line', heard))}</div>
+    <div class="tr-asr-grade">${esc(t('text_revision.asr_suggested', ratingLabels[score.grade]))}</div>`;
+  el.style.display = 'block';
+}
+
+async function loadAsrEngineAndRecord(asr) {
+  _asrState = 'loading';
+  setAsrButton();
+  setAsrStatus(t('text_revision.speak_loading'));
+  try {
+    await asr.ensureAsrEngine((got, total) => {
+      if (total > 0) setAsrStatus(t('text_revision.speak_downloading', (got / 1e6).toFixed(1), (total / 1e6).toFixed(1)));
+    });
+    setAsrStatus(t('text_revision.speak_starting'));
+    await asr.startAsrRecording();
+    _asrState = 'recording';
+    setAsrButton();
+    setAsrStatus(t('text_revision.speak_listening'));
+  } catch (e) {
+    _asrState = 'idle';
+    setAsrButton();
+    setAsrStatus(t('text_revision.asr_error'));
+  }
+}
+
+async function startSpeakLine() {
+  let asr;
+  try {
+    asr = await loadAsrModule();
+    if (!(await asr.asrAssetsCached())) {
+      // First use: the one-time model download gets its own confirm.
+      // The confirm's execute path is guard()-wrapped in main.js, so a
+      // double tap cannot start two downloads.
+      showConfirmAction(
+        t('text_revision.speak_download_title'),
+        t('text_revision.speak_download_msg'),
+        async () => { await loadAsrEngineAndRecord(asr); },
+        null,
+        { variant: 'neutral', btnText: t('text_revision.speak_download_btn'), iconSvg: lucideIcon('mic', 28), btnIconSvg: lucideIcon('mic', 15, 'currentColor'), cancelLabel: t('common.cancel') });
+      return;
+    }
+  } catch (e) {
+    setAsrStatus(t('text_revision.asr_error'));
+    return;
+  }
+  await loadAsrEngineAndRecord(asr);
+}
+
+window.toggleSpeakLine = async function() {
+  if (_asrState === 'loading' || _asrState === 'processing') return;
+  if (_asrState === 'recording') {
+    const asr = await loadAsrModule();
+    _asrState = 'processing';
+    setAsrButton();
+    setAsrStatus(t('text_revision.speak_transcribing'));
+    try {
+      const heard = await asr.stopAsrRecording();
+      _asrState = 'idle';
+      setAsrButton();
+      if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); return; }
+      setAsrStatus('');
+      renderAsrResult(asr.scoreAsrTranscript(asrExpectedText(), heard), heard);
+    } catch (e) {
+      _asrState = 'idle';
+      setAsrButton();
+      setAsrStatus(t('text_revision.asr_error'));
+    }
+    return;
+  }
+  startSpeakLine();
+};
+
+// Leaving or replacing a session must never leave the microphone open.
+function stopSpeakIfActive() {
+  if (_asrModule && _asrModule.asrIsRecording()) _asrModule.cancelAsrRecording();
+  _asrState = 'idle';
 }
 
 // Progress bar for text revision: fills as blocks are revealed.
@@ -4825,6 +4961,7 @@ window.continueTextSameText = function() {
 };
 
 window.endTextPractice = function() {
+  stopSpeakIfActive();
   trFreePractice = false;
   trFreePracticeLastChunk = null;
   trAllChunks = false;

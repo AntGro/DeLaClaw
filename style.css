@@ -1878,6 +1878,17 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-line-failed { background:rgba(239,68,68,0.1); color:var(--text); border:1px solid rgba(239,68,68,0.3); text-decoration:line-through; opacity:0.7; }
 .tr-hint { text-align:center; font-size:0.8rem; color:var(--muted); margin-top:12px; font-style:italic; }
 .tr-submit-section { margin-top:16px; text-align:center; }
+.tr-asr-section { margin-top:14px; text-align:center; }
+.tr-asr-btn { display:inline-flex; align-items:center; gap:8px; }
+.tr-asr-btn.tr-asr-recording { color:var(--danger,#e74c3c); border-color:color-mix(in srgb, var(--danger,#e74c3c) 55%, var(--border)); }
+.tr-asr-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
+.tr-asr-result { margin:12px auto 0; max-width:640px; text-align:left; border:1px solid var(--border); border-radius:10px; padding:10px 14px; background:var(--surface); }
+.tr-asr-diff { font-size:1rem; line-height:1.6; }
+.tr-asr-sub { color:var(--fc-due, #d97706); border-bottom:1px dotted var(--fc-due, #d97706); }
+.tr-asr-miss { color:var(--danger,#e74c3c); text-decoration:line-through; }
+.tr-asr-summary { margin-top:6px; font-weight:600; }
+.tr-asr-heard { margin-top:2px; color:var(--muted); font-size:0.88rem; }
+.tr-asr-grade { margin-top:6px; font-size:0.9rem; }
 
 /* Scene (role-based) text revision */
 .tr-role-badge { display:inline-block; font-size:0.72rem; font-weight:600; color:var(--accent); background:rgba(100,108,255,0.1); border:1px solid rgba(100,108,255,0.3); border-radius:20px; padding:1px 8px; margin-left:6px; vertical-align:1px; }

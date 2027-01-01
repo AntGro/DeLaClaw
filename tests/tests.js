@@ -8337,7 +8337,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const none = tts.ttsRoleAssignment(['A', 'B'], voices, 'de');
       assert(none.get('A').voice === null && none.get('A').pitch === 1 && none.get('B').pitch !== 1,
         'no matching voice falls back to the default voice, with the pitch spread kept');
-      assert(tts.TTS_RATES.join(',') === '0.75,1,1.25,1.5', 'the rate ladder is the settled one');
+      assert(tts.TTS_RATES.join(',') === '1,1.25,1.5', 'the rate ladder is the settled one — no 0.75× (his call, v2.86.0)');
       assert(tts.setTtsRate(1.25) === 1.25 && tts.getTtsRate() === 1.25, 'a ladder rate applies');
       assert(tts.setTtsRate(2) === 1.25 && tts.getTtsRate() === 1.25, 'an off-ladder rate is refused');
       assert(tts.ttsWatchdogMs('Salut.', 1) >= 3000, 'the speak watchdog has a floor for short lines');
@@ -8417,6 +8417,15 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(spoken[spoken.length - 1].rate === 1.5, 'the remembered rate applies to the next utterance');
         spoken[spoken.length - 1].onend();
         await p3;
+        // Per-call rate (the dual-rate run passes the rate of
+        // the line's class): an explicit rate wins over the
+        // stored one for that line only.
+        const pC = tts.speakTtsLine('À ma vitesse.', { lang: 'fr', roleKey: 'PARTENAIRE', rate: 1 });
+        await tick();
+        assert(spoken[spoken.length - 1].rate === 1 && spoken[spoken.length - 1].text === 'À ma vitesse.',
+          'an explicit per-call rate overrides the stored rate for that line');
+        spoken[spoken.length - 1].onend();
+        await pC;
         tts.setTtsRate(1);
         // ── iOS robustness (same mocked synthesiser, so the
         // global stays installed for one sequential flow) ──
@@ -8545,6 +8554,77 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'a masked line with no spoken text cannot drive a run on its own');
       assert(audioRunBeatMs(1) === 400 && audioRunBeatMs(2) === 200 && audioRunBeatMs(0.75) === 533,
         'the beat is 400 ms at 1x and scales with the rate');
+    });
+
+    test('audio run: dual rates — step classes, ladder, storage clamp, mine default, per-call rate', async () => {
+      const m = await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
+      const lines = [
+        { kind: 'dir', speaker: null, plain: 'Rideau.', spoken: '' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: 'À toi.', spoken: 'À toi.' },
+        { kind: 'mine', speaker: 'MOI', plain: 'Je réponds ici.', spoken: 'Je réponds ici.' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: '**Il rit.**', spoken: '' },
+        { kind: 'mine', speaker: 'MOI', plain: '**soupir**', spoken: '' },
+      ];
+      // Class resolution: every plan step knows whose rate it
+      // runs at. The post-score beat reuses the listen step
+      // itself, so it inherits 'mine' by construction.
+      const dictation = m.planAudioRun(lines);
+      assert(dictation.map(s => s.rateClass).join(',') === 'others,others,mine,others,mine',
+        'dictation plan: directions and cues are others, my lines (listen or pass) are mine');
+      const listenOnly = m.planAudioRun(lines, { speakMine: true });
+      assert(listenOnly.map(s => s.rateClass).join(',') === 'others,others,mine,others,mine',
+        'listen-only plan: my spoken lines and my silent beats stay mine');
+      assert(m.audioRunBeatMs(1.5) === 267 && m.audioRunBeatMs(1) === 400,
+        'a beat scales with the rate of its own class');
+
+      // Storage behaviour, on a fresh module instance (the
+      // shared one carries session state by now). The import
+      // resolves BEFORE the stub is installed — the module
+      // reads storage lazily, never at load — and every
+      // read/write after that happens inside one synchronous
+      // block, so no concurrent test can swap the global in
+      // between (the suite's async tests run concurrently).
+      const fresh = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href + '?dual-rate');
+      const store = { 'delaclaw-tts-rate': '0.75' };
+      const savedStorage = globalThis.localStorage;
+      globalThis.localStorage = {
+        getItem: k => (k in store ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v); },
+      };
+      try {
+        assert(fresh.TTS_RATES.join(',') === '1,1.25,1.5', 'the ladder offers 1, 1.25 and 1.5 only — no 0.75×');
+        assert(fresh.getTtsRate() === 1, 'a stored 0.75 — offered by the older ladder — clamps to 1 on read');
+        assert(fresh.getTtsMineRate() === 1, 'with no mine rate set, the mine rate follows the others rate');
+        fresh.setTtsRate(1.25);
+        assert(fresh.getTtsMineRate() === 1.25, 'the unset mine rate keeps following the others rate');
+        fresh.setTtsMineRate(1.5);
+        assert(store['delaclaw-tts-rate-mine'] === '1.5' && fresh.getTtsMineRate() === 1.5 && fresh.getTtsRate() === 1.25,
+          'setting the mine rate persists it under its own key and leaves the others rate alone');
+        fresh.setTtsRate(1);
+        assert(fresh.getTtsMineRate() === 1.5, 'once set, the mine rate no longer follows the others rate');
+        assert(fresh.setTtsRate(0.75) === 1 && fresh.setTtsMineRate(0.75) === 1.5,
+          '0.75 is refused by both setters — it is no longer on the ladder');
+      } finally {
+        globalThis.localStorage = savedStorage;
+      }
+    });
+
+    test('dual rates integration: two labelled ladders, scoped handler, per-step rates in the effects', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes("group('mine', t('text_revision.audio_rate_mine')") && flashJs.includes("group('others', t('text_revision.audio_rate_others')"),
+        'the running cluster renders two labelled rate ladders — my lines and other lines');
+      assert(flashJs.includes('data-scope="${scope}"') && flashJs.includes("el.dataset.scope === 'mine'"),
+        'each rate button carries its scope and the handler routes by it');
+      assert(flashJs.includes('rate: audioRunRateForStep(tts, step)'),
+        'a speak effect resolves its step\'s class rate and passes it to the TTS call');
+      assert(flashJs.includes('audioRunBeatMs(_ttsModule ? audioRunRateForStep(_ttsModule, fx.step) : 1)'),
+        'a beat effect waits at its step\'s class rate');
+      assert(flashJs.includes('getTtsMineRate') && jsFiles['tts.js'].includes('delaclaw-tts-rate-mine'),
+        'the mine rate resolves through the TTS module and persists under its own key');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['audio_rate_mine', 'audio_rate_others']) {
+        assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
+      }
     });
 
     test('audio run machine: advance rules, skip, pause, stop, generation guard', async () => {

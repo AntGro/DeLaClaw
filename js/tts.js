@@ -10,7 +10,8 @@
 // the only place that knows which engine speaks, and the
 // session machine in flashcards.js consumes the same surface
 // either way: speakTtsLine / cancelTts / setTtsRate /
-// getTtsRate / assignTtsRoles.
+// getTtsRate / setTtsMineRate / getTtsMineRate /
+// assignTtsRoles.
 //
 // iOS Safari realities the native path absorbs: synthesis only
 // makes sound when a speak() has happened inside a user
@@ -32,8 +33,9 @@
 // asynchronously (voiceschanged) and an index stays meaningful
 // while the concrete list is still arriving.
 
-export const TTS_RATES = [0.75, 1, 1.25, 1.5];
+export const TTS_RATES = [1, 1.25, 1.5];
 const TTS_RATE_KEY = 'delaclaw-tts-rate';
+const TTS_RATE_MINE_KEY = 'delaclaw-tts-rate-mine';
 
 // The synthesis engine: 'native' (the device's voices) or
 // 'pocket' (the downloaded on-device model). Persisted, so
@@ -87,15 +89,25 @@ const TTS_PITCH_CYCLE = [1, 0.8, 1.2, 0.65, 1.35, 0.9, 1.1];
 
 let _rate = null;
 
-function readStoredRate() {
+// A stored rate reads back only when it is on the ladder;
+// anything else — a value an older build offered (0.75× was
+// selectable before the ladder settled at [1, 1.25, 1.5]),
+// a hand-edited store — clamps to 1.
+function readStoredRate(key) {
   try {
-    const v = parseFloat(globalThis.localStorage?.getItem(TTS_RATE_KEY));
+    const v = parseFloat(globalThis.localStorage?.getItem(key));
     return TTS_RATES.includes(v) ? v : 1;
   } catch { return 1; }
 }
 
+// The run keeps two rates: one for the other roles' lines
+// (getTtsRate — the original single rate, key unchanged, so
+// an existing choice carries over) and one for the user's
+// own lines (getTtsMineRate). The mine rate has its own key;
+// until the user sets it there, it follows the others rate,
+// so the second control changes nothing until it is touched.
 export function getTtsRate() {
-  if (_rate == null) _rate = readStoredRate();
+  if (_rate == null) _rate = readStoredRate(TTS_RATE_KEY);
   return _rate;
 }
 
@@ -105,6 +117,26 @@ export function setTtsRate(rate) {
     try { globalThis.localStorage?.setItem(TTS_RATE_KEY, String(rate)); } catch { /* storage unavailable: the rate still applies to this session */ }
   }
   return getTtsRate();
+}
+
+let _rateMine = null; // null = no mine rate set (stored or this session)
+
+export function getTtsMineRate() {
+  if (_rateMine == null) {
+    try {
+      const v = parseFloat(globalThis.localStorage?.getItem(TTS_RATE_MINE_KEY));
+      if (TTS_RATES.includes(v)) _rateMine = v;
+    } catch { /* storage unavailable: fall through to the others rate */ }
+  }
+  return _rateMine != null ? _rateMine : getTtsRate();
+}
+
+export function setTtsMineRate(rate) {
+  if (TTS_RATES.includes(rate)) {
+    _rateMine = rate;
+    try { globalThis.localStorage?.setItem(TTS_RATE_MINE_KEY, String(rate)); } catch { /* storage unavailable: the rate still applies to this session */ }
+  }
+  return getTtsMineRate();
 }
 
 function synth() {
@@ -279,10 +311,12 @@ export function ttsWatchdogMs(text, rate) {
 
 // Speak one line with the Pocket engine: the assignment is
 // (re)declared against the roles this module already holds,
-// then the Pocket module speaks with the run's current rate.
-// A load or synthesis failure names itself through onError
-// and resolves — the cue is skipped, never wedged.
-async function speakPocketLine(text, { lang, roleKey, onError } = {}) {
+// then the Pocket module speaks with the line's rate (the
+// caller's per-class rate, or the run's others rate when the
+// caller passes none). A load or synthesis failure names
+// itself through onError and resolves — the cue is skipped,
+// never wedged.
+async function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
   let mod;
   try {
     mod = await loadPocketModule();
@@ -293,7 +327,7 @@ async function speakPocketLine(text, { lang, roleKey, onError } = {}) {
     return;
   }
   mod.assignPocketRoles(_roleOrder, _roleLang || lang);
-  await mod.speakPocketLine(text, { lang, roleKey, rate: getTtsRate(), onError });
+  await mod.speakPocketLine(text, { lang, roleKey, rate: rate > 0 ? rate : getTtsRate(), onError });
 }
 
 // Speak one line and resolve when it ends (or is cancelled, or
@@ -302,8 +336,14 @@ async function speakPocketLine(text, { lang, roleKey, onError } = {}) {
 // flight: its promise resolves as if it had ended. With the
 // Pocket engine selected the line goes to js/tts-pocket.js
 // instead; the contract is the same.
-export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) {
-  if (getTtsEngine() === 'pocket') return speakPocketLine(text, { lang, roleKey, onError });
+//
+// The rate is the caller's: the run passes the rate of the
+// line's class (the user's own lines and the other roles keep
+// separate speeds). A caller that passes no rate gets the
+// run's others rate — the historical single-rate behaviour.
+export function speakTtsLine(text, { lang, roleKey, rate, watchdogMs, onError } = {}) {
+  if (getTtsEngine() === 'pocket') return speakPocketLine(text, { lang, roleKey, rate, onError });
+  const speakRate = rate > 0 ? rate : getTtsRate();
   return new Promise(resolve => {
     // Supersede the utterance in flight, if any. With nothing
     // in flight there is nothing to cancel — and on iOS a
@@ -333,7 +373,7 @@ export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) 
       const str = String(text == null ? '' : text);
       const armWatchdog = () => {
         if (rec.timer) clearTimeout(rec.timer);
-        const ms = watchdogMs != null ? watchdogMs : ttsWatchdogMs(str, getTtsRate());
+        const ms = watchdogMs != null ? watchdogMs : ttsWatchdogMs(str, speakRate);
         rec.timer = setTimeout(() => {
           rec.timer = null;
           // The end event never came. Settle first, so the
@@ -352,7 +392,7 @@ export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) 
         const v = useVoice ? voice : null;
         utt.lang = v ? v.lang : (lang || '');
         if (v) utt.voice = v;
-        utt.rate = getTtsRate();
+        utt.rate = speakRate;
         utt.pitch = pitch;
         utt.onend = () => finish();
         utt.onerror = (ev) => {
@@ -386,5 +426,5 @@ export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) 
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, setTtsRate, getTtsRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
+  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, setTtsRate, getTtsRate, setTtsMineRate, getTtsMineRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
 }

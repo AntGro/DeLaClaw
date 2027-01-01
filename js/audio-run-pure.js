@@ -18,6 +18,13 @@
 // (inline didascalies removed — they are never pronounced),
 // else its plain text.
 //
+// Every step also carries a `rateClass` — 'mine' for the user's
+// own lines, 'others' for everything else (cues and direction
+// beats) — because the run keeps two speech rates, one per
+// class: a step is spoken (or, for a beat, waited out) at its
+// class's rate. The post-score beat reuses the scored listen
+// step itself, so it lands in 'mine' by construction.
+//
 // The run has two modes for the user's own lines, chosen by
 // the My-lines switch and carried into the plan as data
 // (opts.speakMine): the dictation mode above, and listen-only
@@ -63,20 +70,20 @@ export function planAudioRun(lines, opts) {
   const speakMine = !!(opts && opts.speakMine);
   return (lines || []).map((l, i) => {
     const text = (l.spoken != null ? l.spoken : l.plain) || '';
-    if (l.kind === 'dir') return { lineIdx: i, action: 'beat', roleKey: null, text: '' };
+    if (l.kind === 'dir') return { lineIdx: i, action: 'beat', roleKey: null, text: '', rateClass: 'others' };
     if (l.kind === 'cue') {
       return text.trim()
-        ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text }
-        : { lineIdx: i, action: 'beat', roleKey: null, text: '' };
+        ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text, rateClass: 'others' }
+        : { lineIdx: i, action: 'beat', roleKey: null, text: '', rateClass: 'others' };
     }
     if (speakMine) {
       return text.trim()
-        ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text }
-        : { lineIdx: i, action: 'beat', roleKey: null, text: '' };
+        ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text, rateClass: 'mine' }
+        : { lineIdx: i, action: 'beat', roleKey: null, text: '', rateClass: 'mine' };
     }
     return text.trim()
-      ? { lineIdx: i, action: 'listen', roleKey: l.speaker || null, text }
-      : { lineIdx: i, action: 'pass', roleKey: null, text: '' };
+      ? { lineIdx: i, action: 'listen', roleKey: l.speaker || null, text, rateClass: 'mine' }
+      : { lineIdx: i, action: 'pass', roleKey: null, text: '', rateClass: 'mine' };
   });
 }
 

@@ -1922,6 +1922,8 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-audio-section.tr-audio-bar { position:sticky; bottom:-20px; z-index:5; margin-top:0; padding:12px; background:var(--surface); border-top:1px solid var(--border); }
 .tr-audio-controls { display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:center; }
 .tr-audio-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
+.tr-audio-rate-group { display:inline-flex; align-items:center; gap:6px; }
+.tr-audio-rate-label { font-size:0.78rem; color:var(--muted); white-space:nowrap; }
 .tr-audio-rates { display:inline-flex; align-items:stretch; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
 .tr-audio-rate { background:var(--surface2); color:var(--text); border:0; border-left:1px solid var(--border); padding:7px 10px; font:inherit; font-size:0.82rem; cursor:pointer; }
 .tr-audio-rate:first-child { border-left:0; }

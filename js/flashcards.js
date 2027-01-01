@@ -5052,16 +5052,38 @@ function audioRunStartHtml() {
   return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
 }
 
+// The run's two speed ladders: the user's own lines and the
+// other roles' lines keep separate rates (each plan step
+// carries its class — see planAudioRun), so a learner can
+// hear the others at full speed while their own lines, in
+// listen-only mode, come slower — or the reverse. Both
+// ladders offer the same settled set; a change takes effect
+// from the next cue, like the engine switch.
+function audioRateControlsHtml() {
+  const rates = _ttsModule ? _ttsModule.TTS_RATES : [1];
+  const others = _ttsModule ? _ttsModule.getTtsRate() : 1;
+  const mine = _ttsModule ? _ttsModule.getTtsMineRate() : others;
+  const group = (scope, label, current) => {
+    const btns = rates.map(r =>
+      `<button class="tr-audio-rate${r === current ? ' active' : ''}" data-action="tr-audio-rate" data-scope="${scope}" data-rate="${r}">${r}×</button>`).join('');
+    return `<span class="tr-audio-rate-group"><span class="tr-audio-rate-label">${label}</span><span class="tr-audio-rates">${btns}</span></span>`;
+  };
+  return group('mine', t('text_revision.audio_rate_mine'), mine) + group('others', t('text_revision.audio_rate_others'), others);
+}
+
+// The rate a plan step runs at: its class's ladder value,
+// resolved when the step's effect executes, so a mid-run
+// change lands on the next cue (or beat) and never mid-line.
+function audioRunRateForStep(tts, step) {
+  return step && step.rateClass === 'mine' ? tts.getTtsMineRate() : tts.getTtsRate();
+}
+
 function audioRunClusterHtml() {
   const paused = _audioRunState && _audioRunState.phase === 'paused';
   const pauseBtn = paused
     ? `<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-pause">${lucideIcon('play', 16)} ${t('text_revision.asr_resume')}</button>`
     : `<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-pause">${lucideIcon('pause', 16)} ${t('text_revision.asr_pause')}</button>`;
-  const rates = _ttsModule ? _ttsModule.TTS_RATES : [1];
-  const rate = _ttsModule ? _ttsModule.getTtsRate() : 1;
-  const rateBtns = rates.map(r =>
-    `<button class="tr-audio-rate${r === rate ? ' active' : ''}" data-action="tr-audio-rate" data-rate="${r}">${r}×</button>`).join('');
-  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span><span class="tr-audio-rates">${rateBtns}</span>${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
+  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span>${audioRateControlsHtml()}${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
 }
 
 function renderAudioControls() {
@@ -5225,7 +5247,7 @@ function executeAudioEffect(fx) {
       const speakWith = (tts) => {
         if (!_audioRunState || _audioRunState.gen !== gen || seq !== _audioSpeakSeq) return;
         tts.speakTtsLine(step.text, {
-          lang: asrSessionLang(), roleKey: step.roleKey,
+          lang: asrSessionLang(), roleKey: step.roleKey, rate: audioRunRateForStep(tts, step),
           // A synthesis failure names itself in the run's
           // status line: silence teaches nothing, the error
           // name is the diagnostic the next test reports.
@@ -5274,7 +5296,10 @@ function executeAudioEffect(fx) {
     case 'beat': {
       if (fx.step) revealRunLine(fx.step.lineIdx);
       clearAudioBeat();
-      const ms = audioRunBeatMs(_ttsModule ? _ttsModule.getTtsRate() : 1);
+      // The beat breathes at its step's class rate: the pause
+      // after my scored line follows my speed, a direction's
+      // pause follows the others'.
+      const ms = audioRunBeatMs(_ttsModule ? audioRunRateForStep(_ttsModule, fx.step) : 1);
       _audioBeatTimer = setTimeout(() => {
         _audioBeatTimer = null;
         if (!_audioRunState || _audioRunState.gen !== gen) return;
@@ -5411,7 +5436,11 @@ window.audioRunStop = function() {
 window.audioRunSetRate = async function(el) {
   const rate = parseFloat(el.dataset.rate);
   const tts = await loadTtsModule();
-  tts.setTtsRate(rate); // subsequent cues (and beats) pick it up
+  // The button's scope says which ladder it belongs to: my
+  // lines or the other roles'. Subsequent cues (and beats) of
+  // that class pick the new rate up.
+  if (el.dataset.scope === 'mine') tts.setTtsMineRate(rate);
+  else tts.setTtsRate(rate);
   renderAudioControls();
 };
 

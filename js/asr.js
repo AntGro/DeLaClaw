@@ -28,10 +28,62 @@ export function normalizeAsrWord(w) {
     .replace(/[\u2019\u2018]/g, "'").replace(/[.,;:!?\u2026\u00ab\u00bb"()\[\]\u2014\u2013-]/g, ' ').trim();
 }
 
-// Text -> [{ raw, n }] word tokens (raw as written, n normalized).
+// Text -> [{ raw, d, head, n }] word tokens. `n` is the normalized
+// sub-word the scoring aligns on; `raw` is the whole written word
+// the sub-word came from; `d` is this sub-word's display fragment
+// and `head` says whether it opens its written word. One written
+// word can yield several sub-words (normalizeAsrWord turns hyphens
+// and punctuation into spaces: "belle-mère" is two), and the
+// fragments partition the written word — each carries the
+// separators that follow it, leading punctuation rides on the
+// first — so joining fragments (glued inside a word, spaced
+// between words; see asrDisplayText) renders every written word
+// exactly once, as written. Display must be built from `d`/`head`,
+// never from `raw`: printing `raw` once per sub-word doubles every
+// hyphenated compound.
 export function asrWordTokens(text) {
-  return String(text).split(/\s+/).flatMap(tok =>
-    normalizeAsrWord(tok).split(' ').filter(Boolean).map(n => ({ raw: tok, n })));
+  return String(text).split(/\s+/).filter(Boolean).flatMap(tok => {
+    const subs = normalizeAsrWord(tok).split(' ').filter(Boolean);
+    let frags = asrWordFragments(tok);
+    // The fragment split mirrors the normalization split; should
+    // they ever disagree (a piece that normalizes away), fall back
+    // to the whole word on the first sub-word and nothing on the
+    // rest, so the word still displays exactly once.
+    if (frags.length !== subs.length) frags = subs.map((_, i) => (i === 0 ? tok : ''));
+    return subs.map((n, i) => ({ raw: tok, d: frags[i], head: i === 0, n }));
+  });
+}
+
+// The display fragments of one written word (see asrWordTokens):
+// maximal runs of non-separator characters, each closed by the
+// separator run that follows it; a leading separator run opens the
+// first fragment and a trailing one closes the last, so the
+// fragments concatenate back to the word exactly. The separator
+// set is normalizeAsrWord's punctuation class.
+function asrWordFragments(tok) {
+  const frags = [];
+  let lead = '', cur = null;
+  for (const m of tok.matchAll(/[^.,;:!?…«»"()\[\]—–-]+|[.,;:!?…«»"()\[\]—–-]+/g)) {
+    const s = m[0];
+    if (/^[.,;:!?…«»"()\[\]—–-]/.test(s)) {
+      if (cur !== null) { frags.push(cur + s); cur = null; }
+      else lead += s;
+    } else {
+      cur = (cur === null ? lead : '') + s;
+      lead = '';
+    }
+  }
+  if (cur !== null) frags.push(cur);
+  else if (lead && frags.length) frags[frags.length - 1] += lead;
+  return frags;
+}
+
+// The display text of a token span, exactly as written: fragments
+// glue inside a written word and join with one space between
+// written words. Tokens without fragments (foreign fixtures) fall
+// back to their raw, space-joined as before.
+export function asrDisplayText(tokens) {
+  return tokens.map((tok, i) => (i && tok.head !== false ? ' ' : '') + (tok.d !== undefined ? tok.d : tok.raw)).join('');
 }
 
 // ---- Number equivalence ----
@@ -153,7 +205,12 @@ export function mergeAsrNumbers(tokens) {
     if (/^\d+$/.test(tokens[i].n) || classifyAsrNumberWord(tokens[i].n)) {
       const p = parseAsrNumber(tokens, i);
       if (p) {
-        out.push({ raw: tokens.slice(i, i + p.len).map(t => t.raw).join(' '), n: String(p.value) });
+        // The merged token displays as the whole phrase as written
+        // (fragments rejoined, so "quatre-vingt-dix" stays one
+        // hyphenated word), never as its sub-words' raws joined.
+        const span = tokens.slice(i, i + p.len);
+        const disp = asrDisplayText(span);
+        out.push({ raw: disp, d: disp, head: span[0].head, n: String(p.value) });
         i += p.len;
         continue;
       }

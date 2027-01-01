@@ -4628,6 +4628,22 @@ function renderAsrControls() {
     render(el, parseInt(el.dataset.asrTarget, 10)));
 }
 
+// The heard words the summary lists as extras, one entry per
+// inserted written word: an inserted hyphenated compound arrives
+// as several ins ops (one per normalized sub-word), so fragments
+// that do not open a written word glue onto the previous entry
+// instead of listing the compound once per sub-word.
+function asrExtraWords(score) {
+  const extra = [];
+  for (const o of score.ops) {
+    if (o.t !== 'ins') continue;
+    const f = o.b.d !== undefined ? o.b.d : o.b.raw;
+    if (o.b.head === false && extra.length) extra[extra.length - 1] += f;
+    else extra.push(f);
+  }
+  return extra;
+}
+
 // The score as one compact diff, presented per diverging segment:
 // the alignment is split into maximal runs of matching words and
 // diverging runs (consecutive substitutions / misses / extras).
@@ -4645,9 +4661,19 @@ function renderAsrControls() {
 // in green with a + prefix (an empty side, for a pure skip or a
 // pure extra passage, shows a muted dash) — because a long chain
 // of strikethroughs is unreadable. Nothing correct is ever
-// duplicated. Shared by the result panel and the revealed line
-// box of the per-line flow.
+// duplicated. Display is built from the tokens' fragments (`d`,
+// glued inside a written word, spaced between written words via
+// `head`), never from the whole-word `raw`: a hyphenated compound
+// is several alignment tokens, and printing `raw` per token would
+// show the compound once per sub-word. Shared by the result panel
+// and the revealed line box of the per-line flow.
 function buildAsrDiffHtml(score) {
+  const fragOf = tok => (tok.d !== undefined ? tok.d : tok.raw);
+  const headOf = tok => tok.head !== false;
+  // Join rendered pieces: a piece that does not open a written
+  // word glues to the previous one, the others take one space.
+  const joinPieces = pieces => pieces
+    .map((p, i) => (i && p.head ? ' ' : '') + p.html).join('');
   const chunks = [];
   let run = [];
   const flushRun = () => {
@@ -4655,31 +4681,43 @@ function buildAsrDiffHtml(score) {
     const expWords = run.filter(o => o.t !== 'ins');
     const heardWords = run.filter(o => o.t !== 'del');
     if (Math.max(expWords.length, heardWords.length) <= 2) {
-      const parts = expWords.map(o => o.t === 'sub'
-        ? `<span class="tr-asr-w-sub">${esc(o.a.raw)}</span>`
-        : `<span class="tr-asr-w-del">${esc(o.a.raw)}</span>`);
-      for (const o of heardWords) parts.push(`<span class="tr-asr-w-add">${esc(o.b.raw)}</span>`);
-      chunks.push(parts.join(' '));
+      if (expWords.length) chunks.push({
+        head: headOf(expWords[0].a),
+        html: joinPieces(expWords.map(o => ({
+          head: headOf(o.a),
+          html: `<span class="${o.t === 'sub' ? 'tr-asr-w-sub' : 'tr-asr-w-del'}">${esc(fragOf(o.a))}</span>`,
+        }))),
+      });
+      if (heardWords.length) chunks.push({
+        head: expWords.length ? true : headOf(heardWords[0].b),
+        html: joinPieces(heardWords.map(o => ({
+          head: headOf(o.b),
+          html: `<span class="tr-asr-w-add">${esc(fragOf(o.b))}</span>`,
+        }))),
+      });
     } else {
-      const exp = expWords.length ? `<span class="tr-asr-side-text">${expWords.map(o => esc(o.a.raw)).join(' ')}</span>` : '<span class="tr-asr-none">—</span>';
-      const heard = heardWords.length ? heardWords.map(o => esc(o.b.raw)).join(' ') : '<span class="tr-asr-none">—</span>';
-      chunks.push(`<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">-</span>${exp}</span><span class="tr-asr-side-heard"><span class="tr-asr-sign">+</span><span>${heard}</span></span></span>`);
+      const exp = expWords.length ? `<span class="tr-asr-side-text">${joinPieces(expWords.map(o => ({ head: headOf(o.a), html: esc(fragOf(o.a)) })))}</span>` : '<span class="tr-asr-none">—</span>';
+      const heard = heardWords.length ? joinPieces(heardWords.map(o => ({ head: headOf(o.b), html: esc(fragOf(o.b)) }))) : '<span class="tr-asr-none">—</span>';
+      chunks.push({
+        head: expWords.length ? headOf(expWords[0].a) : headOf(heardWords[0].b),
+        html: `<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">-</span>${exp}</span><span class="tr-asr-side-heard"><span class="tr-asr-sign">+</span><span>${heard}</span></span></span>`,
+      });
     }
     run = [];
   };
   for (const o of score.ops) {
-    if (o.t === 'ok') { flushRun(); chunks.push(esc(o.a.raw)); }
+    if (o.t === 'ok') { flushRun(); chunks.push({ head: headOf(o.a), html: esc(fragOf(o.a)) }); }
     else run.push(o);
   }
   flushRun();
-  return chunks.join(' ');
+  return joinPieces(chunks);
 }
 
 function renderAsrResult(score) {
   const el = document.getElementById(_asrTarget == null ? 'trAsrResult' : `trAsrResult-${_asrTarget}`);
   if (!el) return;
   const ratingLabels = { 1: t('flashcards.again'), 2: t('flashcards.hard'), 3: t('flashcards.good') };
-  const extra = score.ops.filter(o => o.t === 'ins').map(o => o.b.raw);
+  const extra = asrExtraWords(score);
   el.innerHTML = `
     <div class="tr-asr-diff">${buildAsrDiffHtml(score)}</div>
     <div class="tr-asr-summary">${esc(t('text_revision.asr_score', score.ok, score.total, score.wer))}${extra.length ? ` · ${esc(t('text_revision.asr_extra', extra.join(', ')))}` : ''}</div>

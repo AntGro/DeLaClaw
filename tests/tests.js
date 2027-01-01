@@ -8240,6 +8240,77 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'rollback clears the diff marker when it re-masks the line');
     });
 
+    test('tinyasr diff: hyphenated compounds render once, from display fragments', async () => {
+      const { scoreAsrTranscript, asrWordTokens, mergeAsrNumbers, asrDisplayText } =
+        await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const flashJs = jsFiles['flashcards.js'];
+      const escForTest = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const sliceFn = (name, next) => {
+        const start = flashJs.indexOf(`function ${name}(score) {`);
+        const end = flashJs.indexOf(next, start);
+        assert(start !== -1 && end > start, `could not find ${name} in flashcards.js`);
+        return flashJs.slice(start, end);
+      };
+      const buildAsrDiffHtml = new Function('esc', `${sliceFn('buildAsrDiffHtml', 'function renderAsrResult')}; return buildAsrDiffHtml;`)(escForTest);
+      const asrExtraWords = new Function(`${sliceFn('asrExtraWords', '// The score as one compact diff')}; return asrExtraWords;`)();
+      const strip = h => h.replace(/<[^>]+>/g, '');
+      const count = (s, sub) => s.split(sub).length - 1;
+
+      // The token model: one written word, several sub-words, and
+      // the display fragments partition the word exactly.
+      const toks = asrWordTokens('belle-mère');
+      assert(toks.length === 2 && toks[0].d === 'belle-' && toks[0].head === true && toks[0].n === 'belle'
+        && toks[1].d === 'mère' && toks[1].head === false && toks[1].n === 'mere',
+        'a hyphenated word yields one fragment per sub-word, partitioning the written word');
+      assert(asrDisplayText(asrWordTokens('les deux belles-mères, vite !')) === 'les deux belles-mères, vite',
+        'fragments rejoin to the written text (a punctuation-only written word has no sub-word and drops out, as before)');
+
+      // (1) A perfect transcript of the live-test line: WER 0, all
+      // ops ok, and the rendered diff text is the input, each
+      // compound once, punctuation as written.
+      const line = "Catherine adore sa belle-mère qui l'a quasiment élevée, et les deux belles-mères veulent figurer sur le carton d'invitation.";
+      const perfect = scoreAsrTranscript(line, line);
+      assert(perfect.wer === 0 && perfect.ops.every(o => o.t === 'ok'), 'the live-test line scores perfectly against itself');
+      assert(buildAsrDiffHtml(perfect) === escForTest(line),
+        'a perfect diff renders the line exactly as written, compounds and punctuation included');
+
+      // (2) A hyphenated number word matched against digits: the
+      // merge displays the compound once.
+      const num = scoreAsrTranscript('Il a quatre-vingt-dix ans', 'Il a 90 ans');
+      assert(num.wer === 0, 'quatre-vingt-dix still equals 90');
+      assert(strip(buildAsrDiffHtml(num)) === 'Il a quatre-vingt-dix ans'
+        && count(strip(buildAsrDiffHtml(num)), 'quatre-vingt-dix') === 1,
+        'the merged number token displays the compound once, not once per sub-word');
+      const merged = mergeAsrNumbers(asrWordTokens('quatre-vingt-dix'));
+      assert(merged.length === 1 && merged[0].d === 'quatre-vingt-dix' && merged[0].n === '90',
+        'the merged token itself carries the compound as its single display text');
+
+      // (3) A substitution between two hyphenated numbers: each
+      // side displays its compound once.
+      const numSubHtml = buildAsrDiffHtml(scoreAsrTranscript('quatre-vingt-dix soldats', 'quatre-vingt-deux soldats'));
+      assert(count(numSubHtml, 'quatre-vingt-dix') === 1 && count(numSubHtml, 'quatre-vingt-deux') === 1,
+        'a number substitution displays each compound once');
+
+      // (4) A part-level error inside a compound: the wrong part
+      // alone is marked, the right part stays attached and plain,
+      // nothing is doubled.
+      const partHtml = buildAsrDiffHtml(scoreAsrTranscript('elle adore sa belle-mère', 'elle adore sa belle mare'));
+      assert(strip(partHtml) === 'elle adore sa belle-mère mare',
+        'a part-level error renders the compound once, followed by the heard replacement part');
+      assert(partHtml.includes('<span class="tr-asr-w-sub">mère</span>'),
+        'only the wrong part of the compound carries the substitution mark');
+
+      // (5) An inserted hyphenated word appears once in the diff
+      // and once in the extras list.
+      const ins = scoreAsrTranscript('Viens ici maintenant', 'Viens belle-mère ici maintenant');
+      assert(count(strip(buildAsrDiffHtml(ins)), 'belle-mère') === 1,
+        'an inserted compound renders once in the diff, fragments glued');
+      assert(JSON.stringify(asrExtraWords(ins)) === JSON.stringify(['belle-mère']),
+        'an inserted compound is one entry in the extras list');
+      assert(flashJs.includes('const extra = asrExtraWords(score);'),
+        'the result summary builds its extras from the fragment-grouping helper');
+    });
+
     test('tts engine: voice filtering, role assignment, rate ladder', async () => {
       const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
       const V = (name, lang) => ({ name, lang });

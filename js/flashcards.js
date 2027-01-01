@@ -5016,6 +5016,7 @@ function setAudioStatus(text) {
   if (!el) return;
   el.textContent = text || '';
   el.style.display = text ? 'block' : 'none';
+  syncAudioBar(); // the status lives in the bar: its height just changed
 }
 
 function audioRunStartHtml() {
@@ -5037,8 +5038,33 @@ function audioRunClusterHtml() {
 function renderAudioControls() {
   const wrap = document.getElementById('trAudioControls');
   if (!wrap) return;
+  // Warm the TTS module up while the session is being set up,
+  // so it is already loaded when the Start tap lands and the
+  // tap can prime synthesis synchronously (see startAudioRun).
+  loadTtsModule().catch(() => { /* the start tap retries the load */ });
   wrap.innerHTML = _audioRunState ? audioRunClusterHtml() : audioRunStartHtml();
   syncAudioStartVisibility();
+  syncAudioBar();
+}
+
+// While a run is live its section is a bar pinned to the
+// bottom of the overlay's scroll area (see .tr-audio-bar in
+// style.css), so Pause / Skip / Stop / speed are reachable
+// without scrolling to the end of the scene. While the bar
+// is pinned, the practice area gains the bar's height in
+// bottom padding: the content's end — the last lines, the
+// Submit section — can then scroll fully above the bar and
+// stay tappable instead of sitting trapped underneath it.
+// The padding is the bar's measured height and goes away
+// with the bar, so the idle layout keeps no dead gap.
+function syncAudioBar() {
+  const section = document.getElementById('trAudioSection');
+  if (!section) return;
+  const running = !!_audioRunState;
+  section.classList.toggle('tr-audio-bar', running);
+  const area = section.closest('.tr-practice-area');
+  if (!area) return;
+  area.style.paddingBottom = running ? `${section.offsetHeight}px` : '';
 }
 
 // The start control only makes sense while something is still
@@ -5154,13 +5180,30 @@ function executeAudioEffect(fx) {
       revealRunLine(fx.step.lineIdx);
       const step = fx.step;
       const seq = ++_audioSpeakSeq;
-      loadTtsModule().then(tts => {
+      const speakWith = (tts) => {
         if (!_audioRunState || _audioRunState.gen !== gen || seq !== _audioSpeakSeq) return;
-        tts.speakTtsLine(step.text, { lang: asrSessionLang(), roleKey: step.roleKey }).then(() => {
+        tts.speakTtsLine(step.text, {
+          lang: asrSessionLang(), roleKey: step.roleKey,
+          // A synthesis failure names itself in the run's
+          // status line: silence teaches nothing, the error
+          // name is the diagnostic the next test reports.
+          onError: (name) => {
+            if (!_audioRunState || _audioRunState.gen !== gen || seq !== _audioSpeakSeq) return;
+            setAudioStatus(t('text_revision.audio_tts_error', name));
+          },
+        }).then(() => {
           if (!_audioRunState || _audioRunState.gen !== gen || seq !== _audioSpeakSeq) return;
           runAudioEffects(audioRunEvent(_audioRunState, 'cue-ended', gen));
         });
-      });
+      };
+      // The module is preloaded while the session renders, so
+      // the run's first cue speaks through it synchronously —
+      // no promise hop between the Start tap and speak()
+      // (the iOS gesture window, see startAudioRun). The
+      // dynamic import remains the fallback when the preload
+      // has not landed yet.
+      if (_ttsModule) speakWith(_ttsModule);
+      else loadTtsModule().then(speakWith);
       break;
     }
     case 'listen': {
@@ -5255,6 +5298,14 @@ function stopAudioRun() {
 window.startAudioRun = async function() {
   if (_audioRunState) return; // one run at a time (guard() also covers the tap)
   if (_asrState !== 'idle') return; // a manual take is in progress
+  // iOS unlock, synchronously in the tap, before any await:
+  // the run's first speak() is several awaits away (module
+  // load, voice wait) and WebKit swallows a first speak issued
+  // outside the gesture — no sound, no end event. Priming
+  // here keeps synthesis unlocked for the whole run. The
+  // module is preloaded by renderAudioControls; if it somehow
+  // has not landed yet, the run proceeds unprimed, as before.
+  if (_ttsModule) _ttsModule.primeTts();
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
   const steps = planAudioRun(trOverlayLines);
@@ -5262,8 +5313,11 @@ window.startAudioRun = async function() {
   container.querySelectorAll('.tr-line-masked').forEach(el => masked.add(parseInt(el.dataset.lineIdx, 10)));
   const startPos = audioRunStartPos(steps, masked);
   if (startPos < 0) return; // nothing masked left to drive
-  const tts = await loadTtsModule();
-  if (_audioRunState) return; // a second start landed while the module loaded
+  if (!_ttsModule) {
+    await loadTtsModule();
+    if (_audioRunState) return; // a second start landed while the module loaded
+  }
+  const tts = _ttsModule;
   // The text's roles, in scene order, for the voice assignment.
   const roles = [];
   for (const s of steps) {

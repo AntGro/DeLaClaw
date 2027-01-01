@@ -8194,7 +8194,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the side-by-side segment block is styled');
     });
 
-    test('tinyasr diff renderer: diverging runs render grouped, heard words never struck', async () => {
+    test('tinyasr diff renderer: diverging runs render grouped, target green unstruck, heard red struck', async () => {
       const { scoreAsrTranscript } = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
       const flashJs = jsFiles['flashcards.js'];
       const start = flashJs.indexOf('function buildAsrDiffHtml(score) {');
@@ -8207,26 +8207,26 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const spans = html => [...html.matchAll(/<span class="(tr-asr-w-[a-z]+)">([^<]*)<\/span>/g)]
         .map(m => ({ cls: m[1], text: m[2] }));
 
-      // 1-for-1 substitution: expected struck first, heard after.
+      // 1-for-1 substitution: expected (target) first, heard after.
       let html = buildAsrDiffHtml(scoreAsrTranscript('Il dit non', 'Il dit oui'));
       let sp = spans(html);
       assert(sp.length === 2 && sp[0].cls === 'tr-asr-w-sub' && sp[0].text === 'non'
         && sp[1].cls === 'tr-asr-w-add' && sp[1].text === 'oui',
-        'a 1-for-1 substitution renders the expected word (struck class) then the heard word');
+        'a 1-for-1 substitution renders the expected word (target class) then the heard word (struck class)');
       assert(html.includes('Il') && html.includes('dit') && !html.includes('tr-asr-side'),
         'matching words render once, plain, with no side-by-side block for a short run');
 
-      // Insertion only: the extra word is green, nothing is struck.
+      // Insertion only: the extra word is the heard class, nothing else.
       html = buildAsrDiffHtml(scoreAsrTranscript('Viens ici', 'Viens donc ici'));
       sp = spans(html);
       assert(sp.length === 1 && sp[0].cls === 'tr-asr-w-add' && sp[0].text === 'donc',
-        'an inserted word renders as a lone green span');
+        'an inserted word renders as a lone heard span');
 
-      // Deletion only: the missed word is struck, nothing is green.
+      // Deletion only: the missed word is the target class, nothing else.
       html = buildAsrDiffHtml(scoreAsrTranscript('Viens donc ici', 'Viens ici'));
       sp = spans(html);
       assert(sp.length === 1 && sp[0].cls === 'tr-asr-w-del' && sp[0].text === 'donc',
-        'a missed word renders as a lone struck span');
+        'a missed word renders as a lone target span');
 
       // A two-word substitution run renders GROUPED — both expected
       // words, then both heard words — never interleaved pairs.
@@ -8238,17 +8238,19 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
       // The live-test repro: expected "Beau ?", said "Bonne nuit".
       // The alignment pairs beau->nuit and inserts bonne; grouped,
-      // the render must read as one replacement: the struck
-      // expected word, then both heard words in order.
+      // the render must read as one replacement: the expected
+      // word, then both heard words in order.
       html = buildAsrDiffHtml(scoreAsrTranscript('Beau ?', 'Bonne nuit'));
       sp = spans(html);
       assert(sp.length === 3 && sp[0].cls === 'tr-asr-w-sub' && sp[0].text.includes('Beau')
         && sp[1].cls === 'tr-asr-w-add' && sp[1].text.includes('Bonne')
         && sp[2].cls === 'tr-asr-w-add' && sp[2].text.includes('nuit'),
-        'a total mismatch renders the struck expected word, then the heard words grouped after it');
+        'a total mismatch renders the expected word, then the heard words grouped after it');
 
-      // A long run breaks out side by side, its expected segment
-      // grouped inside the struck side-text span.
+      // A long run breaks out side by side: the expected segment
+      // grouped inside its side-text span under a + sign, the
+      // heard segment grouped inside its own side-text span
+      // under a − sign, expected row first.
       const longScore = { ops: [
         { t: 'ok', a: { raw: 'Le' } },
         { t: 'sub', a: { raw: 'voiture' }, b: { raw: 'fortune' } },
@@ -8264,6 +8266,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(sideText && sideText[1] === 'voiture rouge roule vite soir',
         'the side-by-side expected segment is the whole run, grouped, in order');
       assert(html.includes('fortune va prendre une'), 'the side-by-side heard segment is grouped too');
+      assert(html.includes('<span class="tr-asr-side-exp"><span class="tr-asr-sign">+</span>'),
+        'the expected row carries the + sign');
+      assert(html.includes('<span class="tr-asr-side-heard"><span class="tr-asr-sign">−</span><span class="tr-asr-side-text">fortune va prendre une</span>'),
+        'the heard row carries the − sign and its text sits in the struck side-text span');
+      assert(html.indexOf('tr-asr-side-exp') < html.indexOf('tr-asr-side-heard'),
+        'the expected row renders before the heard row');
       assert(html.startsWith('Le ') && html.endsWith(' arrive'), 'matching words around the block render once, plain');
 
       // A long pure skip: the heard side of the block is the dash.
@@ -8275,17 +8283,29 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(html.includes('tr-asr-side') && html.includes('tr-asr-none'),
         'a long pure deletion shows the muted dash on the empty heard side');
 
-      // Strikethrough lives only on expected words: the add class
-      // carries none, the sub/del and side-text rules carry it,
-      // and a failed line box holding a diff drops its box-wide
-      // strike (which otherwise propagates to the heard words).
+      // Colour and strike follow the meaning: the target classes
+      // (sub/del) are green and unstruck, the heard class (add) is
+      // red and struck, the side-by-side heard segment is struck
+      // by a rule scoped to its row while the expected row has
+      // none, and a failed line box holding a diff drops its
+      // box-wide strike (which otherwise propagates to the words
+      // the diff leaves unstruck).
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
       const addRule = css.match(/\.tr-asr-w-add \{[^}]*\}/);
-      assert(addRule && !addRule[0].includes('line-through'), 'the heard-word class carries no strikethrough');
-      assert(/\.tr-asr-w-sub, \.tr-asr-w-del \{[^}]*text-decoration:line-through/.test(css),
-        'the expected-word classes carry the strikethrough');
-      assert(/\.tr-asr-side-text \{[^}]*text-decoration:line-through/.test(css),
-        'the side-by-side expected segment is struck by its own rule');
+      assert(addRule && addRule[0].includes('text-decoration:line-through') && addRule[0].includes('var(--danger'),
+        'the heard-word class is red and carries the strikethrough');
+      const subRule = css.match(/\.tr-asr-w-sub, \.tr-asr-w-del \{[^}]*\}/);
+      assert(subRule && !subRule[0].includes('line-through') && subRule[0].includes('var(--fc-mastered'),
+        'the expected-word classes are green and carry no strikethrough');
+      assert(/\.tr-asr-side-heard \.tr-asr-side-text \{[^}]*text-decoration:line-through/.test(css),
+        'the side-by-side heard segment is struck by a rule scoped to the heard row');
+      const expRules = [...css.matchAll(/\.tr-asr-side-exp[^{]*\{[^}]*\}/g)].map(m => m[0]);
+      assert(!/^\.tr-asr-side-text \{/m.test(css) && expRules.length > 0
+        && expRules.every(r => !r.includes('line-through')),
+        'no unscoped side-text rule and no expected-row rule strikes the side-by-side expected segment');
+      assert(/\.tr-asr-side-exp \{[^}]*var\(--fc-mastered/.test(css)
+        && /\.tr-asr-side-heard \{[^}]*var\(--danger/.test(css),
+        'the side-by-side rows take the green target and red heard backgrounds');
       assert(/\.tr-line-failed\.tr-line-diff \{[^}]*text-decoration:none/.test(css),
         'a failed box holding a diff drops the box-wide strikethrough');
       assert(flashJs.includes("el.classList.add('tr-line-diff')"),

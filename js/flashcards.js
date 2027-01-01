@@ -4411,6 +4411,10 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
     }
     lines[autoReveal].classList.add('tr-line-next');
     updateStopButton();
+    // The auto-reveal moved the target marker past the line the
+    // initial sync saw: re-sync so the Speak row sits on the
+    // line that is actually first to reveal.
+    syncAsrLineRows();
   }
   updateTextPracticeProgress();
 }
@@ -4545,24 +4549,23 @@ function renderAsrControls() {
 // The score as one compact diff, presented per diverging segment:
 // the alignment is split into maximal runs of matching words and
 // diverging runs (consecutive substitutions / misses / extras).
-// Matching words render once, plain. A SHORT diverging run (at
-// most 2 words on its longer side) is marked inline at its
-// position: a substituted word shows the expected word struck
-// through in red immediately followed by the heard word in green,
-// a missed word is struck through in red, an extra heard word is
-// inserted in green. A LONG diverging run breaks the flow and
-// shows just that segment side by side — expected in red with a
-// − prefix, heard in green with a + prefix (an empty side, for a
-// pure skip or a pure extra passage, shows a muted dash) — because
-// a long chain of strikethroughs is unreadable. Nothing correct is
-// ever duplicated. Shared by the result panel and the revealed
-// line box of the per-line flow.
+// Matching words render once, plain. A diverging run renders
+// GROUPED, never interleaved word by word: the run's expected
+// words first, as one contiguous chunk (red, struck through —
+// they were missed or replaced), then the run's heard words as
+// one contiguous chunk (green, never struck). Interleaving the
+// two streams made a total mismatch read as gibberish ("Bonne /
+// Beau? / nuit." for a said "Bonne nuit" against an expected
+// "Beau ?"); grouped, it reads as one replacement. A SHORT run
+// (at most 2 words on its longer side) renders inline at its
+// position; a LONG run breaks the flow and shows just that
+// segment side by side — expected in red with a − prefix, heard
+// in green with a + prefix (an empty side, for a pure skip or a
+// pure extra passage, shows a muted dash) — because a long chain
+// of strikethroughs is unreadable. Nothing correct is ever
+// duplicated. Shared by the result panel and the revealed line
+// box of the per-line flow.
 function buildAsrDiffHtml(score) {
-  const inlineOp = o => {
-    if (o.t === 'sub') return `<span class="tr-asr-w-sub">${esc(o.a.raw)}</span> <span class="tr-asr-w-add">${esc(o.b.raw)}</span>`;
-    if (o.t === 'del') return `<span class="tr-asr-w-del">${esc(o.a.raw)}</span>`;
-    return `<span class="tr-asr-w-add">${esc(o.b.raw)}</span>`;
-  };
   const chunks = [];
   let run = [];
   const flushRun = () => {
@@ -4570,11 +4573,15 @@ function buildAsrDiffHtml(score) {
     const expWords = run.filter(o => o.t !== 'ins');
     const heardWords = run.filter(o => o.t !== 'del');
     if (Math.max(expWords.length, heardWords.length) <= 2) {
-      chunks.push(run.map(inlineOp).join(' '));
+      const parts = expWords.map(o => o.t === 'sub'
+        ? `<span class="tr-asr-w-sub">${esc(o.a.raw)}</span>`
+        : `<span class="tr-asr-w-del">${esc(o.a.raw)}</span>`);
+      for (const o of heardWords) parts.push(`<span class="tr-asr-w-add">${esc(o.b.raw)}</span>`);
+      chunks.push(parts.join(' '));
     } else {
-      const exp = expWords.length ? expWords.map(o => esc(o.a.raw)).join(' ') : '<span class="tr-asr-none">—</span>';
+      const exp = expWords.length ? `<span class="tr-asr-side-text">${expWords.map(o => esc(o.a.raw)).join(' ')}</span>` : '<span class="tr-asr-none">—</span>';
       const heard = heardWords.length ? heardWords.map(o => esc(o.b.raw)).join(' ') : '<span class="tr-asr-none">—</span>';
-      chunks.push(`<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">-</span><span>${exp}</span></span><span class="tr-asr-side-heard"><span class="tr-asr-sign">+</span><span>${heard}</span></span></span>`);
+      chunks.push(`<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">-</span>${exp}</span><span class="tr-asr-side-heard"><span class="tr-asr-sign">+</span><span>${heard}</span></span></span>`);
     }
     run = [];
   };
@@ -4598,17 +4605,22 @@ function renderAsrResult(score) {
   el.style.display = 'block';
 }
 
-// A revealed line has nothing left to dictate: its per-line Speak
-// row hides. A re-masked line (rollback) gets its row back. Synced
-// from the lines' masked state after every reveal path — a manual
-// tap, the cascade, a rollback, an ASR reveal — so the rule holds
-// however the line changed state. The chunk-level Speak button is
-// not per-line and is never touched here.
+// The per-line Speak row belongs to the session's current target
+// only: the one masked line carrying the tr-line-next marker —
+// the next line to reveal, the same definition the tap flow
+// enforces. A later masked line has nothing to dictate yet (the
+// session is sequential, one line at a time) and a revealed line
+// has nothing left to dictate. Synced after every reveal path —
+// a manual tap, the cascade, a rollback, an ASR reveal — so the
+// button advances to the next target as lines reveal and moves
+// back when a rollback restores an earlier target. The
+// chunk-level Speak button is not per-line and is never touched
+// here.
 function syncAsrLineRows() {
   document.querySelectorAll('#trLinesContainer .tr-line').forEach(el => {
     const controls = document.getElementById(`trAsrControls-${el.dataset.lineIdx}`);
     const row = controls && controls.closest('.tr-asr-linerow');
-    if (row) row.style.display = el.classList.contains('tr-line-masked') ? '' : 'none';
+    if (row) row.style.display = el.classList.contains('tr-line-masked') && el.classList.contains('tr-line-next') ? '' : 'none';
   });
 }
 
@@ -4627,8 +4639,12 @@ function applyAsrLineReveal(idx, score, asr) {
   const stateCls = asr.asrLineStateForWer(score.wer) === 'known' ? 'tr-line-known' : 'tr-line-failed';
   el.classList.remove('tr-line-masked', 'tr-line-next', 'tr-line-known', 'tr-line-failed', 'tr-line-shown');
   el.classList.add(stateCls);
+  // The box now holds a diff, not the plain line: the marker
+  // drops the failed state's box-wide strikethrough (see
+  // .tr-line-diff in style.css) so only the diff's expected
+  // words are struck, never the heard ones.
+  el.classList.add('tr-line-diff');
   el.innerHTML = buildAsrDiffHtml(score);
-  syncAsrLineRows();
   if (!wasMasked) return;
   const lines = container.querySelectorAll('.tr-line');
   const follow = trailingRevealCount(trOverlayLines.map(l => l.kind), idx);
@@ -4650,6 +4666,9 @@ function applyAsrLineReveal(idx, score, asr) {
     const submit = document.getElementById('trSubmitSection');
     if (submit) submit.style.display = 'block';
   }
+  // Synced last: the Speak row follows the target marker that
+  // was just moved (and leaves the line that was just revealed).
+  syncAsrLineRows();
   updateStopButton();
   updateTextPracticeProgress();
 }
@@ -4897,7 +4916,7 @@ function rollbackTextPracticeFrom(fromIdx) {
   const lines = container.querySelectorAll('.tr-line');
   lines.forEach(lineEl => {
     if (parseInt(lineEl.dataset.lineIdx, 10) < fromIdx) return;
-    lineEl.classList.remove('tr-line-known', 'tr-line-failed', 'tr-line-shown', 'tr-line-next');
+    lineEl.classList.remove('tr-line-known', 'tr-line-failed', 'tr-line-shown', 'tr-line-next', 'tr-line-diff');
     lineEl.classList.add('tr-line-masked');
     const lineObj = trOverlayLines[parseInt(lineEl.dataset.lineIdx, 10)];
     lineEl.innerHTML = lineObj ? maskedLineBullets(lineObj.plain) : '';

@@ -1876,6 +1876,11 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-line-masked.tr-line-next { pointer-events:auto; border-color:var(--accent); background:rgba(100,108,255,0.06); cursor:pointer; }
 .tr-line-known { background:rgba(34,197,94,0.1); color:var(--text); border:1px solid rgba(34,197,94,0.25); }
 .tr-line-failed { background:rgba(239,68,68,0.1); color:var(--text); border:1px solid rgba(239,68,68,0.3); text-decoration:line-through; opacity:0.7; }
+/* A failed box holding an ASR diff drops the box-wide strike: the
+   decoration would propagate to every word inside, heard words
+   included, while the diff carries its own per-word strikes on
+   the expected words only (heard words are never struck). */
+.tr-line-failed.tr-line-diff { text-decoration:none; }
 .tr-hint { text-align:center; font-size:0.8rem; color:var(--muted); margin-top:12px; font-style:italic; }
 .tr-submit-section { margin-top:16px; text-align:center; }
 .tr-asr-section { margin-top:14px; text-align:center; }
@@ -1892,6 +1897,7 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-asr-side { display:flex; gap:6px; margin:4px 0; }
 .tr-asr-side-exp, .tr-asr-side-heard { flex:1 1 0; min-width:0; display:flex; gap:6px; padding:3px 8px; border-radius:6px; }
 .tr-asr-side-exp { background:color-mix(in srgb, var(--danger,#e74c3c) 8%, transparent); }
+.tr-asr-side-text { text-decoration:line-through; }
 .tr-asr-side-heard { background:color-mix(in srgb, var(--fc-mastered) 10%, transparent); }
 .tr-asr-sign { flex:0 0 auto; font-weight:700; user-select:none; }
 .tr-asr-side-exp .tr-asr-sign { color:var(--danger,#e74c3c); }

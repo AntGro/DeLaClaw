@@ -172,9 +172,12 @@ function buildModel(input) {
   lines.forEach((l, i) => {
     l.state = i < autoReveal ? 'shown' : 'masked';
     l.next = i === autoReveal && autoReveal < lines.length;
-    // Scene mode only: a Speak row sits under each block of the
-    // revised role whose spoken text is non-empty (the app's
-    // per-line button); plain sessions keep the one bottom button.
+    // Scene mode only: a block of the revised role whose spoken
+    // text is non-empty carries the session's one Speak row
+    // during its turn as the current target (the app's per-line
+    // button exists only under the line to be revealed); plain
+    // sessions keep the one bottom button. The opening frame
+    // paints the row only under the initial target (l.next).
     l.speak = sceneMode && l.kind === 'mine' && (l.spoken != null ? l.spoken : l.plain).trim() !== '';
   });
   const revealed = lines.filter(l => l.state === 'shown').length;
@@ -406,7 +409,7 @@ function renderTextRevisionSvg(input, opts = {}) {
   model.groups.forEach((g, gi) => {
     if (gi > 0) linesH += 4;
     if (g.header) linesH += 14 + 4;
-    g.lines.forEach((l, li) => { if (li > 0) linesH += 4; linesH += lineBoxH(l) + (l.speak && l.state === 'masked' ? SPEAK_ROW_EXTRA : 0); });
+    g.lines.forEach((l, li) => { if (li > 0) linesH += 4; linesH += lineBoxH(l) + (l.speak && l.next ? SPEAK_ROW_EXTRA : 0); });
   });
   // The hint wraps inside the reading area (at phone widths it
   // takes two rows); the Submit button centres on its block.
@@ -414,9 +417,9 @@ function renderTextRevisionSvg(input, opts = {}) {
   // A .btn (7px/14px padding, 0.82rem label) is 35 tall. A plain
   // session's single Speak button sits under the hint (its
   // section's 14px margin-top in the app). A scene session has no
-  // bottom section: each of the role's blocks carries its own
-  // Speak row inside linesH (the group's 4px gap, the row's 2px
-  // margins and the 35px button).
+  // bottom section: the session's one Speak row sits inside
+  // linesH under the current target's block (the group's 4px
+  // gap, the row's 2px margins and the 35px button).
   const speakBtnH = 35;
   const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + (model.sceneMode ? 0 : 14 + speakBtnH);
   const contentH = HEADER_H + areaH + 20;
@@ -574,12 +577,15 @@ function renderTextRevisionSvg(input, opts = {}) {
           const known = []; paintLine(known, l, y, 'known', false);
           if (l.speak) {
             // The Speak row sits under the box only while the line
-            // is masked: a revealed line has nothing left to
-            // dictate, so the row is gone from the known/failed
-            // states (and the reveal's diff below also removes its
-            // height from the flow, like the app).
-            const rowM = paintSpeakRow(y + maskedH(l) + 6);
-            plain.push(rowM); next.push(rowM);
+            // is the session's current target — the next-masked
+            // state: exactly one row exists at a time, under the
+            // line to be revealed. It is absent from the plain
+            // masked state (an earlier line is still the target)
+            // and from the known/failed states (a revealed line
+            // has nothing left to dictate); the reveal's diffs
+            // below hand its height on to the next target, like
+            // the app.
+            next.push(paintSpeakRow(y + maskedH(l) + 6));
           }
           const from = b === 0 ? null : frac(batchFrac(b - 1));
           const parts = [];
@@ -604,18 +610,25 @@ function renderTextRevisionSvg(input, opts = {}) {
       } else {
         const single = [];
         paintLine(single, l, y, l.state, l.next);
-        if (l.speak && l.state === 'masked') single.push(paintSpeakRow(y + lineBoxH(l) + 6));
+        if (l.speak && l.next) single.push(paintSpeakRow(y + lineBoxH(l) + 6));
         html = single.join('\n');
       }
       blocks.push({ html, diffsBefore: diffs.length });
       if (l.state === 'masked' && lineBatch.has(l)) {
-        // The reveal moves later blocks by the box growth minus,
-        // for a Speak line, the height of the row that disappears
-        // with the reveal.
+        // The reveal moves later blocks by the box growth. A
+        // Speak line hands the session's one row on as it
+        // reveals: unless it was the opening target, a row
+        // appears under it at the previous tap (+SPEAK_ROW_EXTRA,
+        // timed at that tap), and its own reveal removes the row
+        // again (-SPEAK_ROW_EXTRA inside the step below) — so
+        // exactly one row is ever in the flow, and only the last
+        // target's vanishing changes the total height.
+        const b = lineBatch.get(l);
+        if (l.speak && b > 0) diffs.push({ f: batchFrac(b - 1), dh: SPEAK_ROW_EXTRA, b });
         const dh = shownH(l) - maskedH(l) - (l.speak ? SPEAK_ROW_EXTRA : 0);
-        if (dh !== 0) diffs.push({ f: batchFrac(lineBatch.get(l)), dh, b: lineBatch.get(l) });
+        if (dh !== 0) diffs.push({ f: batchFrac(b), dh, b });
       }
-      y += h + 4 + (l.speak && l.state === 'masked' ? SPEAK_ROW_EXTRA : 0);
+      y += h + 4 + (l.speak && l.next ? SPEAK_ROW_EXTRA : 0);
     }
     y -= 4; // the container gap replaces the trailing line gap
     y += 4;

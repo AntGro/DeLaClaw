@@ -6376,7 +6376,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1841.6"'), 'the golden canvas is 1440×1841.6 (the session scrolls past one screen; scene mode drops the bottom Speak section, -49, and the role\'s 7 blocks each carry a per-line Speak row at 43, +301)');
+    assert(first.includes('viewBox="0 0 1440 1583.6"'), 'the golden canvas is 1440×1583.6 (the session scrolls past one screen; scene mode drops the bottom Speak section, -49, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6417,18 +6417,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1841.6)');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1583.6)');
     assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
       'the session content is clipped to the screen below the pinned 66px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
     assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -648.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1841.6 + 8 growth - 301 for the 7 per-line Speak rows that vanish as their lines reveal - 900 = 648.6)');
+      'one scroll transform follows the taps and settles at the full grown travel (1583.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 648.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
       'the session swaps out via one opacity animation (its lines animate their own visibility, which would override an inherited hidden)');
     assert((svg.match(/attributeName="width"/g) || []).length === 1, 'the progress bar fill steps at each tap');
-    assert((svg.match(/<animateTransform/g) || []).length === 40, 'the 39 blocks below a height-changing reveal step with it (every vanished Speak row shifts what follows), plus the one scroll transform');
+    assert((svg.match(/<animateTransform/g) || []).length === 40, 'the 39 blocks below a height-changing reveal step with it (the Speak row\'s hand-offs and final vanishing shift what follows), plus the one scroll transform');
     assert(svg.includes('dur="18.4s"'), 'the master timeline is 18.4s (7 taps, submit at 13.8, summary holds 4.6)');
     const kit = require('../scripts/svg-kit.js');
     assert(svg.includes(kit.compositeOver([34, 197, 94, 0.1], kit.THEME.bg)),
@@ -6459,7 +6459,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
     assert(phoneScroll && phoneScroll[1].endsWith('0 -1044.2'),
-      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 2165.2, minus 301 for the vanished Speak rows = 1864.2; 1864.2 - 820 = 1044.2)');
+      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 1907.2, minus 43 for the one Speak row\'s net vanishing = 1864.2; 1864.2 - 820 = 1044.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -8073,14 +8073,114 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         && !jsFiles['i18n.js'].includes('asr_heard_line'),
         'no two-row duplication and no heard-paragraph blob presentation remains');
       assert(flashJs.includes('function syncAsrLineRows()'), 'the per-line Speak row sync exists');
-      assert(flashJs.includes("el.classList.contains('tr-line-masked') ? '' : 'none'"),
-        'a revealed line hides its Speak row, a masked line shows it');
+      assert(flashJs.includes("el.classList.contains('tr-line-masked') && el.classList.contains('tr-line-next') ? '' : 'none'"),
+        'the Speak row shows only on the current target line (masked and marked next); revealed lines and later masked lines hide it');
       const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
       assert(css.includes('.tr-asr-w-sub') && css.includes('.tr-asr-w-add') && !css.includes('.tr-asr-diffrow')
         && !css.includes('.tr-asr-heard'), 'the inline marks are styled and the blob/row styles are gone');
       assert(!/\.tr-asr-result \{[^}]*border/.test(css), 'the result is no longer a bordered card');
       assert(css.includes('.tr-asr-side {') && css.includes('.tr-asr-side-exp') && css.includes('.tr-asr-side-heard'),
         'the side-by-side segment block is styled');
+    });
+
+    test('tinyasr diff renderer: diverging runs render grouped, heard words never struck', async () => {
+      const { scoreAsrTranscript } = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const flashJs = jsFiles['flashcards.js'];
+      const start = flashJs.indexOf('function buildAsrDiffHtml(score) {');
+      const end = flashJs.indexOf('function renderAsrResult', start);
+      assert(start !== -1 && end > start, 'could not find buildAsrDiffHtml in flashcards.js');
+      // esc mirrors js/utils.js esc() for the characters these
+      // words can carry (the DOM original also encodes quotes).
+      const escForTest = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const buildAsrDiffHtml = new Function('esc', `${flashJs.slice(start, end)}; return buildAsrDiffHtml;`)(escForTest);
+      const spans = html => [...html.matchAll(/<span class="(tr-asr-w-[a-z]+)">([^<]*)<\/span>/g)]
+        .map(m => ({ cls: m[1], text: m[2] }));
+
+      // 1-for-1 substitution: expected struck first, heard after.
+      let html = buildAsrDiffHtml(scoreAsrTranscript('Il dit non', 'Il dit oui'));
+      let sp = spans(html);
+      assert(sp.length === 2 && sp[0].cls === 'tr-asr-w-sub' && sp[0].text === 'non'
+        && sp[1].cls === 'tr-asr-w-add' && sp[1].text === 'oui',
+        'a 1-for-1 substitution renders the expected word (struck class) then the heard word');
+      assert(html.includes('Il') && html.includes('dit') && !html.includes('tr-asr-side'),
+        'matching words render once, plain, with no side-by-side block for a short run');
+
+      // Insertion only: the extra word is green, nothing is struck.
+      html = buildAsrDiffHtml(scoreAsrTranscript('Viens ici', 'Viens donc ici'));
+      sp = spans(html);
+      assert(sp.length === 1 && sp[0].cls === 'tr-asr-w-add' && sp[0].text === 'donc',
+        'an inserted word renders as a lone green span');
+
+      // Deletion only: the missed word is struck, nothing is green.
+      html = buildAsrDiffHtml(scoreAsrTranscript('Viens donc ici', 'Viens ici'));
+      sp = spans(html);
+      assert(sp.length === 1 && sp[0].cls === 'tr-asr-w-del' && sp[0].text === 'donc',
+        'a missed word renders as a lone struck span');
+
+      // A two-word substitution run renders GROUPED — both expected
+      // words, then both heard words — never interleaved pairs.
+      html = buildAsrDiffHtml(scoreAsrTranscript('le petit chat noir dort', 'le petit chien blanc dort'));
+      sp = spans(html);
+      assert(sp.map(s => `${s.cls}:${s.text}`).join('|')
+        === 'tr-asr-w-sub:chat|tr-asr-w-sub:noir|tr-asr-w-add:chien|tr-asr-w-add:blanc',
+        'a multi-word run groups the expected segment before the heard segment');
+
+      // The live-test repro: expected "Beau ?", said "Bonne nuit".
+      // The alignment pairs beau->nuit and inserts bonne; grouped,
+      // the render must read as one replacement: the struck
+      // expected word, then both heard words in order.
+      html = buildAsrDiffHtml(scoreAsrTranscript('Beau ?', 'Bonne nuit'));
+      sp = spans(html);
+      assert(sp.length === 3 && sp[0].cls === 'tr-asr-w-sub' && sp[0].text.includes('Beau')
+        && sp[1].cls === 'tr-asr-w-add' && sp[1].text.includes('Bonne')
+        && sp[2].cls === 'tr-asr-w-add' && sp[2].text.includes('nuit'),
+        'a total mismatch renders the struck expected word, then the heard words grouped after it');
+
+      // A long run breaks out side by side, its expected segment
+      // grouped inside the struck side-text span.
+      const longScore = { ops: [
+        { t: 'ok', a: { raw: 'Le' } },
+        { t: 'sub', a: { raw: 'voiture' }, b: { raw: 'fortune' } },
+        { t: 'sub', a: { raw: 'rouge' }, b: { raw: 'va' } },
+        { t: 'sub', a: { raw: 'roule' }, b: { raw: 'prendre' } },
+        { t: 'sub', a: { raw: 'vite' }, b: { raw: 'une' } },
+        { t: 'del', a: { raw: 'soir' } },
+        { t: 'ok', a: { raw: 'arrive' } },
+      ] };
+      html = buildAsrDiffHtml(longScore);
+      assert(html.includes('tr-asr-side'), 'a run longer than 2 words breaks out into the side-by-side block');
+      const sideText = html.match(/<span class="tr-asr-side-text">([^<]*)<\/span>/);
+      assert(sideText && sideText[1] === 'voiture rouge roule vite soir',
+        'the side-by-side expected segment is the whole run, grouped, in order');
+      assert(html.includes('fortune va prendre une'), 'the side-by-side heard segment is grouped too');
+      assert(html.startsWith('Le ') && html.endsWith(' arrive'), 'matching words around the block render once, plain');
+
+      // A long pure skip: the heard side of the block is the dash.
+      const skipScore = { ops: [
+        { t: 'del', a: { raw: 'un' } }, { t: 'del', a: { raw: 'deux' } },
+        { t: 'del', a: { raw: 'trois' } }, { t: 'del', a: { raw: 'quatre' } },
+      ] };
+      html = buildAsrDiffHtml(skipScore);
+      assert(html.includes('tr-asr-side') && html.includes('tr-asr-none'),
+        'a long pure deletion shows the muted dash on the empty heard side');
+
+      // Strikethrough lives only on expected words: the add class
+      // carries none, the sub/del and side-text rules carry it,
+      // and a failed line box holding a diff drops its box-wide
+      // strike (which otherwise propagates to the heard words).
+      const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      const addRule = css.match(/\.tr-asr-w-add \{[^}]*\}/);
+      assert(addRule && !addRule[0].includes('line-through'), 'the heard-word class carries no strikethrough');
+      assert(/\.tr-asr-w-sub, \.tr-asr-w-del \{[^}]*text-decoration:line-through/.test(css),
+        'the expected-word classes carry the strikethrough');
+      assert(/\.tr-asr-side-text \{[^}]*text-decoration:line-through/.test(css),
+        'the side-by-side expected segment is struck by its own rule');
+      assert(/\.tr-line-failed\.tr-line-diff \{[^}]*text-decoration:none/.test(css),
+        'a failed box holding a diff drops the box-wide strikethrough');
+      assert(flashJs.includes("el.classList.add('tr-line-diff')"),
+        'the ASR reveal marks its line box as holding a diff');
+      assert(flashJs.includes("'tr-line-next', 'tr-line-diff'"),
+        'rollback clears the diff marker when it re-masks the line');
     });
 
     test('chunk progress invalidated on any chunking-input change', async () => {

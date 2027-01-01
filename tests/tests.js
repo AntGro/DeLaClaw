@@ -7994,6 +7994,60 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'pause, cancel, restart and session exit all disarm the detector');
     });
 
+    test('tinyasr run capture: take windows slice the continuous buffer with a pre-roll', async () => {
+      const { sliceAsrChunks, ASR_TAKE_PREROLL_SAMPLES } = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      assert(ASR_TAKE_PREROLL_SAMPLES === 6400, 'the pre-roll is 0.4 s at 16 kHz');
+      const chunks = [Float32Array.from([0, 1, 2, 3]), Float32Array.from([4, 5, 6, 7]), Float32Array.from([8, 9])];
+      const all = sliceAsrChunks(chunks, 0, 10);
+      assert(all.length === 10 && all[0] === 0 && all[9] === 9, 'a full-range window is the whole recording, in order');
+      const mid = sliceAsrChunks(chunks, 3, 8);
+      assert(mid.length === 5 && [...mid].join(',') === '3,4,5,6,7', 'a window cuts across chunk boundaries exactly');
+      const tail = sliceAsrChunks(chunks, 9, 999);
+      assert(tail.length === 1 && tail[0] === 9, 'an end past the recording clamps to its length');
+      const head = sliceAsrChunks(chunks, -50, 2);
+      assert(head.length === 2 && head[0] === 0 && head[1] === 1, 'a negative start (a pre-roll at the very beginning) clamps to zero');
+      assert(sliceAsrChunks(chunks, 5, 5).length === 0 && sliceAsrChunks([], 0, 10).length === 0,
+        'an empty window and an empty recording both slice to nothing');
+      // The take arithmetic the run performs: a boundary stamped
+      // at total T opens at T - pre-roll, so speech that began up
+      // to 0.4 s before the turn is inside the take, and nothing
+      // earlier — the preceding cue included — is.
+      const big = [new Float32Array(16000).fill(7)];
+      const win = sliceAsrChunks(big, 16000 - ASR_TAKE_PREROLL_SAMPLES, 16000);
+      assert(win.length === ASR_TAKE_PREROLL_SAMPLES, 'a window opened at the end of a 1 s buffer with the pre-roll is exactly the pre-roll long');
+    });
+
+    test('tinyasr run capture: arming, windowed takes, and the manual path untouched', () => {
+      const asr = jsFiles['asr.js'];
+      for (const fn of ['beginRunCapture', 'openRunTake', 'endRunTake', 'cancelRunTake', 'endRunCapture', 'asrRunCaptureActive', 'asrRunTakeOpen']) {
+        assert(asr.includes(`export function ${fn}`) || asr.includes(`export async function ${fn}`), `asr.js exports ${fn}`);
+        assert(asr.includes(fn), `the run-capture API names ${fn}`);
+      }
+      assert(asr.includes('rec.run.gate') && asr.includes('gate - start'),
+        'the chunk handler feeds the streaming session only from the open take\'s gate — the cue before the window never reaches the detector');
+      assert(asr.includes('sliceAsrChunks(recState.chunks, start, end)'),
+        'a run take decodes exactly its window out of the continuous buffer');
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('function armRunCapture(gen)') && flashJs.includes('function disarmRunCapture()')
+        && flashJs.includes('function maybeArmRunCapture()'),
+        'the run arms and disarms its capture around the takes');
+      assert(flashJs.includes('asr.beginRunCapture(lang, onAsrPartial, onAsrStreamError)'),
+        'arming opens the capture with the take callbacks, so partials and the detector behave as in a manual take');
+      assert(flashJs.includes('startSpeakLine(step.lineIdx, true)'),
+        'the run\'s listen step marks its take as a run take');
+      const runBranch = flashJs.indexOf('if (asr.asrRunCaptureActive()) { await loadRunTakeAndRecord(asr); return; }');
+      assert(runBranch > 0 && runBranch < flashJs.indexOf('if (!(await asr.asrAssetsCached(_asrLang)))', runBranch),
+        'a run take on a live capture skips the (duplicated) cache check and the per-take recording path entirely');
+      assert(flashJs.includes('asr.asrRunTakeOpen()\n      ? await asr.endRunTake(_asrLang)\n      : await asr.stopAsrRecording(_asrLang)'),
+        'stopping scores the window when a run take is open and the whole recording otherwise (manual takes unchanged)');
+      assert(flashJs.includes("if (_asrModule.asrRunTakeOpen()) _asrModule.cancelRunTake();"),
+        'cancelling a run take drops only its window — the capture stays open');
+      assert(flashJs.includes('disarmRunCapture(); // the run is over: its mic closes with it'),
+        'a finished run closes its capture');
+      assert(flashJs.includes('maybeArmRunCapture();\n  runAudioEffects(audioRunEvent(_audioRunState, \'start\'));'),
+        'the capture arms before the run\'s first step executes');
+    });
+
     test('tinyasr integration: lazy module, delegation, CSP, dedicated cache', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes("await import('./asr.js')"), 'flashcards.js loads asr.js lazily, never at boot');

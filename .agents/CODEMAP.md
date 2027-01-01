@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 79 modules (v2.87.0). Total LOC 72208. Do not hand-edit.
+> Generated from 79 modules (v2.88.0). Total LOC 72492. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -17,7 +17,7 @@
 | birthdays | 484 | birthdays | allBirthdays,currentView,db | avatar-crop,calendar-pure,i18n,icons,privacy,refresh-cooldown,state,utils | main.js | modal,btn,toast | - | 9 | 32 |
 | calendar | 1439 | - | allBirthdays,allEvents,allHabits,currentView,driveAdapter,sharing | attachments,calendar-pure,events,habits,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,sharing-ui,state,todos,utils | main.js,welcome.js | page-empty-state,modal,btn | - | 32 | 25 |
 | events | 992 | events | allEvents,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,calendar-pure,i18n,icons,privacy,refresh-cooldown,shared-pointers,sharing-ui,state,utils | calendar.js,main.js,sharing-ui.js | modal,btn,toast | pendingSet | 13 | 39 |
-| flashcards | 7053 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,gen,readOnlyMode,reverse | asr,audio-run-pure,bucket-picker,demo-chooser,i18n,icons,item-utils,llm-services,logo,pao-pure,refresh-cooldown,scene-parse,sections-pure,state,tts,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | guard,pendingSet | 207 | 289 |
+| flashcards | 7183 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,gen,readOnlyMode,reverse | asr,audio-run-pure,bucket-picker,demo-chooser,i18n,icons,item-utils,llm-services,logo,pao-pure,refresh-cooldown,scene-parse,sections-pure,state,tts,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | guard,pendingSet | 207 | 290 |
 | groups | 2955 | - | currentView,db,demoMode,readOnlyMode,sharing,sharingInitFailed | announcements,bucket-picker,calendar-pure,games,games-visibility,group-chess,group-messages,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js | page-empty-state,modal,btn,toast | - | 183 | 140 |
 | habits | 3968 | habit_categories,habit_completions,habits | _historyHabitId,allHabitCompletions,allHabits,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,batch-import,bucket-picker,calendar-pure,frequency-rule,habit-import,i18n,icons,item-utils,pending-next-due,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | calendar-sync.js,calendar.js,demo-chooser.js,main.js,sharing-ui.js,welcome.js | page-empty-state,modal,btn,project-card,category-nav-btn,toast | pendingSet | 55 | 139 |
 | lists | 2389 | list_items,lists | allListItems,allLists,currentView,db,driveAdapter,sharing | add-position-pure,attachments,bucket-picker,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js,sharing-ui.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | pendingSet | 46 | 62 |
@@ -43,7 +43,7 @@
 | calendar-sync | 1273 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n,icons,state,todos,utils | main.js | - |
 | tts-pocket | 1268 | - |  | tts.js | window:1 |
 | group-chess | 1049 | - | chess,games,games-visibility,group-backgammon,group-games,group-tarot,i18n,icons,sharing-ui,state,utils | groups.js | esc:23,pendingSet,window:10 |
-| asr | 864 | - |  | flashcards.js | window:1 |
+| asr | 1018 | - |  | flashcards.js | window:1 |
 | backgammon | 815 | - |  | games.js,group-backgammon.js,group-games.js | - |
 | group-tarot | 802 | - | games,games-visibility,group-games,i18n,icons,sharing-ui,state,tarot,utils | group-chess.js | esc:23,pendingSet,window:6 |
 | group-messages | 728 | - | sharing-file-reconcile | groups.js,sharing-drive.js,sharing.js | - |

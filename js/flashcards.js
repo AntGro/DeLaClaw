@@ -4827,7 +4827,38 @@ async function loadAsrEngineAndRecord(asr) {
   }
 }
 
-async function startSpeakLine(target) {
+// Open a run's take on the capture the run armed ahead of it:
+// the mic and the engine are already live, so the take is just
+// a fresh streaming session (the detector hears this take only)
+// and a window stamped over the continuous buffer — nothing is
+// left to start after the cue, and the boundary cannot clip the
+// user's first words. Mirrors loadAsrEngineAndRecord's state
+// handling; the score lands through the same stopSpeakAndScore.
+async function loadRunTakeAndRecord(asr) {
+  _asrState = 'loading';
+  _asrPaused = false;
+  renderAsrControls();
+  setAsrStatus(t('text_revision.speak_starting'));
+  try {
+    await asr.ensureAsrEngine(_asrLang); // warm from the arming; a shared promise
+    resetAsrAuto();
+    _asrExpectedTokens = asr.asrWordTokens(asrTargetText());
+    await asr.beginAsrStreaming(_asrLang, onAsrPartial, onAsrStreamError);
+    asr.openRunTake();
+    _asrState = 'recording';
+    renderAsrControls();
+    setAsrStatus(t('text_revision.speak_listening_one'));
+  } catch (e) {
+    asr.cancelRunTake();
+    resetAsrAuto();
+    _asrState = 'idle';
+    renderAsrControls();
+    setAsrStatus(t('text_revision.asr_error'));
+    notifyAsrRunHook('error', _asrTarget);
+  }
+}
+
+async function startSpeakLine(target, fromRun) {
   _asrTarget = target;
   _asrLang = asrSessionLang();
   // A run waiting on this line's take carries the eye to it
@@ -4840,6 +4871,20 @@ async function startSpeakLine(target) {
   let asr;
   try {
     asr = await loadAsrModule();
+    if (fromRun) {
+      // The run's take rides the capture armed ahead of it. The
+      // arming may still be landing (the run began on this very
+      // step): it shares the engine promise the fallback below
+      // would await anyway, so waiting for it costs nothing the
+      // old path did not already pay.
+      if (!asr.asrRunCaptureActive() && _runCapturePromise && _audioRunState
+        && _runCaptureGen === _audioRunState.gen) {
+        await _runCapturePromise;
+      }
+      if (asr.asrRunCaptureActive()) { await loadRunTakeAndRecord(asr); return; }
+      // No capture (arming stood down or failed): the ordinary
+      // path below, whose cache check and confirm are unchanged.
+    }
     if (!(await asr.asrAssetsCached(_asrLang))) {
       // First use of this language: its one-time pack download gets
       // its own confirm, naming the language and its size. The
@@ -4877,7 +4922,11 @@ async function stopSpeakAndScore() {
   renderAsrControls();
   setAsrStatus(t('text_revision.speak_transcribing'));
   try {
-    const heard = await asr.stopAsrRecording(_asrLang);
+    // A run take stops at its window (the capture stays open for
+    // the run's next take); a manual take stops the recording.
+    const heard = asr.asrRunTakeOpen()
+      ? await asr.endRunTake(_asrLang)
+      : await asr.stopAsrRecording(_asrLang);
     _asrState = 'idle';
     renderAsrControls();
     if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); notifyAsrRunHook('empty', target); return; }
@@ -4949,7 +4998,12 @@ window.asrStop = function() {
 window.asrCancel = function() {
   if (_asrState !== 'recording') return;
   const target = _asrTarget;
-  if (_asrModule) _asrModule.cancelAsrRecording();
+  // A run take cancels at its window only — the run's capture
+  // stays open for whatever the run does next.
+  if (_asrModule) {
+    if (_asrModule.asrRunTakeOpen()) _asrModule.cancelRunTake();
+    else _asrModule.cancelAsrRecording();
+  }
   resetAsrAuto();
   _asrState = 'idle';
   _asrPaused = false;
@@ -4962,7 +5016,11 @@ window.asrCancel = function() {
 window.asrRestart = async function() {
   if (_asrState !== 'recording' || !_asrModule) return;
   const asr = _asrModule;
-  asr.cancelAsrRecording();
+  // A run take restarts at its window (the capture stays open);
+  // a manual take restarts its recording outright.
+  const runTake = asr.asrRunTakeOpen();
+  if (runTake) asr.cancelRunTake();
+  else asr.cancelAsrRecording();
   _asrPaused = false;
   resetAsrAuto();
   _asrExpectedTokens = asr.asrWordTokens(asrTargetText());
@@ -4971,7 +5029,8 @@ window.asrRestart = async function() {
     // beginAsrStreaming first waits out the cancelled session's
     // teardown, so its final events cannot leak into the new take.
     await asr.beginAsrStreaming(_asrLang, onAsrPartial, onAsrStreamError);
-    await asr.startAsrRecording();
+    if (runTake) asr.openRunTake();
+    else await asr.startAsrRecording();
     setAsrStatus(t(_asrTarget == null ? 'text_revision.speak_listening' : 'text_revision.speak_listening_one'));
   } catch (e) {
     resetAsrAuto();
@@ -4984,6 +5043,7 @@ window.asrRestart = async function() {
 
 // Leaving or replacing a session must never leave the microphone open.
 function stopSpeakIfActive() {
+  disarmRunCapture();
   if (_asrModule && _asrModule.asrIsRecording()) _asrModule.cancelAsrRecording();
   resetAsrAuto();
   _asrState = 'idle';
@@ -5012,6 +5072,64 @@ let _audioRunState = null; // the reducer state while a run is live
 let _audioBeatTimer = null;
 let _audioSpeakSeq = 0; // bumped whenever an utterance is superseded or cancelled
 let _asrRunHook = null; // { gen, idx } while a run waits on its line's take
+
+// ── Run capture arming ──
+// A run's takes used to open the microphone only when their
+// listen step began: engine load (on the first take), a fresh
+// getUserMedia, AudioContext and streaming session on every
+// take — all of it after the preceding cue had ended, so speech
+// at the boundary could be missed. The run now arms ONE capture
+// ahead of the take (see beginRunCapture in asr.js): the engine
+// loads and the mic opens while the preceding cue is still
+// playing, and each take is a window over that capture. Arming
+// is best-effort and generation-stamped: a stale arm (the run
+// was stopped or replaced while it loaded) undoes itself, and
+// any failure leaves the per-take path in charge, unchanged.
+// Arming never downloads: without the pack in cache it stands
+// down and the listen step's own hand-off shows the confirm.
+let _runCapturePromise = null; // the in-flight (or settled) arming attempt
+let _runCaptureGen = null; // the run generation it belongs to
+let _runCaptureEpoch = 0; // bumped on disarm: in-flight arms go stale
+
+function armRunCapture(gen) {
+  if (_runCapturePromise && _runCaptureGen === gen) return _runCapturePromise;
+  _runCaptureGen = gen;
+  const epoch = _runCaptureEpoch;
+  const stale = () => epoch !== _runCaptureEpoch || !_audioRunState || _audioRunState.gen !== gen;
+  _runCapturePromise = (async () => {
+    try {
+      const asr = await loadAsrModule();
+      if (stale()) return;
+      const lang = asrSessionLang();
+      let cached = false;
+      try { cached = await asr.asrAssetsCached(lang); } catch { cached = false; }
+      if (!cached || stale()) return; // no pack: the listen step's hand-off owns the confirm
+      await asr.ensureAsrEngine(lang);
+      if (stale() || _asrState !== 'idle') return; // a take is live: leave its stack alone
+      const ok = await asr.beginRunCapture(lang, onAsrPartial, onAsrStreamError);
+      if (ok && stale()) asr.endRunCapture(); // the run ended while the mic opened
+    } catch { /* best-effort: the per-take path remains */ }
+  })();
+  return _runCapturePromise;
+}
+
+// Arm when the take after next is a listen step: called at run
+// start and as each speak/beat effect executes, so the capture
+// is open well before the cue that precedes the take.
+function maybeArmRunCapture() {
+  if (!_audioRunState) return;
+  const st = _audioRunState;
+  const cur = st.steps[st.pos];
+  const next = st.steps[st.pos + 1];
+  if ((cur && cur.action === 'listen') || (next && next.action === 'listen')) armRunCapture(st.gen);
+}
+
+function disarmRunCapture() {
+  _runCaptureEpoch++;
+  _runCapturePromise = null;
+  _runCaptureGen = null;
+  if (_asrModule && _asrModule.asrRunCaptureActive()) _asrModule.endRunCapture();
+}
 
 async function loadTtsModule() {
   if (!_ttsModule) _ttsModule = await import('./tts.js');
@@ -5346,6 +5464,9 @@ function executeAudioEffect(fx) {
       // has not landed yet.
       if (_ttsModule) speakWith(_ttsModule);
       else loadTtsModule().then(speakWith);
+      // A take follows this cue: arm its capture now, while the
+      // cue is still playing, so the mic is open before it ends.
+      maybeArmRunCapture();
       break;
     }
     case 'listen': {
@@ -5367,7 +5488,7 @@ function executeAudioEffect(fx) {
           startSpeakLine(step.lineIdx);
           return;
         }
-        startSpeakLine(step.lineIdx);
+        startSpeakLine(step.lineIdx, true);
       })();
       break;
     }
@@ -5383,6 +5504,8 @@ function executeAudioEffect(fx) {
         if (!_audioRunState || _audioRunState.gen !== gen) return;
         runAudioEffects(audioRunEvent(_audioRunState, 'beat-ended', gen));
       }, ms);
+      // A take follows this beat: arm its capture during the pause.
+      maybeArmRunCapture();
       break;
     }
     case 'cancel-tts':
@@ -5410,6 +5533,7 @@ function executeAudioEffect(fx) {
     case 'finish':
       _audioRunState = null;
       _asrRunHook = null;
+      disarmRunCapture(); // the run is over: its mic closes with it
       setAudioStatus(t('text_revision.audio_run_complete'));
       renderAudioControls();
       break;
@@ -5428,6 +5552,7 @@ function teardownAudioRun() {
   _asrRunHook = null;
   _audioSpeakSeq++;
   clearAudioBeat();
+  disarmRunCapture();
   if (_ttsModule) _ttsModule.cancelTts();
   if (_asrState === 'recording') window.asrCancel();
   setAudioStatus('');
@@ -5489,6 +5614,11 @@ window.startAudioRun = async function() {
   setAudioStatus('');
   _audioRunState = createAudioRunState(steps, startPos);
   renderAudioControls();
+  // Arm the run's capture before the first step executes: when
+  // the run opens on (or one step before) a take, its engine
+  // load and mic opening overlap the opening cue or beat instead
+  // of stacking up after it.
+  maybeArmRunCapture();
   runAudioEffects(audioRunEvent(_audioRunState, 'start'));
 };
 

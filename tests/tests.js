@@ -8606,6 +8606,87 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'skip during a beat clears it and advances');
     });
 
+    test('listen-only run: plan shape, read-through start, machine advance, switch persistence', async () => {
+      const m = await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
+      const lines = [
+        { kind: 'dir', speaker: null, plain: 'Rideau.', spoken: '' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: 'À toi.', spoken: 'À toi.' },
+        { kind: 'mine', speaker: 'MOI', plain: 'Je réponds **doucement** ici.', spoken: 'Je réponds ici.' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: '**Il rit.**', spoken: '' },
+        { kind: 'mine', speaker: 'MOI', plain: '**soupir**', spoken: '' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: 'Fin.', spoken: 'Fin.' },
+      ];
+      const steps = m.planAudioRun(lines, { speakMine: true });
+      assert(steps.map(s => s.action).join(',') === 'beat,speak,speak,beat,beat,speak',
+        'listen-only: own lines speak like cues, an own line with nothing to say beats like a direction — no listen, no pass');
+      assert(steps[2].roleKey === 'MOI' && steps[2].text === 'Je réponds ici.',
+        'a spoken own line carries its role key and its spoken text, so it takes a role voice');
+      assert(m.audioRunStartPos(steps, new Set(), { fromTop: true }) === 0,
+        'listen-only starts at the top even with nothing masked — a learned scene can be re-listened to');
+      assert(m.audioRunStartPos(steps, new Set([2, 5]), { fromTop: true }) === 0,
+        'listen-only starts at the top whatever is masked: it is a read-through, not a drive to the next masked line');
+      assert(m.audioRunStartPos([], new Set(), { fromTop: true }) === -1, 'an empty plan still cannot start');
+      assert(m.audioRunStartPos(m.planAudioRun(lines), new Set()) === -1,
+        'the dictation plan with nothing masked still refuses to start');
+      // The machine walks a listen-only plan on cue ends alone:
+      // no take is ever scored, skipped own lines are not failed.
+      const types = fx => fx.map(f => f.type).join(',');
+      let st = m.createAudioRunState(steps, m.audioRunStartPos(steps, new Set(), { fromTop: true }));
+      assert(types(m.audioRunEvent(st, 'start')) === 'beat' && st.phase === 'beat', 'the read-through opens on the direction beat');
+      assert(types(m.audioRunEvent(st, 'beat-ended')) === 'speak', 'the beat gives way to the first cue');
+      assert(types(m.audioRunEvent(st, 'cue-ended')) === 'speak' && st.steps[st.pos].roleKey === 'MOI',
+        'a cue end advances onto my own line, spoken like any other');
+      assert(types(m.audioRunEvent(st, 'pause')) === 'cancel-tts' && st.pausedPhase === 'cue',
+        'pause during my spoken line is a cue pause, not an ASR pause');
+      const reFx = m.audioRunEvent(st, 'resume');
+      assert(types(reFx) === 'speak' && reFx[0].step.lineIdx === 2 && st.phase === 'cue',
+        'resume re-speaks the paused line from its start');
+      assert(types(m.audioRunEvent(st, 'skip')) === 'cancel-tts,beat',
+        'skip during my spoken line cancels it and moves on — no fail-line, no take to cancel');
+      assert(types(m.audioRunEvent(st, 'skip')) === 'cancel-beat,beat',
+        'skip during a beat clears it and moves to the next beat');
+      assert(types(m.audioRunEvent(st, 'beat-ended')) === 'speak', 'the last beat gives way to the closing cue');
+      assert(types(m.audioRunEvent(st, 'cue-ended')) === 'finish' && st.phase === 'done',
+        'the read-through finishes after the last line, nothing scored on the way');
+      // Switch persistence: the pure helpers over a storage stub.
+      const store = {};
+      const storage = { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+      assert(m.readAudioMyLinesMode(storage) === 'speak', 'the My-lines mode defaults to dictation');
+      assert(m.writeAudioMyLinesMode(storage, 'listen') === 'listen' && store['delaclaw-audio-my-lines'] === 'listen',
+        'listen-only persists under its own key');
+      assert(m.readAudioMyLinesMode(storage) === 'listen', 'the persisted mode reads back');
+      assert(m.writeAudioMyLinesMode(storage, 'bogus') === 'listen' && store['delaclaw-audio-my-lines'] === 'listen',
+        'an unknown mode is refused, the stored one stands');
+      assert(m.writeAudioMyLinesMode(storage, 'speak') === 'speak' && m.readAudioMyLinesMode(storage) === 'speak',
+        'switching back to dictation persists too');
+      assert(m.readAudioMyLinesMode(null) === 'speak' && m.readAudioMyLinesMode({ getItem() { throw new Error('x'); } }) === 'speak',
+        'missing or throwing storage falls back to dictation');
+    });
+
+    test('listen-only integration: switch wiring, no ASR gate in the plan path, guard discipline', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('data-action="tr-audio-my-lines"') && flashJs.includes('window.audioRunSetMyLines'),
+        'the My-lines switch renders in the run section and is delegation-driven');
+      assert(flashJs.includes('audioMyLinesControlHtml()') && (flashJs.match(/audioMyLinesControlHtml\(\)\}/g) || []).length >= 2,
+        'the switch sits in the idle start row and in the running cluster');
+      assert(flashJs.includes('planAudioRun(trOverlayLines, { speakMine: listenOnly })')
+        && flashJs.includes('audioRunStartPos(steps, masked, { fromTop: listenOnly })'),
+        'the run start builds its plan and start position from the persisted mode');
+      const startFn = flashJs.slice(flashJs.indexOf('window.startAudioRun'), flashJs.indexOf('window.audioRunPauseToggle'));
+      assert(!startFn.includes('asrAssetsCached') && !startFn.includes('getUserMedia'),
+        'the run start itself never consults the ASR cache or the microphone — the only ASR gate lives in the listen step a listen-only plan never contains');
+      const del = jsFiles['delegation.js'];
+      assert(del.includes(`case 'tr-audio-my-lines':`) && del.includes(`'tr-audio-my-lines': 1`),
+        'delegation routes the My-lines switch and keeps it available in read-only sessions');
+      const guardedBlock = (jsFiles['main.js'].match(/const guardedNames = \[[\s\S]*?\];/) || [''])[0];
+      assert(!guardedBlock.includes("'audioRunSetMyLines'"),
+        'the My-lines switch is NOT guard()-wrapped (the wrapper strips the button element carrying data-mode)');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['audio_my_lines_speak', 'audio_my_lines_listen']) {
+        assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
+      }
+    });
+
     test('audio run integration: TTS behind its module, delegation, overlay, guard', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes("await import('./tts.js')"), 'flashcards.js loads the TTS engine lazily, like asr.js');

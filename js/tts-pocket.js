@@ -42,9 +42,15 @@
 
 // ---------- Assets: locations, sizes, pins ----------
 
-const POCKET_HOST = 'https://huggingface.co/justdataplz/pocket-tts-web/resolve/main/';
-const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/';
-const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v1';
+// Every asset — models, voices and the ONNX Runtime alike —
+// is served from DeLaClaw's own GitHub Pages asset repo,
+// under pocket/ (a verbatim mirror of the upstream bundle
+// and runtime files), so the engine never depends on the
+// upstream hosts at runtime. The SHA-256 pins below are the
+// invariant: bytes from any source that do not match never
+// run, wherever they were fetched from.
+const POCKET_HOST = 'https://antgro.github.io/delaclaw-asr-assets/pocket/';
+const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v2';
 
 // DeLaClaw language code → bundle folder + preset voices, in
 // assignment order. French and Spanish ship a single preset
@@ -141,8 +147,8 @@ export async function verifyPocketPin(path, buf) {
   return (await sha256Hex(buf)) === pin;
 }
 
-function pocketUrl(path) {
-  return path.startsWith('ort/') ? ORT_BASE + path.slice(4) : POCKET_HOST + path;
+export function pocketUrl(path) {
+  return POCKET_HOST + path;
 }
 
 // Every asset one language needs, runtime first.
@@ -583,7 +589,7 @@ const _loadedLangs = new Map(); // lang code -> promise
 // that one expression is rewritten to the canonical absolute
 // URL. Any other bytes fail the pin and never reach here.
 const ORT_URL_NEEDLE = 'new URL("ort-wasm-simd-threaded.wasm",import.meta.url)';
-const ORT_URL_REWRITE = 'new URL("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/ort-wasm-simd-threaded.wasm")';
+const ORT_URL_REWRITE = 'new URL("https://antgro.github.io/delaclaw-asr-assets/pocket/ort/ort-wasm-simd-threaded.wasm")';
 
 async function ensurePocketWorker() {
   if (_workerReady) return _workerReady;

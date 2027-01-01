@@ -8833,6 +8833,28 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'worker and module chunk identically');
     });
 
+    test('pocket tts: every asset resolves to the self-hosted mirror, every fetchable path pinned', async () => {
+      const pocket = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href);
+      const all = [...pocket.pocketRuntimeFiles(), ...pocket.pocketLangFiles('fr'), ...pocket.pocketLangFiles('en'), ...pocket.pocketLangFiles('es')];
+      assert(new Set(all).size === all.length, 'the runtime + three language file lists are disjoint');
+      for (const p of all) {
+        const url = pocket.pocketUrl(p);
+        assert(url === 'https://antgro.github.io/delaclaw-asr-assets/pocket/' + p,
+          `asset ${p} resolves under the self-hosted asset repo`);
+        assert(!url.includes('huggingface.co') && !url.includes('cdn.jsdelivr.net'),
+          `asset ${p} never resolves to an upstream host`);
+        assert(/^[0-9a-f]{64}$/.test(pocket.POCKET_PINS[p] || ''), `asset ${p} carries a SHA-256 pin`);
+        assert(pocket.POCKET_SIZES[p] > 0, `asset ${p} carries a byte size`);
+      }
+      assert(Object.keys(pocket.POCKET_PINS).length === all.length,
+        'the pin table covers exactly the fetchable set — nothing unpinned can be fetched');
+      const src = fs.readFileSync(path.join(JS_DIR, 'tts-pocket.js'), 'utf-8');
+      assert(!src.includes('huggingface.co') && !src.includes('cdn.jsdelivr.net'),
+        'the Pocket module names no upstream host anywhere (fetches, patches or comments)');
+      assert(src.includes("const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v2'"),
+        'the Pocket cache moved to v2 with the host change, so stale upstream bytes are never reused');
+    });
+
     test('pocket tts integration: engine control, confirm gating, precache, CSP', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes('data-action="tr-audio-engine"') && flashJs.includes('window.audioRunSetEngine'),
@@ -8854,8 +8876,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
       assert(sw.includes("'js/tts-pocket.js'"), 'the Pocket module is precached');
       const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf-8');
-      assert(indexHtml.includes('https://huggingface.co') && indexHtml.includes('https://cdn.jsdelivr.net'),
-        'the CSP allows fetching the pinned Pocket assets (connect-src only; script-src is untouched)');
+      assert(indexHtml.includes('https://antgro.github.io') && !indexHtml.includes('https://huggingface.co') && !indexHtml.includes('https://cdn.jsdelivr.net'),
+        'the CSP allows fetching the Pocket assets from the self-hosted mirror only — the upstream hosts are gone from connect-src (script-src is untouched)');
       assert(jsFiles['tts.js'].includes("TTS_ENGINE_KEY = 'delaclaw-tts-engine'") && jsFiles['tts.js'].includes("import('./tts-pocket.js')"),
         'the engine choice persists under its own key and the Pocket module stays lazy-loaded from the dispatcher');
     });

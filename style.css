@@ -1890,6 +1890,12 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-asr-linerow .tr-asr-controls { display:flex; }
 .tr-asr-btn.tr-asr-recording { color:var(--danger,#e74c3c); border-color:color-mix(in srgb, var(--danger,#e74c3c) 55%, var(--border)); }
 .tr-asr-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
+/* Download progress inside a revision status line (Pocket
+   model, ASR pack): the shared .drive-progress bar under the
+   label; before the first byte tick it sweeps, indeterminate. */
+.tr-dl-bar { margin-top:6px; }
+.tr-dl-bar.tr-dl-indeterminate .drive-progress-fill { width:40%; animation:tr-dl-sweep 1.3s linear infinite; }
+@keyframes tr-dl-sweep { from { transform:translateX(-110%); } to { transform:translateX(260%); } }
 .tr-asr-result { margin:12px auto 0; max-width:640px; text-align:left; }
 .tr-asr-diff { font-size:1rem; line-height:1.6; }
 /* Diff marks follow the meaning, not git: green is the target

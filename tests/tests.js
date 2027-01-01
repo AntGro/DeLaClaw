@@ -8851,11 +8851,14 @@ test('share popover is viewport-bound with scrollable group and member lists', (
 
     test('pocket tts: role assignment from the real preset lists, pins fail closed, text pipeline parity', async () => {
       const pocket = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href);
-      const fr = pocket.pocketRoleAssignment(['A', 'B', 'C'], 'fr');
-      assert(fr.get('A').voice === 'estelle' && fr.get('B').voice === 'estelle' && fr.get('C').voice === 'estelle',
-        'French roles all take estelle, the one French preset voice');
-      assert(fr.get('A').factor === 1 && fr.get('B').factor !== 1 && fr.get('C').factor !== 1 && fr.get('B').factor !== fr.get('C').factor,
-        'roles sharing the single French voice differ by the rate cycle');
+      assert(JSON.stringify(pocket.pocketLangFor('fr').voices) === JSON.stringify(['estelle', 'charles', 'anna', 'paul', 'jane', 'daan', 'fantine', 'eponine', 'vera']),
+        'French ships estelle plus the eight converted gated-repo voices, in F0-ladder order');
+      const frRoles = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+      const fr = pocket.pocketRoleAssignment(frRoles, 'fr');
+      assert(frRoles.slice(0, 9).every((r, i) => fr.get(r).voice === pocket.pocketLangFor('fr').voices[i] && fr.get(r).factor === 1),
+        'nine French roles take the nine preset voices round-robin at factor 1');
+      assert(fr.get('J').voice === 'estelle' && fr.get('J').factor === 1,
+        'a tenth French role wraps to the first voice at factor 1');
       const en = pocket.pocketRoleAssignment(['A', 'B', 'C', 'D', 'E'], 'en');
       assert([en.get('A').voice, en.get('B').voice, en.get('C').voice, en.get('D').voice].join(',') === 'alba,jane,george,michael',
         'English roles take the four preset voices round-robin');
@@ -8867,8 +8870,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(pocket.pocketLangFiles('fr').includes('french/voices/estelle.bin')
         && pocket.pocketLangFiles('en').length === 10 && pocket.pocketLangFiles('es').length === 7,
         'each language ships its model files plus every preset voice');
-      assert(pocket.pocketDownloadMb('fr', true) >= 100 && pocket.pocketDownloadMb('fr', false) > pocket.pocketDownloadMb('fr', true),
-        'the confirm size counts the language model, plus the shared runtime only when it is missing');
+      assert(pocket.pocketDownloadMb('fr', false) === 150 && pocket.pocketDownloadMb('fr', true) === 139,
+        'the French confirm names 150 MB on a fresh device (139 once the shared runtime is cached) — model, nine voices, runtime');
       // Pins: the hash helper is exact, and verification fails
       // closed — wrong bytes, and paths with no pin at all.
       const nodeCrypto = await import('node:crypto');
@@ -8931,8 +8934,22 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const src = fs.readFileSync(path.join(JS_DIR, 'tts-pocket.js'), 'utf-8');
       assert(!src.includes('huggingface.co') && !src.includes('cdn.jsdelivr.net'),
         'the Pocket module names no upstream host anywhere (fetches, patches or comments)');
-      assert(src.includes("const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v2'"),
-        'the Pocket cache moved to v2 with the host change, so stale upstream bytes are never reused');
+      assert(src.includes("const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v3'"),
+        'the Pocket cache moved to v3 with the French voice additions, so a partial pre-v3 French set is never mistaken for the full one');
+    });
+
+    test('pocket tts: French ships nine voices, each pinned, sized and mirrored', async () => {
+      const pocket = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href);
+      const voices = ['estelle', 'charles', 'anna', 'paul', 'jane', 'daan', 'fantine', 'eponine', 'vera'];
+      assert(JSON.stringify(pocket.pocketLangFor('fr').voices) === JSON.stringify(voices),
+        'the French preset list is estelle plus the eight converted gated-repo voices, in F0-ladder order');
+      for (const v of voices) {
+        const p = `french/voices/${v}.bin`;
+        assert(pocket.pocketLangFiles('fr').includes(p), `${p} is in the French fetchable set`);
+        assert(/^[0-9a-f]{64}$/.test(pocket.POCKET_PINS[p] || '') && pocket.POCKET_SIZES[p] > 0, `${p} carries a pin and a size`);
+        assert(pocket.pocketUrl(p) === 'https://antgro.github.io/delaclaw-asr-assets/pocket/' + p, `${p} resolves to the asset repo`);
+      }
+      assert(pocket.pocketDownloadMb('fr', false) === 150, 'the French first-use confirm names 150 MB with the nine voices');
     });
 
     test('pocket tts integration: engine control, confirm gating, precache, CSP', () => {

@@ -9237,6 +9237,32 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the engine choice persists under its own key and the Pocket module stays lazy-loaded from the dispatcher');
     });
 
+    test('download progress: both big downloads paint a throttled bar with a percentage', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('function makeStatusProgress(getEl, afterRender)'),
+        'one shared status-progress painter serves both downloads');
+      assert(flashJs.includes('drive-progress-bar tr-dl-bar') && flashJs.includes('drive-progress-fill'),
+        'the bar reuses the shared drive-progress styling, not a one-off component');
+      assert(flashJs.includes("now - lastPaint < 250") && flashJs.includes('pct !== 100'),
+        'paints are throttled to ~4x/s, with the first and the 100% tick exempt');
+      assert(flashJs.includes('tr-dl-indeterminate'),
+        'the bar is indeterminate until the first byte tick (no fake 0% stall)');
+      assert(flashJs.includes("_asrProgress.begin(t('text_revision.speak_loading'))")
+        && flashJs.includes('ensureAsrEngine(_asrLang, (got, total)') && flashJs.includes('_asrProgress.update('),
+        'the ASR pack download drives the bar in the ASR status element from its byte callback');
+      assert(flashJs.includes("_audioProgress.begin(t('text_revision.pocket_downloading'))")
+        && flashJs.includes('downloadPocketAssets(lang, (done, total)') && flashJs.includes('_audioProgress.update('),
+        'the Pocket download drives the bar in the audio bar status element from its byte callback');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['speak_downloading', 'pocket_downloading_progress']) {
+        assert((i18n.match(new RegExp(key + ": '[^']*\\{2\\}", 'g')) || []).length === 3,
+          `${key} carries the {2} percentage in all three locales`);
+      }
+      const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf-8');
+      assert(css.includes('.tr-dl-bar.tr-dl-indeterminate .drive-progress-fill') && css.includes('@keyframes tr-dl-sweep'),
+        'the indeterminate state sweeps via CSS variables only (both themes)');
+    });
+
     test('chunk progress invalidated on any chunking-input change', async () => {
       const { isTextChunkingStale, sceneSpeakersEqual } =
         await import(pathToFileURL(path.join(JS_DIR, 'scene-parse.js')).href);

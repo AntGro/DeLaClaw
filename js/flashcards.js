@@ -4584,6 +4584,72 @@ function asrTargetText() {
   return line ? (line.spoken != null ? line.spoken : line.plain) : '';
 }
 
+// ---- Download progress in a status element ----
+// The two big one-time downloads (the Pocket voice model,
+// the ASR speech pack) report into a status element as a
+// label plus a real progress bar — the shared .drive-progress
+// styling — instead of a bare text line: 150 MB on a phone
+// connection is minutes of waiting, and "47 / 150 MB · 31%"
+// with a filling bar is what makes the wait legible. The bar
+// is indeterminate until the first byte tick (no fake 0%
+// stall), determinate after. The byte callbacks fire per
+// network chunk, so paints are throttled: the first tick and
+// the 100% tick always land, the rest at most ~4×/s. The
+// caller's normal status setters clear the bar afterwards —
+// their textContent reset wipes this markup, exactly as the
+// text-only statuses behaved.
+function makeStatusProgress(getEl, afterRender) {
+  let shownPct = -1; // -1: no determinate paint yet
+  let shownLabel = '';
+  let lastPaint = 0;
+  function paint(label, pct) {
+    const el = getEl();
+    if (!el) return;
+    let bar = el.querySelector('.tr-dl-bar');
+    if (!bar) {
+      el.innerHTML = '<span class="tr-dl-label"></span><div class="drive-progress-bar tr-dl-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="drive-progress-fill"></div></div>';
+      bar = el.querySelector('.tr-dl-bar');
+      el.style.display = 'block';
+    }
+    el.querySelector('.tr-dl-label').textContent = label;
+    const fill = bar.firstElementChild;
+    if (pct == null) {
+      bar.classList.add('tr-dl-indeterminate');
+      bar.removeAttribute('aria-valuenow');
+      fill.style.width = '';
+    } else {
+      bar.classList.remove('tr-dl-indeterminate');
+      bar.setAttribute('aria-valuenow', String(pct));
+      fill.style.width = pct + '%';
+    }
+    shownLabel = label;
+    if (afterRender) afterRender();
+  }
+  return {
+    // Connecting phase: the label, the bar sweeping.
+    begin(label) { shownPct = -1; shownLabel = ''; lastPaint = 0; paint(label, null); },
+    // One byte tick (done/total are cumulative bytes); the
+    // label carries the caller's formatted counts + percent.
+    update(label, done, total) {
+      if (!(total > 0) || done < 0) return;
+      const pct = Math.min(100, Math.round((done / total) * 100));
+      const now = performance.now();
+      const first = shownPct < 0;
+      if (!first && pct !== 100 && now - lastPaint < 250) return;
+      if (!first && pct === shownPct && label === shownLabel) return;
+      shownPct = pct; lastPaint = now;
+      paint(label, pct);
+    },
+  };
+}
+
+const _asrProgress = makeStatusProgress(
+  () => document.getElementById(_asrTarget == null ? 'trAsrStatus' : `trAsrStatus-${_asrTarget}`),
+  null);
+const _audioProgress = makeStatusProgress(
+  () => document.getElementById('trAudioStatus'),
+  () => syncAudioBar());
+
 function setAsrStatus(text) {
   const el = document.getElementById(_asrTarget == null ? 'trAsrStatus' : `trAsrStatus-${_asrTarget}`);
   if (!el) return;
@@ -4807,10 +4873,10 @@ async function loadAsrEngineAndRecord(asr) {
   _asrState = 'loading';
   _asrPaused = false;
   renderAsrControls();
-  setAsrStatus(t('text_revision.speak_loading'));
+  _asrProgress.begin(t('text_revision.speak_loading'));
   try {
     await asr.ensureAsrEngine(_asrLang, (got, total) => {
-      if (total > 0) setAsrStatus(t('text_revision.speak_downloading', (got / 1e6).toFixed(1), (total / 1e6).toFixed(1)));
+      if (total > 0) _asrProgress.update(t('text_revision.speak_downloading', (got / 1e6).toFixed(1), (total / 1e6).toFixed(1), Math.round((got / total) * 100)), got, total);
     });
     setAsrStatus(t('text_revision.speak_starting'));
     resetAsrAuto();
@@ -5673,10 +5739,10 @@ function promptPocketDownload(pocket, lang, onDone) {
       t('text_revision.pocket_download_title'),
       t('text_revision.pocket_download_msg', t('text_revision.asr_lang_' + lang), mb),
       async () => {
-        setAudioStatus(t('text_revision.pocket_downloading'));
+        _audioProgress.begin(t('text_revision.pocket_downloading'));
         try {
           await pocket.downloadPocketAssets(lang, (done, total) => {
-            setAudioStatus(t('text_revision.pocket_downloading_progress', Math.round(done / 1048576), Math.round(total / 1048576)));
+            _audioProgress.update(t('text_revision.pocket_downloading_progress', Math.round(done / 1048576), Math.round(total / 1048576), Math.round((done / total) * 100)), done, total);
           });
           setAudioStatus('');
           if (onDone) onDone();

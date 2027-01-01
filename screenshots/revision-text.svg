@@ -83,12 +83,17 @@
 <path d="M 446 1479.5 H 1114 A 6 6 0 0 1 1120 1485.5 V 1510.6 A 6 6 0 0 1 1114 1516.6 H 446 A 6 6 0 0 1 440 1510.6 V 1485.5 A 6 6 0 0 1 446 1479.5 Z" fill="#eeeef0" stroke="#dcdcde"/>
 <text x="452" y="1501.2" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.6" font-weight="400" fill="#71717a" text-anchor="start" letter-spacing="1.4">• • • • •</text>
 <text x="720" y="1560" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.8" font-weight="400" fill="#71717a" text-anchor="middle" font-style="italic">Tap each line to reveal — tap again to mark as failed — tap a failed line again to redo from there</text>
-<path d="M 597.7 1577.6 H 718.4 A 8 8 0 0 1 726.4 1585.6 V 1604.6 A 8 8 0 0 1 718.4 1612.6 H 597.7 A 8 8 0 0 1 589.7 1604.6 V 1585.6 A 8 8 0 0 1 597.7 1577.6 Z" fill="#eeeef0" stroke="#dcdcde"/>
-<svg x="603.7" y="1587.1" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-<text x="627.7" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="500" fill="#18181b" text-anchor="start">Full audio run</text>
-<path d="M 734.4 1577.6 H 842.3 A 8 8 0 0 1 850.3 1585.6 V 1604.6 A 8 8 0 0 1 842.3 1612.6 H 734.4 A 8 8 0 0 1 726.4 1604.6 V 1585.6 A 8 8 0 0 1 734.4 1577.6 Z" fill="#eeeef0" stroke="#dcdcde"/>
-<path d="M 734.4 1577.6 H 788.2 V 1612.6 H 734.4 A 8 8 0 0 1 726.4 1604.6 V 1585.6 A 8 8 0 0 1 734.4 1577.6 Z" fill="#fdfdfd" />
-<path d="M 788.2 1577.6 V 1612.6" fill="none" stroke="#dcdcde"/>
-<text x="757.3" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="700" fill="#18181b" text-anchor="middle">Native</text>
-<text x="819.3" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="400" fill="#18181b" text-anchor="middle">Pocket</text>
+<path d="M 478.6 1577.6 H 599.3 A 8 8 0 0 1 607.3 1585.6 V 1604.6 A 8 8 0 0 1 599.3 1612.6 H 478.6 A 8 8 0 0 1 470.6 1604.6 V 1585.6 A 8 8 0 0 1 478.6 1577.6 Z" fill="#eeeef0" stroke="#dcdcde"/>
+<svg x="484.6" y="1587.1" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+<text x="508.6" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="500" fill="#18181b" text-anchor="start">Full audio run</text>
+<path d="M 615.3 1577.6 H 723.3 A 8 8 0 0 1 731.3 1585.6 V 1604.6 A 8 8 0 0 1 723.3 1612.6 H 615.3 A 8 8 0 0 1 607.3 1604.6 V 1585.6 A 8 8 0 0 1 615.3 1577.6 Z" fill="#eeeef0" stroke="#dcdcde"/>
+<path d="M 615.3 1577.6 H 669.2 V 1612.6 H 615.3 A 8 8 0 0 1 607.3 1604.6 V 1585.6 A 8 8 0 0 1 615.3 1577.6 Z" fill="#fdfdfd" />
+<path d="M 669.2 1577.6 V 1612.6" fill="none" stroke="#dcdcde"/>
+<text x="638.2" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="700" fill="#18181b" text-anchor="middle">Native</text>
+<text x="700.2" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="400" fill="#18181b" text-anchor="middle">Pocket</text>
+<path d="M 739.3 1577.6 H 961.4 A 8 8 0 0 1 969.4 1585.6 V 1604.6 A 8 8 0 0 1 961.4 1612.6 H 739.3 A 8 8 0 0 1 731.3 1604.6 V 1585.6 A 8 8 0 0 1 739.3 1577.6 Z" fill="#eeeef0" stroke="#dcdcde"/>
+<path d="M 739.3 1577.6 H 833.8 V 1612.6 H 739.3 A 8 8 0 0 1 731.3 1604.6 V 1585.6 A 8 8 0 0 1 739.3 1577.6 Z" fill="#fdfdfd" />
+<path d="M 833.8 1577.6 V 1612.6" fill="none" stroke="#dcdcde"/>
+<text x="782.5" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="700" fill="#18181b" text-anchor="middle">I speak them</text>
+<text x="901.6" y="1599.1" font-family="'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.12" font-weight="400" fill="#18181b" text-anchor="middle">Speak them for me</text>
 </svg>

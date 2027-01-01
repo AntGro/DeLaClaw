@@ -17,8 +17,39 @@
 // Spoken text is the line's `spoken` field when it carries one
 // (inline didascalies removed — they are never pronounced),
 // else its plain text.
+//
+// The run has two modes for the user's own lines, chosen by
+// the My-lines switch and carried into the plan as data
+// (opts.speakMine): the dictation mode above, and listen-only
+// — a read-through for a scene not yet learned, where own
+// lines are spoken like everyone else's: with text → 'speak'
+// (the runner reveals the line first, so it is read while it
+// is heard), without text → 'beat' (shown, a pause, like a
+// direction). A listen-only plan has no 'listen' and no
+// 'pass' steps: nothing waits on the microphone, and every
+// line ends up revealed.
 
 export const AUDIO_RUN_BEAT_MS = 400;
+
+// The My-lines switch: 'speak' (the user dictates their own
+// lines — the default) or 'listen' (listen-only: the run
+// speaks them). Persisted in localStorage under its own key,
+// orthogonal to the TTS engine and rate choices.
+export const AUDIO_MY_LINES_KEY = 'delaclaw-audio-my-lines';
+export const AUDIO_MY_LINES_MODES = ['speak', 'listen'];
+
+export function readAudioMyLinesMode(storage) {
+  try {
+    const v = storage ? storage.getItem(AUDIO_MY_LINES_KEY) : null;
+    return AUDIO_MY_LINES_MODES.includes(v) ? v : 'speak';
+  } catch { return 'speak'; }
+}
+
+export function writeAudioMyLinesMode(storage, mode) {
+  if (!AUDIO_MY_LINES_MODES.includes(mode)) return readAudioMyLinesMode(storage);
+  try { if (storage) storage.setItem(AUDIO_MY_LINES_KEY, mode); } catch { /* the choice still applies to this session's render */ }
+  return mode;
+}
 
 // A direction's beat, and the beat after a scored line, in
 // milliseconds: the base beat at 1×, scaled by the TTS rate so
@@ -28,11 +59,17 @@ export function audioRunBeatMs(rate) {
   return Math.round(AUDIO_RUN_BEAT_MS / r);
 }
 
-export function planAudioRun(lines) {
+export function planAudioRun(lines, opts) {
+  const speakMine = !!(opts && opts.speakMine);
   return (lines || []).map((l, i) => {
     const text = (l.spoken != null ? l.spoken : l.plain) || '';
     if (l.kind === 'dir') return { lineIdx: i, action: 'beat', roleKey: null, text: '' };
     if (l.kind === 'cue') {
+      return text.trim()
+        ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text }
+        : { lineIdx: i, action: 'beat', roleKey: null, text: '' };
+    }
+    if (speakMine) {
       return text.trim()
         ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text }
         : { lineIdx: i, action: 'beat', roleKey: null, text: '' };
@@ -50,7 +87,12 @@ export function planAudioRun(lines) {
 // screen (the session's leading cues sit revealed from the
 // start, and a cascade may have shown the cue before a masked
 // line). -1 when nothing masked remains to drive.
-export function audioRunStartPos(steps, maskedLineIdx) {
+// Listen-only (opts.fromTop) is a read-through: it always
+// starts at the top of the scene and speaks every block,
+// masked or not — a fully revealed scene can be re-listened
+// to, so no masked line is required, only a non-empty plan.
+export function audioRunStartPos(steps, maskedLineIdx, opts) {
+  if (opts && opts.fromTop) return (steps && steps.length) ? 0 : -1;
   const masked = maskedLineIdx instanceof Set ? maskedLineIdx : new Set(maskedLineIdx || []);
   let pos = (steps || []).findIndex(s => s.action !== 'pass' && masked.has(s.lineIdx));
   if (pos < 0) return -1;

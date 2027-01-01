@@ -7,7 +7,7 @@ import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragD
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
-import { planAudioRun, audioRunStartPos, audioRunBeatMs, createAudioRunState, audioRunEvent } from './audio-run-pure.js';
+import { planAudioRun, audioRunStartPos, audioRunBeatMs, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode } from './audio-run-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
@@ -5030,8 +5030,26 @@ function audioEngineControlHtml() {
   return `<span class="tr-audio-rates">${btn('native', t('text_revision.audio_engine_native'))}${btn('pocket', t('text_revision.audio_engine_pocket'))}</span>`;
 }
 
+// The My-lines switch: whether the run waits for the user to
+// dictate their own lines ('speak', the default) or speaks
+// them too ('listen' — listen-only, a read-through for a
+// scene not yet learned). Shown with the Start button and in
+// the running bar, next to the engine switch; the choice
+// persists across sessions and is orthogonal to the engine
+// and the rate. The plan is built at run start, so a switch
+// flipped mid-run takes effect from the next run.
+function audioMyLinesMode() {
+  return readAudioMyLinesMode(localStorage);
+}
+
+function audioMyLinesControlHtml() {
+  const mode = audioMyLinesMode();
+  const btn = (id, label) => `<button class="tr-audio-rate${mode === id ? ' active' : ''}" data-action="tr-audio-my-lines" data-mode="${id}">${label}</button>`;
+  return `<span class="tr-audio-rates">${btn('speak', t('text_revision.audio_my_lines_speak'))}${btn('listen', t('text_revision.audio_my_lines_listen'))}</span>`;
+}
+
 function audioRunStartHtml() {
-  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioEngineControlHtml()}`;
+  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
 }
 
 function audioRunClusterHtml() {
@@ -5043,7 +5061,7 @@ function audioRunClusterHtml() {
   const rate = _ttsModule ? _ttsModule.getTtsRate() : 1;
   const rateBtns = rates.map(r =>
     `<button class="tr-audio-rate${r === rate ? ' active' : ''}" data-action="tr-audio-rate" data-rate="${r}">${r}×</button>`).join('');
-  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span><span class="tr-audio-rates">${rateBtns}</span>${audioEngineControlHtml()}`;
+  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span><span class="tr-audio-rates">${rateBtns}</span>${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
 }
 
 function renderAudioControls() {
@@ -5089,12 +5107,16 @@ function syncAudioBar() {
 
 // The start control only makes sense while something is still
 // masked for the run to drive; once the session is fully
-// revealed it steps aside (Submit is on screen instead). Synced
-// from syncAsrLineRows, which every reveal path already calls.
+// revealed it steps aside (Submit is on screen instead) — in
+// dictation mode. Listen-only is a read-through, so its start
+// stays: a fully revealed scene can be listened to again.
+// Synced from syncAsrLineRows, which every reveal path already
+// calls.
 function syncAudioStartVisibility() {
   if (_audioRunState) return;
   const btn = document.getElementById('trAudioStartBtn');
   if (!btn) return;
+  if (audioMyLinesMode() === 'listen') { btn.style.display = ''; return; }
   const anyMasked = !!document.querySelector('#trLinesContainer .tr-line-masked');
   btn.style.display = anyMasked ? '' : 'none';
 }
@@ -5328,11 +5350,16 @@ window.startAudioRun = async function() {
   if (_ttsModule) _ttsModule.primeTts();
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
-  const steps = planAudioRun(trOverlayLines);
+  // Listen-only plans carry no 'listen' steps, so the run
+  // never touches the ASR layer at all: no cached-pack gate,
+  // no download confirm, no microphone — it is a read-through
+  // from the top of the scene, masked lines or none.
+  const listenOnly = audioMyLinesMode() === 'listen';
+  const steps = planAudioRun(trOverlayLines, { speakMine: listenOnly });
   const masked = new Set();
   container.querySelectorAll('.tr-line-masked').forEach(el => masked.add(parseInt(el.dataset.lineIdx, 10)));
-  const startPos = audioRunStartPos(steps, masked);
-  if (startPos < 0) return; // nothing masked left to drive
+  const startPos = audioRunStartPos(steps, masked, { fromTop: listenOnly });
+  if (startPos < 0) return; // nothing masked left to drive (dictation mode)
   if (!_ttsModule) {
     await loadTtsModule();
     if (_audioRunState) return; // a second start landed while the module loaded
@@ -5450,6 +5477,21 @@ window.audioRunSetEngine = async function(el) {
     if (seq !== _engineSwitchSeq) { renderAudioControls(); return; }
     tts.setTtsEngine('pocket'); tts.preloadPocket(); renderAudioControls();
   });
+};
+
+// The My-lines switch, like the engine switch, is not
+// guard()-wrapped (the wrapper would strip the button element
+// this reads data-mode from — see main.js). It only persists a
+// preference and re-renders, so a double fire is a no-op: the
+// second tap writes the same value and paints the same row.
+// A live run keeps the plan it started with; the new mode
+// applies from the next run.
+window.audioRunSetMyLines = function(el) {
+  const mode = el && el.dataset ? el.dataset.mode : null;
+  if (mode !== 'speak' && mode !== 'listen') { renderAudioControls(); return; }
+  if (audioMyLinesMode() === mode) { renderAudioControls(); return; }
+  writeAudioMyLinesMode(localStorage, mode);
+  renderAudioControls(); // re-renders the row and re-syncs the start button's visibility for the new mode
 };
 
 // Progress bar for text revision: fills as blocks are revealed.

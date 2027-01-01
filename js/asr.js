@@ -4,8 +4,9 @@
 // quantized INT4 Zipformer models running as WebAssembly in a worker.
 // Nothing is loaded at app boot: flashcards.js imports this module
 // dynamically the first time the user taps Speak. The engine, the
-// VAD/paragraph helpers and the model packs are fetched from the
-// tinyasr project's GitHub Pages (dkaraush.github.io) and kept in a
+// VAD/paragraph helpers and the model packs are fetched from
+// DeLaClaw's own asset host (antgro.github.io/delaclaw-asr-assets —
+// a verbatim copy of the upstream files) and kept in a
 // dedicated Cache Storage cache — never in the service worker
 // precache, and no audio ever leaves the device. Every fetched file
 // is verified against a pinned SHA-256 before use (see ASR_PINS
@@ -298,9 +299,9 @@ export function asrAutoStopCheck(expectedTokens, decodedTokens, opts) {
 
 // ---- Engine (browser only; nothing here runs at import time) ----
 
-const ASR_WEB = 'https://dkaraush.github.io/tinyasr/web/';
-const ASR_MODELS = 'https://dkaraush.github.io/tinyasr/models/';
-const ASR_CACHE_NAME = 'delaclaw-tinyasr-v2';
+const ASR_WEB = 'https://antgro.github.io/delaclaw-asr-assets/web/';
+const ASR_MODELS = 'https://antgro.github.io/delaclaw-asr-assets/models/';
+const ASR_CACHE_NAME = 'delaclaw-tinyasr-v3';
 
 // Dictation languages = DeLaClaw's three languages. French has its
 // own pack; English and Spanish share one. `mb` is the pack's real
@@ -322,9 +323,10 @@ export function asrPackForLang(lang) {
 // Whole-MB download size of a language's pack, for the confirm copy.
 export function asrPackMb(lang) { return Math.round(asrPackForLang(lang).mb); }
 
-// SHA-256 of every fetchable asset, taken from the bytes the
-// upstream GitHub Pages serves (and cross-checked against the
-// dkaraush/tinyasr git blobs). Every fetch — network or Cache
+// SHA-256 of every fetchable asset, taken from the upstream
+// dkaraush/tinyasr git blobs; the self-hosted copies on
+// antgro.github.io/delaclaw-asr-assets serve exactly those bytes
+// (verified live at the flip). Every fetch — network or Cache
 // Storage — is checked against its pin before the bytes are used;
 // a mismatch throws and nothing runs.
 export const ASR_PINS = {

@@ -8027,20 +8027,20 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the per-line stop path reveals the line with the shared diff and the WER preselect');
       assert(jsFiles['icons.js'].includes("'pause':"), 'the pause icon is registered');
       const index = fs.readFileSync(INDEX_FILE, 'utf-8');
-      assert(index.includes('https://dkaraush.github.io'), 'connect-src allows the upstream tinyasr assets host');
-      assert(!index.includes('antgro.github.io'), 'connect-src does not allow the (not yet live) self-hosted assets host');
+      assert(index.includes('https://antgro.github.io'), 'connect-src allows the self-hosted tinyasr assets host');
+      assert(!index.includes('dkaraush.github.io'), 'connect-src no longer allows the upstream tinyasr assets host');
       assert(index.includes("'wasm-unsafe-eval'"), 'script-src allows WebAssembly compilation for the tinyasr engine');
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
       assert(sw.includes("'js/asr.js'"), 'the asr module itself is precached like every app module');
-      assert(!sw.includes('fr-de.tzf') && !sw.includes('dkaraush'), 'the speech model and engine assets are NOT precached');
+      assert(!sw.includes('fr-de.tzf') && !sw.includes('dkaraush') && !sw.includes('antgro.github.io'), 'the speech model and engine assets are NOT precached');
       const asr = jsFiles['asr.js'];
       assert(asr.includes("new URL('./asr-worklet.js', import.meta.url)"), 'the mic worklet loads same-origin (script-src refuses blob: modules)');
       assert(sw.includes("'js/asr-worklet.js'"), 'the mic worklet file is precached');
-      assert(asr.includes("ASR_CACHE_NAME = 'delaclaw-tinyasr-v2'"), 'engine assets live in the dedicated Cache Storage cache');
-      assert(asr.includes("ASR_WEB = 'https://dkaraush.github.io/tinyasr/web/'")
-        && asr.includes("ASR_MODELS = 'https://dkaraush.github.io/tinyasr/models/'"),
-        'the engine and packs are fetched from the upstream project Pages');
-      assert(!asr.includes('antgro.github.io'), 'nothing is fetched from the (not yet live) self-hosted assets repo');
+      assert(asr.includes("ASR_CACHE_NAME = 'delaclaw-tinyasr-v3'"), 'engine assets live in the dedicated Cache Storage cache');
+      assert(asr.includes("ASR_WEB = 'https://antgro.github.io/delaclaw-asr-assets/web/'")
+        && asr.includes("ASR_MODELS = 'https://antgro.github.io/delaclaw-asr-assets/models/'"),
+        'the engine and packs are fetched from the self-hosted assets repo');
+      assert(!asr.includes('dkaraush.github.io'), 'nothing is fetched from the upstream project Pages any more');
     });
 
     test('tinyasr pinning: SHA-256 pins verify and fail closed', async () => {

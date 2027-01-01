@@ -297,6 +297,38 @@ export function asrAutoStopCheck(expectedTokens, decodedTokens, opts) {
   return del <= Math.max(1, Math.floor(A.length * maxDelRatio));
 }
 
+// ---- Run-capture take windows (pure) ----
+// A full-audio run keeps one recording open across all its takes
+// (see beginRunCapture below): the takes are windows over that
+// continuous buffer, delimited by sample offsets. A take's window
+// opens ASR_TAKE_PREROLL_SAMPLES before its turn boundary, so
+// speech that starts a hair before the turn (the user jumping in
+// as the cue ends) is inside the take, and everything the mic
+// heard earlier — the preceding cue's tail included — is outside
+// it: never decoded, never shown to the auto-stop detector.
+export const ASR_TAKE_PREROLL_SAMPLES = 6400; // 0.4 s at 16 kHz
+
+// The samples in [start, end) out of a chunked 16 kHz recording
+// (chunks are concatenated in order; offsets clamp to the
+// recording). Pure: the windowing arithmetic is unit-tested.
+export function sliceAsrChunks(chunks, start, end) {
+  const list = chunks || [];
+  const total = list.reduce((a, c) => a + c.length, 0);
+  const s = Math.max(0, Math.min(start || 0, total));
+  const e = Math.max(s, Math.min(end == null ? total : end, total));
+  const out = new Float32Array(e - s);
+  let base = 0, o = 0;
+  for (const c of list) {
+    const cs = base;
+    base += c.length;
+    if (base <= s || cs >= e) continue;
+    const from = Math.max(0, s - cs), to = Math.min(c.length, e - cs);
+    out.set(c.subarray(from, to), o);
+    o += to - from;
+  }
+  return out;
+}
+
 // ---- Engine (browser only; nothing here runs at import time) ----
 
 const ASR_WEB = 'https://antgro.github.io/delaclaw-asr-assets/web/';
@@ -791,21 +823,48 @@ export async function startAsrRecording() {
   // blob: worklet modules, and the CSP is not widened for this.
   await ctx.audioWorklet.addModule(new URL('./asr-worklet.js', import.meta.url).href);
   const chunks = [];
-  const rec = { stream, ctx, chunks, paused: false };
+  // `total` counts every sample pushed into `chunks` (the take
+  // windows of a run capture are offsets into it); `run` is null
+  // for an ordinary recording, or the run-capture state: `gate`
+  // is the sample offset the streaming session starts hearing at
+  // (null = it hears nothing), `boundary` the open take's window
+  // start (null = no take open).
+  const rec = { stream, ctx, chunks, paused: false, total: 0, run: null };
   const srcNode = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'p');
   // While paused the mic stays open but the audio is dropped, so a
   // pause leaves no gap (and no trace) in the recording. While a
   // streaming session is live, each chunk is also fed to it (the
   // demo's split: a copy stays in the recording buffer for the file
-  // decode, the original is transferred to the worker).
+  // decode, the original is transferred to the worker). A run
+  // capture buffers everything the same way, but its streaming
+  // session hears only the open take's window: the gate keeps the
+  // preceding cue (and everything before the pre-roll) out of the
+  // detector's stream, exactly as the window keeps it out of the
+  // file decode.
   node.port.onmessage = ev => {
     if (rec.paused) return;
+    const data = ev.data;
+    const start = rec.total;
+    rec.total += data.length;
+    if (rec.run) {
+      chunks.push(data.slice());
+      const gate = rec.run.gate;
+      if (gate != null && streamState && !streamState.ending && asrWorker) {
+        const from = Math.max(0, gate - start);
+        if (from < data.length) {
+          const part = from === 0 ? data : data.slice(from);
+          try { asrWorker.postMessage({ type: 'audio', x: part }, [part.buffer]); }
+          catch { /* the buffered copy is safe; the session just misses this chunk */ }
+        }
+      }
+      return;
+    }
     if (streamState && !streamState.ending && asrWorker) {
-      chunks.push(ev.data.slice());
-      try { asrWorker.postMessage({ type: 'audio', x: ev.data }, [ev.data.buffer]); }
+      chunks.push(data.slice());
+      try { asrWorker.postMessage({ type: 'audio', x: data }, [data.buffer]); }
       catch { /* the buffered copy is safe; the session just misses this chunk */ }
-    } else chunks.push(ev.data);
+    } else chunks.push(data);
   };
   srcNode.connect(node);
   if (ctx.state === 'suspended') await ctx.resume();
@@ -858,6 +917,101 @@ export async function stopAsrRecording(lang) {
   return transcribeAsrSamples(all, lang);
 }
 
+// ---- Run capture ----
+// The full-audio run's answer to the cue→microphone gap: instead
+// of opening the mic when a listen step begins (getUserMedia, a
+// fresh AudioContext and worklet, a fresh streaming session —
+// every take paid that startup after the cue had already ended,
+// and speech at the boundary was lost), the run arms ONE capture
+// during the steps before the take: mic, context and streaming
+// session open while the preceding cue is still playing and stay
+// open for the whole run. Each take is then a window over the
+// continuous buffer (see sliceAsrChunks): openRunTake stamps the
+// window's start a pre-roll before the turn, endRunTake decodes
+// exactly that window through the same file path a manual take
+// uses. The streaming session hears only the window (the gate in
+// the chunk handler), so the auto-stop detector never sees the
+// cue the user was listening to — on a phone the cue plays out
+// loud and the open mic does hear it; the window and the gate
+// are what keep it out of the take. What this cannot settle from
+// here: how iOS routes audio while a mic is open during
+// speech-synthesis playback (its audio-session switch can duck
+// or reroute the cue) — the capture side is exact, the playback
+// side is the device's call.
+
+export function asrRunCaptureActive() { return !!(recState && recState.run); }
+
+export function asrRunTakeOpen() { return !!(recState && recState.run && recState.run.boundary != null); }
+
+// Open the run's capture: the microphone and a streaming session
+// (the engine must already be loaded — the caller arms this only
+// once the pack is cached). The session hears nothing until the
+// first take opens its gate. Resolves false when no capture
+// could be opened (no worker, mic refused): the run then falls
+// back to per-take recordings, exactly as before.
+export async function beginRunCapture(lang, onPartial, onError) {
+  if (!asrWorker) return false;
+  if (recState && recState.run) return true;
+  if (!recState) {
+    try { await startAsrRecording(); } catch { return false; }
+  }
+  if (!recState || recState.run) return false;
+  recState.run = { gate: null, boundary: null };
+  const ok = await beginAsrStreaming(lang, onPartial, onError);
+  if (!ok) { recState.run = null; return false; }
+  return true;
+}
+
+// Open the current take: its window starts a pre-roll before
+// this moment (speech that began as the cue ended is inside),
+// and the streaming session starts hearing from the same
+// offset. Returns the window's start sample, or -1 when no run
+// capture is live. The caller opens a fresh streaming session
+// for the take first (beginAsrStreaming), so the detector's
+// stream holds this take's words only.
+export function openRunTake() {
+  if (!recState || !recState.run) return -1;
+  const boundary = Math.max(0, recState.total - ASR_TAKE_PREROLL_SAMPLES);
+  recState.run.boundary = boundary;
+  recState.run.gate = boundary;
+  return boundary;
+}
+
+// Close the open take and transcribe its window — the file
+// decode of exactly [boundary, now], the same full-context pass
+// a manual take gets. The streaming session ends with the take
+// (the next take opens a fresh one); the capture itself — mic,
+// context, buffer — stays open for the run's next take.
+export async function endRunTake(lang) {
+  if (!recState || !recState.run || recState.run.boundary == null) return '';
+  const start = recState.run.boundary;
+  const end = recState.total;
+  recState.run.gate = null;
+  recState.run.boundary = null;
+  const samples = sliceAsrChunks(recState.chunks, start, end);
+  await teardownAsrStream();
+  return transcribeAsrSamples(samples, lang);
+}
+
+// Discard the open take without scoring it (a skip, a cancel):
+// the gate closes, the window is dropped, the capture stays
+// open for whatever the run does next.
+export function cancelRunTake() {
+  if (!recState || !recState.run) return;
+  recState.run.gate = null;
+  recState.run.boundary = null;
+  teardownAsrStream();
+}
+
+// End the run's capture outright (the run finished or was torn
+// down): mic closed, streaming session ended, buffer dropped —
+// the ordinary cancel path, which the run flag simply rides.
+export function endRunCapture() {
+  if (!recState || !recState.run) return;
+  recState.run = null;
+  cancelAsrRecording();
+}
+
 if (typeof window !== 'undefined') {
-  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, verifyAsrPin, asrPackForLang, asrPackMb, beginAsrStreaming, asrAutoStopCheck };
+  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, verifyAsrPin, asrPackForLang, asrPackMb, beginAsrStreaming, asrAutoStopCheck, beginRunCapture, openRunTake, endRunTake, cancelRunTake, endRunCapture, asrRunCaptureActive, asrRunTakeOpen, sliceAsrChunks };
 }

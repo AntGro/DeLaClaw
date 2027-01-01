@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 79 modules (v2.89.0). Total LOC 72492. Do not hand-edit.
+> Generated from 79 modules (v2.89.0). Total LOC 72679. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -39,9 +39,9 @@
 | group-games | 1929 | - | backgammon,chess,games-visibility,tarot | group-backgammon.js,group-chess.js,group-tarot.js,sharing-drive.js,sharing-ui.js,sharing.js | - |
 | item-utils | 1842 | - | add-position-pure,db,i18n,icons,state,utils | calendar.js,flashcards.js,groups.js,habits.js,lists.js,main.js,todos.js,welcome.js | esc:2,window:1 |
 | sharing-ui | 1512 | events,habit_categories,habit_completions,habits,list_items,todo_categories,todos | attachments,avatar-crop,backend-logos,events,group-games,habits,i18n,icons,lists,privacy-pure,sharing-envelope,sharing-interface,state,todos,utils | batch-import.js,calendar.js,events.js,group-backgammon.js,group-chess.js,group-tarot.js,groups.js,habits.js,lists.js,todos.js,welcome.js | esc:58,pendingSet,window:25 |
+| tts-pocket | 1455 | - |  | tts.js | window:1 |
 | utils | 1322 | flashcards | calendar-pure,i18n,icons,sections-pure,state,version | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,events.js,flashcards.js,games-visibility.js,games.js,group-backgammon.js,group-chess.js,group-tarot.js,groups.js,habits.js,item-utils.js,lists.js,llm-services.js,main.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,welcome.js | esc:9,window:7 |
 | calendar-sync | 1273 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n,icons,state,todos,utils | main.js | - |
-| tts-pocket | 1268 | - |  | tts.js | window:1 |
 | group-chess | 1049 | - | chess,games,games-visibility,group-backgammon,group-games,group-tarot,i18n,icons,sharing-ui,state,utils | groups.js | esc:23,pendingSet,window:10 |
 | asr | 1018 | - |  | flashcards.js | window:1 |
 | backgammon | 815 | - |  | games.js,group-backgammon.js,group-games.js | - |

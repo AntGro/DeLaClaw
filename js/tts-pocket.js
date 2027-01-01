@@ -315,6 +315,175 @@ function pocketRoleVoice(roleKey) {
   return (roleKey != null && _pocketRoleMap.get(roleKey)) || { voice: pocketLangFor(_pocketRoleLang).voices[0], factor: 1 };
 }
 
+// ---------- Pitch-preserving time-stretch (pure) ----------
+// The run's speed used to be applied as a buffer source's
+// playbackRate, which resamples: every frequency scales with
+// the rate, so a voice at 1.5× also sounds a fifth higher —
+// the chipmunk effect the user reported, where a pitch-
+// preserving player (YouTube's accelerated mode) does not
+// distort. The Pocket port has no generation-speed
+// parameter, so the speed now re-times the decoded PCM here
+// instead: WSOLA (waveform-similarity overlap-add) cuts the
+// waveform into Hann-windowed grains, advances through the
+// input faster than it writes the output (for rate > 1), and
+// aligns each grain against the overlap of the previous one
+// by cross-correlation, so the output is shorter while every
+// grain keeps its original pitch. The role spread for
+// single-voice languages stays on playbackRate, composed on
+// top of the stretched audio exactly as before — it is a
+// deliberate speaker differentiator, not a speed.
+//
+// createPcmStretcher is the streaming form used by the
+// player (frames in, re-timed blocks out, flush() for the
+// tail); timeStretchPcm is the one-shot form. Both run the
+// same window steps over the same data, so for the same
+// input they agree sample for sample — the property the
+// suite pins. Window geometry at 24 kHz: a 768-sample
+// (32 ms) window covers ≥ 2 pitch periods even for the
+// deepest shipped voice (76 Hz), a 192-sample hop, and a
+// ±384-sample alignment search.
+
+export function createPcmStretcher(rate, sampleRate = 24000) {
+  const r = rate > 0 && Number.isFinite(rate) ? rate : 1;
+  if (r === 1) {
+    // Identity: the caller still gets copies it owns.
+    return {
+      push: (samples) => (samples && samples.length ? samples.slice() : new Float32Array(0)),
+      flush: () => new Float32Array(0),
+    };
+  }
+  const scale = sampleRate / 24000;
+  const win = Math.max(64, Math.round(768 * scale));
+  const hop = Math.max(16, Math.round(192 * scale));
+  const tol = Math.round(384 * scale);
+  const overlap = win - hop;
+  const window = new Float32Array(win);
+  for (let i = 0; i < win; i++) window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / win);
+  let inBuf = new Float32Array(0);
+  // The input, zero-padded past its end by a search range
+  // plus a window: every read the search or a placement makes
+  // lands inside it, so the hot loops index it directly and
+  // the not-yet-arrived (or past-the-end, at flush) tail
+  // reads as the silence it stands for.
+  let inPad = new Float32Array(win + tol);
+  let outBuf = new Float32Array(0); // raw overlap-add
+  let wgtBuf = new Float32Array(0); // window weights behind outBuf
+  let nextOut = 0; // output position the next window lands at
+  let placed = 0;
+  let emitted = 0;
+  let flushed = false;
+
+  function placeWindow(inPos) {
+    const end = nextOut + win;
+    if (end > outBuf.length) {
+      const o = new Float32Array(end + win); o.set(outBuf); outBuf = o;
+      const w = new Float32Array(end + win); w.set(wgtBuf); wgtBuf = w;
+    }
+    for (let i = 0; i < win; i++) {
+      outBuf[nextOut + i] += window[i] * inPad[inPos + i];
+      wgtBuf[nextOut + i] += window[i];
+    }
+    nextOut += hop;
+    placed++;
+  }
+
+  // Place the next window if the input it needs has arrived.
+  // Mid-stream a step waits until its whole search range is
+  // in hand, so a streamed cue makes exactly the one-shot
+  // decisions; at flush the missing tail reads as silence.
+  // The search anchors on the NOMINAL input position —
+  // placed × hop × rate, the timeline the rate dictates —
+  // never on the previously chosen position: anchoring on
+  // the choice lets a periodic signal drag the anchor back
+  // a period per step and quietly undo the rate.
+  function step(flushing) {
+    if (placed === 0) {
+      if (!flushing && inBuf.length < win) return false;
+      placeWindow(0);
+      return true;
+    }
+    const nominal = placed * hop * r;
+    if (!flushing && nominal + tol + win > inBuf.length) return false;
+    // Candidates in order of distance from the nominal
+    // position, so an exact tie keeps the closest one. The
+    // correlation runs over every second sample of the
+    // overlap — the peak it finds is the full search's peak
+    // to within a sample, at half the cost.
+    let bestPos = Math.max(0, Math.round(nominal));
+    let bestScore = -Infinity;
+    const nomR = Math.round(nominal);
+    for (let m = 0; m <= tol; m++) {
+      for (let s = 0; s < (m === 0 ? 1 : 2); s++) {
+        const cand = nomR + (m === 0 ? 0 : (s === 0 ? -m : m));
+        if (cand < 0) continue;
+        let num = 0, den = 0;
+        for (let i = 0; i < overlap; i += 2) {
+          const c = inPad[cand + i];
+          num += outBuf[nextOut + i] * c;
+          den += c * c;
+        }
+        const score = den > 0 ? num / Math.sqrt(den) : 0;
+        if (score > bestScore) { bestScore = score; bestPos = cand; }
+      }
+    }
+    placeWindow(bestPos);
+    return true;
+  }
+
+  // Hand out the output before `upto`, normalised by its
+  // window weights. Samples before nextOut are final — every
+  // window that can still touch them has been placed — so a
+  // streamed cue emits them as soon as they exist. The gain
+  // is capped so the first samples of a cue, where the
+  // weights are still ramping up, restore their level
+  // without amplifying rounding noise.
+  function drain(upto) {
+    if (upto <= emitted) return new Float32Array(0);
+    const out = new Float32Array(upto - emitted);
+    for (let i = emitted; i < upto; i++) {
+      const w = wgtBuf[i] || 0;
+      out[i - emitted] = w > 0.05 ? outBuf[i] * Math.min(1 / w, 4) : outBuf[i];
+    }
+    emitted = upto;
+    return out;
+  }
+
+  return {
+    push(samples) {
+      if (flushed || !samples || !samples.length) return new Float32Array(0);
+      const nb = new Float32Array(inBuf.length + samples.length);
+      nb.set(inBuf);
+      nb.set(samples, inBuf.length);
+      inBuf = nb;
+      inPad = new Float32Array(inBuf.length + win + tol);
+      inPad.set(inBuf);
+      while (step(false)) { /* place every window the input so far allows */ }
+      return drain(nextOut);
+    },
+    flush() {
+      if (flushed) return new Float32Array(0);
+      flushed = true;
+      const target = Math.round(inBuf.length / r);
+      while (nextOut < target && step(true)) { /* run the tail out to the target length */ }
+      return drain(target);
+    },
+  };
+}
+
+// Re-time a whole PCM buffer at constant pitch: the output
+// is input/rate long (for rate > 0), pitch unchanged.
+export function timeStretchPcm(samples, rate, sampleRate = 24000) {
+  const s = createPcmStretcher(rate, sampleRate);
+  const head = s.push(samples);
+  const tail = s.flush();
+  if (!tail.length) return head;
+  if (!head.length) return tail;
+  const out = new Float32Array(head.length + tail.length);
+  out.set(head);
+  out.set(tail, head.length);
+  return out;
+}
+
 // ---------- Text preparation + tokenizer (pure) ----------
 // Ports of Kyutai's prepare_text_prompt /
 // split_into_best_sentences and of the SentencePiece
@@ -705,7 +874,9 @@ export function pocketIsSpeaking() { return !!_current; }
 // playback ends (or is cancelled, or fails — the failure is
 // named through onError first, like the native engine).
 // opts: { lang, roleKey, rate, onError } — the rate is the
-// run's speed ladder value, handed over by js/tts.js.
+// run's speed ladder value, handed over by js/tts.js; it
+// re-times the decoded frames through the pitch-preserving
+// stretcher above, never through playbackRate.
 export function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
   return new Promise(resolve => {
     if (_current) cancelPocket();
@@ -717,6 +888,8 @@ export function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
       sources: [],
       nextTime: 0,
       frames: 0,
+      factor: 1,
+      stretcher: null,
       generated: false,
       endTimer: null,
       watchdog: null,
@@ -757,15 +930,21 @@ export function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
       cue.fail(new Error('pocket-watchdog'));
     }, Math.max(20000, Math.round((str.length / (13 * r)) * 1000 * 4) + 15000));
 
-    cue.onFrame = (pcm) => {
-      if (cue.settled || cue.cancelled) return;
+    // The run's speed re-times the decoded PCM through the
+    // pitch-preserving stretcher (see the pure section above);
+    // playbackRate keeps only the role spread. At rate 1
+    // there is no stretcher and frames schedule as they are.
+    cue.stretcher = r !== 1 ? createPcmStretcher(r, 24000) : null;
+
+    const schedulePcm = (pcm) => {
+      if (cue.settled || cue.cancelled || !pcm || !pcm.length) return;
       const ctx = _audioCtx;
       if (!ctx) { cue.fail(new Error('pocket-no-audiocontext')); return; }
       const buf = ctx.createBuffer(1, pcm.length, 24000);
       buf.getChannelData(0).set(pcm);
       const srcNode = ctx.createBufferSource();
       srcNode.buffer = buf;
-      srcNode.playbackRate.value = r * cue.factor;
+      srcNode.playbackRate.value = cue.factor;
       srcNode.connect(ctx.destination);
       const startAt = Math.max(ctx.currentTime + 0.03, cue.nextTime);
       try { srcNode.start(startAt); } catch { cue.fail(new Error('pocket-playback-failed')); return; }
@@ -777,7 +956,15 @@ export function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
         if (cue.generated && cue.sources.length === 0) finish();
       };
     };
+    cue.onFrame = (pcm) => {
+      if (cue.settled || cue.cancelled) return;
+      schedulePcm(cue.stretcher ? cue.stretcher.push(pcm) : pcm);
+    };
     cue.onGenerated = () => {
+      // The stretcher's tail — the last fraction of the line,
+      // still inside its overlap window — is scheduled before
+      // the end-of-cue bookkeeping below reads the sources.
+      if (cue.stretcher) schedulePcm(cue.stretcher.flush());
       cue.generated = true;
       if (cue.frames === 0) { finish(); return; }
       if (cue.sources.length === 0) { finish(); return; }

@@ -9079,6 +9079,101 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(pocket.pocketDownloadMb('fr', false) === 150, 'the French first-use confirm names 150 MB with the nine voices');
     });
 
+    test('pocket tts: the speed re-times by pitch-preserving stretch, never by resampling', async () => {
+      const pocket = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href);
+      const SR = 24000;
+      // A voiced-like signal: a fundamental with two harmonics.
+      const mkTone = (freq, seconds) => {
+        const n = Math.round(seconds * SR);
+        const x = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const t = i / SR;
+          x[i] = 0.5 * Math.sin(2 * Math.PI * freq * t) + 0.25 * Math.sin(2 * Math.PI * 2 * freq * t) + 0.125 * Math.sin(2 * Math.PI * 3 * freq * t + 0.4);
+        }
+        return x;
+      };
+      // Fundamental by autocorrelation over the middle half
+      // second: the first lag reaching 95% of the peak is the
+      // fundamental's own period, not a multiple of it.
+      const f0Of = (x) => {
+        const segLen = Math.min(x.length, Math.round(0.5 * SR));
+        const start = Math.max(0, Math.floor((x.length - segLen) / 2));
+        const seg = x.subarray(start, start + segLen);
+        const minLag = Math.floor(SR / 400), maxLag = Math.ceil(SR / 50);
+        const ac = (lag) => {
+          let num = 0, e1 = 0, e2 = 0;
+          for (let i = 0; i + lag < seg.length; i++) { num += seg[i] * seg[i + lag]; e1 += seg[i] * seg[i]; e2 += seg[i + lag] * seg[i + lag]; }
+          return num / Math.sqrt(e1 * e2 || 1);
+        };
+        let maxVal = -Infinity;
+        for (let lag = minLag; lag <= maxLag; lag++) maxVal = Math.max(maxVal, ac(lag));
+        for (let lag = minLag; lag <= maxLag; lag++) if (ac(lag) >= 0.95 * maxVal) return SR / lag;
+        return 0;
+      };
+      // Plain resampling — what playbackRate used to do to the
+      // speed: duration and pitch scale together.
+      const resample = (x, rate) => {
+        const out = new Float32Array(Math.round(x.length / rate));
+        for (let i = 0; i < out.length; i++) {
+          const p = i * rate, j = Math.floor(p), fr = p - j;
+          out[i] = x[j] * (1 - fr) + x[Math.min(j + 1, x.length - 1)] * fr;
+        }
+        return out;
+      };
+      const tone = mkTone(120, 1.0);
+      const fRef = f0Of(tone);
+      const id = pocket.timeStretchPcm(tone, 1, SR);
+      assert(id.length === tone.length && id.every((v, i) => v === tone[i]), 'rate 1 is the identity');
+      for (const rate of [1.25, 1.5]) {
+        const out = pocket.timeStretchPcm(tone, rate, SR);
+        assert(out.length === Math.round(tone.length / rate),
+          `rate ${rate}: the output is exactly input/${rate} long (${out.length})`);
+        const ratio = f0Of(out) / fRef;
+        assert(Math.abs(ratio - 1) < 0.03, `rate ${rate}: the pitch is preserved (F0 ratio ${ratio.toFixed(3)})`);
+        const oldRatio = f0Of(resample(tone, rate)) / fRef;
+        assert(Math.abs(oldRatio - rate) < 0.03,
+          `rate ${rate}: plain resampling — the old path — shifts the pitch by the rate itself (F0 ratio ${oldRatio.toFixed(3)})`);
+        let peak = 0;
+        for (const v of out) {
+          assert(Number.isFinite(v), 'every stretched sample is finite');
+          if (Math.abs(v) > peak) peak = Math.abs(v);
+        }
+        assert(peak > 0.3 && peak <= 1.0, `rate ${rate}: the level stays in range (peak ${peak.toFixed(2)}, input peak 0.73)`);
+      }
+      // The deepest shipped voice (charles, 76 Hz) keeps its
+      // pitch too — the window covers over two of its periods.
+      const low = mkTone(76, 1.0);
+      assert(Math.abs(f0Of(pocket.timeStretchPcm(low, 1.5, SR)) / f0Of(low) - 1) < 0.03,
+        'a 76 Hz voice keeps its pitch at 1.5×');
+      // Degenerate inputs stay safe.
+      const sil = pocket.timeStretchPcm(new Float32Array(4800), 1.5, SR);
+      assert(sil.length === 3200 && sil.every(v => v === 0), 'silence stretches to shorter silence');
+      const tiny = pocket.timeStretchPcm(new Float32Array([0.1, -0.1, 0.05]), 1.5, SR);
+      assert(tiny.length >= 1 && [...tiny].every(Number.isFinite), 'a three-sample input survives');
+      assert(pocket.timeStretchPcm(new Float32Array(0), 1.5, SR).length === 0, 'empty input stretches to empty output');
+      // Streaming (the player's form): frame-sized pushes plus
+      // a flush reproduce the one-shot stretch sample for
+      // sample, so a cue sounds the same however it was fed.
+      const st = pocket.createPcmStretcher(1.5, SR);
+      const parts = [];
+      for (let off = 0; off < tone.length; off += 1920) parts.push(st.push(tone.subarray(off, off + 1920)));
+      parts.push(st.flush());
+      const joined = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+      let o = 0;
+      for (const p of parts) { joined.set(p, o); o += p.length; }
+      const oneShot = pocket.timeStretchPcm(tone, 1.5, SR);
+      assert(joined.length === oneShot.length && joined.every((v, i) => v === oneShot[i]),
+        'streamed and one-shot stretches agree sample for sample');
+      // The player wiring: the speed reaches the PCM through
+      // the stretcher; playbackRate carries the role factor
+      // alone.
+      const src = fs.readFileSync(path.join(JS_DIR, 'tts-pocket.js'), 'utf-8');
+      assert(src.includes('createPcmStretcher(r, 24000)') && src.includes('srcNode.playbackRate.value = cue.factor;'),
+        'speakPocketLine stretches by the rate and schedules at the role factor only');
+      assert(!src.includes('playbackRate.value = r * cue.factor'),
+        'the rate no longer composes into playbackRate (the resampling that shifted pitch)');
+    });
+
     test('pocket tts integration: engine control, confirm gating, precache, CSP', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes('data-action="tr-audio-engine"') && flashJs.includes('window.audioRunSetEngine'),

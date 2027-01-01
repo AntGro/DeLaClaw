@@ -76,7 +76,7 @@
     'submit-text-review': 1, 'submit-all-chunks-review': 1, 'stop-all-chunks-review': 1, 'continue-text-same-text': 1,
     'toggle-chunk-summary-stats': 1, 'revise-from-chunk': 1, 'tr-speak-line': 1, 'tr-speak-line-at': 1,
     'tr-asr-pause': 1, 'tr-asr-stop': 1, 'tr-asr-cancel': 1, 'tr-asr-restart': 1,
-    'tr-audio-start': 1, 'tr-audio-pause': 1, 'tr-audio-skip': 1, 'tr-audio-stop': 1, 'tr-audio-rate': 1, 'tr-audio-engine': 1, 'tr-audio-my-lines': 1,
+    'tr-audio-start': 1, 'tr-audio-pause': 1, 'tr-audio-skip': 1, 'tr-audio-stop': 1, 'tr-audio-rate': 1, 'tr-audio-engine': 1, 'tr-audio-my-lines': 1, 'tr-audio-voice-menu': 1,
     'tr-audio-bar-expand': 1, 'tr-audio-bar-collapse': 1,
     'open-chunk-panel': 1, 'show-chunk-stats': 1, 'back-to-chunk-panel': 1, 'toggle-chunk-bar': 1, 'revise-chunk': 1,
     // A PAO export only reads the grid, like export-backup; editing a
@@ -320,6 +320,7 @@
       case 'tr-audio-stop': callWindow('audioRunStop', [el]); break;
       case 'tr-audio-rate': callWindow('audioRunSetRate', [el]); break;
       case 'tr-audio-engine': callWindow('audioRunSetEngine', [el]); break;
+      case 'tr-audio-voice-menu': callWindow('audioVoiceMenuToggle', []); break;
       case 'tr-audio-my-lines': callWindow('audioRunSetMyLines', [el]); break;
       case 'tr-audio-bar-expand': callWindow('audioBarExpand', []); break;
       case 'tr-audio-bar-collapse': callWindow('audioBarCollapse', []); break;

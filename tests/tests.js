@@ -6376,7 +6376,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1701.6"'), 'the golden canvas is 1440×1701.6 (the session scrolls past one screen; the bottom full-audio section is a pinned bar adding 59 and the practice area carries the bar\'s height again as bottom padding, +59, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
+    assert(first.includes('viewBox="0 0 1440 1675.6"'), 'the golden canvas is 1440×1675.6 (the session scrolls past one screen; the slimmed practice header is 40, −26 against the old 66; the bottom full-audio section is a pinned bar adding 59 and the practice area carries the bar\'s height again as bottom padding, +59, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6417,12 +6417,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1701.6)');
-    assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
-      'the session content is clipped to the screen below the pinned 66px header');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1675.6)');
+    assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="40" width="1440" height="860"/></clipPath>'),
+      'the session content is clipped to the screen below the pinned 40px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -766.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1701.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 766.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -740.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1675.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 740.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
@@ -6455,11 +6455,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone === committedPhone,
       'screenshots/revision-text-anim-iphone.svg is stale — regenerate it with --animate at 402x820 and commit the result');
     assert(phone.includes('viewBox="0 0 402 874"'), 'the phone animated canvas is a true 402x874 screen (820 of app + the frame status bar)');
-    assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
+    assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="40" width="402" height="780"/></clipPath>'),
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1162.2'),
-      'the phone scroll settles at the full grown travel (the pinned audio bar grows the wrapped chunk to 2025.2, minus 43 for the one Speak row\'s net vanishing = 1982.2; 1982.2 - 820 = 1162.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1136.2'),
+      'the phone scroll settles at the full grown travel (the pinned audio bar grows the wrapped chunk to 1999.2, minus 43 for the one Speak row\'s net vanishing = 1956.2; 1956.2 - 820 = 1136.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -8707,17 +8707,71 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(clusterFn.includes('data-action="tr-audio-pause"') && clusterFn.includes('data-action="tr-audio-skip"')
         && clusterFn.includes('data-action="tr-audio-stop"') && clusterFn.includes('audioRateControlsHtml()'),
         'the running cluster keeps the transport and both speed ladders');
-      assert(!clusterFn.includes('audioEngineControlHtml()') && !clusterFn.includes('audioMyLinesControlHtml()')
+      assert(!clusterFn.includes('audioVoicePickerHtml()') && !clusterFn.includes('audioMyLinesControlHtml()')
         && !clusterFn.includes('data-action="tr-audio-engine"') && !clusterFn.includes('data-action="tr-audio-my-lines"'),
-        'the running cluster renders neither the engine nor the My-lines switch');
+        'the running cluster renders neither the voice picker nor the My-lines switch');
       assert((clusterFn.match(/class="btn tr-asr-btn tr-audio-ctl"/g) || []).length === 4,
         'every transport button carries the compact transport class (pause has a play and a pause face)');
       const startFn = flashJs.slice(flashJs.indexOf('function audioRunStartHtml'), flashJs.indexOf('function audioBarCollapsed'));
-      assert(startFn.includes('audioEngineControlHtml()') && startFn.includes('audioMyLinesControlHtml()'),
-        'both setup switches render in the idle start row');
+      assert(startFn.includes('audioVoicePickerHtml()') && startFn.includes('audioMyLinesControlHtml()'),
+        'the voice picker and the My-lines switch render in the idle start row');
       const css = fs.readFileSync(STYLE_FILE, 'utf-8');
       assert(css.includes('.tr-audio-ctl') && css.includes('min-height:40px'),
         'the compact transport keeps a 40px tap-height floor');
+    });
+
+    test('voice picker: one button + described menu replaces the segmented engine switch', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('function audioVoicePickerHtml()') && flashJs.includes('data-action="tr-audio-voice-menu"'),
+        'the idle bar renders one voice-picker button');
+      assert(flashJs.includes("lucideIcon('audio-lines', 16, 'currentColor')") && jsFiles['icons.js'].includes("'audio-lines':"),
+        'the button carries the audio-lines voice icon');
+      assert(flashJs.includes('aria-haspopup="menu"') && flashJs.includes('aria-expanded') && flashJs.includes('id="trAudioVoiceMenu" role="menu"')
+        && flashJs.includes('role="menuitemradio"') && flashJs.includes('aria-checked'),
+        'the menu and its rows carry the menu ARIA wiring, the current engine checked');
+      assert(flashJs.includes("t('text_revision.audio_engine_native_desc')") && flashJs.includes("t('text_revision.audio_engine_pocket_desc')"),
+        'each row is described in one line under its name');
+      assert(flashJs.includes('function refreshVoiceMenuPocketDesc()') && flashJs.includes("t('text_revision.audio_engine_pocket_desc_download'")
+        && flashJs.includes('pocket.pocketDownloadMb(lang, runtimeCached)'),
+        'the Pocket row names the real one-time download size while the model is uncached');
+      assert(flashJs.includes('window.audioVoiceMenuToggle') && flashJs.includes('function closeVoiceMenu()')
+        && flashJs.includes("addEventListener('pointerdown'") && flashJs.includes("e.key === 'Escape'"),
+        'the menu closes on selection, outside pointerdown and Escape, via one-time dismiss handlers');
+      assert(flashJs.includes("if (_voiceMenuOpen) { _voiceMenuOpen = false; disarmVoiceMenuDismiss(); }"),
+        'choosing an engine closes the menu before the choice applies');
+      const del = jsFiles['delegation.js'];
+      assert(del.includes(`case 'tr-audio-voice-menu':`) && del.includes(`'tr-audio-voice-menu': 1`),
+        'delegation routes the picker toggle and keeps it available in read-only sessions');
+      const guardedBlock = (jsFiles['main.js'].match(/const guardedNames = \[[\s\S]*?\];/) || [''])[0];
+      assert(!guardedBlock.includes("'audioVoiceMenuToggle'"),
+        'the picker toggle is NOT guard()-wrapped (it reads no element; a double fire is open-then-close)');
+      const i18n = jsFiles['i18n.js'];
+      assert(i18n.includes("audio_engine_native: 'Device voice'"),
+        'the native engine is named for what it is — the device voice — not a product name');
+    });
+
+    test('practice header + glass audio bar: thin header, full-colour title, frosted bar', () => {
+      const css = fs.readFileSync(STYLE_FILE, 'utf-8');
+      const headerRule = (css.match(/\.practice-header \{[^}]*\}/) || [''])[0];
+      assert(headerRule.includes('padding:8px 20px'),
+        'the practice header padding is halved — the bar is one slim row');
+      const metaRule = (css.match(/\.practice-meta \{[^}]*\}/) || [''])[0];
+      assert(metaRule.includes('color:var(--text)') && metaRule.includes('display:flex'),
+        'the header title uses the full text colour and holds one line with its badges at any width');
+      const closeRule = (css.match(/\.practice-close \{[^}]*\}/) || [''])[0];
+      assert(closeRule.includes('color:var(--text)') && closeRule.includes('padding:2px 8px'),
+        'the close control uses the full text colour at the slimmer padding');
+      assert(css.includes('.practice-progress-bar { flex:1; height:6px; border-radius:3px; background:color-mix(in srgb, var(--muted) 45%, transparent);'),
+        'the progress track is a visible muted mix in both themes, the fill still the accent');
+      const barRule = (css.match(/\.tr-audio-section\.tr-audio-bar \{[^}]*\}/) || [''])[0];
+      assert(barRule.includes('background:color-mix(in srgb, var(--surface) 55%, transparent)')
+        && barRule.includes('backdrop-filter:blur(20px) saturate(1.6)') && barRule.includes('-webkit-backdrop-filter:blur(20px) saturate(1.6)'),
+        'the audio bar is frosted glass — translucent surface over a 20px saturating blur, prefixed and standard');
+      assert(barRule.includes('border-top:1px solid color-mix(in srgb, var(--text) 18%, transparent)') && barRule.includes('box-shadow:0 -8px 24px'),
+        'a bright top edge and a soft upward shadow separate the bar from the scene');
+      assert(css.includes('@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)))')
+        && css.includes('.tr-audio-section.tr-audio-bar { background:var(--surface2); }'),
+        'without backdrop-filter the bar falls back to the near-opaque surface2');
     });
 
     test('audio run scroll: the step-entry scroll decision', async () => {
@@ -8916,8 +8970,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes('audioMyLinesControlHtml()') && (flashJs.match(/audioMyLinesControlHtml\(\)\}/g) || []).length >= 1,
         'the switch sits in the idle start row');
       const clusterFn = flashJs.slice(flashJs.indexOf('function audioRunClusterHtml'), flashJs.indexOf('function renderAudioControls'));
-      assert(!clusterFn.includes('audioMyLinesControlHtml()') && !clusterFn.includes('audioEngineControlHtml()'),
-        'the running cluster carries neither setup switch — both are idle-bar only');
+      assert(!clusterFn.includes('audioMyLinesControlHtml()') && !clusterFn.includes('audioVoicePickerHtml()'),
+        'the running cluster carries neither setup control — both are idle-bar only');
       assert(flashJs.includes('planAudioRun(trOverlayLines, { speakMine: listenOnly })')
         && flashJs.includes('audioRunStartPos(steps, masked, { fromTop: listenOnly })'),
         'the run start builds its plan and start position from the persisted mode');
@@ -9235,7 +9289,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     test('pocket tts integration: engine control, confirm gating, precache, CSP', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes('data-action="tr-audio-engine"') && flashJs.includes('window.audioRunSetEngine'),
-        'the engine segmented control renders in the run section and is delegation-driven');
+        'the voice picker menu rows carry the engine choice and it is delegation-driven');
       assert(flashJs.includes('promptPocketDownload') && flashJs.includes('pocketAssetsCached'),
         'selecting Pocket is gated on the model being cached, else the first-use confirm runs');
       assert(flashJs.includes("tts.getTtsEngine() === 'pocket'") && flashJs.includes('pocket_download_msg'),
@@ -9247,7 +9301,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(!guardedBlock.includes("'audioRunSetEngine'") && guardedBlock.includes("'executeConfirmAction'"),
         'the engine switch is NOT guard()-wrapped (the wrapper strips the button element carrying data-engine, so a wrapped switch could never fire); the download it can trigger stays protected by the guarded confirm execute');
       const i18n = jsFiles['i18n.js'];
-      for (const key of ['audio_engine_native', 'audio_engine_pocket', 'pocket_download_title', 'pocket_download_msg', 'pocket_downloading', 'pocket_downloading_progress', 'pocket_download_failed']) {
+      for (const key of ['audio_engine_native', 'audio_engine_pocket', 'audio_engine_native_desc', 'audio_engine_pocket_desc', 'audio_engine_pocket_desc_download', 'audio_voice_choose', 'pocket_download_title', 'pocket_download_msg', 'pocket_downloading', 'pocket_downloading_progress', 'pocket_download_failed']) {
         assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
       }
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');

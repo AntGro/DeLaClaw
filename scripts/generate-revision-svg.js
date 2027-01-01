@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   THEME: T, escXml, r1, rect, pathEl, textEl, wrapText,
-  textWidth, baseline, mixSrgb, stormLogoSvg,
+  textWidth, baseline, mixSrgb, compositeOver, stormLogoSvg,
   FONT_SUBSET, FONT_WOFF2_B64,
   evalModule, makeFrozenDate, loadI18n, i18nString, parseCli, fontFaceCss, phoneFrame,
 } = require('./svg-kit.js');
@@ -127,7 +127,7 @@ function buildModel(input) {
 // (default 1440×900, a 15-inch screen); the card centres on it and
 // the header bar flexes with the width. Set by renderRevisionSvg.
 let W = 1440, H = 900;
-const HEADER_H = 69;
+const HEADER_H = 40;
 let ZONE_H = H - HEADER_H - 20; // overlay zone under the header
 const CARD = { w: 520, h: 280, x: (W - 520) / 2, radius: 16 };
 let RATINGS_H = 44;
@@ -157,16 +157,20 @@ function renderRevisionSvg(input, opts = {}) {
   out.push(`<style>${fontFaceCss()}</style>`);
   out.push(rect(0, 0, W, H, T.bg));
 
-  // Header: storm watermark, progress bar, meta, close.
-  out.push(`<g opacity="0.5">${stormLogoSvg(24, T.muted, 40, 22.5)}</g>`);
+  // Header: storm watermark, progress bar, meta, close. One slim
+  // row (8px padding around the 24px logo/close row); the meta
+  // and the close take the full text colour, and the progress
+  // track is the muted colour at 45% over the background.
+  out.push(`<g opacity="0.5">${stormLogoSvg(24, T.muted, 40, 8)}</g>`);
   const metaW = textWidth(model.meta, 12.8, 400);
   const closeW = 34.8;
   const barX = 76, barW = W - (PHONE ? 92 : 80) - 24 - 12 - metaW - 12 - closeW;
-  out.push(pathEl(roundRect(barX, 31.5, barW, 6, 3), T.border));
-  if (model.pct > 0) out.push(pathEl(roundRect(barX, 31.5, barW * model.pct / 100, 6, 3), T.accent));
-  out.push(textEl(barX + barW + 12, baseline(26, 17, 12.8), model.meta, { size: 12.8, fill: T.muted }));
+  const trackFill = compositeOver([113, 113, 122, 0.45], T.bg);
+  out.push(pathEl(roundRect(barX, 17, barW, 6, 3), trackFill));
+  if (model.pct > 0) out.push(pathEl(roundRect(barX, 17, barW * model.pct / 100, 6, 3), T.accent));
+  out.push(textEl(barX + barW + 12, baseline(11.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
   const closeCx = barX + barW + 12 + metaW + 12 + closeW / 2;
-  out.push(`<path d="M ${r1(closeCx - 6.5)} ${r1(34.5 - 6.5)} L ${r1(closeCx + 6.5)} ${r1(34.5 + 6.5)} M ${r1(closeCx + 6.5)} ${r1(34.5 - 6.5)} L ${r1(closeCx - 6.5)} ${r1(34.5 + 6.5)}" stroke="${T.muted}" stroke-width="2" stroke-linecap="round" fill="none"/>`);
+  out.push(`<path d="M ${r1(closeCx - 6.5)} ${r1(20 - 6.5)} L ${r1(closeCx + 6.5)} ${r1(20 + 6.5)} M ${r1(closeCx + 6.5)} ${r1(20 - 6.5)} L ${r1(closeCx - 6.5)} ${r1(20 + 6.5)}" stroke="${T.text}" stroke-width="2" stroke-linecap="round" fill="none"/>`);
 
   // Vertical layout: the card and the hint/buttons share the zone's
   // free space through four equal auto margins.

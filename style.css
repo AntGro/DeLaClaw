@@ -1922,13 +1922,23 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
    overlay's scroll area at any scroll position, in every
    state — the live run's controls, the idle start row, the
    collapsed pill (syncAudioBar keeps the class on for the
-   section's whole life) — on the surface background so the
-   lines scroll under it cleanly. The -20px bottom offset
-   compensates the scroll container's own padding-bottom
-   (.practice-overlay above): sticky bottom:0 stops at that
-   padding edge and would leave the bar floating one
-   padding-height short of the screen's bottom edge. */
-.tr-audio-section.tr-audio-bar { position:sticky; bottom:-20px; z-index:5; margin-top:0; padding:12px; background:var(--surface); border-top:1px solid var(--border); }
+   section's whole life). Its face is frosted glass: the
+   surface colour at partial opacity over a strong backdrop
+   blur, so the lines scrolling underneath are softened away
+   instead of showing through the plain translucent surface
+   and washing the bar's own content out; a bright top edge
+   (the text colour, faint) and a soft upward shadow separate
+   it from the scene. Without backdrop-filter the blur cannot
+   soften anything, so the bar falls back to the near-opaque
+   surface2. The -20px bottom offset compensates the scroll
+   container's own padding-bottom (.practice-overlay above):
+   sticky bottom:0 stops at that padding edge and would leave
+   the bar floating one padding-height short of the screen's
+   bottom edge. */
+.tr-audio-section.tr-audio-bar { position:sticky; bottom:-20px; z-index:5; margin-top:0; padding:12px; background:color-mix(in srgb, var(--surface) 55%, transparent); -webkit-backdrop-filter:blur(20px) saturate(1.6); backdrop-filter:blur(20px) saturate(1.6); border-top:1px solid color-mix(in srgb, var(--text) 18%, transparent); box-shadow:0 -8px 24px rgba(0,0,0,0.14); }
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .tr-audio-section.tr-audio-bar { background:var(--surface2); }
+}
 .tr-audio-controls { display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:center; }
 .tr-audio-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
 .tr-audio-rate-group { display:inline-flex; align-items:center; gap:6px; }
@@ -1944,6 +1954,21 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-audio-ctl { min-height:40px; padding:6px 10px; gap:6px; }
 .tr-audio-section.tr-audio-bar.tr-audio-collapsed { padding-top:8px; padding-bottom:8px; }
 .tr-audio-pill { display:inline-flex; align-items:center; gap:8px; background:var(--surface2); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:7px 14px; font:inherit; font-size:0.82rem; cursor:pointer; }
+/* The voice picker: the idle bar's engine choice is one
+   button (voice icon + the current engine's name) whose menu
+   floats above the bar, centred on it — the menu is
+   absolutely positioned against the bar section (sticky, so
+   it is the containing block) and never adds to the bar's
+   measured height. Its face is the bar's own glass, a step
+   more opaque so the two rows stay readable over the scene. */
+.tr-audio-voice-btn { display:inline-flex; align-items:center; gap:8px; }
+.tr-audio-voice-menu { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(100% + 8px); width:min(320px, calc(100vw - 32px)); z-index:6; background:color-mix(in srgb, var(--surface) 85%, transparent); -webkit-backdrop-filter:blur(20px) saturate(1.6); backdrop-filter:blur(20px) saturate(1.6); border:1px solid var(--border); border-radius:12px; box-shadow:0 12px 32px rgba(0,0,0,0.25); padding:6px; text-align:left; }
+.tr-audio-voice-row { display:flex; align-items:center; gap:10px; width:100%; background:none; border:0; border-radius:8px; padding:8px 10px; font:inherit; color:var(--text); cursor:pointer; text-align:left; }
+.tr-audio-voice-row:hover, .tr-audio-voice-row:focus-visible { background:var(--surface2); }
+.tr-audio-voice-row-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
+.tr-audio-voice-row-name { font-size:0.9rem; font-weight:600; }
+.tr-audio-voice-row-desc { font-size:0.78rem; color:var(--muted); line-height:1.35; }
+.tr-audio-voice-check { flex-shrink:0; display:inline-flex; color:var(--accent); }
 
 /* Scene (role-based) text revision */
 .tr-role-badge { display:inline-block; font-size:0.72rem; font-weight:600; color:var(--accent); background:rgba(100,108,255,0.1); border:1px solid rgba(100,108,255,0.3); border-radius:20px; padding:1px 8px; margin-left:6px; vertical-align:1px; }
@@ -2013,11 +2038,17 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   width:40px; height:40px; margin:0 auto 8px; display:block; color:var(--muted); opacity:0.35;
 }
 
-.practice-header { position:sticky; top:0; z-index:2; flex-shrink:0; align-self:stretch; background:var(--bg); padding:16px 20px; display:flex; align-items:center; gap:12px; }
-.practice-progress-bar { flex:1; height:6px; border-radius:3px; background:var(--border); overflow:hidden; }
+.practice-header { position:sticky; top:0; z-index:2; flex-shrink:0; align-self:stretch; background:var(--bg); padding:8px 20px; display:flex; align-items:center; gap:12px; }
+.practice-progress-bar { flex:1; height:6px; border-radius:3px; background:color-mix(in srgb, var(--muted) 45%, transparent); overflow:hidden; }
 .practice-progress-fill { height:100%; background:var(--accent); border-radius:3px; transition:width 0.3s; }
-.practice-meta { font-size:0.8rem; color:var(--muted); overflow:hidden; min-width:0; flex-shrink:1; }
-.practice-meta-text { display:inline-block; white-space:nowrap; }
+/* The meta is a flex row so the title and its badges (Practice,
+   From chunk K) share one line at every width: as a wrapping
+   block it grew the header by a whole second line on phones.
+   The title keeps the full text colour — in --muted it washed
+   out against the header band. */
+.practice-meta { font-size:0.8rem; color:var(--text); overflow:hidden; min-width:0; flex-shrink:1; display:flex; align-items:center; gap:8px; }
+.practice-meta-text { display:inline-block; white-space:nowrap; flex-shrink:1; min-width:0; }
+.practice-meta .tr-practice-badge { flex-shrink:0; margin-left:0; }
 .practice-meta.marquee .practice-meta-text {
   animation:marquee-scroll var(--marquee-duration, 6s) linear infinite;
 }
@@ -2026,7 +2057,7 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   40%, 60% { transform:translateX(var(--marquee-offset)); }
   80%, 100% { transform:translateX(0); }
 }
-.practice-close { display:inline-flex; align-items:center; background:none; border:none; color:var(--muted); font-size:1.4rem; cursor:pointer; padding:4px 8px; flex-shrink:0; }
+.practice-close { display:inline-flex; align-items:center; background:none; border:none; color:var(--text); font-size:1.4rem; line-height:1; cursor:pointer; padding:2px 8px; flex-shrink:0; }
 .practice-close:hover { color:var(--text); }
 
 .practice-card-area { perspective:1000px; cursor:pointer; width:100%; max-width:520px; }

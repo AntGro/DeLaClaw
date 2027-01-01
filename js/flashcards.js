@@ -5216,15 +5216,96 @@ function setAudioStatus(text) {
   syncAudioBar(); // the status lives in the bar: its height just changed
 }
 
-// The synthesis engine segmented control (device voices /
-// Pocket), shown with the Start button in the idle bar only:
-// the choice is made before the run starts — a run in
-// progress offers no mid-run switching (each speak reads the
-// engine at call time, so the idle choice carries the run).
-function audioEngineControlHtml() {
+// The voice picker, shown with the Start button in the idle
+// bar only: one button — a voice icon and the current
+// engine's name — opening a small menu with the two engines,
+// each named and described in one line, the current one
+// checked. (The segmented Native/Pocket pair it replaces
+// named two products and explained neither.) The choice is
+// made before the run starts — a run in progress offers no
+// mid-run switching (each speak reads the engine at call
+// time, so the idle choice carries the run) — and it is the
+// same choice as ever: persisted under delaclaw-tts-engine,
+// applied by audioRunSetEngine, which owns Pocket's
+// first-use download confirm.
+let _voiceMenuOpen = false;
+let _voiceMenuPocketDesc = null; // the Pocket row's line, with the size once known
+
+function audioVoicePickerHtml() {
   const engine = _ttsModule ? _ttsModule.getTtsEngine() : 'native';
-  const btn = (id, label) => `<button class="tr-audio-rate${engine === id ? ' active' : ''}" data-action="tr-audio-engine" data-engine="${id}">${label}</button>`;
-  return `<span class="tr-audio-rates">${btn('native', t('text_revision.audio_engine_native'))}${btn('pocket', t('text_revision.audio_engine_pocket'))}</span>`;
+  const name = engine === 'pocket' ? t('text_revision.audio_engine_pocket') : t('text_revision.audio_engine_native');
+  return `<button class="btn tr-asr-btn tr-audio-voice-btn" data-action="tr-audio-voice-menu" aria-haspopup="menu" aria-expanded="${_voiceMenuOpen ? 'true' : 'false'}" aria-label="${esc(t('text_revision.audio_voice_choose'))}">${lucideIcon('audio-lines', 16, 'currentColor')} ${esc(name)}</button>${_voiceMenuOpen ? audioVoiceMenuHtml(engine) : ''}`;
+}
+
+function audioVoiceMenuHtml(engine) {
+  const row = (id, name, desc) => `<button class="tr-audio-voice-row" role="menuitemradio" aria-checked="${engine === id ? 'true' : 'false'}" data-action="tr-audio-engine" data-engine="${id}"><span class="tr-audio-voice-row-main"><span class="tr-audio-voice-row-name">${esc(name)}</span><span class="tr-audio-voice-row-desc">${esc(desc)}</span></span>${engine === id ? `<span class="tr-audio-voice-check">${lucideIcon('check', 16, 'currentColor')}</span>` : ''}</button>`;
+  return `<div class="tr-audio-voice-menu" id="trAudioVoiceMenu" role="menu" aria-label="${esc(t('text_revision.audio_voice_choose'))}">${row('native', t('text_revision.audio_engine_native'), t('text_revision.audio_engine_native_desc'))}${row('pocket', t('text_revision.audio_engine_pocket'), _voiceMenuPocketDesc || t('text_revision.audio_engine_pocket_desc'))}</div>`;
+}
+
+// The picker toggle is not guard()-wrapped (see the
+// guardedNames note in main.js): it reads no element, and a
+// double fire is a plain open-then-close. Opening arms
+// one-time dismiss handlers — an outside pointerdown, or
+// Escape — that disarm on close; the menu is a transient
+// overlay, the case the delegation rule leaves to direct
+// handlers.
+window.audioVoiceMenuToggle = function() {
+  if (_voiceMenuOpen) { closeVoiceMenu(); return; }
+  _voiceMenuOpen = true;
+  _voiceMenuPocketDesc = null;
+  renderAudioControls();
+  armVoiceMenuDismiss();
+  refreshVoiceMenuPocketDesc();
+};
+
+function closeVoiceMenu() {
+  if (!_voiceMenuOpen) return;
+  _voiceMenuOpen = false;
+  disarmVoiceMenuDismiss();
+  renderAudioControls();
+}
+
+let _voiceMenuDismiss = null;
+function armVoiceMenuDismiss() {
+  disarmVoiceMenuDismiss();
+  const onDown = (e) => {
+    if (e.target.closest('#trAudioVoiceMenu') || e.target.closest('[data-action="tr-audio-voice-menu"]')) return;
+    closeVoiceMenu();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeVoiceMenu(); } };
+  _voiceMenuDismiss = { onDown, onKey };
+  document.addEventListener('pointerdown', onDown, true);
+  document.addEventListener('keydown', onKey, true);
+}
+
+function disarmVoiceMenuDismiss() {
+  if (!_voiceMenuDismiss) return;
+  document.removeEventListener('pointerdown', _voiceMenuDismiss.onDown, true);
+  document.removeEventListener('keydown', _voiceMenuDismiss.onKey, true);
+  _voiceMenuDismiss = null;
+}
+
+// The Pocket row's line names the one-time download size
+// while the model is not on the device yet — the same number
+// the first-use confirm names — and drops it once cached.
+async function refreshVoiceMenuPocketDesc() {
+  try {
+    const tts = await loadTtsModule();
+    const pocket = await tts.loadPocketModule();
+    const lang = asrSessionLang();
+    let cached = false;
+    try { cached = await pocket.pocketAssetsCached(lang); } catch { cached = false; }
+    if (!_voiceMenuOpen) return;
+    let desc;
+    if (cached) {
+      desc = t('text_revision.audio_engine_pocket_desc');
+    } else {
+      let runtimeCached = false;
+      try { runtimeCached = await pocket.pocketRuntimeCached(); } catch { runtimeCached = false; }
+      desc = t('text_revision.audio_engine_pocket_desc_download', pocket.pocketDownloadMb(lang, runtimeCached));
+    }
+    if (desc !== _voiceMenuPocketDesc) { _voiceMenuPocketDesc = desc; renderAudioControls(); }
+  } catch { /* the plain line stays */ }
 }
 
 // The My-lines switch: whether the run waits for the user to
@@ -5247,7 +5328,7 @@ function audioMyLinesControlHtml() {
 }
 
 function audioRunStartHtml() {
-  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
+  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioVoicePickerHtml()}${audioMyLinesControlHtml()}`;
 }
 
 // The idle bar's two faces. Expanded (the default) is the
@@ -5325,6 +5406,13 @@ function audioRunClusterHtml() {
 function renderAudioControls() {
   const wrap = document.getElementById('trAudioControls');
   if (!wrap) return;
+  // The voice menu belongs to the expanded idle face only:
+  // a live run or the collapsed pill closes it (and disarms
+  // its dismiss handlers) before the new face paints.
+  if ((_audioRunState || audioBarCollapsed()) && _voiceMenuOpen) {
+    _voiceMenuOpen = false;
+    disarmVoiceMenuDismiss();
+  }
   // Warm the TTS module up while the session is being set up,
   // so it is already loaded when the Start tap lands and the
   // tap can prime synthesis synchronously (see startAudioRun).
@@ -5763,16 +5851,20 @@ function promptPocketDownload(pocket, lang, onDone) {
   })();
 }
 
-// Engine switches are not guard()-wrapped (the wrapper would
+// Engine choices are not guard()-wrapped (the wrapper would
 // strip the button element this reads data-engine from — see
 // main.js), so concurrent taps are sequenced here instead: a
-// switch that resumes after a newer one has started drops
+// choice that resumes after a newer one has started drops
 // itself, and a stale download confirm never flips the engine
 // back after the user has since chosen the other one.
 let _engineSwitchSeq = 0;
 
 window.audioRunSetEngine = async function(el) {
   const engine = el && el.dataset ? el.dataset.engine : null;
+  // A selection closes the voice menu — its rows are the only
+  // callers — and every path below re-renders the bar, which
+  // paints the closed state.
+  if (_voiceMenuOpen) { _voiceMenuOpen = false; disarmVoiceMenuDismiss(); }
   const seq = ++_engineSwitchSeq;
   const tts = await loadTtsModule();
   if (seq !== _engineSwitchSeq) return; // superseded while loading
@@ -5789,6 +5881,7 @@ window.audioRunSetEngine = async function(el) {
   try { ready = await pocket.pocketAssetsCached(lang); } catch { ready = false; }
   if (seq !== _engineSwitchSeq) return; // superseded while checking
   if (ready) { tts.setTtsEngine('pocket'); tts.preloadPocket(); renderAudioControls(); return; }
+  renderAudioControls(); // the menu is closed before the confirm opens over the bar
   promptPocketDownload(pocket, lang, () => {
     if (seq !== _engineSwitchSeq) { renderAudioControls(); return; }
     tts.setTtsEngine('pocket'); tts.preloadPocket(); renderAudioControls();

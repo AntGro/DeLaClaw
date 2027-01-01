@@ -7,7 +7,7 @@ import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragD
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
-import { planAudioRun, audioRunStartPos, audioRunBeatMs, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode } from './audio-run-pure.js';
+import { planAudioRun, audioRunStartPos, audioRunBeatMs, audioRunScrollBehavior, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode } from './audio-run-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
@@ -4830,6 +4830,13 @@ async function loadAsrEngineAndRecord(asr) {
 async function startSpeakLine(target) {
   _asrTarget = target;
   _asrLang = asrSessionLang();
+  // A run waiting on this line's take carries the eye to it
+  // as the turn opens; a manual Speak (no run hook, or one
+  // from a dead run) never scrolls.
+  if (target != null && _asrRunHook && _asrRunHook.idx === target
+    && _audioRunState && _audioRunState.gen === _asrRunHook.gen) {
+    scrollRunLineIntoView(target);
+  }
   let asr;
   try {
     asr = await loadAsrModule();
@@ -5231,6 +5238,37 @@ function clearAudioBeat() {
   if (_audioBeatTimer) { clearTimeout(_audioBeatTimer); _audioBeatTimer = null; }
 }
 
+// Carry the eye to the line a run step has just begun: the
+// run is hands-free, so as each cue is spoken, each direction
+// beats and each of the user's turns opens, the step's line
+// scrolls to the top of the overlay's visible area. Called
+// only from run effects and the run's listen hand-off — the
+// _audioRunState gate keeps manual practice (tap reveals,
+// per-line Speak) from ever scrolling. The visible top edge
+// sits below the sticky practice header, plus a small gap so
+// the line is not flush against it; a group's first line
+// scrolls its group, so the speaker header lands at the top
+// with the line under it. The pinned run bar needs no offset
+// here: the line goes to the top, and syncAudioBar's bottom
+// padding keeps even the last lines reachable above the bar.
+function scrollRunLineIntoView(idx) {
+  if (!_audioRunState) return;
+  const scroller = document.getElementById('practiceOverlay');
+  const container = document.getElementById('trLinesContainer');
+  if (!scroller || !container) return;
+  const el = container.querySelector(`.tr-line[data-line-idx="${idx}"]`);
+  if (!el) return;
+  const group = el.closest('.tr-line-group');
+  const anchor = (group && group.querySelector('.tr-line') === el) ? group : el;
+  const header = scroller.querySelector('.practice-header');
+  const topEdge = scroller.getBoundingClientRect().top + (header ? header.offsetHeight : 0) + 8;
+  const delta = anchor.getBoundingClientRect().top - topEdge;
+  const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const behavior = audioRunScrollBehavior(delta, scroller.clientHeight, reduced);
+  if (!behavior) return;
+  scroller.scrollTo({ top: scroller.scrollTop + delta, behavior });
+}
+
 function runAudioEffects(effects) {
   for (const fx of effects || []) executeAudioEffect(fx);
 }
@@ -5242,6 +5280,7 @@ function executeAudioEffect(fx) {
   switch (fx.type) {
     case 'speak': {
       revealRunLine(fx.step.lineIdx);
+      scrollRunLineIntoView(fx.step.lineIdx);
       const step = fx.step;
       const seq = ++_audioSpeakSeq;
       const speakWith = (tts) => {
@@ -5294,7 +5333,7 @@ function executeAudioEffect(fx) {
       break;
     }
     case 'beat': {
-      if (fx.step) revealRunLine(fx.step.lineIdx);
+      if (fx.step) { revealRunLine(fx.step.lineIdx); scrollRunLineIntoView(fx.step.lineIdx); }
       clearAudioBeat();
       // The beat breathes at its step's class rate: the pause
       // after my scored line follows my speed, a direction's

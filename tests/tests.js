@@ -8627,6 +8627,39 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('audio run scroll: the step-entry scroll decision', async () => {
+      const { audioRunScrollBehavior } = await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
+      assert(audioRunScrollBehavior(0, 600, false) === null && audioRunScrollBehavior(2, 600, false) === null
+        && audioRunScrollBehavior(-2, 600, false) === null,
+        'a line already at the top region (within 2px) does not scroll — no jitter on short scenes');
+      assert(audioRunScrollBehavior(120, 600, false) === 'smooth' && audioRunScrollBehavior(-120, 600, false) === 'smooth',
+        'an ordinary step-to-step move scrolls smoothly, in either direction');
+      assert(audioRunScrollBehavior(1200, 600, false) === 'smooth',
+        'a jump of exactly two viewport heights is still smooth');
+      assert(audioRunScrollBehavior(1201, 600, false) === 'auto' && audioRunScrollBehavior(-2400, 600, false) === 'auto',
+        'a jump longer than two viewport heights goes instantly, so the animation cannot chase the run');
+      assert(audioRunScrollBehavior(120, 600, true) === 'auto',
+        'reduced motion makes every scroll instant');
+      assert(audioRunScrollBehavior(NaN, 600, false) === null && audioRunScrollBehavior(120, 0, false) === 'auto',
+        'an unmeasured delta never scrolls; an unmeasured viewport falls back to instant');
+    });
+
+    test('audio run scroll integration: run effects and the listen hand-off scroll, manual paths do not', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('function scrollRunLineIntoView(idx)'),
+        'the run scroll helper exists');
+      assert(flashJs.includes("if (!_audioRunState) return;\n  const scroller = document.getElementById('practiceOverlay');"),
+        'the helper is gated on a live run, so manual practice never scrolls');
+      assert(flashJs.includes("revealRunLine(fx.step.lineIdx);\n      scrollRunLineIntoView(fx.step.lineIdx);"),
+        'a speak effect reveals its line, then scrolls to it as the cue begins');
+      assert(flashJs.includes('if (fx.step) { revealRunLine(fx.step.lineIdx); scrollRunLineIntoView(fx.step.lineIdx); }'),
+        'a beat effect reveals its direction line, then scrolls to it as the beat begins');
+      assert(flashJs.includes('_asrRunHook.idx === target') && flashJs.includes('scrollRunLineIntoView(target);'),
+        'the listen hand-off scrolls to the user\'s line when a live run hook waits on its take');
+      assert(flashJs.includes('audioRunScrollBehavior(delta, scroller.clientHeight, reduced)'),
+        'the helper defers the smooth/instant choice to the pure decision');
+    });
+
     test('audio run machine: advance rules, skip, pause, stop, generation guard', async () => {
       const m = await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
       const steps = [

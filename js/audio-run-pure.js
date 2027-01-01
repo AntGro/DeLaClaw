@@ -66,6 +66,21 @@ export function audioRunBeatMs(rate) {
   return Math.round(AUDIO_RUN_BEAT_MS / r);
 }
 
+// The scroll decision when a run step begins: the DOM layer
+// measures how far the step's line sits from the top of the
+// overlay's visible area (deltaPx — positive when the line is
+// below its target, negative when above) and asks whether to
+// scroll, and how. A line already at the top region (within
+// 2 px) does not scroll, so short scenes never jitter. A jump
+// longer than two viewport heights goes instantly — a smooth
+// animation that long would chase the run — and so does any
+// scroll under reduced motion. Everything else is smooth.
+export function audioRunScrollBehavior(deltaPx, viewportPx, reducedMotion) {
+  if (!isFinite(deltaPx) || Math.abs(deltaPx) <= 2) return null;
+  if (reducedMotion || !(viewportPx > 0) || Math.abs(deltaPx) > 2 * viewportPx) return 'auto';
+  return 'smooth';
+}
+
 export function planAudioRun(lines, opts) {
   const speakMine = !!(opts && opts.speakMine);
   return (lines || []).map((l, i) => {

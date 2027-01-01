@@ -5898,6 +5898,10 @@ function setPracticeSubmitDisabled(disabled) {
 
 window.submitTextReview = async function(chunkId, totalLines) {
   if (trSubmitting) return;
+  // Submit leaves the session context for its summary: end any
+  // audio run first, through the same teardown as leaving the
+  // overlay, so no utterance, capture or run state outlives it.
+  stopAudioRun();
   const lineEls = document.querySelectorAll('#trLinesContainer .tr-line');
   let knownCount = 0;
   lineEls.forEach(el => { if (el.classList.contains('tr-line-known')) knownCount++; });
@@ -5939,6 +5943,9 @@ window.submitTextReview = async function(chunkId, totalLines) {
 // the aggregate summary. A half-revealed chunk scores nothing.
 window.submitAllChunksReview = async function(uptoPos = trSessionChunks.length - 1) {
   if (trSubmitting) return;
+  // The all-chunks Stop delegates here too: submitting ends any
+  // audio run before the first chunk is scored (see submitTextReview).
+  stopAudioRun();
   trSubmitting = true;
   setPracticeSubmitDisabled(true);
   try {

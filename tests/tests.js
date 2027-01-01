@@ -8940,6 +8940,22 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the bar class and the end-of-scroll padding are synced with the run state');
     });
 
+    test('audio run: submitting a revision session tears the run down before scoring', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      const singleSubmitFn = flashJs.slice(flashJs.indexOf('window.submitTextReview'), flashJs.indexOf('window.submitAllChunksReview'));
+      assert(singleSubmitFn.indexOf('stopAudioRun();') !== -1
+        && singleSubmitFn.indexOf('stopAudioRun();') < singleSubmitFn.indexOf('applyChunkReview('),
+        'the single-chunk submit ends any audio run before its chunk is scored, so no cue can speak over the summary');
+      const multiSubmitFn = flashJs.slice(flashJs.indexOf('window.submitAllChunksReview'), flashJs.indexOf('window.stopAllChunksReview'));
+      assert(multiSubmitFn.indexOf('stopAudioRun();') !== -1
+        && multiSubmitFn.indexOf('stopAudioRun();') < multiSubmitFn.indexOf('applyChunkReview('),
+        'the all-chunks submit (which the session Stop delegates to) ends any audio run before its first chunk is scored');
+      const teardownFn = flashJs.slice(flashJs.indexOf('function teardownAudioRun'), flashJs.indexOf('function stopAudioRun'));
+      assert(teardownFn.includes('_audioRunState = null;') && teardownFn.includes('disarmRunCapture();')
+        && teardownFn.includes('_ttsModule.cancelTts();') && teardownFn.includes('renderAudioControls();'),
+        'the shared teardown the submits reuse clears the run state, closes the run capture, cancels either TTS engine and restores the idle bar');
+    });
+
     test('pocket tts: engine selection persists, defaults to native, and dispatch never wedges a cue', async () => {
       const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
       const store = {};

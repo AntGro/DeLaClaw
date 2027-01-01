@@ -5,14 +5,13 @@
 // Nothing is loaded at app boot: flashcards.js imports this module
 // dynamically the first time the user taps Speak. The engine, the
 // VAD/paragraph helpers and the model packs are fetched from the
-// user's own GitHub Pages (AntGro/delaclaw-asr-assets: byte-identical
-// copies of the upstream files, verified against the upstream git
-// blobs when copied) and kept in a dedicated Cache Storage cache —
-// never in the service worker precache, and no audio ever leaves the
-// device. Every fetched file is verified against a pinned SHA-256
-// before use (see ASR_PINS below): changed bytes fail the load
-// closed instead of running. The dictation language is the text's
-// own language — French, English or Spanish.
+// tinyasr project's GitHub Pages (dkaraush.github.io) and kept in a
+// dedicated Cache Storage cache — never in the service worker
+// precache, and no audio ever leaves the device. Every fetched file
+// is verified against a pinned SHA-256 before use (see ASR_PINS
+// below): changed bytes fail the load closed instead of running.
+// The dictation language is the text's own language — French,
+// English or Spanish.
 // ===================================================================
 
 // ---- Pure scoring (imported by tests; no browser APIs below) ----
@@ -210,8 +209,8 @@ export function scoreAsrTranscript(expected, heard) {
 
 // ---- Engine (browser only; nothing here runs at import time) ----
 
-const ASR_WEB = 'https://antgro.github.io/delaclaw-asr-assets/web/';
-const ASR_MODELS = 'https://antgro.github.io/delaclaw-asr-assets/models/';
+const ASR_WEB = 'https://dkaraush.github.io/tinyasr/web/';
+const ASR_MODELS = 'https://dkaraush.github.io/tinyasr/models/';
 const ASR_CACHE_NAME = 'delaclaw-tinyasr-v2';
 
 // Dictation languages = DeLaClaw's three languages. French has its
@@ -235,10 +234,10 @@ export function asrPackForLang(lang) {
 export function asrPackMb(lang) { return Math.round(asrPackForLang(lang).mb); }
 
 // SHA-256 of every fetchable asset, taken from the bytes the
-// self-hosted copies serve (themselves verified byte-identical to
-// the upstream dkaraush/tinyasr git blobs when copied). Every fetch
-// — network or Cache Storage — is checked against its pin before
-// the bytes are used; a mismatch throws and nothing runs.
+// upstream GitHub Pages serves (and cross-checked against the
+// dkaraush/tinyasr git blobs). Every fetch — network or Cache
+// Storage — is checked against its pin before the bytes are used;
+// a mismatch throws and nothing runs.
 export const ASR_PINS = {
   'tinyasr-relaxed.wasm': '02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d',
   'tinyasr.wasm': 'feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7',

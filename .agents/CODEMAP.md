@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 76 modules (v2.79.0). Total LOC 69228. Do not hand-edit.
+> Generated from 76 modules (v2.79.0). Total LOC 69227. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -48,7 +48,7 @@
 | calendar-pure | 717 | - |  | batch-import.js,birthdays.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,frequency-rule.js,groups.js,habits.js,main.js,todos.js,utils.js,welcome.js | - |
 | chess | 693 | - |  | games.js,group-chess.js,group-games.js | - |
 | delegation | 692 | - |  | - | window:1 |
-| asr | 681 | - |  | flashcards.js | window:1 |
+| asr | 680 | - |  | flashcards.js | window:1 |
 | sections-pure | 617 | flashcard_decks |  | calendar.js,flashcards.js,groups.js,habits.js,lists.js,todos.js,utils.js | - |
 | tarot | 611 | - |  | games.js,group-games.js,group-tarot.js | - |
 | demo-chooser | 605 | - | calendar-pure,habits,i18n,icons,llm-services,pao-pure | flashcards.js,main.js | - |

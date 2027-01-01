@@ -1,15 +1,18 @@
 // ── Text-to-speech for the full-audio run-through ──
-// The engine behind the scene run-through's cue lines: the
-// device's own speech synthesis (the Web Speech API's
-// speechSynthesis), nothing downloaded, nothing sent anywhere —
-// the text is handed to the operating system's voices. This
-// module is deliberately the ONLY place that touches
-// speechSynthesis: a future engine (NeuTTS) replaces these
-// internals behind the same surface — speakTtsLine / cancelTts /
-// setTtsRate / getTtsRate / assignTtsRoles — and the session
-// machine in flashcards.js never learns which engine spoke.
+// The engines behind the scene run-through's cue lines. The
+// default is the device's own speech synthesis (the Web
+// Speech API's speechSynthesis): nothing downloaded, nothing
+// sent anywhere — the text is handed to the operating
+// system's voices. The alternative is Pocket TTS
+// (js/tts-pocket.js): a small neural model downloaded once
+// and run entirely on-device, chosen per user in the run's
+// engine control and dispatched from here — this module is
+// the only place that knows which engine speaks, and the
+// session machine in flashcards.js consumes the same surface
+// either way: speakTtsLine / cancelTts / setTtsRate /
+// getTtsRate / assignTtsRoles.
 //
-// iOS Safari realities this module absorbs: synthesis only
+// iOS Safari realities the native path absorbs: synthesis only
 // makes sound when a speak() has happened inside a user
 // gesture (see primeTts — the caller primes synchronously in
 // its tap handler, before any await), and an utterance's end
@@ -31,6 +34,52 @@
 
 export const TTS_RATES = [0.75, 1, 1.25, 1.5];
 const TTS_RATE_KEY = 'delaclaw-tts-rate';
+
+// The synthesis engine: 'native' (the device's voices) or
+// 'pocket' (the downloaded on-device model). Persisted, so
+// the choice survives sessions; the default is native —
+// Pocket is an opt-in the user evaluates deliberately.
+export const TTS_ENGINES = ['native', 'pocket'];
+const TTS_ENGINE_KEY = 'delaclaw-tts-engine';
+let _engine = null;
+
+export function getTtsEngine() {
+  if (_engine == null) {
+    let v = null;
+    try { v = globalThis.localStorage?.getItem(TTS_ENGINE_KEY); } catch { /* storage unavailable: native for this session */ }
+    _engine = TTS_ENGINES.includes(v) ? v : 'native';
+  }
+  return _engine;
+}
+
+export function setTtsEngine(engine) {
+  if (TTS_ENGINES.includes(engine)) {
+    _engine = engine;
+    try { globalThis.localStorage?.setItem(TTS_ENGINE_KEY, engine); } catch { /* storage unavailable: the choice still applies to this session */ }
+  }
+  return getTtsEngine();
+}
+
+// The Pocket module, lazy-loaded on first need (its engine
+// is a worker + a downloaded model; the native path must
+// never pay for it). The sync handle lets cancel/prime —
+// which cannot await — reach an already-loaded module.
+let _pocketModulePromise = null;
+let _pocketModuleSync = null;
+
+export function loadPocketModule() {
+  if (!_pocketModulePromise) {
+    _pocketModulePromise = import('./tts-pocket.js').then(m => { _pocketModuleSync = m; return m; });
+  }
+  return _pocketModulePromise;
+}
+
+// Warm the Pocket module up while the session renders, so a
+// Start tap with Pocket selected can prime its AudioContext
+// synchronously (see primeTts). Fire and forget.
+export function preloadPocket() {
+  if (getTtsEngine() === 'pocket') loadPocketModule().catch(() => { /* the speak path retries the load */ });
+}
 // Pitch spread for roles sharing one (or the default) voice:
 // the first role keeps the natural pitch, the others cycle
 // through fixed offsets so consecutive characters sound apart.
@@ -156,6 +205,7 @@ function roleVoice(roleKey) {
 let _current = null;
 
 export function cancelTts() {
+  if (_pocketModuleSync) { try { _pocketModuleSync.cancelPocket(); } catch { /* the native settle below is independent */ } }
   if (_current) {
     const rec = _current;
     _current = null;
@@ -191,6 +241,15 @@ function resumeIfPaused(s) {
 // without the restriction nothing is lost but the blip.
 let _primed = false;
 export function primeTts() {
+  // Pocket's unlock is its AudioContext, created/resumed in
+  // this same tap (see js/tts-pocket.js). The module is
+  // preloaded while the session renders; if it somehow has
+  // not landed yet, the load is kicked off and the speak
+  // path's own resume is the fallback.
+  if (getTtsEngine() === 'pocket') {
+    if (_pocketModuleSync) _pocketModuleSync.primePocket();
+    else loadPocketModule().then(m => m.primePocket()).catch(() => { /* the speak path surfaces real failures */ });
+  }
   if (_primed) return;
   const s = synth();
   if (!s || typeof s.speak !== 'function' || typeof globalThis.SpeechSynthesisUtterance === 'undefined') return;
@@ -218,11 +277,33 @@ export function ttsWatchdogMs(text, rate) {
   return Math.max(3000, Math.round((len / (13 * r)) * 1000 * 2.5) + 2000);
 }
 
+// Speak one line with the Pocket engine: the assignment is
+// (re)declared against the roles this module already holds,
+// then the Pocket module speaks with the run's current rate.
+// A load or synthesis failure names itself through onError
+// and resolves — the cue is skipped, never wedged.
+async function speakPocketLine(text, { lang, roleKey, onError } = {}) {
+  let mod;
+  try {
+    mod = await loadPocketModule();
+  } catch (err) {
+    if (typeof onError === 'function') {
+      try { onError((err && err.name) || 'pocket-load-failed'); } catch { /* a diagnostic must never break the speak */ }
+    }
+    return;
+  }
+  mod.assignPocketRoles(_roleOrder, _roleLang || lang);
+  await mod.speakPocketLine(text, { lang, roleKey, rate: getTtsRate(), onError });
+}
+
 // Speak one line and resolve when it ends (or is cancelled, or
 // when no synthesis exists at all — a cueless device must not
 // stall the run). A new call supersedes the utterance in
-// flight: its promise resolves as if it had ended.
+// flight: its promise resolves as if it had ended. With the
+// Pocket engine selected the line goes to js/tts-pocket.js
+// instead; the contract is the same.
 export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) {
+  if (getTtsEngine() === 'pocket') return speakPocketLine(text, { lang, roleKey, onError });
   return new Promise(resolve => {
     // Supersede the utterance in flight, if any. With nothing
     // in flight there is nothing to cancel — and on iOS a
@@ -305,5 +386,5 @@ export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) 
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, setTtsRate, getTtsRate, assignTtsRoles, ttsIsSpeaking };
+  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, setTtsRate, getTtsRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
 }

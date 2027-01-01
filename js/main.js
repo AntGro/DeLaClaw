@@ -652,7 +652,15 @@ document.addEventListener('DOMContentLoaded', () => {
   initScrollEdgeShadows();
   // Touch-first layout: row actions collapse to two primary + kebab menu.
   document.documentElement.classList.toggle('touch', isTouchDevice());
-  // Wrap all save/add/submit actions with guard() to prevent double-fire
+  // Wrap all save/add/submit actions with guard() to prevent double-fire.
+  // Deliberately NOT wrapped: audioRunSetEngine and audioRunSetRate —
+  // guard() strips a trailing BUTTON argument (it treats it as the
+  // visual-feedback trigger), and both functions read their value from
+  // that element's data-* attributes, so a wrapped call would arrive
+  // with no element and silently do nothing. The one state-changing
+  // step the engine switch can start — the Pocket model download —
+  // runs through the confirm modal, whose executeConfirmAction IS
+  // wrapped below.
   const guardedNames = [
     'saveNewBirthday', 'saveEditBirthday', 'removeAvatar',
     'saveNewEvent', 'saveEditEvent',

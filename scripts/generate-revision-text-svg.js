@@ -234,6 +234,8 @@ function buildModel(input) {
     speak: S('text_revision.speak_line'),
     speakOne: S('text_revision.speak_one_line'),
     audioRun: S('text_revision.audio_run_start'),
+    audioEngineNative: S('text_revision.audio_engine_native'),
+    audioEnginePocket: S('text_revision.audio_engine_pocket'),
     beginningLabel: S('text_revision.beginning'),
   };
 }
@@ -655,12 +657,33 @@ function renderTextRevisionSvg(input, opts = {}) {
   // run (play icon) for a scene session. It stays under the hint
   // in every session state. A scene session's per-line Speak
   // rows sit under the role's own blocks (painted with the lines).
+  // A scene session also carries the TTS engine segmented
+  // control flush right of the run button (Native active by
+  // default): an inline-flex group, border + radius 8, segments
+  // surface2 with the active one surface + bold, 7px/10px
+  // padding at the same 0.82rem. The section centres the whole
+  // row as one group.
   {
     const label = model.sceneMode ? model.audioRun : model.speak;
     const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
-    const btnX = (W - btnW) / 2, btnY = y + hintRows.length * 15 + 14;
+    let segW = 0, seg1W = 0, seg2W = 0;
+    if (model.sceneMode) {
+      seg1W = textWidth(model.audioEngineNative, 13.12, 700) + 20;
+      seg2W = textWidth(model.audioEnginePocket, 13.12, 400) + 20;
+      segW = seg1W + seg2W;
+    }
+    const btnX = (W - btnW - segW) / 2, btnY = y + hintRows.length * 15 + 14;
     const iconX = btnX + 14, textX = iconX + 16 + 8;
     endHtml += `\n${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg(model.sceneMode ? 'play' : 'mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
+    if (model.sceneMode) {
+      const segX = btnX + btnW, r = 8;
+      const segActive = `M ${r1(segX + r)} ${r1(btnY)} H ${r1(segX + seg1W)} V ${r1(btnY + btnH)} H ${r1(segX + r)} A ${r} ${r} 0 0 1 ${r1(segX)} ${r1(btnY + btnH - r)} V ${r1(btnY + r)} A ${r} ${r} 0 0 1 ${r1(segX + r)} ${r1(btnY)} Z`;
+      endHtml += `\n${pathEl(roundRect(segX, btnY, segW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
+        + `\n${pathEl(segActive, T.surface)}`
+        + `\n${pathEl(`M ${r1(segX + seg1W)} ${r1(btnY)} V ${r1(btnY + btnH)}`, 'none', `stroke="${T.border}"`)}`
+        + `\n${textEl(segX + seg1W / 2, baseline(btnY, btnH, 13.12), model.audioEngineNative, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
+        + `\n${textEl(segX + seg1W + seg2W / 2, baseline(btnY, btnH, 13.12), model.audioEnginePocket, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
+    }
   }
   blocks.push({ html: endHtml, diffsBefore: diffs.length });
 

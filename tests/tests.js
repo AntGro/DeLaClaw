@@ -8652,6 +8652,133 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the bar class and the end-of-scroll padding are synced with the run state');
     });
 
+    test('pocket tts: engine selection persists, defaults to native, and dispatch never wedges a cue', async () => {
+      const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
+      const store = {};
+      const savedStorage = globalThis.localStorage;
+      const savedFetch = globalThis.fetch;
+      globalThis.localStorage = {
+        getItem: k => (k in store ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v); },
+      };
+      try {
+        // The storage round-trip happens in one synchronous
+        // block: the suite runs async tests concurrently, and
+        // no other test can swap the localStorage global in
+        // between (the same discipline as the rate test above).
+        assert(tts.getTtsEngine() === 'native', 'the engine defaults to the device voices');
+        assert(tts.setTtsEngine('pocket') === 'pocket' && tts.getTtsEngine() === 'pocket', 'the Pocket engine can be selected');
+        assert(store['delaclaw-tts-engine'] === 'pocket', 'the engine choice is remembered in localStorage');
+        assert(tts.setTtsEngine('bogus') === 'pocket', 'an unknown engine is refused, the current one stands');
+        assert(tts.setTtsEngine('native') === 'native' && store['delaclaw-tts-engine'] === 'native',
+          'switching back to native is remembered too');
+        // Dispatch: with Pocket selected and every asset route
+        // failing, the cue still resolves and the failure names
+        // itself through onError — the run skips the cue instead
+        // of hanging on the engine.
+        tts.setTtsEngine('pocket');
+        globalThis.fetch = async () => { throw new Error('offline-for-test'); };
+        let errName = null;
+        await tts.speakTtsLine('Bonjour le monde.', { lang: 'fr', roleKey: 'A', onError: (n) => { errName = n; } });
+        assert(typeof errName === 'string' && errName.length > 0, 'a Pocket failure surfaces an error name through onError');
+      } finally {
+        globalThis.localStorage = savedStorage;
+        globalThis.fetch = savedFetch;
+        tts.setTtsEngine('native');
+      }
+    });
+
+    test('pocket tts: role assignment from the real preset lists, pins fail closed, text pipeline parity', async () => {
+      const pocket = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href);
+      const fr = pocket.pocketRoleAssignment(['A', 'B', 'C'], 'fr');
+      assert(fr.get('A').voice === 'estelle' && fr.get('B').voice === 'estelle' && fr.get('C').voice === 'estelle',
+        'French roles all take estelle, the one French preset voice');
+      assert(fr.get('A').factor === 1 && fr.get('B').factor !== 1 && fr.get('C').factor !== 1 && fr.get('B').factor !== fr.get('C').factor,
+        'roles sharing the single French voice differ by the rate cycle');
+      const en = pocket.pocketRoleAssignment(['A', 'B', 'C', 'D', 'E'], 'en');
+      assert([en.get('A').voice, en.get('B').voice, en.get('C').voice, en.get('D').voice].join(',') === 'alba,jane,george,michael',
+        'English roles take the four preset voices round-robin');
+      assert(en.get('E').voice === 'alba' && en.get('E').factor === 1, 'a fifth English role wraps to the first voice at factor 1');
+      const es = pocket.pocketRoleAssignment(['A', 'B'], 'es');
+      assert(es.get('A').voice === 'lola' && es.get('B').voice === 'lola' && es.get('B').factor !== 1,
+        'Spanish roles share lola with the rate spread');
+      assert(pocket.pocketLangFor('de').code === 'fr', 'an unknown language resolves to the French bundle, like the ASR packs');
+      assert(pocket.pocketLangFiles('fr').includes('french/voices/estelle.bin')
+        && pocket.pocketLangFiles('en').length === 10 && pocket.pocketLangFiles('es').length === 7,
+        'each language ships its model files plus every preset voice');
+      assert(pocket.pocketDownloadMb('fr', true) >= 100 && pocket.pocketDownloadMb('fr', false) > pocket.pocketDownloadMb('fr', true),
+        'the confirm size counts the language model, plus the shared runtime only when it is missing');
+      // Pins: the hash helper is exact, and verification fails
+      // closed — wrong bytes, and paths with no pin at all.
+      const nodeCrypto = await import('node:crypto');
+      const hello = new TextEncoder().encode('hello').buffer;
+      assert((await pocket.sha256Hex(hello)) === nodeCrypto.createHash('sha256').update(new Uint8Array(hello)).digest('hex'),
+        'sha256Hex matches the platform digest');
+      assert((await pocket.verifyPocketPin('french/tokenizer.json', hello)) === false, 'bytes that differ from the pin are refused');
+      assert((await pocket.verifyPocketPin('french/nope.bin', hello)) === false, 'a path with no pin is never genuine');
+      assert(Object.keys(pocket.POCKET_PINS).length === pocket.pocketLangFiles('fr').length + pocket.pocketLangFiles('en').length + pocket.pocketLangFiles('es').length + 2,
+        'every language file and both runtime files carry a pin');
+      // Tokenizer: a synthetic vocabulary exercises the unigram
+      // lattice, the dummy prefix and the byte fallback.
+      const tok = pocket.createPocketTokenizer({ add_dummy_prefix: true, pieces: [
+        ['<unk>', 0, 2], ['<s>', 0, 3], ['</s>', 0, 3], ['<pad>', 0, 3], ['<0x4B>', 0, 6],
+        ['▁', -2.7, 1], ['a', -3, 1], ['▁a', -2, 1], ['b', -3.5, 1], ['ab', -4, 1],
+      ] });
+      assert(JSON.stringify(tok.encode('a b')) === JSON.stringify([7, 5, 8]), 'the best-scoring segmentation wins');
+      assert(tok.decode(tok.encode('a b')) === ' a b', 'decode round-trips through the space marker');
+      assert(JSON.stringify(tok.encode('K')) === JSON.stringify([5, 4]), 'an uncovered character falls back to its byte piece');
+      // Text preparation follows each language's rules.
+      const [frPrep, frGuess] = pocket.preparePocketText('bonjour; ça va', pocket.POCKET_TEXT_RULES.fr);
+      assert(frPrep === 'Bonjour, ça va.' && frGuess === 3, 'French: capitalised, semicolon softened, terminal period added, short line guesses 3 tail frames');
+      const [esPrep] = pocket.preparePocketText('¿cómo estás', pocket.POCKET_TEXT_RULES.es);
+      assert(esPrep === 'Cómo estás.', 'Spanish: the inverted mark is dropped and the line capitalised and closed');
+      // Worker parity: the worker carries its own copies of the
+      // text functions; they must agree with this module's.
+      let wsrc = pocket.POCKET_WORKER_SRC.replace(/import \* as ort from .*;/, 'const ort = { env: { wasm: {} } };');
+      wsrc = wsrc.replace(/self\.onmessage = [\s\S]*$/, '');
+      const w = new Function(wsrc + '; return { wPrepare, wCreateTokenizer, wSplitChunks };')();
+      for (const lang of ['fr', 'en', 'es']) {
+        for (const sample of ['bonjour; ça va', 'Hello world, this is a test. And another one!', 'El precio es de 822,95 euros, gracias.']) {
+          assert(JSON.stringify(w.wPrepare(sample, pocket.POCKET_TEXT_RULES[lang])) === JSON.stringify(pocket.preparePocketText(sample, pocket.POCKET_TEXT_RULES[lang])),
+            `worker and module prepare ${lang} text identically`);
+        }
+      }
+      const wtok = w.wCreateTokenizer({ add_dummy_prefix: true, pieces: [
+        ['<unk>', 0, 2], ['<s>', 0, 3], ['</s>', 0, 3], ['<pad>', 0, 3], ['<0x4B>', 0, 6],
+        ['▁', -2.7, 1], ['a', -3, 1], ['▁a', -2, 1], ['b', -3.5, 1], ['ab', -4, 1],
+      ] });
+      assert(JSON.stringify(wtok.encode('a b K')) === JSON.stringify(tok.encode('a b K')), 'worker and module tokenize identically');
+      assert(JSON.stringify(w.wSplitChunks('a b. a b.', pocket.POCKET_TEXT_RULES.en, wtok, 50)) === JSON.stringify(pocket.splitPocketChunks('a b. a b.', pocket.POCKET_TEXT_RULES.en, tok, 50)),
+        'worker and module chunk identically');
+    });
+
+    test('pocket tts integration: engine control, confirm gating, precache, CSP', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('data-action="tr-audio-engine"') && flashJs.includes('window.audioRunSetEngine'),
+        'the engine segmented control renders in the run section and is delegation-driven');
+      assert(flashJs.includes('promptPocketDownload') && flashJs.includes('pocketAssetsCached'),
+        'selecting Pocket is gated on the model being cached, else the first-use confirm runs');
+      assert(flashJs.includes("tts.getTtsEngine() === 'pocket'") && flashJs.includes('pocket_download_msg'),
+        'a run start with Pocket selected but not downloaded hands off to the download confirm instead of starting');
+      const del = jsFiles['delegation.js'];
+      assert(del.includes(`case 'tr-audio-engine':`) && del.includes(`'tr-audio-engine': 1`),
+        'delegation routes the engine switch and keeps it available in read-only sessions');
+      const guardedBlock = (jsFiles['main.js'].match(/const guardedNames = \[[\s\S]*?\];/) || [''])[0];
+      assert(!guardedBlock.includes("'audioRunSetEngine'") && guardedBlock.includes("'executeConfirmAction'"),
+        'the engine switch is NOT guard()-wrapped (the wrapper strips the button element carrying data-engine, so a wrapped switch could never fire); the download it can trigger stays protected by the guarded confirm execute');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['audio_engine_native', 'audio_engine_pocket', 'pocket_download_title', 'pocket_download_msg', 'pocket_downloading', 'pocket_downloading_progress', 'pocket_download_failed']) {
+        assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
+      }
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/tts-pocket.js'"), 'the Pocket module is precached');
+      const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf-8');
+      assert(indexHtml.includes('https://huggingface.co') && indexHtml.includes('https://cdn.jsdelivr.net'),
+        'the CSP allows fetching the pinned Pocket assets (connect-src only; script-src is untouched)');
+      assert(jsFiles['tts.js'].includes("TTS_ENGINE_KEY = 'delaclaw-tts-engine'") && jsFiles['tts.js'].includes("import('./tts-pocket.js')"),
+        'the engine choice persists under its own key and the Pocket module stays lazy-loaded from the dispatcher');
+    });
+
     test('chunk progress invalidated on any chunking-input change', async () => {
       const { isTextChunkingStale, sceneSpeakersEqual } =
         await import(pathToFileURL(path.join(JS_DIR, 'scene-parse.js')).href);

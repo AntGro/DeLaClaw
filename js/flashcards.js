@@ -5019,8 +5019,19 @@ function setAudioStatus(text) {
   syncAudioBar(); // the status lives in the bar: its height just changed
 }
 
+// The synthesis engine segmented control (device voices /
+// Pocket), shown with the Start button and in the running
+// bar next to the speed ladder. Switching mid-run takes
+// effect from the next cue: each speak reads the engine at
+// call time, never mid-utterance.
+function audioEngineControlHtml() {
+  const engine = _ttsModule ? _ttsModule.getTtsEngine() : 'native';
+  const btn = (id, label) => `<button class="tr-audio-rate${engine === id ? ' active' : ''}" data-action="tr-audio-engine" data-engine="${id}">${label}</button>`;
+  return `<span class="tr-audio-rates">${btn('native', t('text_revision.audio_engine_native'))}${btn('pocket', t('text_revision.audio_engine_pocket'))}</span>`;
+}
+
 function audioRunStartHtml() {
-  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>`;
+  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioEngineControlHtml()}`;
 }
 
 function audioRunClusterHtml() {
@@ -5032,7 +5043,7 @@ function audioRunClusterHtml() {
   const rate = _ttsModule ? _ttsModule.getTtsRate() : 1;
   const rateBtns = rates.map(r =>
     `<button class="tr-audio-rate${r === rate ? ' active' : ''}" data-action="tr-audio-rate" data-rate="${r}">${r}×</button>`).join('');
-  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span><span class="tr-audio-rates">${rateBtns}</span>`;
+  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span><span class="tr-audio-rates">${rateBtns}</span>${audioEngineControlHtml()}`;
 }
 
 function renderAudioControls() {
@@ -5041,7 +5052,16 @@ function renderAudioControls() {
   // Warm the TTS module up while the session is being set up,
   // so it is already loaded when the Start tap lands and the
   // tap can prime synthesis synchronously (see startAudioRun).
-  loadTtsModule().catch(() => { /* the start tap retries the load */ });
+  // The first render lands before the module: re-render once
+  // when it arrives so the engine control shows the stored
+  // choice, and warm the Pocket module when it is selected.
+  const wasLoaded = !!_ttsModule;
+  loadTtsModule().catch(() => { /* the start tap retries the load */ }).then(() => {
+    if (!wasLoaded && _ttsModule) {
+      _ttsModule.preloadPocket();
+      renderAudioControls();
+    }
+  });
   wrap.innerHTML = _audioRunState ? audioRunClusterHtml() : audioRunStartHtml();
   syncAudioStartVisibility();
   syncAudioBar();
@@ -5318,6 +5338,18 @@ window.startAudioRun = async function() {
     if (_audioRunState) return; // a second start landed while the module loaded
   }
   const tts = _ttsModule;
+  // Pocket selected but its model not on the device yet:
+  // the run does not start over a missing engine — the
+  // first-use download confirm runs instead and the user
+  // starts the run again once it lands (the same hand-off
+  // the ASR 'listen' step makes to its own confirm flow).
+  if (tts.getTtsEngine() === 'pocket') {
+    const pocket = await tts.loadPocketModule();
+    if (_audioRunState) return; // a second start landed while the module loaded
+    let ready = false;
+    try { ready = await pocket.pocketAssetsCached(asrSessionLang()); } catch { ready = false; }
+    if (!ready) { promptPocketDownload(pocket, asrSessionLang(), null); return; }
+  }
   // The text's roles, in scene order, for the voice assignment.
   const roles = [];
   for (const s of steps) {
@@ -5354,6 +5386,70 @@ window.audioRunSetRate = async function(el) {
   const tts = await loadTtsModule();
   tts.setTtsRate(rate); // subsequent cues (and beats) pick it up
   renderAudioControls();
+};
+
+// First use of the Pocket engine for a language: its
+// one-time download gets its own confirm, naming the
+// language and its size — the ASR download pattern. The
+// confirm's execute path is guard()-wrapped in main.js, so
+// a double tap cannot start two downloads. onDone runs only
+// after the model is on the device.
+function promptPocketDownload(pocket, lang, onDone) {
+  (async () => {
+    let mb;
+    try { mb = pocket.pocketDownloadMb(lang, await pocket.pocketRuntimeCached()); }
+    catch { mb = pocket.pocketDownloadMb(lang, false); }
+    showConfirmAction(
+      t('text_revision.pocket_download_title'),
+      t('text_revision.pocket_download_msg', t('text_revision.asr_lang_' + lang), mb),
+      async () => {
+        setAudioStatus(t('text_revision.pocket_downloading'));
+        try {
+          await pocket.downloadPocketAssets(lang, (done, total) => {
+            setAudioStatus(t('text_revision.pocket_downloading_progress', Math.round(done / 1048576), Math.round(total / 1048576)));
+          });
+          setAudioStatus('');
+          if (onDone) onDone();
+        } catch {
+          setAudioStatus(t('text_revision.pocket_download_failed'));
+        }
+        renderAudioControls();
+      },
+      null,
+      { variant: 'neutral', btnText: t('text_revision.speak_download_btn'), iconSvg: lucideIcon('download', 28), btnIconSvg: lucideIcon('download', 15, 'currentColor'), cancelLabel: t('common.cancel') });
+  })();
+}
+
+// Engine switches are not guard()-wrapped (the wrapper would
+// strip the button element this reads data-engine from — see
+// main.js), so concurrent taps are sequenced here instead: a
+// switch that resumes after a newer one has started drops
+// itself, and a stale download confirm never flips the engine
+// back after the user has since chosen the other one.
+let _engineSwitchSeq = 0;
+
+window.audioRunSetEngine = async function(el) {
+  const engine = el && el.dataset ? el.dataset.engine : null;
+  const seq = ++_engineSwitchSeq;
+  const tts = await loadTtsModule();
+  if (seq !== _engineSwitchSeq) return; // superseded while loading
+  if (!tts.TTS_ENGINES.includes(engine) || tts.getTtsEngine() === engine) { renderAudioControls(); return; }
+  if (engine === 'native') { tts.setTtsEngine('native'); renderAudioControls(); return; }
+  // Pocket takes effect only once its model is on the
+  // device for this session's language: cached already →
+  // switch now; otherwise the first-use confirm decides,
+  // and cancelling it keeps the native engine.
+  const pocket = await tts.loadPocketModule();
+  if (seq !== _engineSwitchSeq) return; // superseded while loading
+  const lang = asrSessionLang();
+  let ready = false;
+  try { ready = await pocket.pocketAssetsCached(lang); } catch { ready = false; }
+  if (seq !== _engineSwitchSeq) return; // superseded while checking
+  if (ready) { tts.setTtsEngine('pocket'); tts.preloadPocket(); renderAudioControls(); return; }
+  promptPocketDownload(pocket, lang, () => {
+    if (seq !== _engineSwitchSeq) { renderAudioControls(); return; }
+    tts.setTtsEngine('pocket'); tts.preloadPocket(); renderAudioControls();
+  });
 };
 
 // Progress bar for text revision: fills as blocks are revealed.

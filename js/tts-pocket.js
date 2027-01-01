@@ -50,13 +50,16 @@
 // invariant: bytes from any source that do not match never
 // run, wherever they were fetched from.
 const POCKET_HOST = 'https://antgro.github.io/delaclaw-asr-assets/pocket/';
-const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v2';
+const POCKET_CACHE_NAME = 'delaclaw-pocket-tts-v3';
 
 // DeLaClaw language code → bundle folder + preset voices, in
-// assignment order. French and Spanish ship a single preset
-// voice each (estelle, lola); English ships four.
+// assignment order. Spanish ships a single preset voice
+// (lola); English ships four. French ships nine: estelle plus
+// eight voices converted from Kyutai's gated-repo French
+// embeddings, ordered as an F0 ladder alternating extremes so
+// consecutive scene roles contrast most.
 export const POCKET_LANGS = {
-  fr: { folder: 'french', voices: ['estelle'] },
+  fr: { folder: 'french', voices: ['estelle', 'charles', 'anna', 'paul', 'jane', 'daan', 'fantine', 'eponine', 'vera'] },
   en: { folder: 'english', voices: ['alba', 'jane', 'george', 'michael'] },
   es: { folder: 'spanish', voices: ['lola'] },
 };
@@ -81,6 +84,14 @@ export const POCKET_SIZES = {
   'french/mimi_init.bin': 2157988,
   'french/tokenizer.json': 91605,
   'french/voices/estelle.bin': 3784724,
+  'french/voices/charles.bin': 3096596,
+  'french/voices/anna.bin': 3809300,
+  'french/voices/paul.bin': 3416084,
+  'french/voices/jane.bin': 3661844,
+  'french/voices/daan.bin': 1941524,
+  'french/voices/fantine.bin': 3219476,
+  'french/voices/eponine.bin': 3465236,
+  'french/voices/vera.bin': 3342356,
   'english/text_conditioner.onnx': 4097581,
   'english/flow_lm_main.onnx': 76528630,
   'english/flow_lm_flow.onnx': 10059573,
@@ -114,6 +125,14 @@ export const POCKET_PINS = {
   'french/mimi_init.bin': 'd8e6e57a0a6b306bcc53bc15ba26a27fdaa0f5e715c7d29a3077f0337d187b8f',
   'french/tokenizer.json': '39a8db2252a46ffcdca6867cf6d284066ffcd063c46e9d1a2e4e4445309414f0',
   'french/voices/estelle.bin': 'cc7bd53d6e39d0e18c64a8b0ca463af8c6d6669f98158f3839677ea73a1640ec',
+  'french/voices/charles.bin': '72b04fb6fea3b3842b18bd2686490345169a67d8da9e17ef9d1a8a2b71df735f',
+  'french/voices/anna.bin': '65b05c5e7670311c7c60ad2b5070a71e22034ce5bdfdb50744f5daea78d024a2',
+  'french/voices/paul.bin': 'cdbe5a0ff62ae28cf522120104669c2bc8e86ac7d33418fe0dba4938964b9ec6',
+  'french/voices/jane.bin': 'b54b8040e665e768303907f3aa874c1f0e34a37188771f1467e7094260a84db7',
+  'french/voices/daan.bin': '5ace265aed107ced6ca9582f4dd5d8257b56c700eefde905bbcb2ef884fd0aab',
+  'french/voices/fantine.bin': 'b2c4389afe805407adcf4872b340c97c1da3e98b1cd2d37bba91380e17ee1614',
+  'french/voices/eponine.bin': '550490fd717b7ee712c866af0f665ea15f92c41dc09b600c6e6d050684460327',
+  'french/voices/vera.bin': '0754d8b5d601b7c34a215d3fa86a46c70c6fb86161fb08e92ec35df0c07e52c8',
   'english/text_conditioner.onnx': 'b924847babead837bdc9f04831341b38fba6ba028ffc3d465176260ec488f3c6',
   'english/flow_lm_main.onnx': 'cbad0af944d0207ab0ef3dfbc34f4f1545bae85947fd8b5fa1af8bdc8b5b2d62',
   'english/flow_lm_flow.onnx': '6e0b318c55c16ec5e7425f63a67ea439c3891e2d94df04c25e4dd5f07d545e75',

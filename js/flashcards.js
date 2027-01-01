@@ -4470,11 +4470,87 @@ function updateStopButton() {
 // language is the session text's own language (its `language`
 // field, French by default): it picks the model pack and the
 // transcription language, captured into _asrLang at the Speak tap.
+// While a target records, a streaming session transcribes live in
+// the status line, and when the decoded words cover the target's
+// line and then hold still for a short silence, the recording
+// stops by itself through the Stop path below (see Auto-stop).
 let _asrModule = null;
 let _asrState = 'idle'; // idle | loading | recording | processing
 let _asrTarget = null; // null = whole session; otherwise a line idx
 let _asrPaused = false;
 let _asrLang = 'fr'; // the session text's language, captured at Speak tap
+
+// ── Auto-stop ──
+// While a recording runs, the engine's streaming session reports
+// the live transcript as it is decoded. When the decoded words have
+// covered the target's expected line (asrAutoStopCheck) and then
+// stay unchanged for a short silence window, the recording stops by
+// itself, through the exact path a Stop tap takes. The window
+// restarts whenever the decoded token stream moves — new speech,
+// or a re-decode that changes the words — and a pause suspends the
+// detector outright. It fires at most once per recording; speech
+// that never covers the line simply never fires, and the four
+// manual controls behave exactly as before.
+const ASR_AUTO_STOP_SILENCE_MS = 600;
+let _asrAutoTimer = null; // pending silence-confirmation timer
+let _asrAutoPassKey = ''; // canonical decoded-token signature the pending confirmation is for
+let _asrAutoHeard = []; // latest decoded tokens, for the fire-time re-check
+let _asrAutoFired = false; // auto-stop fires at most once per recording
+let _asrExpectedTokens = []; // the active target's expected tokens, captured at record start
+
+function clearAsrAutoPending() {
+  if (_asrAutoTimer) { clearTimeout(_asrAutoTimer); _asrAutoTimer = null; }
+  _asrAutoPassKey = '';
+}
+
+function resetAsrAuto() {
+  clearAsrAutoPending();
+  _asrAutoHeard = [];
+  _asrAutoFired = false;
+  _asrExpectedTokens = [];
+}
+
+// Run the end-of-line check against the latest decoded tokens and
+// (re)arm the silence confirmation. Called on every live partial
+// and on resume, with the tokens that partial carried.
+function evaluateAsrAuto(heardTokens) {
+  if (_asrState !== 'recording' || _asrPaused || _asrAutoFired || !_asrModule) return;
+  if (!_asrExpectedTokens.length) return;
+  _asrAutoHeard = heardTokens;
+  const key = _asrModule.mergeAsrNumbers(heardTokens).map(tok => tok.n).join(' ');
+  if (key !== _asrAutoPassKey) {
+    // The decoded stream moved: any pending confirmation restarts.
+    clearAsrAutoPending();
+    _asrAutoPassKey = key;
+  }
+  if (_asrAutoTimer) return; // a confirmation for this exact stream is already counting
+  if (!_asrModule.asrAutoStopCheck(_asrExpectedTokens, heardTokens)) return;
+  const passKey = key;
+  _asrAutoTimer = setTimeout(() => {
+    _asrAutoTimer = null;
+    if (_asrState !== 'recording' || _asrPaused || _asrAutoFired) return;
+    if (_asrAutoPassKey !== passKey) return; // the stream moved during the window
+    if (!_asrModule.asrAutoStopCheck(_asrExpectedTokens, _asrAutoHeard)) return;
+    _asrAutoFired = true;
+    stopSpeakAndScore();
+  }, ASR_AUTO_STOP_SILENCE_MS);
+}
+
+// A live partial transcript from the streaming session: it fills
+// the status line as the user speaks, and feeds the auto-stop
+// detector. Raw recognizer text — setAsrStatus writes it with
+// textContent, never as HTML.
+function onAsrPartial(text) {
+  if (_asrState !== 'recording' || _asrPaused || !_asrModule) return;
+  if (text) setAsrStatus(text);
+  evaluateAsrAuto(_asrModule.asrWordTokens(text));
+}
+
+// The streaming session died mid-take: the recording continues on
+// the buffered file path, only the detector disarms.
+function onAsrStreamError() {
+  clearAsrAutoPending();
+}
 
 async function loadAsrModule() {
   if (!_asrModule) _asrModule = await import('./asr.js');
@@ -4683,11 +4759,19 @@ async function loadAsrEngineAndRecord(asr) {
       if (total > 0) setAsrStatus(t('text_revision.speak_downloading', (got / 1e6).toFixed(1), (total / 1e6).toFixed(1)));
     });
     setAsrStatus(t('text_revision.speak_starting'));
+    resetAsrAuto();
+    _asrExpectedTokens = asr.asrWordTokens(asrTargetText());
+    // The streaming session opens before the mic so no first words
+    // are lost to it; if it cannot open, the recording runs on the
+    // buffered file path alone, exactly as before streaming existed.
+    await asr.beginAsrStreaming(_asrLang, onAsrPartial, onAsrStreamError);
     await asr.startAsrRecording();
     _asrState = 'recording';
     renderAsrControls();
     setAsrStatus(t(_asrTarget == null ? 'text_revision.speak_listening' : 'text_revision.speak_listening_one'));
   } catch (e) {
+    asr.cancelAsrRecording(); // also ends a streaming session opened above
+    resetAsrAuto();
     _asrState = 'idle';
     renderAsrControls();
     setAsrStatus(t('text_revision.asr_error'));
@@ -4723,11 +4807,16 @@ async function startSpeakLine(target) {
 // Stop the running recording and score it against the active target.
 // A per-line score also reveals its line with the diff and the
 // preselected state; the session check only fills its result panel.
+// Manual Stop and the auto-stop both land here; the state flips to
+// processing synchronously, before any await, so a double fire (a
+// tap racing the silence timer) can never stop the same take twice.
 async function stopSpeakAndScore() {
-  const asr = await loadAsrModule();
-  const target = _asrTarget;
+  if (_asrState !== 'recording') return;
   _asrState = 'processing';
   _asrPaused = false;
+  clearAsrAutoPending();
+  const asr = await loadAsrModule();
+  const target = _asrTarget;
   renderAsrControls();
   setAsrStatus(t('text_revision.speak_transcribing'));
   try {
@@ -4778,9 +4867,14 @@ window.asrPauseToggle = function() {
     if (!_asrModule.resumeAsrRecording()) return;
     _asrPaused = false;
     setAsrStatus(t(_asrTarget == null ? 'text_revision.speak_listening' : 'text_revision.speak_listening_one'));
+    // The detector resumes with the take: re-run the check on the
+    // words heard so far, so a line that was already complete when
+    // the pause began can still confirm and stop.
+    evaluateAsrAuto(_asrAutoHeard);
   } else {
     if (!_asrModule.pauseAsrRecording()) return;
     _asrPaused = true;
+    clearAsrAutoPending(); // a pause suspends the detector outright
     setAsrStatus(t('text_revision.asr_paused'));
   }
   renderAsrControls();
@@ -4794,6 +4888,7 @@ window.asrStop = function() {
 window.asrCancel = function() {
   if (_asrState !== 'recording') return;
   if (_asrModule) _asrModule.cancelAsrRecording();
+  resetAsrAuto();
   _asrState = 'idle';
   _asrPaused = false;
   setAsrStatus('');
@@ -4806,10 +4901,17 @@ window.asrRestart = async function() {
   const asr = _asrModule;
   asr.cancelAsrRecording();
   _asrPaused = false;
+  resetAsrAuto();
+  _asrExpectedTokens = asr.asrWordTokens(asrTargetText());
   try {
+    // A fresh take gets a fresh streaming session and detector;
+    // beginAsrStreaming first waits out the cancelled session's
+    // teardown, so its final events cannot leak into the new take.
+    await asr.beginAsrStreaming(_asrLang, onAsrPartial, onAsrStreamError);
     await asr.startAsrRecording();
     setAsrStatus(t(_asrTarget == null ? 'text_revision.speak_listening' : 'text_revision.speak_listening_one'));
   } catch (e) {
+    resetAsrAuto();
     _asrState = 'idle';
     setAsrStatus(t('text_revision.asr_error'));
     _asrTarget = null;
@@ -4820,6 +4922,7 @@ window.asrRestart = async function() {
 // Leaving or replacing a session must never leave the microphone open.
 function stopSpeakIfActive() {
   if (_asrModule && _asrModule.asrIsRecording()) _asrModule.cancelAsrRecording();
+  resetAsrAuto();
   _asrState = 'idle';
   _asrTarget = null;
   _asrPaused = false;

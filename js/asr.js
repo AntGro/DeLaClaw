@@ -11,7 +11,10 @@
 // is verified against a pinned SHA-256 before use (see ASR_PINS
 // below): changed bytes fail the load closed instead of running.
 // The dictation language is the text's own language — French,
-// English or Spanish.
+// English or Spanish. While a recording runs, its audio also feeds
+// a streaming session whose live partial transcripts drive the
+// end-of-line auto-stop (asrAutoStopCheck); the score itself always
+// comes from the file decode of the buffered audio.
 // ===================================================================
 
 // ---- Pure scoring (imported by tests; no browser APIs below) ----
@@ -205,6 +208,35 @@ export function scoreAsrTranscript(expected, heard) {
   const ins = ops.filter(o => o.t === 'ins').length;
   const wer = A.length ? Math.round(100 * (sub + del + ins) / A.length) : 0;
   return { ops, ok, total: A.length, sub, del, ins, wer, grade: asrGradeForWer(wer) };
+}
+
+// ---- Auto-stop detector (pure; unit-tested) ----
+// Has the live decoded stream reached the end of the expected line?
+// Both token streams go through the scorer's canonicalisation
+// (normalisation + number-phrase collapse) and its ordered word
+// alignment, so progress is a position in the expected line, never
+// a pattern search: a phrase repeated inside the line cannot fake
+// the end, because hearing its first occurrence only advances the
+// position to that occurrence. Fires only when the alignment has
+// accounted for the whole expected sequence with the final expected
+// token actually spoken — matched, or substituted by a heard word
+// (said wrong is still said) — and the words skipped on the way
+// (deletions) stay within a small budget: jumping straight to the
+// final phrase after skipping the middle must not fire. Extra heard
+// words never block: they are insertions, scored as extras later.
+export function asrAutoStopCheck(expectedTokens, decodedTokens, opts) {
+  const maxDelRatio = opts && typeof opts.maxDelRatio === 'number' ? opts.maxDelRatio : 0.1;
+  const A = mergeAsrNumbers(expectedTokens || []);
+  const B = mergeAsrNumbers(decodedTokens || []);
+  if (!A.length || !B.length) return false;
+  const ops = alignAsrWords(A, B);
+  let del = 0, lastOp = null;
+  for (const o of ops) {
+    if (o.t === 'del') del++;
+    if (o.t !== 'ins') lastOp = o;
+  }
+  if (!lastOp || (lastOp.t !== 'ok' && lastOp.t !== 'sub')) return false;
+  return del <= Math.max(1, Math.floor(A.length * maxDelRatio));
 }
 
 // ---- Engine (browser only; nothing here runs at import time) ----
@@ -437,6 +469,13 @@ let asrWorker = null;
 let readyWaiter = null;
 let loadedWaiter = null;
 let fileJob = null;
+// The live streaming session (see beginAsrStreaming): the words the
+// session has committed, its still-open partial, and the callbacks
+// of the recording that owns it. `ending` marks a teardown in
+// flight: the worker's session-finish events are then swallowed
+// instead of feeding a transcript nobody is listening to anymore.
+let streamState = null;
+let stoppedWaiter = null;
 
 async function openAsrCache() {
   try { return await caches.open(ASR_CACHE_NAME); } catch { return null; }
@@ -511,15 +550,43 @@ async function pickAsrWasm(name) {
   return fetchCached(ASR_WEB + name + '.wasm');
 }
 
+// The text of a word list, joined the way the recognizer writes it
+// (a word carries its own leading space unless it joins the last).
+function asrWordsText(words) {
+  return words.map((w, i) => (i && !w.join ? ' ' : '') + w.text).join('').trim();
+}
+
 function onAsrWorkerMessage(ev) {
   const m = ev.data;
   if (m.type === 'ready') { readyWaiter && readyWaiter.resolve(); readyWaiter = null; }
   else if (m.type === 'loaded') { loadedWaiter && loadedWaiter.resolve(); loadedWaiter = null; }
+  else if (m.type === 'stopped') {
+    if (stoppedWaiter) { stoppedWaiter.resolve(); stoppedWaiter = null; }
+  }
   else if (m.type === 'error') {
     const err = new Error(m.text || 'tinyasr worker error');
     if (readyWaiter) { readyWaiter.reject(err); readyWaiter = null; }
     if (loadedWaiter) { loadedWaiter.reject(err); loadedWaiter = null; }
     if (fileJob) { fileJob.reject(err); fileJob = null; }
+    if (stoppedWaiter) { stoppedWaiter.resolve(); stoppedWaiter = null; }
+    // A streaming session that errors is simply over: the recording
+    // itself continues on the buffered file path, only the live
+    // partials (and with them the auto-stop) stop coming.
+    if (streamState && !streamState.ending) {
+      const s = streamState; streamState = null;
+      if (s.onError) s.onError(err);
+    }
+  } else if (m.type === 'events' && streamState) {
+    if (!streamState.ending) {
+      for (const e of m.ev) {
+        if (e.type === 'commit') { streamState.words.push(...e.words); streamState.open = []; streamState.tail = []; }
+        else if (e.type === 'replace') { streamState.words.splice(0, streamState.words.length, ...e.words); streamState.open = []; streamState.tail = []; }
+        else if (e.type === 'partial') { streamState.open = e.open || []; streamState.tail = e.tail || []; }
+      }
+      if (streamState.onPartial) {
+        streamState.onPartial(asrWordsText([...streamState.words, ...streamState.open, ...streamState.tail]));
+      }
+    }
   } else if (fileJob) {
     if (m.type === 'events') {
       for (const e of m.ev) {
@@ -530,7 +597,7 @@ function onAsrWorkerMessage(ev) {
       fileJob.onProgress && fileJob.onProgress(m.done);
     } else if (m.type === 'filedone') {
       const job = fileJob; fileJob = null;
-      job.resolve(job.words.map((w, i) => (i && !w.join ? ' ' : '') + w.text).join('').trim());
+      job.resolve(asrWordsText(job.words));
     }
   }
 }
@@ -599,6 +666,49 @@ export async function transcribeAsrSamples(samples, lang) {
   });
 }
 
+// ---- Live streaming session ----
+// While a recording runs, the same audio the recorder buffers is
+// also fed to a streaming session in the worker (the library's
+// first pass: partial transcripts as the user speaks, finalized by
+// its VAD into commits). The streaming transcript only drives the
+// live status line and the auto-stop detector — the score always
+// comes from the file decode of the buffered audio, the library's
+// full-context pass. If the session cannot start or dies mid-take,
+// the recording continues exactly as it did before streaming
+// existed; the partials simply stop arriving.
+
+// End the worker's streaming session, if any, and wait (briefly)
+// for its teardown: the session-finish events it posts on the way
+// out must be swallowed by the ending stream, never land in a later
+// session or in a file job. Resolves immediately when no session
+// is live; a wedged worker times out instead of hanging the stop.
+function teardownAsrStream() {
+  if (!streamState) return Promise.resolve();
+  if (streamState.teardown) return streamState.teardown;
+  streamState.ending = true;
+  const done = new Promise(resolve => { stoppedWaiter = { resolve }; });
+  try { if (asrWorker) asrWorker.postMessage({ type: 'stop' }); } catch { /* the timeout below covers a dead worker */ }
+  streamState.teardown = Promise.race([done, new Promise(r => setTimeout(r, 1000))])
+    .then(() => { if (streamState && streamState.ending) streamState = null; });
+  return streamState.teardown;
+}
+
+// Open a streaming session for `lang` (the pack must already be
+// loaded via ensureAsrEngine). onPartial(text) fires whenever the
+// live transcript changes; onError(err) fires if the session dies —
+// the recording is unaffected either way. Resolves false when no
+// session could be opened (no worker, or one is somehow live).
+export async function beginAsrStreaming(lang, onPartial, onError) {
+  if (!asrWorker) return false;
+  await teardownAsrStream();
+  if (streamState) return false;
+  const pack = asrPackForLang(lang);
+  streamState = { words: [], open: [], tail: [], onPartial, onError, ending: false, teardown: null };
+  try { asrWorker.postMessage({ type: 'start', file: pack.file, lang: pack.code }); }
+  catch { streamState = null; return false; }
+  return true;
+}
+
 // ---- Microphone ----
 // The mic at the device's own rate (a 16 kHz AudioContext on a 48 kHz
 // input gives silence on some setups), resampled to 16 kHz in the
@@ -626,8 +736,18 @@ export async function startAsrRecording() {
   const srcNode = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'p');
   // While paused the mic stays open but the audio is dropped, so a
-  // pause leaves no gap (and no trace) in the recording.
-  node.port.onmessage = ev => { if (!rec.paused) chunks.push(ev.data); };
+  // pause leaves no gap (and no trace) in the recording. While a
+  // streaming session is live, each chunk is also fed to it (the
+  // demo's split: a copy stays in the recording buffer for the file
+  // decode, the original is transferred to the worker).
+  node.port.onmessage = ev => {
+    if (rec.paused) return;
+    if (streamState && !streamState.ending && asrWorker) {
+      chunks.push(ev.data.slice());
+      try { asrWorker.postMessage({ type: 'audio', x: ev.data }, [ev.data.buffer]); }
+      catch { /* the buffered copy is safe; the session just misses this chunk */ }
+    } else chunks.push(ev.data);
+  };
   srcNode.connect(node);
   if (ctx.state === 'suspended') await ctx.resume();
   recState = rec;
@@ -658,15 +778,20 @@ function closeAsrMic() {
 export function cancelAsrRecording() {
   closeAsrMic();
   recState = null;
+  teardownAsrStream();
 }
 
 // Stop the recording and transcribe what was said, in the language
-// the session's text is written in.
+// the session's text is written in. The final transcript is the
+// file decode of the buffered audio (the library's full-context
+// pass — the accurate one); the streaming session, if any, is ended
+// first and its transcript is not used for the score.
 export async function stopAsrRecording(lang) {
   if (!recState) return '';
   const { chunks } = recState;
   closeAsrMic();
   recState = null;
+  await teardownAsrStream();
   const n = chunks.reduce((a, c) => a + c.length, 0);
   const all = new Float32Array(n);
   let o = 0;
@@ -675,5 +800,5 @@ export async function stopAsrRecording(lang) {
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, verifyAsrPin, asrPackForLang, asrPackMb };
+  window.DelaclawAsr = { ensureAsrEngine, asrAssetsCached, transcribeAsrSamples, startAsrRecording, stopAsrRecording, cancelAsrRecording, asrIsRecording, pauseAsrRecording, resumeAsrRecording, asrIsPaused, scoreAsrTranscript, asrLineStateForWer, verifyAsrPin, asrPackForLang, asrPackMb, beginAsrStreaming, asrAutoStopCheck };
 }

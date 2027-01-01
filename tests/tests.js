@@ -7937,6 +7937,63 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'pause/resume are safe no-ops with no recording running');
     });
 
+    test('tinyasr auto-stop: end-of-line detector', async () => {
+      const { asrAutoStopCheck, asrWordTokens } = await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const T = s => asrWordTokens(s);
+      const line = 'Oui, puisque je retrouve un ami si fidèle, ma fortune va prendre une face nouvelle.';
+      // (a) the exact line, spoken in full, fires
+      assert(asrAutoStopCheck(T(line), T('oui puisque je retrouve un ami si fidele ma fortune va prendre une face nouvelle')) === true,
+        'a fully spoken line fires the auto-stop');
+      // (b) a repeated phrase cannot fake the end: hearing only the
+      // first occurrence of the repeated closing phrase leaves the
+      // rest of the line unspoken, whichever way the alignment pairs
+      // it; traversing the whole line fires
+      const repeated = 'non, je ne regrette rien, non, je ne regrette rien';
+      assert(asrAutoStopCheck(T(repeated), T('non, je ne regrette rien')) === false,
+        'stopping at the first occurrence of a repeated closing phrase does not fire');
+      assert(asrAutoStopCheck(T(repeated), T(repeated)) === true,
+        'traversing the whole repeated line fires');
+      // (c) skipping the middle beyond the deletion budget does not
+      // fire, even with the tail spoken verbatim (20 expected words,
+      // budget 2, the decoded stream skips 12)
+      const long = 'le petit chat noir dort paisiblement sous le grand arbre vert du jardin de ma grand mere ce soir tranquillement';
+      assert(asrAutoStopCheck(T(long), T('le petit chat noir dort paisiblement soir tranquillement')) === false,
+        'a middle skip beyond the deletion budget does not fire');
+      // ...but a skip inside the budget still counts as reaching the end
+      assert(asrAutoStopCheck(T(long), T('le petit chat noir dort paisiblement sous le grand arbre vert du jardin de ma grand mere ce tranquillement')) === true,
+        'a one-word skip inside the budget still fires');
+      // (d) the last word said wrong (substituted) still ends the line
+      assert(asrAutoStopCheck(T(line), T('oui puisque je retrouve un ami si fidele ma fortune va prendre une face ancienne')) === true,
+        'a substituted final word fires');
+      // (e) the last word never said (deleted) does not end the line
+      assert(asrAutoStopCheck(T(line), T('oui puisque je retrouve un ami si fidele ma fortune va prendre une face')) === false,
+        'a missing final word does not fire');
+      // (f) number phrases canonicalize like the scorer: digits and
+      // number words are the same token, mid-line and at the end
+      assert(asrAutoStopCheck(T('il a vingt ans de mariage'), T('il a 20 ans de mariage')) === true,
+        'a digit for a number word still counts as spoken');
+      assert(asrAutoStopCheck(T('il a vingt ans de mariage'), T('il a 20 ans de mariage et vingt')) === true,
+        'trailing extras are insertions: they never block the check (the silence window waits for them to stop)');
+      // empty streams never fire
+      assert(asrAutoStopCheck(T(''), T('bonjour')) === false && asrAutoStopCheck(T('bonjour'), T('')) === false,
+        'an empty expected or decoded stream never fires');
+    });
+
+    test('tinyasr auto-stop: streaming wiring', () => {
+      const asr = jsFiles['asr.js'];
+      assert(asr.includes('beginAsrStreaming') && asr.includes("type: 'start'") && asr.includes("type: 'audio'"),
+        'asr.js opens a streaming session in the worker and feeds it the recorded chunks');
+      assert(asr.includes('teardownAsrStream') && asr.includes('await teardownAsrStream()'),
+        'stopping a recording ends the streaming session before the file decode');
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('beginAsrStreaming(_asrLang, onAsrPartial, onAsrStreamError)'),
+        'the record path opens the streaming session for the session language');
+      assert(flashJs.includes('asrAutoStopCheck') && flashJs.includes('ASR_AUTO_STOP_SILENCE_MS'),
+        'the live partials feed the end-of-line detector behind a silence confirmation');
+      assert(flashJs.includes('clearAsrAutoPending()') && flashJs.includes('resetAsrAuto()'),
+        'pause, cancel, restart and session exit all disarm the detector');
+    });
+
     test('tinyasr integration: lazy module, delegation, CSP, dedicated cache', () => {
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes("await import('./asr.js')"), 'flashcards.js loads asr.js lazily, never at boot');

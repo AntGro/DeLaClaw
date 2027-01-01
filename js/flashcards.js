@@ -4649,18 +4649,22 @@ function asrExtraWords(score) {
 // diverging runs (consecutive substitutions / misses / extras).
 // Matching words render once, plain. A diverging run renders
 // GROUPED, never interleaved word by word: the run's expected
-// words first, as one contiguous chunk (red, struck through —
-// they were missed or replaced), then the run's heard words as
-// one contiguous chunk (green, never struck). Interleaving the
-// two streams made a total mismatch read as gibberish ("Bonne /
-// Beau? / nuit." for a said "Bonne nuit" against an expected
-// "Beau ?"); grouped, it reads as one replacement. A SHORT run
-// (at most 2 words on its longer side) renders inline at its
-// position; a LONG run breaks the flow and shows just that
-// segment side by side — expected in red with a − prefix, heard
-// in green with a + prefix (an empty side, for a pure skip or a
-// pure extra passage, shows a muted dash) — because a long chain
-// of strikethroughs is unreadable. Nothing correct is ever
+// words first, as one contiguous chunk (green, never struck —
+// they are what belongs there), then the run's heard words as
+// one contiguous chunk (red, struck through — they are what was
+// wrongly said). The colours follow the meaning, not git: the
+// target is the truth being learned, the transcript is the
+// deviation, so green marks the target and the strike falls on
+// the heard side. Interleaving the two streams made a total
+// mismatch read as gibberish ("Bonne / Beau? / nuit." for a said
+// "Bonne nuit" against an expected "Beau ?"); grouped, it reads
+// as one replacement. A SHORT run (at most 2 words on its longer
+// side) renders inline at its position; a LONG run breaks the
+// flow and shows just that segment side by side — expected in
+// green with a + prefix, heard in red and struck with a − prefix
+// (an empty side, for a pure skip or a pure extra passage, shows
+// a muted dash) — because a long chain of strikethroughs is
+// unreadable. Nothing correct is ever
 // duplicated. Display is built from the tokens' fragments (`d`,
 // glued inside a written word, spaced between written words via
 // `head`), never from the whole-word `raw`: a hyphenated compound
@@ -4697,10 +4701,10 @@ function buildAsrDiffHtml(score) {
       });
     } else {
       const exp = expWords.length ? `<span class="tr-asr-side-text">${joinPieces(expWords.map(o => ({ head: headOf(o.a), html: esc(fragOf(o.a)) })))}</span>` : '<span class="tr-asr-none">—</span>';
-      const heard = heardWords.length ? joinPieces(heardWords.map(o => ({ head: headOf(o.b), html: esc(fragOf(o.b)) }))) : '<span class="tr-asr-none">—</span>';
+      const heard = heardWords.length ? `<span class="tr-asr-side-text">${joinPieces(heardWords.map(o => ({ head: headOf(o.b), html: esc(fragOf(o.b)) })))}</span>` : '<span class="tr-asr-none">—</span>';
       chunks.push({
         head: expWords.length ? headOf(expWords[0].a) : headOf(heardWords[0].b),
-        html: `<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">-</span>${exp}</span><span class="tr-asr-side-heard"><span class="tr-asr-sign">+</span><span>${heard}</span></span></span>`,
+        html: `<span class="tr-asr-side"><span class="tr-asr-side-exp"><span class="tr-asr-sign">+</span>${exp}</span><span class="tr-asr-side-heard"><span class="tr-asr-sign">−</span>${heard}</span></span>`,
       });
     }
     run = [];
@@ -4765,8 +4769,10 @@ function applyAsrLineReveal(idx, score, asr) {
   el.classList.add(stateCls);
   // The box now holds a diff, not the plain line: the marker
   // drops the failed state's box-wide strikethrough (see
-  // .tr-line-diff in style.css) so only the diff's expected
-  // words are struck, never the heard ones.
+  // .tr-line-diff in style.css) so the box strike cannot hit
+  // the words the diff leaves unstruck — the expected and the
+  // matching ones; the heard words carry their own strike
+  // from the diff's rules.
   el.classList.add('tr-line-diff');
   el.innerHTML = buildAsrDiffHtml(score);
   if (!wasMasked) return;

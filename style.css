@@ -1909,16 +1909,16 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-asr-linerow { margin:2px 0; text-align:left; }
 .tr-asr-linerow .tr-asr-result { margin-left:0; margin-right:0; max-width:none; }
 .tr-audio-section { margin-top:14px; text-align:center; }
-/* The live run's pinned bar: while a run is active the
-   section sticks to the bottom of the overlay's scroll area
-   at any scroll position, on the surface background so the
-   lines scroll under it cleanly. Run-only (syncAudioBar
-   toggles the class): the idle section keeps its plain slot
-   and geometry. The -20px bottom offset compensates the
-   scroll container's own padding-bottom (.practice-overlay
-   above): sticky bottom:0 stops at that padding edge and
-   would leave the bar floating one padding-height short of
-   the screen's bottom edge. */
+/* The audio bar: the section sticks to the bottom of the
+   overlay's scroll area at any scroll position, in every
+   state — the live run's controls, the idle start row, the
+   collapsed pill (syncAudioBar keeps the class on for the
+   section's whole life) — on the surface background so the
+   lines scroll under it cleanly. The -20px bottom offset
+   compensates the scroll container's own padding-bottom
+   (.practice-overlay above): sticky bottom:0 stops at that
+   padding edge and would leave the bar floating one
+   padding-height short of the screen's bottom edge. */
 .tr-audio-section.tr-audio-bar { position:sticky; bottom:-20px; z-index:5; margin-top:0; padding:12px; background:var(--surface); border-top:1px solid var(--border); }
 .tr-audio-controls { display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:center; }
 .tr-audio-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
@@ -1928,6 +1928,9 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-audio-rate { background:var(--surface2); color:var(--text); border:0; border-left:1px solid var(--border); padding:7px 10px; font:inherit; font-size:0.82rem; cursor:pointer; }
 .tr-audio-rate:first-child { border-left:0; }
 .tr-audio-rate.active { background:var(--surface); font-weight:700; box-shadow:inset 0 0 0 1px var(--field-border); }
+.tr-audio-toggle { padding:7px 10px; }
+.tr-audio-section.tr-audio-bar.tr-audio-collapsed { padding-top:8px; padding-bottom:8px; }
+.tr-audio-pill { display:inline-flex; align-items:center; gap:8px; background:var(--surface2); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:7px 14px; font:inherit; font-size:0.82rem; cursor:pointer; }
 
 /* Scene (role-based) text revision */
 .tr-role-badge { display:inline-block; font-size:0.72rem; font-weight:600; color:var(--accent); background:rgba(100,108,255,0.1); border:1px solid rgba(100,108,255,0.3); border-radius:20px; padding:1px 8px; margin-left:6px; vertical-align:1px; }

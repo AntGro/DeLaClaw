@@ -6376,7 +6376,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1632.6"'), 'the golden canvas is 1440×1632.6 (the session scrolls past one screen; the bottom full-audio run section adds 49, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
+    assert(first.includes('viewBox="0 0 1440 1701.6"'), 'the golden canvas is 1440×1701.6 (the session scrolls past one screen; the bottom full-audio section is a pinned bar adding 59 and the practice area carries the bar\'s height again as bottom padding, +59, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6417,12 +6417,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1632.6)');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1701.6)');
     assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
       'the session content is clipped to the screen below the pinned 66px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -697.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1632.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 697.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -766.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1701.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 766.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
@@ -6458,8 +6458,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1093.2'),
-      'the phone scroll settles at the full grown travel (the audio run section grows the wrapped chunk to 1956.2, minus 43 for the one Speak row\'s net vanishing = 1913.2; 1913.2 - 820 = 1093.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1162.2'),
+      'the phone scroll settles at the full grown travel (the pinned audio bar grows the wrapped chunk to 2025.2, minus 43 for the one Speak row\'s net vanishing = 1982.2; 1982.2 - 820 = 1162.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -8774,6 +8774,46 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'switching back to dictation persists too');
       assert(m.readAudioMyLinesMode(null) === 'speak' && m.readAudioMyLinesMode({ getItem() { throw new Error('x'); } }) === 'speak',
         'missing or throwing storage falls back to dictation');
+      // Bar collapse preference: expanded by default (the bar
+      // exists for discoverability), persists under its own
+      // key, storage failures fall back to expanded.
+      assert(m.readAudioBarCollapsed(storage) === false, 'the audio bar defaults to expanded');
+      assert(m.writeAudioBarCollapsed(storage, true) === true && store['delaclaw-audio-bar-collapsed'] === '1',
+        'collapsing the bar persists under its own key');
+      assert(m.readAudioBarCollapsed(storage) === true, 'the persisted collapse reads back');
+      assert(m.writeAudioBarCollapsed(storage, false) === false && m.readAudioBarCollapsed(storage) === false,
+        'expanding again persists too');
+      assert(m.readAudioBarCollapsed(null) === false && m.readAudioBarCollapsed({ getItem() { throw new Error('x'); } }) === false,
+        'missing or throwing storage falls back to expanded');
+    });
+
+    test('audio start bar: pinned in every state, collapsible pill, persistence wiring', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes('data-action="tr-audio-bar-expand"') && flashJs.includes('data-action="tr-audio-bar-collapse"')
+        && flashJs.includes('window.audioBarExpand') && flashJs.includes('window.audioBarCollapse'),
+        'the pill and the collapse affordance render through delegation-driven handlers');
+      assert(flashJs.includes("lucideIcon('volume-2'") && flashJs.includes("lucideIcon('mic'") && flashJs.includes("lucideIcon('chevron-down'"),
+        'the pill carries the speaker and microphone icons, the affordance the chevron — Lucide only');
+      assert(flashJs.includes('audioBarCollapsed() ? audioBarPillHtml()'),
+        'the idle bar renders the pill only when the persisted preference says collapsed');
+      assert(flashJs.includes("classList.toggle('tr-audio-bar', true)") && flashJs.includes('area.style.paddingBottom = `${section.offsetHeight}px`'),
+        'the bar is pinned in every state and the scroll padding always tracks its measured height');
+      assert(flashJs.includes("classList.toggle('tr-audio-collapsed', !_audioRunState && audioBarCollapsed())"),
+        'the collapsed face slims the bar (never mid-run) so the tracked padding shrinks with it');
+      const del = jsFiles['delegation.js'];
+      for (const a of ['tr-audio-bar-expand', 'tr-audio-bar-collapse']) {
+        assert(del.includes(`case '${a}':`), `delegation routes ${a}`);
+        assert(del.includes(`'${a}': 1`), `${a} stays available in read-only sessions`);
+      }
+      const guardedBlock = (jsFiles['main.js'].match(/const guardedNames = \[[\s\S]*?\];/) || [''])[0];
+      assert(!guardedBlock.includes("'audioBarExpand'") && !guardedBlock.includes("'audioBarCollapse'"),
+        'the bar handlers are NOT guard()-wrapped (idempotent sets that read no element)');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['audio_bar_collapse', 'audio_bar_expand']) {
+        assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
+      }
+      const css = fs.readFileSync(STYLE_FILE, 'utf-8');
+      assert(css.includes('.tr-audio-pill'), 'the pill has its own component style');
     });
 
     test('listen-only integration: switch wiring, no ASR gate in the plan path, guard discipline', () => {

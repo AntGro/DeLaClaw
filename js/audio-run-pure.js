@@ -58,6 +58,26 @@ export function writeAudioMyLinesMode(storage, mode) {
   return mode;
 }
 
+// The idle audio bar's collapsed preference: the bar can
+// shrink to a discreet pill (speaker + mic icons) for users
+// who don't use the full-audio run, but it defaults to
+// EXPANDED — the bar exists so the run is discoverable
+// without scrolling, and a first-time user must see the
+// whole offer. Persisted under its own key, orthogonal to
+// the engine, rate and My-lines choices.
+export const AUDIO_BAR_COLLAPSED_KEY = 'delaclaw-audio-bar-collapsed';
+
+export function readAudioBarCollapsed(storage) {
+  try {
+    return storage ? storage.getItem(AUDIO_BAR_COLLAPSED_KEY) === '1' : false;
+  } catch { return false; }
+}
+
+export function writeAudioBarCollapsed(storage, collapsed) {
+  try { if (storage) storage.setItem(AUDIO_BAR_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch { /* the choice still applies to this session's render */ }
+  return !!collapsed;
+}
+
 // A direction's beat, and the beat after a scored line, in
 // milliseconds: the base beat at 1×, scaled by the TTS rate so
 // a faster run also breathes faster.

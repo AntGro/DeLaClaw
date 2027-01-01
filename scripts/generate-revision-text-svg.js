@@ -421,13 +421,20 @@ function renderTextRevisionSvg(input, opts = {}) {
   const hintRows = wrapText(model.hint, AREA_W, 12.8, 400);
   // A .btn (7px/14px padding, 0.82rem label) is 35 tall. A plain
   // session's single Speak button sits under the hint (its
-  // section's 14px margin-top in the app), and a scene session's
-  // full-audio run button sits in the same slot under the hint.
-  // A scene session ALSO has its one Speak row inside linesH,
-  // under the current target's block (the group's 4px gap, the
-  // row's 2px margins and the 35px button).
+  // section's 14px margin-top in the app). A scene session's
+  // audio section is a bar pinned to the overlay's bottom in
+  // every state: its slot under the hint is the bar itself
+  // (12px padding around the 35px row — 10px taller than the
+  // plain slot) and the practice area carries the bar's
+  // height once more as bottom padding, so the content's end
+  // can scroll clear of the bar. A scene session ALSO has its
+  // one Speak row inside linesH, under the current target's
+  // block (the group's 4px gap, the row's 2px margins and the
+  // 35px button).
   const speakBtnH = 35;
-  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + 14 + speakBtnH;
+  const audioBarH = 12 + speakBtnH + 12;
+  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + 14 + speakBtnH
+    + (model.sceneMode ? (audioBarH - (14 + speakBtnH)) + audioBarH : 0);
   const contentH = HEADER_H + areaH + 20;
   const H = VIEWPORT ? VH : contentH;
 
@@ -656,20 +663,32 @@ function renderTextRevisionSvg(input, opts = {}) {
   // The bottom button under the hint: a plain .btn (surface2,
   // border, radius 8, 7px/14px padding, 0.82rem label) — Speak
   // your lines (mic icon) for a plain session, the full-audio
-  // run (play icon) for a scene session. It stays under the hint
-  // in every session state. A scene session's per-line Speak
-  // rows sit under the role's own blocks (painted with the lines).
-  // A scene session also carries two segmented controls flush
-  // right of the run button: the TTS engine (Native active by
-  // default) and the My-lines switch (I speak them active by
-  // default): inline-flex groups, border + radius 8, segments
-  // surface2 with the active one surface + bold, 7px/10px
-  // padding at the same 0.82rem. The section centres the whole
-  // row as one group.
+  // run (play icon) for a scene session. A scene session's
+  // per-line Speak rows sit under the role's own blocks
+  // (painted with the lines). A scene session also carries two
+  // segmented controls flush right of the run button: the TTS
+  // engine (Native active by default) and the My-lines switch
+  // (I speak them active by default): inline-flex groups,
+  // border + radius 8, segments surface2 with the active one
+  // surface + bold, 7px/10px padding at the same 0.82rem — and
+  // flush right of those, the bar's collapse affordance (an
+  // icon-only .btn, chevron-down), painted in the default
+  // expanded state like the other persisted controls (the
+  // collapsed pill is a non-default state and is not painted,
+  // the generator's standing convention). The section centres
+  // the whole row as one group.
+  // The scene row lives in the pinned bar (surface band + top
+  // border behind the row): a static render paints it in flow
+  // at its slot under the hint; a viewport render scrolls the
+  // content under the pinned header, so the bar leaves the
+  // flow and is painted fixed at the screen's bottom edge
+  // instead (fixedBarHtml, assembled after the scroll group).
+  let fixedBarHtml = '';
   {
     const label = model.sceneMode ? model.audioRun : model.speak;
     const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
     let segW = 0, seg1W = 0, seg2W = 0, mlW = 0, ml1W = 0, ml2W = 0;
+    const togW = model.sceneMode ? 46 : 0;
     if (model.sceneMode) {
       seg1W = textWidth(model.audioEngineNative, 13.12, 700) + 20;
       seg2W = textWidth(model.audioEnginePocket, 13.12, 400) + 20;
@@ -678,24 +697,38 @@ function renderTextRevisionSvg(input, opts = {}) {
       ml2W = textWidth(model.audioMyLinesListen, 13.12, 400) + 20;
       mlW = ml1W + ml2W;
     }
-    const btnX = (W - btnW - segW - mlW) / 2, btnY = y + hintRows.length * 15 + 14;
-    const iconX = btnX + 14, textX = iconX + 16 + 8;
-    endHtml += `\n${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg(model.sceneMode ? 'play' : 'mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
-    if (model.sceneMode) {
-      const segX = btnX + btnW, r = 8;
-      const segActive = `M ${r1(segX + r)} ${r1(btnY)} H ${r1(segX + seg1W)} V ${r1(btnY + btnH)} H ${r1(segX + r)} A ${r} ${r} 0 0 1 ${r1(segX)} ${r1(btnY + btnH - r)} V ${r1(btnY + r)} A ${r} ${r} 0 0 1 ${r1(segX + r)} ${r1(btnY)} Z`;
-      endHtml += `\n${pathEl(roundRect(segX, btnY, segW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
-        + `\n${pathEl(segActive, T.surface)}`
-        + `\n${pathEl(`M ${r1(segX + seg1W)} ${r1(btnY)} V ${r1(btnY + btnH)}`, 'none', `stroke="${T.border}"`)}`
-        + `\n${textEl(segX + seg1W / 2, baseline(btnY, btnH, 13.12), model.audioEngineNative, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
-        + `\n${textEl(segX + seg1W + seg2W / 2, baseline(btnY, btnH, 13.12), model.audioEnginePocket, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
-      const mlX = segX + segW;
-      const mlActive = `M ${r1(mlX + r)} ${r1(btnY)} H ${r1(mlX + ml1W)} V ${r1(btnY + btnH)} H ${r1(mlX + r)} A ${r} ${r} 0 0 1 ${r1(mlX)} ${r1(btnY + btnH - r)} V ${r1(btnY + r)} A ${r} ${r} 0 0 1 ${r1(mlX + r)} ${r1(btnY)} Z`;
-      endHtml += `\n${pathEl(roundRect(mlX, btnY, mlW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
-        + `\n${pathEl(mlActive, T.surface)}`
-        + `\n${pathEl(`M ${r1(mlX + ml1W)} ${r1(btnY)} V ${r1(btnY + btnH)}`, 'none', `stroke="${T.border}"`)}`
-        + `\n${textEl(mlX + ml1W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesSpeak, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
-        + `\n${textEl(mlX + ml1W + ml2W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesListen, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
+    const btnX = (W - btnW - segW - mlW - togW) / 2;
+    const rowHtml = (btnY) => {
+      const iconX = btnX + 14, textX = iconX + 16 + 8;
+      let html = `${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg(model.sceneMode ? 'play' : 'mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
+      if (model.sceneMode) {
+        const segX = btnX + btnW, r = 8;
+        const segActive = `M ${r1(segX + r)} ${r1(btnY)} H ${r1(segX + seg1W)} V ${r1(btnY + btnH)} H ${r1(segX + r)} A ${r} ${r} 0 0 1 ${r1(segX)} ${r1(btnY + btnH - r)} V ${r1(btnY + r)} A ${r} ${r} 0 0 1 ${r1(segX + r)} ${r1(btnY)} Z`;
+        html += `\n${pathEl(roundRect(segX, btnY, segW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
+          + `\n${pathEl(segActive, T.surface)}`
+          + `\n${pathEl(`M ${r1(segX + seg1W)} ${r1(btnY)} V ${r1(btnY + btnH)}`, 'none', `stroke="${T.border}"`)}`
+          + `\n${textEl(segX + seg1W / 2, baseline(btnY, btnH, 13.12), model.audioEngineNative, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
+          + `\n${textEl(segX + seg1W + seg2W / 2, baseline(btnY, btnH, 13.12), model.audioEnginePocket, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
+        const mlX = segX + segW;
+        const mlActive = `M ${r1(mlX + r)} ${r1(btnY)} H ${r1(mlX + ml1W)} V ${r1(btnY + btnH)} H ${r1(mlX + r)} A ${r} ${r} 0 0 1 ${r1(mlX)} ${r1(btnY + btnH - r)} V ${r1(btnY + r)} A ${r} ${r} 0 0 1 ${r1(mlX + r)} ${r1(btnY)} Z`;
+        html += `\n${pathEl(roundRect(mlX, btnY, mlW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
+          + `\n${pathEl(mlActive, T.surface)}`
+          + `\n${pathEl(`M ${r1(mlX + ml1W)} ${r1(btnY)} V ${r1(btnY + btnH)}`, 'none', `stroke="${T.border}"`)}`
+          + `\n${textEl(mlX + ml1W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesSpeak, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
+          + `\n${textEl(mlX + ml1W + ml2W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesListen, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
+        const togX = mlX + mlW;
+        html += `\n${pathEl(roundRect(togX, btnY, togW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg('chevron-down', 16, T.text, togX + (togW - 16) / 2, btnY + (btnH - 16) / 2)}`;
+      }
+      return html;
+    };
+    const bandHtml = (bandTop) => `${rect(AREA_X, bandTop, AREA_W, audioBarH, T.surface)}\n${rect(AREA_X, bandTop, AREA_W, 1, T.border)}`;
+    const btnY = y + hintRows.length * 15 + 14;
+    if (!model.sceneMode) {
+      endHtml += `\n${rowHtml(btnY)}`;
+    } else if (VIEWPORT) {
+      fixedBarHtml = `${bandHtml(VH - audioBarH)}\n${rowHtml(VH - audioBarH + 12)}`;
+    } else {
+      endHtml += `\n${bandHtml(btnY - 12)}\n${rowHtml(btnY)}`;
     }
   }
   blocks.push({ html: endHtml, diffsBefore: diffs.length });
@@ -749,6 +782,10 @@ function renderTextRevisionSvg(input, opts = {}) {
     const content = out.splice(contentStart);
     content.push(...blockParts);
     out.push(`<g clip-path="url(#trScrollClip)"><g><animateTransform attributeName="transform" type="translate" calcMode="linear" values="${sValues}" keyTimes="${sTimes}" dur="${durStr}s" repeatCount="indefinite"/>${content.join('\n')}</g></g>`);
+    // The pinned audio bar does not scroll with the content:
+    // it sits at the screen's bottom edge, inside the session
+    // group so it fades out with the session at the summary.
+    if (fixedBarHtml) out.push(fixedBarHtml);
   } else {
     out.push(...blockParts);
   }

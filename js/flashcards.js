@@ -7,7 +7,7 @@ import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragD
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
-import { planAudioRun, audioRunStartPos, audioRunBeatMs, audioRunScrollBehavior, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode } from './audio-run-pure.js';
+import { planAudioRun, audioRunStartPos, audioRunBeatMs, audioRunScrollBehavior, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode, readAudioBarCollapsed, writeAudioBarCollapsed } from './audio-run-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
@@ -5059,6 +5059,38 @@ function audioRunStartHtml() {
   return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
 }
 
+// The idle bar's two faces. Expanded (the default) is the
+// start row above plus this collapse affordance; collapsed
+// is a compact pill — speaker and microphone icons and the
+// run's own label — for users who don't use the full-audio
+// run but should still reach it in one tap. The preference
+// persists (readAudioBarCollapsed in audio-run-pure.js);
+// a live run always shows the running cluster instead, and
+// the bar falls back to the persisted face when the run ends.
+function audioBarCollapsed() {
+  return readAudioBarCollapsed(localStorage);
+}
+
+function audioBarCollapseHtml() {
+  return `<button class="btn tr-asr-btn tr-audio-toggle" data-action="tr-audio-bar-collapse" aria-label="${esc(t('text_revision.audio_bar_collapse'))}">${lucideIcon('chevron-down', 16)}</button>`;
+}
+
+function audioBarPillHtml() {
+  return `<button class="tr-audio-pill" data-action="tr-audio-bar-expand" aria-label="${esc(t('text_revision.audio_bar_expand'))}">${lucideIcon('volume-2', 16)}${lucideIcon('mic', 16)}<span>${t('text_revision.audio_run_start')}</span></button>`;
+}
+
+// Idempotent sets, not toggles: a double tap lands on the
+// same state twice instead of flipping back. Neither handler
+// reads its element, so neither needs guard() — and neither
+// is wrapped (see the guardedNames note in main.js).
+window.audioBarExpand = function() { setAudioBarCollapsed(false); };
+window.audioBarCollapse = function() { setAudioBarCollapsed(true); };
+
+function setAudioBarCollapsed(collapsed) {
+  writeAudioBarCollapsed(localStorage, collapsed);
+  if (!_audioRunState) renderAudioControls();
+}
+
 // The run's two speed ladders: the user's own lines and the
 // other roles' lines keep separate rates (each plan step
 // carries its class — see planAudioRun), so a learner can
@@ -5109,29 +5141,36 @@ function renderAudioControls() {
       renderAudioControls();
     }
   });
-  wrap.innerHTML = _audioRunState ? audioRunClusterHtml() : audioRunStartHtml();
+  wrap.innerHTML = _audioRunState ? audioRunClusterHtml()
+    : audioBarCollapsed() ? audioBarPillHtml()
+    : audioRunStartHtml() + audioBarCollapseHtml();
   syncAudioStartVisibility();
   syncAudioBar();
 }
 
-// While a run is live its section is a bar pinned to the
-// bottom of the overlay's scroll area (see .tr-audio-bar in
-// style.css), so Pause / Skip / Stop / speed are reachable
-// without scrolling to the end of the scene. While the bar
-// is pinned, the practice area gains the bar's height in
-// bottom padding: the content's end — the last lines, the
-// Submit section — can then scroll fully above the bar and
-// stay tappable instead of sitting trapped underneath it.
-// The padding is the bar's measured height and goes away
-// with the bar, so the idle layout keeps no dead gap.
+// The audio section is a bar pinned to the bottom of the
+// overlay's scroll area (see .tr-audio-bar in style.css) in
+// EVERY state — running (Pause / Skip / Stop / speed) and
+// idle alike (the Start row, or the collapsed pill) — so the
+// full-audio run is discoverable and reachable at any scroll
+// position, in a revise-from-chunk session as much as a
+// single-chunk one, without scrolling to the end of the
+// scene. While the bar is pinned, the practice area gains
+// the bar's height in bottom padding: the content's end —
+// the last lines, the Submit section — can then scroll
+// fully above the bar and stay tappable instead of sitting
+// trapped underneath it. The padding is the bar's measured
+// height, re-synced on every render and status change, so
+// it tracks the bar through its expanded, collapsed and
+// running heights with no dead gap in any of them.
 function syncAudioBar() {
   const section = document.getElementById('trAudioSection');
   if (!section) return;
-  const running = !!_audioRunState;
-  section.classList.toggle('tr-audio-bar', running);
+  section.classList.toggle('tr-audio-bar', true);
+  section.classList.toggle('tr-audio-collapsed', !_audioRunState && audioBarCollapsed());
   const area = section.closest('.tr-practice-area');
   if (!area) return;
-  area.style.paddingBottom = running ? `${section.offsetHeight}px` : '';
+  area.style.paddingBottom = `${section.offsetHeight}px`;
 }
 
 // The start control only makes sense while something is still

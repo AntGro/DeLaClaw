@@ -2383,7 +2383,7 @@ function loadTextPracticeLineHelpers() {
   const start = fc.indexOf('// ── Pure text-practice line helpers ──');
   const end = fc.indexOf('// ── End pure text-practice line helpers ──');
   assert(start !== -1 && end > start, 'could not find the pure text-practice line helpers block in flashcards.js');
-  return new Function(`${fc.slice(start, end)}; return { revealedLineClickAction, maskedLineBullets };`)();
+  return new Function(`${fc.slice(start, end)}; return { revealedLineClickAction, maskedLineBullets, asrFailedFlipApplies };`)();
 }
 
 test('Text practice rollback: the click cycle on a revealed line', () => {
@@ -2402,6 +2402,30 @@ test('Text practice rollback: the click cycle on a revealed line', () => {
     'each part of a multi-part line gets its own bullets');
   assert(maskedLineBullets('') === '• ',
     'an empty line still shows one bullet');
+});
+
+test('ASR failed verdict: the first tap flips the line to known instead of rolling back', () => {
+  const { asrFailedFlipApplies } = loadTextPracticeLineHelpers();
+  assert(asrFailedFlipApplies('mine', true, 'failed') === true,
+    'an own line in the failed state carrying a failed ASR verdict flips');
+  assert(asrFailedFlipApplies('mine', true, 'known') === false,
+    'an own line the user marked failed over a known ASR verdict keeps the cycle (no flip)');
+  assert(asrFailedFlipApplies('mine', true, undefined) === false,
+    'a manually failed own line (no ASR verdict) keeps the cycle (no flip)');
+  assert(asrFailedFlipApplies('mine', false, 'failed') === false,
+    'a known line never flips, whatever its verdict was');
+  assert(asrFailedFlipApplies('cue', true, 'failed') === false && asrFailedFlipApplies('dir', true, 'failed') === false,
+    'cue and direction lines never flip (they are never evaluated)');
+  const fc = jsFiles['flashcards.js'];
+  assert(fc.includes("el.dataset.asrVerdict = stateCls === 'tr-line-failed' ? 'failed' : 'known';"),
+    'flashcards.js: applyAsrLineReveal must stamp the ASR verdict on the line box');
+  assert(fc.includes("if (asrFailedFlipApplies(kind, el.classList.contains('tr-line-failed'), el.dataset.asrVerdict)) {"),
+    'flashcards.js: handleLineClick must check the flip before the click cycle');
+  assert(fc.includes("el.classList.remove('tr-line-failed', 'tr-line-diff');")
+    && fc.includes('delete el.dataset.asrVerdict;'),
+    'flashcards.js: the flip must clear the failed state, the diff marker and the verdict stamp');
+  assert(fc.includes('delete lineEl.dataset.asrVerdict;'),
+    'flashcards.js: a rollback must clear the verdict stamp of every line it re-masks');
 });
 
 test('Text practice rollback: the handler masks from the clicked line on', () => {

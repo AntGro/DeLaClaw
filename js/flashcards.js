@@ -321,6 +321,17 @@ function revealedLineClickAction(kind, isKnown) {
   if (kind === 'mine') return isKnown ? 'mark-failed' : 'rollback';
   return 'rollback';
 }
+// The one exception to the cycle: an own line carrying the
+// recogniser's own 'failed' verdict flips back to known on the
+// first tap. Every other state in the cycle was put there by a
+// tap, so a tap moving it forward is the user's own grading; the
+// ASR verdict is a machine judgement the user may simply
+// disagree with (a misheard homophone fails a line he said
+// correctly), and the flip is its in-place correction — the
+// line then stands as a plain known line and cycles like one.
+function asrFailedFlipApplies(kind, isFailed, asrVerdict) {
+  return kind === 'mine' && isFailed && asrVerdict === 'failed';
+}
 // Bullets placeholder for a masked line: one bullet per ~6 characters
 // of each part, so the shape hints at the line's length without
 // revealing any of its words.
@@ -4821,9 +4832,11 @@ function syncAsrLineRows() {
 // Reveal a dictated line with its score, mirroring a tap reveal:
 // the box shows the compact inline word diff instead of the plain
 // line, in the state the WER preselects (known at 20% or under,
-// failed above — a tap still flips it, and a further tap rolls
-// back as usual), and the cues/directions that follow cascade
-// open like they do after a manual reveal of an own line.
+// failed above; a tap on a failed verdict flips the line to
+// known — the one machine judgement a tap corrects in place —
+// and from there the line cycles like any other), and the
+// cues/directions that follow cascade open like they do after a
+// manual reveal of an own line.
 function applyAsrLineReveal(idx, score, asr) {
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
@@ -4831,6 +4844,11 @@ function applyAsrLineReveal(idx, score, asr) {
   if (!el) return;
   const wasMasked = el.classList.contains('tr-line-masked');
   const stateCls = asr.asrLineStateForWer(score.wer) === 'known' ? 'tr-line-known' : 'tr-line-failed';
+  // The verdict is stamped on the box: the 'failed' stamp is
+  // what lets a later tap flip the line to known instead of
+  // rolling back (see handleLineClick). A fresh take re-stamps
+  // it, a rollback clears it.
+  el.dataset.asrVerdict = stateCls === 'tr-line-failed' ? 'failed' : 'known';
   el.classList.remove('tr-line-masked', 'tr-line-next', 'tr-line-known', 'tr-line-failed', 'tr-line-shown');
   el.classList.add(stateCls);
   // The box now holds a diff, not the plain line: the marker
@@ -5971,6 +5989,25 @@ window.handleLineClick = function(el) {
     updateTextPracticeProgress();
     syncAsrLineRows();
   } else {
+    // A failed ASR verdict flips to known on the first tap: the
+    // recogniser's judgement is corrected in place — the diff and
+    // its score are cleared and the line stands as a plain known
+    // reveal — instead of the tap rolling the review back from
+    // here and wiping every line after it. The stamp is deleted
+    // with the verdict: from here the line is simply known, and
+    // cycles (failed, then rollback) like a manual reveal.
+    if (asrFailedFlipApplies(kind, el.classList.contains('tr-line-failed'), el.dataset.asrVerdict)) {
+      el.classList.remove('tr-line-failed', 'tr-line-diff');
+      el.classList.add('tr-line-known');
+      delete el.dataset.asrVerdict;
+      const lineObj = trOverlayLines[idx];
+      el.innerHTML = lineObj ? lineObj.html : '';
+      const asrResult = document.getElementById(`trAsrResult-${idx}`);
+      if (asrResult) { asrResult.innerHTML = ''; asrResult.style.display = 'none'; }
+      const asrStatus = document.getElementById(`trAsrStatus-${idx}`);
+      if (asrStatus) { asrStatus.textContent = ''; asrStatus.style.display = 'none'; }
+      return;
+    }
     // Already revealed: the click cycles the line forward — an own line
     // goes known -> failed, and a further click rolls back; a cue or
     // direction line rolls back at once (it is never evaluated).
@@ -5996,6 +6033,7 @@ function rollbackTextPracticeFrom(fromIdx) {
     if (parseInt(lineEl.dataset.lineIdx, 10) < fromIdx) return;
     lineEl.classList.remove('tr-line-known', 'tr-line-failed', 'tr-line-shown', 'tr-line-next', 'tr-line-diff');
     lineEl.classList.add('tr-line-masked');
+    delete lineEl.dataset.asrVerdict;
     const lineObj = trOverlayLines[parseInt(lineEl.dataset.lineIdx, 10)];
     lineEl.innerHTML = lineObj ? maskedLineBullets(lineObj.plain) : '';
     // A re-masked line loses its dictation verdict too: a stale diff

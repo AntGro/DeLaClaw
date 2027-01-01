@@ -7,6 +7,7 @@ import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragD
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
+import { planAudioRun, audioRunStartPos, audioRunBeatMs, createAudioRunState, audioRunEvent } from './audio-run-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
@@ -4304,6 +4305,7 @@ function practiceLinesHtml(lines, roleColorMap, text, multi, totalChunks) {
 
 function showTextPracticeOverlay(text, chunk, opts = {}) {
   stopSpeakIfActive();
+  stopAudioRun();
   trAllChunks = !!opts.allChunks;
   trAllChunksFrom = trAllChunks ? (opts.fromChunkIndex || 0) : 0;
   trSessionChunks = trAllChunks ? (opts.chunks || []) : [];
@@ -4380,7 +4382,10 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
         ${practiceLinesHtml(chunkLines, roleColorMap, text, trAllChunks, allChunks.length)}
       </div>
       <div class="tr-hint" id="trHint">${t('text_revision.tap_to_reveal')}</div>
-      ${sceneMode ? '' : `<div class="tr-asr-section" id="trAsrSection">
+      ${sceneMode ? `<div class="tr-audio-section" id="trAudioSection">
+        <div class="tr-audio-controls" id="trAudioControls"></div>
+        <div class="tr-audio-status" id="trAudioStatus" style="display:none;"></div>
+      </div>` : `<div class="tr-asr-section" id="trAsrSection">
         <div class="tr-asr-controls" id="trAsrControls"></div>
         <div class="tr-asr-status" id="trAsrStatus" style="display:none;"></div>
         <div class="tr-asr-result" id="trAsrResult" style="display:none;"></div>
@@ -4394,6 +4399,7 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
     </div>`;
   initMarquee();
   renderAsrControls();
+  renderAudioControls();
   syncAsrLineRows();
 
   // Auto-reveal leading cues/directions up to the first line of the
@@ -4698,6 +4704,10 @@ function syncAsrLineRows() {
     const row = controls && controls.closest('.tr-asr-linerow');
     if (row) row.style.display = el.classList.contains('tr-line-masked') && el.classList.contains('tr-line-next') ? '' : 'none';
   });
+  // Every reveal path funnels through here, so the run-through
+  // start control's visibility (masked lines left to drive)
+  // stays in step with the session for free.
+  syncAudioStartVisibility();
 }
 
 // Reveal a dictated line with its score, mirroring a tap reveal:
@@ -4775,6 +4785,7 @@ async function loadAsrEngineAndRecord(asr) {
     _asrState = 'idle';
     renderAsrControls();
     setAsrStatus(t('text_revision.asr_error'));
+    notifyAsrRunHook('error', _asrTarget);
   }
 }
 
@@ -4799,6 +4810,7 @@ async function startSpeakLine(target) {
     }
   } catch (e) {
     setAsrStatus(t('text_revision.asr_error'));
+    notifyAsrRunHook('error', target);
     return;
   }
   await loadAsrEngineAndRecord(asr);
@@ -4823,15 +4835,17 @@ async function stopSpeakAndScore() {
     const heard = await asr.stopAsrRecording(_asrLang);
     _asrState = 'idle';
     renderAsrControls();
-    if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); return; }
+    if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); notifyAsrRunHook('empty', target); return; }
     setAsrStatus('');
     const score = asr.scoreAsrTranscript(asrTargetText(), heard);
     renderAsrResult(score);
     if (target != null) applyAsrLineReveal(target, score, asr);
+    notifyAsrRunHook('scored', target);
   } catch (e) {
     _asrState = 'idle';
     renderAsrControls();
     setAsrStatus(t('text_revision.asr_error'));
+    notifyAsrRunHook('error', target);
   }
 }
 
@@ -4842,6 +4856,7 @@ window.toggleSpeakLine = function() {
     stopSpeakAndScore();
     return;
   }
+  if (_audioRunState) return; // a run-through owns dictation while it runs
   startSpeakLine(null);
 };
 
@@ -4853,6 +4868,7 @@ window.toggleSpeakLineAt = function(el) {
     stopSpeakAndScore();
     return;
   }
+  if (_audioRunState) return; // a run-through owns dictation while it runs
   startSpeakLine(idx);
 };
 
@@ -4887,6 +4903,7 @@ window.asrStop = function() {
 
 window.asrCancel = function() {
   if (_asrState !== 'recording') return;
+  const target = _asrTarget;
   if (_asrModule) _asrModule.cancelAsrRecording();
   resetAsrAuto();
   _asrState = 'idle';
@@ -4894,6 +4911,7 @@ window.asrCancel = function() {
   setAsrStatus('');
   _asrTarget = null;
   renderAsrControls();
+  notifyAsrRunHook('cancelled', target);
 };
 
 window.asrRestart = async function() {
@@ -4927,6 +4945,324 @@ function stopSpeakIfActive() {
   _asrTarget = null;
   _asrPaused = false;
 }
+
+// ── Full-audio run-through (scene sessions) ──
+// A run walks the session's blocks in order: the other roles'
+// lines are spoken by the device's own speech synthesis (the
+// engine lives behind js/tts.js — the machine here only ever
+// asks it to speak a line or stop), directions pass as a short
+// beat, and each of the revised role's lines starts the ordinary
+// per-line Speak take, whose auto-stop and scoring drive the
+// reveal and preselection exactly as a manual take does. The
+// plan and the advance rules are the pure machine in
+// js/audio-run-pure.js; this layer executes its effects and
+// guards every asynchronous continuation with the run's
+// generation, so a skip, pause or stop can never be overtaken
+// by a late utterance end, timer or score. The run writes
+// nothing: it only reveals and preselects, like every other
+// practice interaction, and Submit stays the only recording
+// path.
+let _ttsModule = null;
+let _audioRunState = null; // the reducer state while a run is live
+let _audioBeatTimer = null;
+let _audioSpeakSeq = 0; // bumped whenever an utterance is superseded or cancelled
+let _asrRunHook = null; // { gen, idx } while a run waits on its line's take
+
+async function loadTtsModule() {
+  if (!_ttsModule) _ttsModule = await import('./tts.js');
+  return _ttsModule;
+}
+
+function setAudioStatus(text) {
+  const el = document.getElementById('trAudioStatus');
+  if (!el) return;
+  el.textContent = text || '';
+  el.style.display = text ? 'block' : 'none';
+}
+
+function audioRunStartHtml() {
+  return `<button class="btn tr-asr-btn" data-action="tr-audio-start" id="trAudioStartBtn">${lucideIcon('play', 16)} ${t('text_revision.audio_run_start')}</button>`;
+}
+
+function audioRunClusterHtml() {
+  const paused = _audioRunState && _audioRunState.phase === 'paused';
+  const pauseBtn = paused
+    ? `<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-pause">${lucideIcon('play', 16)} ${t('text_revision.asr_resume')}</button>`
+    : `<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-pause">${lucideIcon('pause', 16)} ${t('text_revision.asr_pause')}</button>`;
+  const rates = _ttsModule ? _ttsModule.TTS_RATES : [1];
+  const rate = _ttsModule ? _ttsModule.getTtsRate() : 1;
+  const rateBtns = rates.map(r =>
+    `<button class="tr-audio-rate${r === rate ? ' active' : ''}" data-action="tr-audio-rate" data-rate="${r}">${r}×</button>`).join('');
+  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span><span class="tr-audio-rates">${rateBtns}</span>`;
+}
+
+function renderAudioControls() {
+  const wrap = document.getElementById('trAudioControls');
+  if (!wrap) return;
+  wrap.innerHTML = _audioRunState ? audioRunClusterHtml() : audioRunStartHtml();
+  syncAudioStartVisibility();
+}
+
+// The start control only makes sense while something is still
+// masked for the run to drive; once the session is fully
+// revealed it steps aside (Submit is on screen instead). Synced
+// from syncAsrLineRows, which every reveal path already calls.
+function syncAudioStartVisibility() {
+  if (_audioRunState) return;
+  const btn = document.getElementById('trAudioStartBtn');
+  if (!btn) return;
+  const anyMasked = !!document.querySelector('#trLinesContainer .tr-line-masked');
+  btn.style.display = anyMasked ? '' : 'none';
+}
+
+// The ASR layer reports how a run's take ended: scored (the
+// reveal and preselection are already applied), or empty /
+// error / cancelled — in which case the run ends where it
+// stands, the line still masked and the ASR status on screen.
+function notifyAsrRunHook(outcome, idx) {
+  const hook = _asrRunHook;
+  if (!hook || idx == null || hook.idx !== idx) return;
+  _asrRunHook = null;
+  if (!_audioRunState || _audioRunState.gen !== hook.gen) return;
+  if (outcome === 'scored') {
+    runAudioEffects(audioRunEvent(_audioRunState, 'scored', hook.gen));
+  } else {
+    runAudioEffects(audioRunEvent(_audioRunState, 'stop', hook.gen));
+  }
+}
+
+// Show a cue or direction line the run has reached, as the
+// standard flow shows it (neutral, its plain content). The tap
+// path serves when the line is the next masked one; an earlier
+// 'pass' line still masked ahead of it (an own line with no
+// spoken text, walked over by the plan) would make the tap
+// flow's in-order rule refuse, so the reveal is then applied
+// directly, with the same end state.
+function revealRunLine(idx) {
+  const container = document.getElementById('trLinesContainer');
+  if (!container) return;
+  const el = container.querySelector(`.tr-line[data-line-idx="${idx}"]`);
+  if (!el || !el.classList.contains('tr-line-masked')) return;
+  if (container.querySelector('.tr-line-masked') === el) { window.handleLineClick(el); return; }
+  el.classList.remove('tr-line-masked', 'tr-line-next');
+  el.classList.add('tr-line-shown');
+  const lineObj = trOverlayLines[idx];
+  el.innerHTML = lineObj ? lineObj.html : '';
+  if (!container.querySelector('.tr-line-next')) {
+    const nextMasked = container.querySelector('.tr-line-masked');
+    if (nextMasked) nextMasked.classList.add('tr-line-next');
+  }
+  if (container.querySelectorAll('.tr-line-masked').length === 0) {
+    const hint = document.getElementById('trHint');
+    if (hint) hint.style.display = 'none';
+    const submit = document.getElementById('trSubmitSection');
+    if (submit) submit.style.display = 'block';
+  }
+  syncAsrLineRows();
+  updateStopButton();
+  updateTextPracticeProgress();
+}
+
+// Reveal an own line as failed without a take — the end state
+// of tapping it through (known, then failed): the plain line in
+// the failed state, the following cues and directions cascaded
+// open, the target marker moved on.
+function revealRunLineAsFailed(idx) {
+  const container = document.getElementById('trLinesContainer');
+  if (!container) return;
+  const el = container.querySelector(`.tr-line[data-line-idx="${idx}"]`);
+  if (!el || !el.classList.contains('tr-line-masked')) return;
+  const lineObj = trOverlayLines[idx];
+  el.classList.remove('tr-line-masked', 'tr-line-next');
+  el.classList.add('tr-line-failed');
+  el.innerHTML = lineObj ? lineObj.html : '';
+  const lines = container.querySelectorAll('.tr-line');
+  const follow = trailingRevealCount(trOverlayLines.map(l => l.kind), idx);
+  for (let j = idx + 1; j <= idx + follow; j++) {
+    const fel = lines[j];
+    if (!fel || !fel.classList.contains('tr-line-masked')) break;
+    fel.classList.remove('tr-line-masked', 'tr-line-next');
+    fel.classList.add('tr-line-shown');
+    const fObj = trOverlayLines[parseInt(fel.dataset.lineIdx, 10)];
+    fel.innerHTML = fObj ? fObj.html : '';
+  }
+  const nextMasked = container.querySelector('.tr-line-masked');
+  if (nextMasked) nextMasked.classList.add('tr-line-next');
+  if (container.querySelectorAll('.tr-line-masked').length === 0) {
+    const hint = document.getElementById('trHint');
+    if (hint) hint.style.display = 'none';
+    const submit = document.getElementById('trSubmitSection');
+    if (submit) submit.style.display = 'block';
+  }
+  syncAsrLineRows();
+  updateStopButton();
+  updateTextPracticeProgress();
+}
+
+function clearAudioBeat() {
+  if (_audioBeatTimer) { clearTimeout(_audioBeatTimer); _audioBeatTimer = null; }
+}
+
+function runAudioEffects(effects) {
+  for (const fx of effects || []) executeAudioEffect(fx);
+}
+
+function executeAudioEffect(fx) {
+  const state = _audioRunState;
+  if (!state && fx.type !== 'teardown' && fx.type !== 'finish') return;
+  const gen = state ? state.gen : null;
+  switch (fx.type) {
+    case 'speak': {
+      revealRunLine(fx.step.lineIdx);
+      const step = fx.step;
+      const seq = ++_audioSpeakSeq;
+      loadTtsModule().then(tts => {
+        if (!_audioRunState || _audioRunState.gen !== gen || seq !== _audioSpeakSeq) return;
+        tts.speakTtsLine(step.text, { lang: asrSessionLang(), roleKey: step.roleKey }).then(() => {
+          if (!_audioRunState || _audioRunState.gen !== gen || seq !== _audioSpeakSeq) return;
+          runAudioEffects(audioRunEvent(_audioRunState, 'cue-ended', gen));
+        });
+      });
+      break;
+    }
+    case 'listen': {
+      const step = fx.step;
+      _asrRunHook = { gen, idx: step.lineIdx };
+      (async () => {
+        const asr = await loadAsrModule();
+        if (!_audioRunState || _audioRunState.gen !== gen) return;
+        let cached = false;
+        try { cached = await asr.asrAssetsCached(asrSessionLang()); } catch { cached = false; }
+        if (!_audioRunState || _audioRunState.gen !== gen) return;
+        if (!cached) {
+          // First use of this language: its one-time download
+          // confirm belongs to the ordinary per-line flow, not
+          // to a running session — end the run and hand the
+          // line over to that flow, which shows the confirm.
+          _asrRunHook = null;
+          runAudioEffects(audioRunEvent(_audioRunState, 'stop', gen));
+          startSpeakLine(step.lineIdx);
+          return;
+        }
+        startSpeakLine(step.lineIdx);
+      })();
+      break;
+    }
+    case 'beat': {
+      if (fx.step) revealRunLine(fx.step.lineIdx);
+      clearAudioBeat();
+      const ms = audioRunBeatMs(_ttsModule ? _ttsModule.getTtsRate() : 1);
+      _audioBeatTimer = setTimeout(() => {
+        _audioBeatTimer = null;
+        if (!_audioRunState || _audioRunState.gen !== gen) return;
+        runAudioEffects(audioRunEvent(_audioRunState, 'beat-ended', gen));
+      }, ms);
+      break;
+    }
+    case 'cancel-tts':
+      _audioSpeakSeq++;
+      if (_ttsModule) _ttsModule.cancelTts();
+      break;
+    case 'cancel-beat':
+      clearAudioBeat();
+      break;
+    case 'cancel-record':
+      // The hook is nulled first: this cancel is the skip
+      // itself, not the take ending.
+      _asrRunHook = null;
+      if (_asrState === 'recording') window.asrCancel();
+      break;
+    case 'fail-line':
+      revealRunLineAsFailed(fx.step.lineIdx);
+      break;
+    case 'pause-asr':
+      if (_asrState === 'recording' && !_asrPaused) window.asrPauseToggle();
+      break;
+    case 'resume-asr':
+      if (_asrState === 'recording' && _asrPaused) window.asrPauseToggle();
+      break;
+    case 'finish':
+      _audioRunState = null;
+      _asrRunHook = null;
+      setAudioStatus(t('text_revision.audio_run_complete'));
+      renderAudioControls();
+      break;
+    case 'teardown':
+      teardownAudioRun();
+      break;
+  }
+}
+
+// Stop a run outright: speech and microphone off, timers
+// cleared, the overlay back to ordinary practice — the reveals
+// and preselections already applied stay, as ordinary practice
+// state. Nothing is written or submitted.
+function teardownAudioRun() {
+  _audioRunState = null;
+  _asrRunHook = null;
+  _audioSpeakSeq++;
+  clearAudioBeat();
+  if (_ttsModule) _ttsModule.cancelTts();
+  if (_asrState === 'recording') window.asrCancel();
+  setAudioStatus('');
+  renderAudioControls();
+}
+
+// Leaving or replacing a session ends any run with it.
+function stopAudioRun() {
+  if (!_audioRunState && !_asrRunHook) { clearAudioBeat(); return; }
+  teardownAudioRun();
+}
+
+window.startAudioRun = async function() {
+  if (_audioRunState) return; // one run at a time (guard() also covers the tap)
+  if (_asrState !== 'idle') return; // a manual take is in progress
+  const container = document.getElementById('trLinesContainer');
+  if (!container) return;
+  const steps = planAudioRun(trOverlayLines);
+  const masked = new Set();
+  container.querySelectorAll('.tr-line-masked').forEach(el => masked.add(parseInt(el.dataset.lineIdx, 10)));
+  const startPos = audioRunStartPos(steps, masked);
+  if (startPos < 0) return; // nothing masked left to drive
+  const tts = await loadTtsModule();
+  if (_audioRunState) return; // a second start landed while the module loaded
+  // The text's roles, in scene order, for the voice assignment.
+  const roles = [];
+  for (const s of steps) {
+    if (s.action === 'speak' && s.roleKey && !roles.includes(s.roleKey)) roles.push(s.roleKey);
+  }
+  tts.assignTtsRoles(roles, asrSessionLang());
+  setAudioStatus('');
+  _audioRunState = createAudioRunState(steps, startPos);
+  renderAudioControls();
+  runAudioEffects(audioRunEvent(_audioRunState, 'start'));
+};
+
+window.audioRunPauseToggle = function() {
+  if (!_audioRunState) return;
+  const type = _audioRunState.phase === 'paused' ? 'resume' : 'pause';
+  runAudioEffects(audioRunEvent(_audioRunState, type, _audioRunState.gen));
+  renderAudioControls();
+};
+
+window.audioRunSkip = function() {
+  if (!_audioRunState) return;
+  if (_asrState === 'processing') return; // a score is landing; it advances the run itself
+  runAudioEffects(audioRunEvent(_audioRunState, 'skip', _audioRunState.gen));
+  renderAudioControls();
+};
+
+window.audioRunStop = function() {
+  if (!_audioRunState) return;
+  runAudioEffects(audioRunEvent(_audioRunState, 'stop', _audioRunState.gen));
+};
+
+window.audioRunSetRate = async function(el) {
+  const rate = parseFloat(el.dataset.rate);
+  const tts = await loadTtsModule();
+  tts.setTtsRate(rate); // subsequent cues (and beats) pick it up
+  renderAudioControls();
+};
 
 // Progress bar for text revision: fills as blocks are revealed.
 function updateTextPracticeProgress() {
@@ -5358,6 +5694,7 @@ window.continueTextSameText = function() {
 
 window.endTextPractice = function() {
   stopSpeakIfActive();
+  stopAudioRun();
   trFreePractice = false;
   trFreePracticeLastChunk = null;
   trAllChunks = false;

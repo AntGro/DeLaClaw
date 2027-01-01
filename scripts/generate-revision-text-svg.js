@@ -233,6 +233,7 @@ function buildModel(input) {
     hint: S('text_revision.tap_to_reveal'),
     speak: S('text_revision.speak_line'),
     speakOne: S('text_revision.speak_one_line'),
+    audioRun: S('text_revision.audio_run_start'),
     beginningLabel: S('text_revision.beginning'),
   };
 }
@@ -416,12 +417,13 @@ function renderTextRevisionSvg(input, opts = {}) {
   const hintRows = wrapText(model.hint, AREA_W, 12.8, 400);
   // A .btn (7px/14px padding, 0.82rem label) is 35 tall. A plain
   // session's single Speak button sits under the hint (its
-  // section's 14px margin-top in the app). A scene session has no
-  // bottom section: the session's one Speak row sits inside
-  // linesH under the current target's block (the group's 4px
-  // gap, the row's 2px margins and the 35px button).
+  // section's 14px margin-top in the app), and a scene session's
+  // full-audio run button sits in the same slot under the hint.
+  // A scene session ALSO has its one Speak row inside linesH,
+  // under the current target's block (the group's 4px gap, the
+  // row's 2px margins and the 35px button).
   const speakBtnH = 35;
-  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + (model.sceneMode ? 0 : 14 + speakBtnH);
+  const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + 14 + speakBtnH;
   const contentH = HEADER_H + areaH + 20;
   const H = VIEWPORT ? VH : contentH;
 
@@ -647,17 +649,18 @@ function renderTextRevisionSvg(input, opts = {}) {
     const btn = `${pathEl(roundRect(btnX, btnY, btnW, btnH, 10), T.accent)}\n${textEl(W / 2, baseline(btnY, btnH, 16), label, { size: 16, weight: 500, fill: '#ffffff', anchor: 'middle' })}`;
     endHtml = `<g>${visAnim('visible;hidden', `0;${fLast}`)}${hintHtml}</g>\n<g>${visAnim('hidden;visible', `0;${fLast}`)}${btn}</g>`;
   }
-  // Speak your lines (plain sessions only): a plain .btn
-  // (surface2, border, radius 8, 7px/14px padding, 0.82rem label)
-  // with the mic icon — it stays under the hint in every session
-  // state. Scene sessions have no bottom button: their Speak rows
-  // sit under the role's own blocks (painted with the lines).
-  if (!model.sceneMode) {
-    const label = model.speak;
+  // The bottom button under the hint: a plain .btn (surface2,
+  // border, radius 8, 7px/14px padding, 0.82rem label) — Speak
+  // your lines (mic icon) for a plain session, the full-audio
+  // run (play icon) for a scene session. It stays under the hint
+  // in every session state. A scene session's per-line Speak
+  // rows sit under the role's own blocks (painted with the lines).
+  {
+    const label = model.sceneMode ? model.audioRun : model.speak;
     const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
     const btnX = (W - btnW) / 2, btnY = y + hintRows.length * 15 + 14;
     const iconX = btnX + 14, textX = iconX + 16 + 8;
-    endHtml += `\n${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg('mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
+    endHtml += `\n${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg(model.sceneMode ? 'play' : 'mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
   }
   blocks.push({ html: endHtml, diffsBefore: diffs.length });
 

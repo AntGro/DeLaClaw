@@ -1,0 +1,163 @@
+// ── Full-audio run-through: the pure plan and state machine ──
+// The scene run-through in flashcards.js walks a plan built
+// here from the session's line objects, and a small reducer
+// decides what happens on every event (cue ended, beat ended,
+// scored, skip, pause, resume, stop). Both halves are pure —
+// the DOM side only executes the effects the reducer returns —
+// so the advance rules are unit-tested without a browser.
+//
+// A plan step per session line:
+//   cue with spoken text  → 'speak'  (TTS reads it)
+//   cue without           → 'beat'   (nothing to say; a pause)
+//   direction block       → 'beat'   (never spoken)
+//   own line with text    → 'listen' (the Speak take)
+//   own line without      → 'pass'   (no spoken text to check;
+//                                     the machine walks over it
+//                                     and it stays masked)
+// Spoken text is the line's `spoken` field when it carries one
+// (inline didascalies removed — they are never pronounced),
+// else its plain text.
+
+export const AUDIO_RUN_BEAT_MS = 400;
+
+// A direction's beat, and the beat after a scored line, in
+// milliseconds: the base beat at 1×, scaled by the TTS rate so
+// a faster run also breathes faster.
+export function audioRunBeatMs(rate) {
+  const r = rate > 0 ? rate : 1;
+  return Math.round(AUDIO_RUN_BEAT_MS / r);
+}
+
+export function planAudioRun(lines) {
+  return (lines || []).map((l, i) => {
+    const text = (l.spoken != null ? l.spoken : l.plain) || '';
+    if (l.kind === 'dir') return { lineIdx: i, action: 'beat', roleKey: null, text: '' };
+    if (l.kind === 'cue') {
+      return text.trim()
+        ? { lineIdx: i, action: 'speak', roleKey: l.speaker || null, text }
+        : { lineIdx: i, action: 'beat', roleKey: null, text: '' };
+    }
+    return text.trim()
+      ? { lineIdx: i, action: 'listen', roleKey: l.speaker || null, text }
+      : { lineIdx: i, action: 'pass', roleKey: null, text: '' };
+  });
+}
+
+// Where a run starts: the first step whose line is still masked
+// and which the machine can act on, extended backwards over the
+// cue/direction steps that introduce it — the cue that sets up
+// the user's next line is spoken even when it is already on
+// screen (the session's leading cues sit revealed from the
+// start, and a cascade may have shown the cue before a masked
+// line). -1 when nothing masked remains to drive.
+export function audioRunStartPos(steps, maskedLineIdx) {
+  const masked = maskedLineIdx instanceof Set ? maskedLineIdx : new Set(maskedLineIdx || []);
+  let pos = (steps || []).findIndex(s => s.action !== 'pass' && masked.has(s.lineIdx));
+  if (pos < 0) return -1;
+  while (pos > 0) {
+    const prev = steps[pos - 1];
+    if (prev.action === 'speak' || prev.action === 'beat') pos--;
+    else break;
+  }
+  return pos;
+}
+
+// ── The state machine ──
+// Phases: idle → cue | beat | listen (per step), paused (with
+// pausedPhase remembering where), done, stopped. `gen` is the
+// session generation: the DOM layer stamps every asynchronous
+// continuation with the gen it started under and hands it back
+// with its event; an event stamped with another gen is stale —
+// the run it belonged to was stopped or replaced — and is
+// ignored, so a late utterance end or timer can never advance
+// (or resurrect) a run that has moved on.
+
+export function createAudioRunState(steps, startPos) {
+  return { steps: steps || [], pos: startPos || 0, phase: 'idle', pausedPhase: null, gen: 1 };
+}
+
+function currentStep(state) { return state.steps[state.pos] || null; }
+
+// Enter the step at state.pos: emit its effect and set the
+// phase, walking over 'pass' steps. Running off the end
+// finishes the run.
+function enterCurrent(state, effects) {
+  for (;;) {
+    const step = currentStep(state);
+    if (!step) { state.phase = 'done'; effects.push({ type: 'finish' }); return effects; }
+    if (step.action === 'pass') { state.pos++; continue; }
+    if (step.action === 'speak') { state.phase = 'cue'; effects.push({ type: 'speak', step }); return effects; }
+    if (step.action === 'listen') { state.phase = 'listen'; effects.push({ type: 'listen', step }); return effects; }
+    state.phase = 'beat'; effects.push({ type: 'beat', step }); return effects;
+  }
+}
+
+function advance(state) {
+  state.pos++;
+  return enterCurrent(state, []);
+}
+
+// The one event entry point. Returns the effects for the DOM
+// layer to execute, in order. Events that don't apply to the
+// current phase (a cue-end landing while paused, a second
+// start, anything stamped with a stale gen) return [].
+export function audioRunEvent(state, type, gen) {
+  if (!state || state.phase === 'done' || state.phase === 'stopped') return [];
+  if (gen != null && gen !== state.gen) return [];
+  switch (type) {
+    case 'start': {
+      if (state.phase !== 'idle') return [];
+      return enterCurrent(state, []);
+    }
+    case 'cue-ended': {
+      if (state.phase !== 'cue') return [];
+      return advance(state);
+    }
+    case 'beat-ended': {
+      if (state.phase !== 'beat') return [];
+      return advance(state);
+    }
+    case 'scored': {
+      if (state.phase !== 'listen') return [];
+      // The take is scored and revealed: a short beat, then the
+      // beat's end advances like any other beat.
+      state.phase = 'beat';
+      return [{ type: 'beat', step: currentStep(state) }];
+    }
+    case 'skip': {
+      if (state.phase === 'cue') return [{ type: 'cancel-tts' }, ...advance(state)];
+      if (state.phase === 'beat') return [{ type: 'cancel-beat' }, ...advance(state)];
+      if (state.phase === 'listen') {
+        // Stop the take without scoring it and reveal the line
+        // as failed — the state a double tap would have set —
+        // then move on.
+        const step = currentStep(state);
+        return [{ type: 'cancel-record' }, { type: 'fail-line', step }, ...advance(state)];
+      }
+      return [];
+    }
+    case 'pause': {
+      if (state.phase === 'cue') { state.pausedPhase = 'cue'; state.phase = 'paused'; return [{ type: 'cancel-tts' }]; }
+      if (state.phase === 'beat') { state.pausedPhase = 'beat'; state.phase = 'paused'; return [{ type: 'cancel-beat' }]; }
+      if (state.phase === 'listen') { state.pausedPhase = 'listen'; state.phase = 'paused'; return [{ type: 'pause-asr' }]; }
+      return [];
+    }
+    case 'resume': {
+      if (state.phase !== 'paused') return [];
+      const was = state.pausedPhase;
+      state.pausedPhase = null;
+      if (was === 'cue') { state.phase = 'cue'; return [{ type: 'speak', step: currentStep(state) }]; }
+      if (was === 'beat') { state.phase = 'beat'; return [{ type: 'beat', step: currentStep(state) }]; }
+      if (was === 'listen') { state.phase = 'listen'; return [{ type: 'resume-asr' }]; }
+      state.phase = 'idle';
+      return [];
+    }
+    case 'stop': {
+      state.phase = 'stopped';
+      state.pausedPhase = null;
+      return [{ type: 'teardown' }];
+    }
+    default:
+      return [];
+  }
+}

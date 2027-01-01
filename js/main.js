@@ -657,7 +657,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'saveNewBirthday', 'saveEditBirthday', 'removeAvatar',
     'saveNewEvent', 'saveEditEvent',
     'saveNewDraft', 'saveEditedProposal', 'saveNewFlashcard', 'saveEditFlashcard',
-    'saveNewText', 'saveEditText', 'saveEditChunk', 'submitFeedback', 'submitTextReview',
+    'saveNewText', 'saveEditText', 'saveEditChunk', 'submitFeedback', 'submitTextReview', 'startAudioRun',
     'saveNewFlashDeck', 'saveEditDeck', 'savePaoEntry', 'applyPaoImport',
     'saveNewHabit', 'saveEditHabit', 'saveHabitCompletion', 'addHabitFromInput',
     'saveNewHabitCategory', 'saveEditHabitCategory',

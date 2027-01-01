@@ -6376,7 +6376,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1583.6"'), 'the golden canvas is 1440×1583.6 (the session scrolls past one screen; scene mode drops the bottom Speak section, -49, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
+    assert(first.includes('viewBox="0 0 1440 1632.6"'), 'the golden canvas is 1440×1632.6 (the session scrolls past one screen; the bottom full-audio run section adds 49, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6417,12 +6417,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1583.6)');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1632.6)');
     assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="1440" height="834"/></clipPath>'),
       'the session content is clipped to the screen below the pinned 66px header');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -648.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1583.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 648.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -697.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1632.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 697.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
@@ -6458,8 +6458,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="66" width="402" height="754"/></clipPath>'),
       'the phone content is clipped to the screen below the pinned header');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1044.2'),
-      'the phone scroll settles at the full grown travel (wrapped lines grow the chunk to 1907.2, minus 43 for the one Speak row\'s net vanishing = 1864.2; 1864.2 - 820 = 1044.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1093.2'),
+      'the phone scroll settles at the full grown travel (the audio run section grows the wrapped chunk to 1956.2, minus 43 for the one Speak row\'s net vanishing = 1913.2; 1913.2 - 820 = 1093.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -8006,7 +8006,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(flashJs.includes('window.toggleSpeakLineAt'), 'the per-line speak toggle is exposed for delegation');
       assert(flashJs.includes('data-action="tr-speak-line-at"'), 'per-line speak buttons go through delegation');
       assert(flashJs.includes("sceneMode && line.kind === 'mine'"), 'per-line speak rows render only for the revised role\'s lines in scene mode');
-      assert(flashJs.includes("sceneMode ? '' : `<div class=\"tr-asr-section\""), 'the chunk-level speak section renders only outside scene mode');
+      assert(flashJs.includes("sceneMode ? `<div class=\"tr-audio-section\"") && flashJs.includes(": `<div class=\"tr-asr-section\""), 'scene sessions render the audio run section; the chunk-level speak section renders only outside scene mode');
       assert(del.includes("case 'tr-speak-line-at': callWindow('toggleSpeakLineAt'"), 'delegation routes tr-speak-line-at to toggleSpeakLineAt');
       assert(del.includes("'tr-speak-line-at': 1"), 'per-line speak stays available in read-only sessions (it writes nothing)');
       assert(del.includes("case 'tr-asr-pause': callWindow('asrPauseToggle'"), 'delegation routes tr-asr-pause to asrPauseToggle');
@@ -8238,6 +8238,238 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the ASR reveal marks its line box as holding a diff');
       assert(flashJs.includes("'tr-line-next', 'tr-line-diff'"),
         'rollback clears the diff marker when it re-masks the line');
+    });
+
+    test('tts engine: voice filtering, role assignment, rate ladder', async () => {
+      const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
+      const V = (name, lang) => ({ name, lang });
+      const voices = [V('Thomas', 'fr-FR'), V('Audrey', 'fr-CA'), V('Samantha', 'en-US'), V('Jorge', 'es-ES'), V('Amelie', 'fr-FR')];
+      assert(tts.pickTtsVoices(voices, 'fr').map(v => v.name).join(',') === 'Thomas,Audrey,Amelie',
+        'fr matches the fr-FR and fr-CA voices, in list order');
+      assert(tts.pickTtsVoices(voices, 'en').length === 1 && tts.pickTtsVoices(voices, 'es').length === 1,
+        'en and es filter to their own voices');
+      assert(tts.pickTtsVoices(voices, 'de').length === 0, 'a language with no voice matches nothing');
+      assert(tts.pickTtsVoices([{ name: 'X', lang: 'fr_FR' }], 'fr').length === 1, 'underscore lang tags are normalized');
+      const map = tts.ttsRoleAssignment(['A', 'B', 'C', 'D'], voices, 'fr');
+      assert(map.get('A').voice.name === 'Thomas' && map.get('B').voice.name === 'Audrey'
+        && map.get('C').voice.name === 'Amelie' && map.get('D').voice.name === 'Thomas',
+        'roles take the matching voices round-robin');
+      assert(map.get('A').pitch === 1 && map.get('C').pitch === 1, 'distinct voices need no pitch offset');
+      const again = tts.ttsRoleAssignment(['A', 'B', 'C', 'D'], voices, 'fr');
+      assert(again.get('B').voice === map.get('B').voice && again.get('D').voice === map.get('D').voice,
+        'the assignment is deterministic — stable per role for the whole text');
+      const one = tts.ttsRoleAssignment(['A', 'B', 'C'], voices, 'en');
+      assert(one.get('A').voice.name === 'Samantha' && one.get('B').voice === one.get('A').voice
+        && one.get('C').voice === one.get('A').voice, 'a single matching voice is shared by every role');
+      assert(one.get('A').pitch === 1 && one.get('B').pitch !== 1 && one.get('C').pitch !== one.get('B').pitch,
+        'roles sharing one voice differ by a stable pitch offset');
+      const none = tts.ttsRoleAssignment(['A', 'B'], voices, 'de');
+      assert(none.get('A').voice === null && none.get('A').pitch === 1 && none.get('B').pitch !== 1,
+        'no matching voice falls back to the default voice, with the pitch spread kept');
+      assert(tts.TTS_RATES.join(',') === '0.75,1,1.25,1.5', 'the rate ladder is the settled one');
+      assert(tts.setTtsRate(1.25) === 1.25 && tts.getTtsRate() === 1.25, 'a ladder rate applies');
+      assert(tts.setTtsRate(2) === 1.25 && tts.getTtsRate() === 1.25, 'an off-ladder rate is refused');
+      tts.setTtsRate(1);
+    });
+
+    test('tts engine: speak and cancel against a mocked speechSynthesis', async () => {
+      const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
+      const spoken = [];
+      let cancels = 0;
+      class FakeUtt { constructor(text) { this.text = text; this.lang = ''; this.rate = 1; this.pitch = 1; this.voice = null; } }
+      const store = {};
+      const savedGlobals = {
+        speechSynthesis: globalThis.speechSynthesis,
+        SpeechSynthesisUtterance: globalThis.SpeechSynthesisUtterance,
+        localStorage: globalThis.localStorage,
+      };
+      globalThis.SpeechSynthesisUtterance = FakeUtt;
+      globalThis.speechSynthesis = {
+        getVoices: () => [{ name: 'Thomas', lang: 'fr-FR' }, { name: 'Audrey', lang: 'fr-FR' }],
+        speak(u) { spoken.push(u); },
+        cancel() { cancels++; },
+        addEventListener() {}, removeEventListener() {},
+      };
+      globalThis.localStorage = {
+        getItem: k => (k in store ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v); },
+      };
+      const tick = () => new Promise(r => setTimeout(r, 20));
+      try {
+        tts.assignTtsRoles(['PARTENAIRE', 'AUTRE'], 'fr');
+        const p = tts.speakTtsLine('Bonjour.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        await tick();
+        assert(spoken.length === 1 && spoken[0].text === 'Bonjour.', 'the line reaches the synthesiser');
+        assert(spoken[0].lang === 'fr-FR' && spoken[0].voice.name === 'Thomas',
+          'the role voice is used and the utterance lang follows it');
+        assert(spoken[0].rate === 1 && spoken[0].pitch === 1, 'the first role speaks at rate 1 and natural pitch');
+        spoken[0].onend();
+        await p;
+        const p2 = tts.speakTtsLine('Salut.', { lang: 'fr', roleKey: 'AUTRE' });
+        await tick();
+        assert(spoken[1].voice.name === 'Audrey', 'the second role takes the next voice round-robin');
+        let p2Done = false;
+        p2.then(() => { p2Done = true; });
+        tts.cancelTts();
+        await tick();
+        assert(p2Done && cancels > 0, 'cancel resolves the pending speak and cancels the synthesiser');
+        const pA = tts.speakTtsLine('Un.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        let pADone = false;
+        pA.then(() => { pADone = true; });
+        const pB = tts.speakTtsLine('Deux.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        await tick();
+        assert(pADone, 'a superseded speak resolves instead of hanging');
+        assert(spoken[spoken.length - 1].text === 'Deux.', 'the new line is the one being spoken');
+        spoken[spoken.length - 1].onend();
+        await pB;
+        // Rate persistence. The suite runs async tests
+        // concurrently, so the storage round-trip — install the
+        // stub, write, read back — happens inside one synchronous
+        // block: no other test can swap the global in between.
+        globalThis.localStorage = {
+          getItem: k => (k in store ? store[k] : null),
+          setItem: (k, v) => { store[k] = String(v); },
+        };
+        tts.setTtsRate(1.5);
+        assert(store['delaclaw-tts-rate'] === '1.5', 'the chosen rate is remembered in localStorage');
+        const p3 = tts.speakTtsLine('Vite.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        await tick();
+        assert(spoken[spoken.length - 1].rate === 1.5, 'the remembered rate applies to the next utterance');
+        spoken[spoken.length - 1].onend();
+        await p3;
+        tts.setTtsRate(1);
+      } finally {
+        for (const k of Object.keys(savedGlobals)) {
+          if (savedGlobals[k] === undefined) delete globalThis[k];
+          else globalThis[k] = savedGlobals[k];
+        }
+      }
+    });
+
+    test('audio run: plan and start position', async () => {
+      const { planAudioRun, audioRunStartPos, audioRunBeatMs } =
+        await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
+      const lines = [
+        { kind: 'dir', speaker: null, plain: 'Rideau.', spoken: '' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: 'À toi.', spoken: 'À toi.' },
+        { kind: 'mine', speaker: 'MOI', plain: 'Je réponds **doucement** ici.', spoken: 'Je réponds ici.' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: '**Il rit.**', spoken: '' },
+        { kind: 'mine', speaker: 'MOI', plain: '**soupir**', spoken: '' },
+        { kind: 'cue', speaker: 'PARTENAIRE', plain: 'Fin.', spoken: 'Fin.' },
+      ];
+      const steps = planAudioRun(lines);
+      assert(steps.map(s => s.action).join(',') === 'beat,speak,listen,beat,pass,speak',
+        'kinds map to beat/speak/listen/pass by their spoken content');
+      assert(steps[2].text === 'Je réponds ici.', 'a listen step carries the spoken text, didascalies removed');
+      assert(steps[1].roleKey === 'PARTENAIRE' && steps[2].roleKey === 'MOI', 'steps carry their role keys');
+      assert(audioRunStartPos(steps, new Set([0, 1, 2, 3, 4, 5])) === 0,
+        'a fully masked session starts at the first block');
+      assert(audioRunStartPos(steps, new Set([2, 3, 4, 5])) === 0,
+        'after the leading auto-reveal, the run still starts at the top so the opening cue is spoken');
+      const mid = [
+        { kind: 'cue', speaker: 'A', plain: 'un', spoken: 'un' },
+        { kind: 'mine', speaker: 'MOI', plain: 'deux', spoken: 'deux' },
+        { kind: 'cue', speaker: 'A', plain: 'trois', spoken: 'trois' },
+        { kind: 'mine', speaker: 'MOI', plain: 'quatre', spoken: 'quatre' },
+      ];
+      const midSteps = planAudioRun(mid);
+      assert(audioRunStartPos(midSteps, new Set([3])) === 2,
+        'mid-scene, the run replays the cue that introduces the next masked line, and nothing before it');
+      assert(audioRunStartPos(midSteps, new Set()) === -1, 'nothing masked means no run');
+      assert(audioRunStartPos(steps, new Set([4])) === -1,
+        'a masked line with no spoken text cannot drive a run on its own');
+      assert(audioRunBeatMs(1) === 400 && audioRunBeatMs(2) === 200 && audioRunBeatMs(0.75) === 533,
+        'the beat is 400 ms at 1x and scales with the rate');
+    });
+
+    test('audio run machine: advance rules, skip, pause, stop, generation guard', async () => {
+      const m = await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
+      const steps = [
+        { lineIdx: 0, action: 'speak', roleKey: 'A', text: 'cue one' },
+        { lineIdx: 1, action: 'listen', roleKey: 'MOI', text: 'my line' },
+        { lineIdx: 2, action: 'beat', roleKey: null, text: '' },
+        { lineIdx: 3, action: 'speak', roleKey: 'B', text: 'cue two' },
+        { lineIdx: 4, action: 'listen', roleKey: 'MOI', text: 'my other line' },
+      ];
+      const types = fx => fx.map(f => f.type).join(',');
+      let st = m.createAudioRunState(steps, 0);
+      assert(types(m.audioRunEvent(st, 'start')) === 'speak' && st.phase === 'cue', 'start speaks the first cue');
+      assert(types(m.audioRunEvent(st, 'start')) === '', 'a second start is a no-op');
+      assert(types(m.audioRunEvent(st, 'cue-ended')) === 'listen' && st.phase === 'listen',
+        'a cue end starts the take on my line');
+      assert(types(m.audioRunEvent(st, 'scored')) === 'beat' && st.phase === 'beat',
+        'a scored take lands on a short beat before advancing');
+      assert(types(m.audioRunEvent(st, 'beat-ended')) === 'beat',
+        'the beat after a score gives way to the direction block\'s own beat');
+      assert(types(m.audioRunEvent(st, 'beat-ended')) === 'speak' && st.phase === 'cue',
+        'the direction beat advances to the next cue');
+      assert(types(m.audioRunEvent(st, 'skip')) === 'cancel-tts,listen',
+        'skip during a cue cancels it and advances to the next take');
+      assert(types(m.audioRunEvent(st, 'skip')) === 'cancel-record,fail-line,finish',
+        'skip during my line cancels the take, reveals the line as failed, and finishes at the end');
+      assert(st.phase === 'done' && types(m.audioRunEvent(st, 'cue-ended')) === '',
+        'a finished run ignores late events');
+      // Pause / resume per phase.
+      st = m.createAudioRunState(steps, 0);
+      m.audioRunEvent(st, 'start');
+      assert(types(m.audioRunEvent(st, 'pause')) === 'cancel-tts' && st.phase === 'paused',
+        'pause during a cue cancels the utterance');
+      assert(types(m.audioRunEvent(st, 'cue-ended')) === '',
+        'the cancelled cue\'s late end event does not advance a paused run');
+      const reFx = m.audioRunEvent(st, 'resume');
+      assert(types(reFx) === 'speak' && reFx[0].step.lineIdx === 0 && st.phase === 'cue',
+        'resume re-speaks the paused cue from its start');
+      m.audioRunEvent(st, 'cue-ended');
+      assert(types(m.audioRunEvent(st, 'pause')) === 'pause-asr' && st.pausedPhase === 'listen',
+        'pause during my line delegates to the ASR pause');
+      assert(types(m.audioRunEvent(st, 'resume')) === 'resume-asr' && st.phase === 'listen',
+        'resume during my line resumes the take');
+      assert(types(m.audioRunEvent(st, 'stop')) === 'teardown' && st.phase === 'stopped',
+        'stop tears the run down');
+      assert(types(m.audioRunEvent(st, 'start')) === '', 'a stopped run cannot be resurrected');
+      // Generation guard: a stale continuation never advances.
+      st = m.createAudioRunState(steps, 0);
+      m.audioRunEvent(st, 'start');
+      assert(types(m.audioRunEvent(st, 'cue-ended', st.gen + 1)) === '' && st.phase === 'cue',
+        'an event stamped with another generation is ignored');
+      assert(types(m.audioRunEvent(st, 'cue-ended', st.gen)) === 'listen',
+        'an event stamped with the run\'s generation applies');
+      // Skip during a beat clears the beat and advances.
+      st = m.createAudioRunState(steps, 2);
+      assert(types(m.audioRunEvent(st, 'start')) === 'beat', 'a run can start on a direction beat');
+      assert(types(m.audioRunEvent(st, 'skip')) === 'cancel-beat,speak',
+        'skip during a beat clears it and advances');
+    });
+
+    test('audio run integration: TTS behind its module, delegation, overlay, guard', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      assert(flashJs.includes("await import('./tts.js')"), 'flashcards.js loads the TTS engine lazily, like asr.js');
+      assert(!flashJs.includes('speechSynthesis'), 'no speechSynthesis call lives outside the TTS module');
+      assert(jsFiles['tts.js'].includes('speechSynthesis'), 'the TTS module is the one place that touches speechSynthesis');
+      assert(flashJs.includes("from './audio-run-pure.js'") && flashJs.includes('planAudioRun') && flashJs.includes('audioRunEvent'),
+        'the pure run machine is imported and driven');
+      assert(flashJs.includes('id="trAudioSection"') && flashJs.includes('data-action="tr-audio-start"'),
+        'scene sessions render the run section and its start control');
+      assert(flashJs.includes('data-action="tr-audio-pause"') && flashJs.includes('data-action="tr-audio-skip"')
+        && flashJs.includes('data-action="tr-audio-stop"') && flashJs.includes('data-action="tr-audio-rate"'),
+        'the run controls (pause, skip, stop, speed) go through delegation');
+      assert(flashJs.includes('window.startAudioRun') && flashJs.includes('window.audioRunPauseToggle')
+        && flashJs.includes('window.audioRunSkip') && flashJs.includes('window.audioRunStop')
+        && flashJs.includes('window.audioRunSetRate'), 'the run handlers are exposed for delegation');
+      assert(flashJs.includes("notifyAsrRunHook('scored', target)") && flashJs.includes("notifyAsrRunHook('cancelled', target)"),
+        'a take\'s outcome (scored or cancelled) reports back to the run');
+      const del = jsFiles['delegation.js'];
+      for (const a of ['tr-audio-start', 'tr-audio-pause', 'tr-audio-skip', 'tr-audio-stop', 'tr-audio-rate']) {
+        assert(del.includes(`case '${a}':`), `delegation routes ${a}`);
+        assert(del.includes(`'${a}': 1`), `${a} stays available in read-only sessions (a run writes nothing)`);
+      }
+      assert(jsFiles['main.js'].includes("'startAudioRun'"), 'the run start is guard()-protected like the session saves');
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/tts.js'") && sw.includes("'js/audio-run-pure.js'"), 'the new modules are precached');
+      const i18n = jsFiles['i18n.js'];
+      for (const key of ['audio_run_start', 'audio_run_complete', 'audio_run_skip']) {
+        assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
+      }
     });
 
     test('chunk progress invalidated on any chunking-input change', async () => {

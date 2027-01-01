@@ -5217,10 +5217,10 @@ function setAudioStatus(text) {
 }
 
 // The synthesis engine segmented control (device voices /
-// Pocket), shown with the Start button and in the running
-// bar next to the speed ladder. Switching mid-run takes
-// effect from the next cue: each speak reads the engine at
-// call time, never mid-utterance.
+// Pocket), shown with the Start button in the idle bar only:
+// the choice is made before the run starts — a run in
+// progress offers no mid-run switching (each speak reads the
+// engine at call time, so the idle choice carries the run).
 function audioEngineControlHtml() {
   const engine = _ttsModule ? _ttsModule.getTtsEngine() : 'native';
   const btn = (id, label) => `<button class="tr-audio-rate${engine === id ? ' active' : ''}" data-action="tr-audio-engine" data-engine="${id}">${label}</button>`;
@@ -5230,11 +5230,12 @@ function audioEngineControlHtml() {
 // The My-lines switch: whether the run waits for the user to
 // dictate their own lines ('speak', the default) or speaks
 // them too ('listen' — listen-only, a read-through for a
-// scene not yet learned). Shown with the Start button and in
-// the running bar, next to the engine switch; the choice
+// scene not yet learned). Shown with the Start button in the
+// idle bar only, next to the engine switch; the choice
 // persists across sessions and is orthogonal to the engine
-// and the rate. The plan is built at run start, so a switch
-// flipped mid-run takes effect from the next run.
+// and the rate. The plan is built at run start from the
+// persisted mode, so the switch is a setup choice, not a
+// mid-run control.
 function audioMyLinesMode() {
   return readAudioMyLinesMode(localStorage);
 }
@@ -5287,7 +5288,7 @@ function setAudioBarCollapsed(collapsed) {
 // hear the others at full speed while their own lines, in
 // listen-only mode, come slower — or the reverse. Both
 // ladders offer the same settled set; a change takes effect
-// from the next cue, like the engine switch.
+// from the next cue.
 function audioRateControlsHtml() {
   const rates = _ttsModule ? _ttsModule.TTS_RATES : [1];
   const others = _ttsModule ? _ttsModule.getTtsRate() : 1;
@@ -5307,12 +5308,18 @@ function audioRunRateForStep(tts, step) {
   return step && step.rateClass === 'mine' ? tts.getTtsMineRate() : tts.getTtsRate();
 }
 
+// The running bar is deliberately slim: compact transport
+// (Pause / Skip / Stop) plus the two speed ladders — the
+// controls a run is actually driven with. The setup switches
+// (engine, My-lines) live in the idle bar only; a run in
+// progress offers no mid-run switching, and the next run
+// picks up whatever the idle bar says.
 function audioRunClusterHtml() {
   const paused = _audioRunState && _audioRunState.phase === 'paused';
   const pauseBtn = paused
-    ? `<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-pause">${lucideIcon('play', 16)} ${t('text_revision.asr_resume')}</button>`
-    : `<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-pause">${lucideIcon('pause', 16)} ${t('text_revision.asr_pause')}</button>`;
-  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-asr-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span>${audioRateControlsHtml()}${audioEngineControlHtml()}${audioMyLinesControlHtml()}`;
+    ? `<button class="btn tr-asr-btn tr-audio-ctl" data-action="tr-audio-pause">${lucideIcon('play', 16)} ${t('text_revision.asr_resume')}</button>`
+    : `<button class="btn tr-asr-btn tr-audio-ctl" data-action="tr-audio-pause">${lucideIcon('pause', 16)} ${t('text_revision.asr_pause')}</button>`;
+  return `<span class="tr-asr-cluster">${pauseBtn}<button class="btn tr-asr-btn tr-audio-ctl" data-action="tr-audio-skip">${lucideIcon('fast-forward', 16)} ${t('text_revision.audio_run_skip')}</button><button class="btn tr-asr-btn tr-audio-ctl" data-action="tr-audio-stop">${lucideIcon('square', 16)} ${t('text_revision.speak_stop')}</button></span>${audioRateControlsHtml()}`;
 }
 
 function renderAudioControls() {

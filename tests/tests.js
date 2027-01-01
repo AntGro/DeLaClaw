@@ -8701,6 +8701,25 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('slim running bar: compact transport + speed ladders only, setup switches idle-only', () => {
+      const flashJs = jsFiles['flashcards.js'];
+      const clusterFn = flashJs.slice(flashJs.indexOf('function audioRunClusterHtml'), flashJs.indexOf('function renderAudioControls'));
+      assert(clusterFn.includes('data-action="tr-audio-pause"') && clusterFn.includes('data-action="tr-audio-skip"')
+        && clusterFn.includes('data-action="tr-audio-stop"') && clusterFn.includes('audioRateControlsHtml()'),
+        'the running cluster keeps the transport and both speed ladders');
+      assert(!clusterFn.includes('audioEngineControlHtml()') && !clusterFn.includes('audioMyLinesControlHtml()')
+        && !clusterFn.includes('data-action="tr-audio-engine"') && !clusterFn.includes('data-action="tr-audio-my-lines"'),
+        'the running cluster renders neither the engine nor the My-lines switch');
+      assert((clusterFn.match(/class="btn tr-asr-btn tr-audio-ctl"/g) || []).length === 4,
+        'every transport button carries the compact transport class (pause has a play and a pause face)');
+      const startFn = flashJs.slice(flashJs.indexOf('function audioRunStartHtml'), flashJs.indexOf('function audioBarCollapsed'));
+      assert(startFn.includes('audioEngineControlHtml()') && startFn.includes('audioMyLinesControlHtml()'),
+        'both setup switches render in the idle start row');
+      const css = fs.readFileSync(STYLE_FILE, 'utf-8');
+      assert(css.includes('.tr-audio-ctl') && css.includes('min-height:40px'),
+        'the compact transport keeps a 40px tap-height floor');
+    });
+
     test('audio run scroll: the step-entry scroll decision', async () => {
       const { audioRunScrollBehavior } = await import(pathToFileURL(path.join(JS_DIR, 'audio-run-pure.js')).href);
       assert(audioRunScrollBehavior(0, 600, false) === null && audioRunScrollBehavior(2, 600, false) === null
@@ -8894,8 +8913,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const flashJs = jsFiles['flashcards.js'];
       assert(flashJs.includes('data-action="tr-audio-my-lines"') && flashJs.includes('window.audioRunSetMyLines'),
         'the My-lines switch renders in the run section and is delegation-driven');
-      assert(flashJs.includes('audioMyLinesControlHtml()') && (flashJs.match(/audioMyLinesControlHtml\(\)\}/g) || []).length >= 2,
-        'the switch sits in the idle start row and in the running cluster');
+      assert(flashJs.includes('audioMyLinesControlHtml()') && (flashJs.match(/audioMyLinesControlHtml\(\)\}/g) || []).length >= 1,
+        'the switch sits in the idle start row');
+      const clusterFn = flashJs.slice(flashJs.indexOf('function audioRunClusterHtml'), flashJs.indexOf('function renderAudioControls'));
+      assert(!clusterFn.includes('audioMyLinesControlHtml()') && !clusterFn.includes('audioEngineControlHtml()'),
+        'the running cluster carries neither setup switch — both are idle-bar only');
       assert(flashJs.includes('planAudioRun(trOverlayLines, { speakMine: listenOnly })')
         && flashJs.includes('audioRunStartPos(steps, masked, { fromTop: listenOnly })'),
         'the run start builds its plan and start position from the persisted mode');

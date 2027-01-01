@@ -8269,6 +8269,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(tts.TTS_RATES.join(',') === '0.75,1,1.25,1.5', 'the rate ladder is the settled one');
       assert(tts.setTtsRate(1.25) === 1.25 && tts.getTtsRate() === 1.25, 'a ladder rate applies');
       assert(tts.setTtsRate(2) === 1.25 && tts.getTtsRate() === 1.25, 'an off-ladder rate is refused');
+      assert(tts.ttsWatchdogMs('Salut.', 1) >= 3000, 'the speak watchdog has a floor for short lines');
+      assert(tts.ttsWatchdogMs('x'.repeat(260), 1) > tts.ttsWatchdogMs('Salut.', 1),
+        'the speak watchdog grows with the text length');
+      assert(tts.ttsWatchdogMs('x'.repeat(260), 1.5) < tts.ttsWatchdogMs('x'.repeat(260), 0.75),
+        'the speak watchdog shrinks as the rate rises');
       tts.setTtsRate(1);
     });
 
@@ -8276,7 +8281,9 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
       const spoken = [];
       let cancels = 0;
-      class FakeUtt { constructor(text) { this.text = text; this.lang = ''; this.rate = 1; this.pitch = 1; this.voice = null; } }
+      let resumes = 0;
+      let speakHook = null;
+      class FakeUtt { constructor(text) { this.text = text; this.lang = ''; this.rate = 1; this.pitch = 1; this.voice = null; this.volume = 1; } }
       const store = {};
       const savedGlobals = {
         speechSynthesis: globalThis.speechSynthesis,
@@ -8286,8 +8293,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       globalThis.SpeechSynthesisUtterance = FakeUtt;
       globalThis.speechSynthesis = {
         getVoices: () => [{ name: 'Thomas', lang: 'fr-FR' }, { name: 'Audrey', lang: 'fr-FR' }],
-        speak(u) { spoken.push(u); },
+        speak(u) { spoken.push(u); if (speakHook) speakHook(u); },
         cancel() { cancels++; },
+        paused: false,
+        resume() { resumes++; },
         addEventListener() {}, removeEventListener() {},
       };
       globalThis.localStorage = {
@@ -8338,6 +8347,91 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         spoken[spoken.length - 1].onend();
         await p3;
         tts.setTtsRate(1);
+        // ── iOS robustness (same mocked synthesiser, so the
+        // global stays installed for one sequential flow) ──
+        const waitFor = async (cond, what) => {
+          for (let i = 0; i < 80; i++) { if (cond()) return; await new Promise(r => setTimeout(r, 25)); }
+          assert(false, what);
+        };
+        // Priming: one real, short, quiet utterance, spoken
+        // synchronously by the call itself — the iOS gesture
+        // window does not survive an await — and only once.
+        const primeAt = spoken.length;
+        tts.primeTts();
+        assert(spoken.length === primeAt + 1 && spoken[primeAt].text.length > 0 && spoken[primeAt].volume > 0,
+          'priming speaks a real utterance immediately, inside the call');
+        tts.primeTts();
+        assert(spoken.length === primeAt + 1, 'priming happens once, not per tap');
+        // A synthesiser left paused is resumed before a speak
+        // (a speak into a paused synthesiser queues forever).
+        globalThis.speechSynthesis.paused = true;
+        const pR0 = tts.speakTtsLine('Reprise.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        await waitFor(() => spoken[spoken.length - 1].text === 'Reprise.', 'the line reaches the synthesiser');
+        assert(resumes >= 1, 'a paused synthesiser is resumed before speaking');
+        globalThis.speechSynthesis.paused = false;
+        spoken[spoken.length - 1].onend();
+        await pR0;
+        // A speak whose end event never comes (the iOS
+        // swallow): the watchdog resolves it, and a late end
+        // event afterwards is inert.
+        let wdResolved = 0;
+        const wdAt = spoken.length;
+        const pW = tts.speakTtsLine('Une longue réplique.', { lang: 'fr', roleKey: 'PARTENAIRE', watchdogMs: 60 });
+        pW.then(() => { wdResolved++; });
+        await waitFor(() => spoken.length === wdAt + 1, 'the line reaches the synthesiser');
+        assert(tts.ttsIsSpeaking(), 'the speak is in flight before the watchdog');
+        await waitFor(() => wdResolved === 1, 'the watchdog resolves a speak whose end event never comes');
+        assert(!tts.ttsIsSpeaking(), 'the watchdog clears the in-flight speak');
+        spoken[wdAt].onend();
+        await tick();
+        assert(wdResolved === 1, 'a late end event after the watchdog changes nothing');
+        // An error on the assigned voice names itself through
+        // onError and retries once with the default voice
+        // (language still set), then resolves.
+        const errNames = [];
+        speakHook = (u) => { if (u.voice) setTimeout(() => { if (u.onerror) u.onerror({ error: 'voice-unavailable' }); }, 5); };
+        const rtAt = spoken.length;
+        const pRt = tts.speakTtsLine('Réplique suivante.', {
+          lang: 'fr', roleKey: 'AUTRE', onError: (n) => errNames.push(n),
+        });
+        await waitFor(() => spoken.length === rtAt + 2, 'the failed cue is retried');
+        assert(spoken[rtAt].voice && spoken[rtAt].voice.name === 'Audrey', 'the first attempt uses the role voice');
+        assert(spoken[rtAt + 1].voice === null && spoken[rtAt + 1].lang === 'fr',
+          'the retry drops the voice and keeps the language');
+        assert(errNames.join(',') === 'voice-unavailable', 'the error event names itself to the caller');
+        spoken[rtAt + 1].onend();
+        await pRt;
+        // An error on both attempts still resolves — exactly
+        // one retry, and the caller is never wedged.
+        speakHook = (u) => { setTimeout(() => { if (u.onerror) u.onerror({ error: 'synthesis-failed' }); }, 5); };
+        const bothAt = spoken.length;
+        let bothResolved = false;
+        const pBoth = tts.speakTtsLine('Réplique impossible.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        pBoth.then(() => { bothResolved = true; });
+        await waitFor(() => bothResolved, 'a cue that errors twice still resolves');
+        assert(spoken.length === bothAt + 2, 'the retry happens exactly once');
+        speakHook = null;
+        // A cancel settles the speak; an error arriving after
+        // it is the cancel surfacing, not a failure to retry.
+        const cxAt = spoken.length;
+        const pCx = tts.speakTtsLine('Réplique annulée.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        await waitFor(() => spoken.length === cxAt + 1, 'the line reaches the synthesiser');
+        tts.cancelTts();
+        await pCx;
+        spoken[cxAt].onerror({ error: 'canceled' });
+        await tick();
+        assert(spoken.length === cxAt + 1, 'no retry follows a cancel');
+        // No voices at all (the list never populates): the
+        // bounded voice wait falls back to the default voice
+        // instead of hanging the cue.
+        globalThis.speechSynthesis.getVoices = () => [];
+        const nvAt = spoken.length;
+        const pNv = tts.speakTtsLine('Sans voix.', { lang: 'fr', roleKey: 'PARTENAIRE' });
+        await waitFor(() => spoken.length === nvAt + 1, 'the cue is spoken even with an empty voice list');
+        assert(spoken[nvAt].voice === null && spoken[nvAt].lang === 'fr',
+          'the fallback is the default voice with the language set');
+        spoken[nvAt].onend();
+        await pNv;
       } finally {
         for (const k of Object.keys(savedGlobals)) {
           if (savedGlobals[k] === undefined) delete globalThis[k];
@@ -8464,12 +8558,27 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(del.includes(`'${a}': 1`), `${a} stays available in read-only sessions (a run writes nothing)`);
       }
       assert(jsFiles['main.js'].includes("'startAudioRun'"), 'the run start is guard()-protected like the session saves');
+      const startFn = flashJs.slice(flashJs.indexOf('window.startAudioRun'));
+      assert(startFn.includes('_ttsModule.primeTts()') && startFn.indexOf('primeTts()') < startFn.indexOf('await loadTtsModule()'),
+        'the run start primes synthesis synchronously in the tap, before its first await (the iOS gesture window)');
+      assert(flashJs.includes('loadTtsModule().catch('), 'the TTS module is preloaded while the session renders, so the tap can prime');
       const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
       assert(sw.includes("'js/tts.js'") && sw.includes("'js/audio-run-pure.js'"), 'the new modules are precached');
       const i18n = jsFiles['i18n.js'];
-      for (const key of ['audio_run_start', 'audio_run_complete', 'audio_run_skip']) {
+      for (const key of ['audio_run_start', 'audio_run_complete', 'audio_run_skip', 'audio_tts_error']) {
         assert((i18n.match(new RegExp(key + ':', 'g')) || []).length === 3, `${key} exists in all three locales`);
       }
+      const ttsJs = jsFiles['tts.js'];
+      assert(ttsJs.includes('.paused') && ttsJs.includes('.resume('),
+        'the TTS engine resumes a synthesiser left paused before speaking (a paused synthesiser swallows speaks silently)');
+      assert(ttsJs.includes('primeTts') && flashJs.includes('onError') && flashJs.includes('audio_tts_error'),
+        'a synthesis error event names itself into the run status line');
+      const css = fs.readFileSync(STYLE_FILE, 'utf-8');
+      const barRule = css.slice(css.indexOf('.tr-audio-section.tr-audio-bar'), css.indexOf('}', css.indexOf('.tr-audio-section.tr-audio-bar')));
+      assert(/position:\s*sticky/.test(barRule) && /bottom:\s*-20px/.test(barRule) && barRule.includes('var(--surface)'),
+        'during a run the audio section is a sticky bar pinned to the screen bottom (the -20px offset compensates the scroll container padding), on the surface background');
+      assert(flashJs.includes("classList.toggle('tr-audio-bar'") && flashJs.includes('paddingBottom'),
+        'the bar class and the end-of-scroll padding are synced with the run state');
     });
 
     test('chunk progress invalidated on any chunking-input change', async () => {

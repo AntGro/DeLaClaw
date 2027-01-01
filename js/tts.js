@@ -9,6 +9,14 @@
 // setTtsRate / getTtsRate / assignTtsRoles — and the session
 // machine in flashcards.js never learns which engine spoke.
 //
+// iOS Safari realities this module absorbs: synthesis only
+// makes sound when a speak() has happened inside a user
+// gesture (see primeTts — the caller primes synchronously in
+// its tap handler, before any await), and an utterance's end
+// event is not guaranteed to arrive, so every speak carries a
+// watchdog (see speakTtsLine) and a swallowed event can never
+// wedge the caller.
+//
 // Voice assignment: for a text, the caller hands the roles over
 // in scene order (assignTtsRoles). Each role is matched to a
 // voice whose language matches the text's language, round-robin,
@@ -142,8 +150,9 @@ function roleVoice(roleKey) {
 }
 
 // The one utterance in flight. Its promise resolves exactly
-// once — on end, on error, or on cancel — so a caller awaiting
-// a cue can never wedge on a platform that swallows an event.
+// once — on end, on error, on cancel, or when its watchdog
+// gives up waiting for an event the platform swallowed — so a
+// caller awaiting a cue can never wedge.
 let _current = null;
 
 export function cancelTts() {
@@ -151,7 +160,7 @@ export function cancelTts() {
     const rec = _current;
     _current = null;
     rec.cancelled = true;
-    rec.resolve();
+    if (rec.finish) rec.finish(); else rec.resolve();
   }
   const s = synth();
   if (s && typeof s.cancel === 'function') {
@@ -161,39 +170,140 @@ export function cancelTts() {
 
 export function ttsIsSpeaking() { return !!_current; }
 
+// WebKit can leave the synthesiser paused — after a cancel,
+// an interruption, a route change — and a speak() issued
+// into a paused synthesiser queues forever: no sound, no
+// error, no end event. Resume defensively before speaking.
+function resumeIfPaused(s) {
+  try { if (s && s.paused && typeof s.resume === 'function') s.resume(); } catch { /* a failed resume leaves the watchdog in charge */ }
+}
+
+// Unlock synthesis for the page, once: one real, short, quiet
+// utterance, spoken synchronously by the caller's tap
+// handler. WebKit only lets speechSynthesis make sound when
+// a speak() has happened inside a user gesture; the run's
+// first real cue sits behind module loads and voice waits,
+// and a speak issued then can be silently swallowed — no
+// audio, and typically no end event either. The prime must
+// be a real utterance: an empty or zero-volume one is not
+// reliably accepted as speech by iOS, so a short word at low
+// volume is spoken instead. Best effort: on a platform
+// without the restriction nothing is lost but the blip.
+let _primed = false;
+export function primeTts() {
+  if (_primed) return;
+  const s = synth();
+  if (!s || typeof s.speak !== 'function' || typeof globalThis.SpeechSynthesisUtterance === 'undefined') return;
+  _primed = true;
+  try {
+    const u = new globalThis.SpeechSynthesisUtterance('OK');
+    u.volume = 0.2;
+    u.rate = 1.5;
+    resumeIfPaused(s);
+    s.speak(u);
+  } catch { /* an unlock attempt, never a failure */ }
+}
+
+// How long a speak may run without an end/error event before
+// its promise resolves anyway: the estimate assumes ~13
+// characters per second at rate 1, then more than doubles it
+// and adds a flat margin, with a floor. A healthy platform
+// ends the utterance itself long before this; the watchdog
+// only fires when the event was swallowed, and the caller's
+// own staleness guards absorb a late real end. Pure —
+// unit-tested.
+export function ttsWatchdogMs(text, rate) {
+  const len = String(text == null ? '' : text).length;
+  const r = rate > 0 ? rate : 1;
+  return Math.max(3000, Math.round((len / (13 * r)) * 1000 * 2.5) + 2000);
+}
+
 // Speak one line and resolve when it ends (or is cancelled, or
 // when no synthesis exists at all — a cueless device must not
 // stall the run). A new call supersedes the utterance in
 // flight: its promise resolves as if it had ended.
-export function speakTtsLine(text, { lang, roleKey } = {}) {
+export function speakTtsLine(text, { lang, roleKey, watchdogMs, onError } = {}) {
   return new Promise(resolve => {
-    cancelTts();
+    // Supersede the utterance in flight, if any. With nothing
+    // in flight there is nothing to cancel — and on iOS a
+    // cancel() issued immediately before a speak() can take
+    // the new utterance down with it, so it is not sent idly.
+    if (_current) cancelTts();
     const s = synth();
     if (!s || typeof s.speak !== 'function' || typeof globalThis.SpeechSynthesisUtterance === 'undefined') {
       resolve();
       return;
     }
-    const rec = { resolve, cancelled: false };
+    const rec = { resolve, cancelled: false, timer: null, settled: false, finish: null };
     _current = rec;
+    // Settle exactly once: clear the watchdog, drop the
+    // in-flight marker, resolve.
+    const finish = () => {
+      if (rec.settled) return;
+      rec.settled = true;
+      if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+      if (_current === rec) _current = null;
+      resolve();
+    };
+    rec.finish = finish;
     voicesReady().then(() => {
-      if (rec.cancelled || _current !== rec) { resolve(); return; }
+      if (rec.cancelled || _current !== rec) { finish(); return; }
       const { voice, pitch } = roleVoice(roleKey);
-      let utt;
-      try {
-        utt = new globalThis.SpeechSynthesisUtterance(String(text == null ? '' : text));
-      } catch { if (_current === rec) _current = null; resolve(); return; }
-      utt.lang = voice ? voice.lang : (lang || '');
-      if (voice) utt.voice = voice;
-      utt.rate = getTtsRate();
-      utt.pitch = pitch;
-      const done = () => { if (_current === rec) _current = null; resolve(); };
-      utt.onend = done;
-      utt.onerror = done;
-      try { s.speak(utt); } catch { done(); }
+      const str = String(text == null ? '' : text);
+      const armWatchdog = () => {
+        if (rec.timer) clearTimeout(rec.timer);
+        const ms = watchdogMs != null ? watchdogMs : ttsWatchdogMs(str, getTtsRate());
+        rec.timer = setTimeout(() => {
+          rec.timer = null;
+          // The end event never came. Settle first, so the
+          // wedged utterance's own late events are inert,
+          // then stop whatever sound it may be making.
+          finish();
+          try { s.cancel(); } catch { /* the settle above is what matters */ }
+        }, ms);
+      };
+      const attempt = (useVoice) => {
+        if (rec.cancelled || rec.settled) return;
+        let utt;
+        try {
+          utt = new globalThis.SpeechSynthesisUtterance(str);
+        } catch { finish(); return; }
+        const v = useVoice ? voice : null;
+        utt.lang = v ? v.lang : (lang || '');
+        if (v) utt.voice = v;
+        utt.rate = getTtsRate();
+        utt.pitch = pitch;
+        utt.onend = () => finish();
+        utt.onerror = (ev) => {
+          // A cancel surfaces here as an error on some
+          // platforms — that path is a settle, not a failure.
+          if (rec.cancelled || rec.settled) { finish(); return; }
+          // Name the failure for the caller (the run shows it
+          // in its status line): a silent synthesiser teaches
+          // nothing, an error name is diagnostic data.
+          if (typeof onError === 'function') {
+            try { onError((ev && ev.error) || 'unknown'); } catch { /* a diagnostic must never break the speak */ }
+          }
+          // The assigned voice is the one thing a retry can
+          // change: say the line once more with the default
+          // voice (utterance language still set) before
+          // giving it up as unspoken.
+          if (useVoice && voice) { attempt(false); return; }
+          finish();
+        };
+        resumeIfPaused(s);
+        try { s.speak(utt); } catch {
+          if (useVoice && voice) { attempt(false); return; }
+          finish();
+          return;
+        }
+        armWatchdog();
+      };
+      attempt(true);
     });
   });
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawTts = { speakTtsLine, cancelTts, setTtsRate, getTtsRate, assignTtsRoles, ttsIsSpeaking };
+  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, setTtsRate, getTtsRate, assignTtsRoles, ttsIsSpeaking };
 }

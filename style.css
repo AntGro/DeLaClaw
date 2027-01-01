@@ -1909,6 +1909,17 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 .tr-asr-linerow { margin:2px 0; text-align:left; }
 .tr-asr-linerow .tr-asr-result { margin-left:0; margin-right:0; max-width:none; }
 .tr-audio-section { margin-top:14px; text-align:center; }
+/* The live run's pinned bar: while a run is active the
+   section sticks to the bottom of the overlay's scroll area
+   at any scroll position, on the surface background so the
+   lines scroll under it cleanly. Run-only (syncAudioBar
+   toggles the class): the idle section keeps its plain slot
+   and geometry. The -20px bottom offset compensates the
+   scroll container's own padding-bottom (.practice-overlay
+   above): sticky bottom:0 stops at that padding edge and
+   would leave the bar floating one padding-height short of
+   the screen's bottom edge. */
+.tr-audio-section.tr-audio-bar { position:sticky; bottom:-20px; z-index:5; margin-top:0; padding:12px; background:var(--surface); border-top:1px solid var(--border); }
 .tr-audio-controls { display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:center; }
 .tr-audio-status { margin-top:10px; font-size:0.85rem; color:var(--muted); }
 .tr-audio-rates { display:inline-flex; align-items:stretch; border:1px solid var(--border); border-radius:8px; overflow:hidden; }

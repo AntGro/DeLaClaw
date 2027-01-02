@@ -5801,9 +5801,10 @@ window.startAudioRun = async function() {
   // the run's first speak() is several awaits away (module
   // load, voice wait) and WebKit swallows a first speak issued
   // outside the gesture — no sound, no end event. Priming
-  // here keeps synthesis unlocked for the whole run. The
-  // module is preloaded by renderAudioControls; if it somehow
-  // has not landed yet, the run proceeds unprimed, as before.
+  // here keeps synthesis unlocked for the whole run. For
+  // Pocket the prime no longer depends on the Pocket module
+  // having landed: js/tts.js owns the playback context and
+  // unlocks it in this tap itself (v2.99.1).
   if (_ttsModule) _ttsModule.primeTts();
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
@@ -5931,6 +5932,17 @@ let _engineSwitchSeq = 0;
 
 window.audioRunSetEngine = async function(el) {
   const engine = el && el.dataset ? el.dataset.engine : null;
+  // Selecting Pocket is a user gesture in its own right:
+  // unlock Pocket's audio (shared context + playback
+  // session) synchronously inside this tap, before the first
+  // await below lets the gesture window close — the same
+  // in-gesture prime startAudioRun performs, so the context
+  // is already unlocked whatever the confirm below decides,
+  // and a run started later inherits it.
+  if (engine === 'pocket') {
+    if (_ttsModule) _ttsModule.primePocketUnlock();
+    else loadTtsModule().then(tts => tts.primePocketUnlock()).catch(() => { /* the start tap primes again */ });
+  }
   // A selection closes the voice menu — its rows are the only
   // callers — and every path below re-renders the bar, which
   // paints the closed state.

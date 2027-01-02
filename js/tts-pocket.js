@@ -18,9 +18,12 @@
 // 1.20.0, itself fetched as pin-verified bytes and imported
 // from a blob URL — never a page script. Decoded audio frames
 // stream back and play through WebAudio; the AudioContext is
-// created/resumed by primePocket() inside the Start tap,
-// because WebKit unlocks audio for a gesture, not for a
-// promise that resolves later (the v2.81.2 lesson).
+// owned by js/tts.js, which creates/resumes it synchronously
+// inside the Start tap and hands it over on load
+// (setPocketAudioContext), because WebKit unlocks audio for
+// a gesture, not for a promise that resolves later (the
+// v2.81.2 lesson, completed in v2.99.1 — the prime used to
+// wait on this module's load whenever it had not landed).
 //
 // Formats reverse-engineered from the bundle and verified
 // against the reference implementation (kyutai-labs/pocket-
@@ -749,18 +752,61 @@ export function splitPocketChunks(text, rules, tokenizer, maxTokens = 50) {
 // ---------- Engine (browser only; nothing runs at import time) ----------
 
 let _audioCtx = null;
+let _handedCtx = null;
 
-// Create (or resume) the shared AudioContext. Called
-// synchronously from primePocket inside the Start tap so
-// WebKit's gesture unlock covers the whole run; also called
-// defensively at speak time.
+// The playback context's owner is js/tts.js: it creates the
+// context synchronously inside the Start tap (its module is
+// statically loaded; this one is lazy) and hands it over
+// here when this module loads. A handed context is adopted
+// as-is — creating a second one in this module would reopen
+// the race the hand-off closes: a context born outside the
+// gesture stays suspended on iOS, and every cue scheduled
+// into it plays in silence (v2.99.1).
+export function setPocketAudioContext(ctx) {
+  if (!ctx) return;
+  _handedCtx = ctx;
+  if (!_audioCtx) _audioCtx = ctx;
+}
+
+// Create (or resume) the shared AudioContext — the handed
+// one when js/tts.js supplied it, a module-owned one only
+// when nothing was handed over. Called synchronously from
+// primePocket inside the Start tap so WebKit's gesture
+// unlock covers the whole run; also called defensively at
+// speak time.
 export function primePocket() {
   try {
-    const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!AC) return;
-    if (!_audioCtx) _audioCtx = new AC();
+    if (!_audioCtx) _audioCtx = _handedCtx || null;
+    if (!_audioCtx) {
+      const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!AC) return;
+      _audioCtx = new AC();
+    }
     if (_audioCtx.state === 'suspended') { _audioCtx.resume().catch(() => {}); }
   } catch { /* an unlock attempt, never a failure */ }
+}
+
+// Bounded wait for the playback context to actually reach
+// 'running', at cue start: resume is re-issued and the state
+// is polled for a short window before anything is scheduled.
+// A cue scheduled into a suspended context never sounds —
+// currentTime is frozen, the sources never play, no onended
+// ever fires, and the cue settles on its backstop timer: the
+// run advances and reveals lines in complete silence. If the
+// context still has not flipped when the window closes, the
+// cue proceeds anyway — the prime-time unlock in js/tts.js
+// is the cure, this is the guard rail, and a wedged run
+// helps no one. Resolves the final running-ness.
+export async function awaitPocketCtxRunning(maxMs = 300) {
+  const ctx = _audioCtx;
+  if (!ctx) return false;
+  if (ctx.state === 'running') return true;
+  try { const p = ctx.resume(); if (p && typeof p.catch === 'function') p.catch(() => { /* polled below regardless */ }); } catch { /* polled below regardless */ }
+  const deadline = Date.now() + Math.max(0, maxMs);
+  while (ctx.state !== 'running' && Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  return ctx.state === 'running';
 }
 
 let _worker = null;
@@ -985,6 +1031,12 @@ export function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
         cue.voice = voice;
         await ensurePocketLang(lang);
         if (cue.settled || cue.cancelled) return;
+        // Generation starts only once playback can actually
+        // move (see awaitPocketCtxRunning): frames generated
+        // now would schedule into a suspended context and
+        // die silent on the end-of-cue timer.
+        await awaitPocketCtxRunning();
+        if (cue.settled || cue.cancelled) return;
         if (!_worker) throw new Error('pocket-worker-missing');
         _worker.postMessage({ type: 'speak', id: cue.id, text: str, lang: pocketLangFor(lang).code, voice });
       } catch (err) {
@@ -995,7 +1047,7 @@ export function speakPocketLine(text, { lang, roleKey, rate, onError } = {}) {
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawPocketTts = { speakPocketLine, cancelPocket, primePocket, assignPocketRoles, pocketAssetsCached, downloadPocketAssets, pocketDownloadMb, pocketRoleAssignment, verifyPocketPin, pocketRuntimeCached };
+  window.DelaclawPocketTts = { speakPocketLine, cancelPocket, primePocket, setPocketAudioContext, awaitPocketCtxRunning, assignPocketRoles, pocketAssetsCached, downloadPocketAssets, pocketDownloadMb, pocketRoleAssignment, verifyPocketPin, pocketRuntimeCached };
 }
 
 // ---------- Worker ----------

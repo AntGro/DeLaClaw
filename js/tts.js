@@ -71,7 +71,15 @@ let _pocketModuleSync = null;
 
 export function loadPocketModule() {
   if (!_pocketModulePromise) {
-    _pocketModulePromise = import('./tts-pocket.js').then(m => { _pocketModuleSync = m; return m; });
+    _pocketModulePromise = import('./tts-pocket.js').then(m => {
+      _pocketModuleSync = m;
+      // Hand the shared playback context over the moment the
+      // module lands: it adopts the context the Start tap
+      // unlocked instead of creating one of its own, outside
+      // any gesture (see primePocketUnlock).
+      if (_pocketCtx) { try { m.setPocketAudioContext(_pocketCtx); } catch { /* the module's own prime is the fallback */ } }
+      return m;
+    });
   }
   return _pocketModulePromise;
 }
@@ -82,6 +90,70 @@ export function loadPocketModule() {
 export function preloadPocket() {
   if (getTtsEngine() === 'pocket') loadPocketModule().catch(() => { /* the speak path retries the load */ });
 }
+
+// ── Pocket's playback unlock, owned here ──
+// The AudioContext Pocket plays through is created in THIS
+// module, not in js/tts-pocket.js: this module is statically
+// loaded, so the Start tap can reach the unlock synchronously,
+// while the Pocket module (worker, pinned model, ONNX
+// runtime) may not have finished loading when the tap lands.
+// The old shape primed Pocket inside
+// loadPocketModule().then(...) whenever the module had not
+// landed yet — a resume issued from a promise continuation,
+// outside the gesture: WebKit leaves such a context suspended
+// until the NEXT user gesture, and a cue scheduled into a
+// suspended context never sounds (its currentTime is frozen,
+// its sources never play; the cue "ends" on its backstop
+// timer and the run advances in silence — the v2.99.1
+// report: silent until the user's first take, whose Stop tap
+// was that next gesture, and silent for a whole listen-only
+// run, which has no later gesture at all). So the context is
+// created + resumed here, in the tap, and handed to the
+// Pocket module when it loads (setPocketAudioContext — the
+// module consults the hand-off before creating a context of
+// its own). The module-load race is then irrelevant to the
+// unlock.
+let _pocketCtx = null;
+
+// iOS 17+ lets a page choose the system audio session.
+// WebAudio from a web app otherwise sits in the 'ambient'
+// session: silenced by the ringer switch, and only promoted
+// to play-and-record once a microphone capture has run —
+// which is why Pocket sound also "arrived" right after the
+// user's first spoken line. Asking for 'playback' at prime
+// time takes the output out of that regime. A hint only:
+// feature-detected, try/caught, set at prime time (before
+// any take arms) and never while a recording is live.
+function applyPlaybackAudioSession() {
+  try {
+    const nav = globalThis.navigator;
+    if (nav && 'audioSession' in nav && nav.audioSession) nav.audioSession.type = 'playback';
+  } catch { /* a hint, never a failure */ }
+}
+
+// Synchronously create + resume Pocket's shared playback
+// context and set the playback audio session. Called from
+// primeTts (Pocket selected) and from the voice menu's
+// Pocket selection — both user gestures — so the unlock
+// lands inside the tap that means it. Returns the context
+// (or null where WebAudio does not exist).
+export function primePocketUnlock() {
+  applyPlaybackAudioSession();
+  try {
+    const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!AC) return null;
+    if (!_pocketCtx) _pocketCtx = new AC();
+    if (_pocketCtx.state === 'suspended') { _pocketCtx.resume().catch(() => { /* the cue guard retries */ }); }
+    if (_pocketModuleSync) { try { _pocketModuleSync.setPocketAudioContext(_pocketCtx); } catch { /* the module's own prime is the fallback */ } }
+    return _pocketCtx;
+  } catch { return null; }
+}
+
+// The shared playback context primePocketUnlock created, or
+// null before the first prime. js/tts-pocket.js receives it
+// through setPocketAudioContext; this getter exists for the
+// suite and for diagnostics.
+export function sharedPocketAudioContext() { return _pocketCtx; }
 // Pitch spread for roles sharing one (or the default) voice:
 // the first role keeps the natural pitch, the others cycle
 // through fixed offsets so consecutive characters sound apart.
@@ -273,12 +345,16 @@ function resumeIfPaused(s) {
 // without the restriction nothing is lost but the blip.
 let _primed = false;
 export function primeTts() {
-  // Pocket's unlock is its AudioContext, created/resumed in
-  // this same tap (see js/tts-pocket.js). The module is
-  // preloaded while the session renders; if it somehow has
-  // not landed yet, the load is kicked off and the speak
-  // path's own resume is the fallback.
+  // Pocket's unlock is its AudioContext, and it happens
+  // HERE, synchronously in this tap: primePocketUnlock owns
+  // the context in this module precisely so the unlock never
+  // waits on the Pocket module's load (see there). The
+  // module, when present, is primed too — it adopts the same
+  // shared context; when absent, the load is kicked off and
+  // the hand-off in loadPocketModule delivers the context
+  // when it lands.
   if (getTtsEngine() === 'pocket') {
+    primePocketUnlock();
     if (_pocketModuleSync) _pocketModuleSync.primePocket();
     else loadPocketModule().then(m => m.primePocket()).catch(() => { /* the speak path surfaces real failures */ });
   }
@@ -426,5 +502,5 @@ export function speakTtsLine(text, { lang, roleKey, rate, watchdogMs, onError } 
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, setTtsRate, getTtsRate, setTtsMineRate, getTtsMineRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
+  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, primePocketUnlock, sharedPocketAudioContext, setTtsRate, getTtsRate, setTtsMineRate, getTtsMineRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
 }

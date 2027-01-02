@@ -8,6 +8,7 @@ import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
 import { planAudioRun, audioRunStartPos, audioRunBeatMs, audioRunScrollBehavior, audioRunSpeaksMine, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode, readAudioBarCollapsed, writeAudioBarCollapsed } from './audio-run-pure.js';
+import { holdWakeLock, releaseWakeLock } from './wake-lock.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
@@ -4910,6 +4911,7 @@ async function loadAsrEngineAndRecord(asr) {
   } catch (e) {
     asr.cancelAsrRecording(); // also ends a streaming session opened above
     resetAsrAuto();
+    releaseWakeLock('dictation');
     _asrState = 'idle';
     renderAsrControls();
     setAsrStatus(t('text_revision.asr_error'));
@@ -4980,15 +4982,23 @@ async function startSpeakLine(target, fromRun) {
       // its own confirm, naming the language and its size. The
       // confirm's execute path is guard()-wrapped in main.js, so a
       // double tap cannot start two downloads.
+      // The wake-lock holder is (re)asserted here: a manual Speak
+      // tap already holds it, but a run that handed its line over
+      // to this flow (its own stop dropped the 'run' holder)
+      // reaches the confirm with no holder standing — the dictation
+      // that follows the download is a manual take like any other.
+      // Cancelling the confirm drops it again.
+      holdWakeLock('dictation');
       showConfirmAction(
         t('text_revision.speak_download_title'),
         t('text_revision.speak_download_msg', t('text_revision.asr_lang_' + _asrLang), asr.asrPackMb(_asrLang)),
         async () => { await loadAsrEngineAndRecord(asr); },
         null,
-        { variant: 'neutral', btnText: t('text_revision.speak_download_btn'), iconSvg: lucideIcon('mic', 28), btnIconSvg: lucideIcon('mic', 15, 'currentColor'), cancelLabel: t('common.cancel') });
+        { variant: 'neutral', btnText: t('text_revision.speak_download_btn'), iconSvg: lucideIcon('mic', 28), btnIconSvg: lucideIcon('mic', 15, 'currentColor'), cancelLabel: t('common.cancel'), onCancel: () => releaseWakeLock('dictation') });
       return;
     }
   } catch (e) {
+    releaseWakeLock('dictation');
     setAsrStatus(t('text_revision.asr_error'));
     notifyAsrRunHook('error', target);
     return;
@@ -5018,6 +5028,7 @@ async function stopSpeakAndScore() {
       ? await asr.endRunTake(_asrLang)
       : await asr.stopAsrRecording(_asrLang);
     _asrState = 'idle';
+    releaseWakeLock('dictation'); // the take is scored: the lock's work is done
     renderAsrControls();
     if (!heard) { setAsrStatus(t('text_revision.asr_no_speech')); notifyAsrRunHook('empty', target); return; }
     setAsrStatus('');
@@ -5027,6 +5038,7 @@ async function stopSpeakAndScore() {
     notifyAsrRunHook('scored', target);
   } catch (e) {
     _asrState = 'idle';
+    releaseWakeLock('dictation');
     renderAsrControls();
     setAsrStatus(t('text_revision.asr_error'));
     notifyAsrRunHook('error', target);
@@ -5041,6 +5053,11 @@ window.toggleSpeakLine = function() {
     return;
   }
   if (_audioRunState) return; // a run-through owns dictation while it runs
+  // Keep the screen awake from this tap until the take is
+  // scored, cancelled or the session ends: an auto-lock
+  // mid-line suspends the page and the take dies with it.
+  // The 'dictation' holder drops at those same points.
+  holdWakeLock('dictation');
   startSpeakLine(null);
 };
 
@@ -5053,6 +5070,7 @@ window.toggleSpeakLineAt = function(el) {
     return;
   }
   if (_audioRunState) return; // a run-through owns dictation while it runs
+  holdWakeLock('dictation'); // as in toggleSpeakLine above
   startSpeakLine(idx);
 };
 
@@ -5096,6 +5114,7 @@ window.asrCancel = function() {
   }
   resetAsrAuto();
   _asrState = 'idle';
+  releaseWakeLock('dictation'); // a run take's cancel leaves the 'run' holder standing
   _asrPaused = false;
   setAsrStatus('');
   _asrTarget = null;
@@ -5125,6 +5144,7 @@ window.asrRestart = async function() {
   } catch (e) {
     resetAsrAuto();
     _asrState = 'idle';
+    releaseWakeLock('dictation');
     setAsrStatus(t('text_revision.asr_error'));
     _asrTarget = null;
   }
@@ -5136,6 +5156,7 @@ function stopSpeakIfActive() {
   disarmRunCapture();
   if (_asrModule && _asrModule.asrIsRecording()) _asrModule.cancelAsrRecording();
   resetAsrAuto();
+  releaseWakeLock('dictation');
   _asrState = 'idle';
   _asrTarget = null;
   _asrPaused = false;
@@ -5758,6 +5779,7 @@ function executeAudioEffect(fx) {
       _audioRunState = null;
       _asrRunHook = null;
       disarmRunCapture(); // the run is over: its mic closes with it
+      releaseWakeLock('run');
       setAudioStatus(t('text_revision.audio_run_complete'));
       renderAudioControls();
       break;
@@ -5777,6 +5799,7 @@ function teardownAudioRun() {
   _audioSpeakSeq++;
   clearAudioBeat();
   disarmRunCapture();
+  releaseWakeLock('run');
   if (_ttsModule) _ttsModule.cancelTts();
   if (_asrState === 'recording') window.asrCancel();
   setAudioStatus('');
@@ -5802,6 +5825,14 @@ window.startAudioRun = async function() {
   if (_ttsModule) _ttsModule.primeTts();
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
+  // Keep the screen awake for the run's whole life, requested
+  // synchronously in this tap like the TTS prime above: an
+  // auto-lock mid-run suspends the page and kills whatever
+  // cue or take is live. The 'run' holder is dropped by the
+  // run's teardown and its natural finish, and by the two
+  // no-run bails below (a second start's race returns keep it:
+  // the run that landed owns the holder).
+  holdWakeLock('run');
   // Listen-only plans carry no 'listen' steps, so the run
   // never touches the ASR layer at all: no cached-pack gate,
   // no download confirm, no microphone — it is a read-through
@@ -5811,7 +5842,7 @@ window.startAudioRun = async function() {
   const masked = new Set();
   container.querySelectorAll('.tr-line-masked').forEach(el => masked.add(parseInt(el.dataset.lineIdx, 10)));
   const startPos = audioRunStartPos(steps, masked, { fromTop: listenOnly });
-  if (startPos < 0) return; // nothing masked left to drive (dictation mode)
+  if (startPos < 0) { releaseWakeLock('run'); return; } // nothing masked left to drive (dictation mode)
   if (!_ttsModule) {
     await loadTtsModule();
     if (_audioRunState) return; // a second start landed while the module loaded
@@ -5827,7 +5858,7 @@ window.startAudioRun = async function() {
     if (_audioRunState) return; // a second start landed while the module loaded
     let ready = false;
     try { ready = await pocket.pocketAssetsCached(asrSessionLang()); } catch { ready = false; }
-    if (!ready) { promptPocketDownload(pocket, asrSessionLang(), null); return; }
+    if (!ready) { releaseWakeLock('run'); promptPocketDownload(pocket, asrSessionLang(), null); return; }
   }
   // The text's roles, in scene order, for the voice assignment.
   const roles = [];

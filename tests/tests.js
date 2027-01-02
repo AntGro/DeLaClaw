@@ -9191,6 +9191,124 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the shared teardown the submits reuse clears the run state, closes the run capture, cancels either TTS engine and restores the idle bar');
     });
 
+    test('wake lock: held for audio runs and dictation takes only, released with them', async () => {
+      const flashJs = jsFiles['flashcards.js'];
+      // The holder model: named holders, one shared request,
+      // released only when the last holder drops. The suite
+      // runs async tests concurrently, so every stubbed-global
+      // window below is fully synchronous — the navigator stub
+      // is always restored before the test awaits (the module's
+      // pending continuation only touches the fake sentinel it
+      // already captured, never the global). Node's navigator
+      // is getter-only: stubbing takes defineProperty and
+      // restoring takes the saved descriptor.
+      const wl = await import(pathToFileURL(path.join(JS_DIR, 'wake-lock.js')).href);
+      const savedNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const setNavigator = (v) => Object.defineProperty(globalThis, 'navigator', { value: v, configurable: true, writable: true });
+      const restoreNavigator = () => { if (savedNavigatorDesc) Object.defineProperty(globalThis, 'navigator', savedNavigatorDesc); };
+      const makeFakeWakeLock = () => {
+        const fake = { requests: 0, releases: 0, resolveRequest: null, sentinel: null };
+        fake.sentinel = {
+          released: false,
+          _releaseListeners: [],
+          addEventListener: (type, fn) => { if (type === 'release') fake.sentinel._releaseListeners.push(fn); },
+          release: async () => { fake.releases++; fake.sentinel.released = true; fake.sentinel._releaseListeners.forEach(fn => fn()); },
+          // The browser dropping the lock itself (page hidden):
+          // the release event fires without release() being called.
+          fireRelease: () => { fake.sentinel.released = true; fake.sentinel._releaseListeners.forEach(fn => fn()); },
+        };
+        fake.api = { wakeLock: { request: () => { fake.requests++; return new Promise(res => { fake.resolveRequest = () => res(fake.sentinel); }); } } };
+        return fake;
+      };
+      // Absent API: every call is a silent no-op (synchronous).
+      setNavigator({});
+      assert(wl.wakeLockSupported() === false, 'no wakeLock on navigator reads as unsupported');
+      wl.holdWakeLock('run');
+      assert(wl.wakeLockHeld() === false, 'an unsupported hold never fabricates a lock');
+      wl.releaseWakeLock('run');
+      restoreNavigator();
+      // Two holders share one request; the lock survives one
+      // holder dropping and a browser-side release alike.
+      const fake = makeFakeWakeLock();
+      setNavigator(fake.api);
+      assert(wl.wakeLockSupported() === true, 'a stubbed wakeLock API reads as supported');
+      assert(wl.wakeLockDesired() === false && wl.wakeLockHeld() === false, 'no holder, no lock at rest');
+      wl.holdWakeLock('run');
+      assert(fake.requests === 1 && wl.wakeLockHolders().run === true && wl.wakeLockDesired() === true,
+        'the first holder requests the lock');
+      wl.holdWakeLock('dictation');
+      wl.holdWakeLock('run'); // re-holding a standing holder is a no-op
+      assert(fake.requests === 1, 'overlapping holders share the one request');
+      fake.resolveRequest();
+      restoreNavigator(); // restored before the await: the continuation needs only the sentinel
+      await Promise.resolve();
+      assert(wl.wakeLockHeld() === true, 'the resolved request becomes the held lock');
+      wl.releaseWakeLock('dictation');
+      assert(fake.releases === 0 && wl.wakeLockHeld() === true, 'dropping one of two holders keeps the lock');
+      fake.sentinel.fireRelease(); // the page hid: the browser dropped the lock
+      assert(wl.wakeLockHeld() === false && wl.wakeLockDesired() === true,
+        'a browser-side release clears the sentinel but not the holders (the visibility retry re-requests in the app)');
+      wl.releaseWakeLock('run');
+      assert(fake.releases === 0 && wl.wakeLockDesired() === false,
+        'dropping the last holder with no live sentinel releases nothing');
+      wl.releaseWakeLock('run'); // releasing a dropped holder is a no-op
+      // A holder dropping while its request is still in flight:
+      // the late sentinel is handed straight back.
+      const fake2 = makeFakeWakeLock();
+      setNavigator(fake2.api);
+      wl.holdWakeLock('dictation');
+      assert(fake2.requests === 1, 'a fresh holder requests again');
+      wl.releaseWakeLock('dictation');
+      fake2.resolveRequest();
+      restoreNavigator();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert(fake2.releases === 1 && wl.wakeLockHeld() === false && wl.wakeLockDesired() === false,
+        'a request resolving after its holder dropped is released at once');
+      // Wiring: the run takes the holder in its Start tap and
+      // drops it on teardown and on natural finish; the bails
+      // that start no run drop it too, the second-start races
+      // do not.
+      const startFn = flashJs.slice(flashJs.indexOf('window.startAudioRun'), flashJs.indexOf('window.audioRunPauseToggle'));
+      assert(startFn.includes("holdWakeLock('run')"), 'run Start holds the wake lock');
+      assert(startFn.indexOf("holdWakeLock('run')") < startFn.indexOf('_audioRunState = createAudioRunState'),
+        'the hold is requested in the tap, before the run state exists');
+      assert(startFn.includes("if (startPos < 0) { releaseWakeLock('run'); return; }"),
+        'the nothing-to-drive bail drops the holder it took');
+      assert(startFn.includes("releaseWakeLock('run'); promptPocketDownload("),
+        'the Pocket-download hand-off drops the holder: no run exists behind the prompt');
+      const teardownFn2 = flashJs.slice(flashJs.indexOf('function teardownAudioRun'), flashJs.indexOf('function stopAudioRun'));
+      assert(teardownFn2.includes("releaseWakeLock('run')"), 'the run teardown drops the holder');
+      const finishCase = flashJs.slice(flashJs.indexOf("case 'finish':"), flashJs.indexOf("case 'teardown':"));
+      assert(finishCase.includes("releaseWakeLock('run')"), 'a natural finish drops the holder');
+      // Wiring: dictation takes the holder at the Speak taps,
+      // drops it when the take is scored, cancelled, fails to
+      // start, or the session ends — and when the download
+      // confirm that precedes a first take is cancelled.
+      const toggleFn = flashJs.slice(flashJs.indexOf('window.toggleSpeakLine ='), flashJs.indexOf('window.toggleSpeakLineAt'));
+      assert(toggleFn.includes("holdWakeLock('dictation')") && toggleFn.indexOf("holdWakeLock('dictation')") < toggleFn.indexOf('startSpeakLine(null)'),
+        'the chunk Speak tap holds the lock before the take starts');
+      const toggleAtFn = flashJs.slice(flashJs.indexOf('window.toggleSpeakLineAt'), flashJs.indexOf('// ── Recording cluster handlers'));
+      assert(toggleAtFn.includes("holdWakeLock('dictation')") && toggleAtFn.indexOf("holdWakeLock('dictation')") < toggleAtFn.indexOf('startSpeakLine(idx)'),
+        'the per-line Speak tap holds the lock before the take starts');
+      const scoreFn = flashJs.slice(flashJs.indexOf('async function stopSpeakAndScore'), flashJs.indexOf('window.toggleSpeakLine'));
+      assert((scoreFn.match(/releaseWakeLock\('dictation'\)/g) || []).length === 2,
+        'scoring a take drops the holder on both its success and error paths');
+      const cancelFn = flashJs.slice(flashJs.indexOf('window.asrCancel'), flashJs.indexOf('window.asrRestart'));
+      assert(cancelFn.includes("releaseWakeLock('dictation')"), 'cancelling a take drops the holder');
+      const stopSpeakFn = flashJs.slice(flashJs.indexOf('function stopSpeakIfActive'), flashJs.indexOf('// ── Full-audio run-through'));
+      assert(stopSpeakFn.includes("releaseWakeLock('dictation')"), 'leaving or replacing the session drops the holder');
+      const startLineFn = flashJs.slice(flashJs.indexOf('async function startSpeakLine'), flashJs.indexOf('async function stopSpeakAndScore'));
+      assert(startLineFn.includes("holdWakeLock('dictation')") && startLineFn.includes("onCancel: () => releaseWakeLock('dictation')"),
+        'the download confirm re-asserts the holder (a run hand-off arrives without one) and its cancel drops it');
+      const loadRecFn = flashJs.slice(flashJs.indexOf('async function loadAsrEngineAndRecord'), flashJs.indexOf('// Open a run\'s take'));
+      assert(loadRecFn.includes("releaseWakeLock('dictation')"), 'a recording that fails to start drops the holder');
+      // The precache carries the new module, or the installed
+      // PWA would 404 it offline.
+      const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf-8');
+      assert(sw.includes("'js/wake-lock.js'"), 'sw.js precaches js/wake-lock.js');
+    });
+
     test('pocket tts: engine selection persists, defaults to native, and dispatch never wedges a cue', async () => {
       const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href);
       const store = {};

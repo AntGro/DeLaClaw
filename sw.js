@@ -88,6 +88,7 @@ const PRECACHE_URLS = [
   'js/tts-pocket.js',
   'js/utils.js',
   'js/version.js',
+  'js/wake-lock.js',
   'js/welcome.js',
   'js/bootstrap.js',
   'js/bucket-picker.js',

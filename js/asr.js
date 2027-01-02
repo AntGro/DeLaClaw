@@ -221,6 +221,113 @@ export function mergeAsrNumbers(tokens) {
   return out;
 }
 
+// ---- Currency equivalence ----
+// A price is often written twice — the word and the symbol ("Cent
+// euros €") — but spoken once, so an unpronounced symbol must not
+// score as a deletion. Both token streams canonicalize currency
+// the same way: the currency words (French, English, Spanish) and
+// the symbols map to one canonical token per currency — the symbol
+// itself — with singular and plural collapsed together, so "un
+// euro" and "1 €" are the same unit, as are "cent euros" and
+// "100 €" (the number pass runs first). An adjacent word+symbol
+// pair in one currency is a double-write of that single spoken
+// unit: it collapses to the word's token and the symbol-derived
+// token is dropped. A repeated word stays two tokens — only a
+// word+symbol pair collapses, never word+word — so provenance
+// rides on the canonical token as `sym` (true when the token came
+// from the written symbol rather than the word).
+const ASR_CURRENCY_SYMBOLS = new Set(['€', '$', '£', '¥']);
+const ASR_CURRENCY_WORDS = {
+  euro: '€', euros: '€',
+  dollar: '$', dollars: '$', dolar: '$', dolares: '$',
+  livre: '£', livres: '£', pound: '£', pounds: '£', libra: '£', libras: '£',
+  yen: '¥', yenes: '¥',
+};
+
+// How one token classifies as currency — { cur, sym }: the
+// canonical symbol, and whether the token came from the written
+// symbol — or null when it is not a currency token.
+function classifyAsrCurrency(tok) {
+  if (ASR_CURRENCY_SYMBOLS.has(tok.n)) return { cur: tok.n, sym: true };
+  const cur = ASR_CURRENCY_WORDS[tok.n];
+  return cur ? { cur, sym: false } : null;
+}
+
+// A currency symbol glued to its amount in one written word
+// ("100€", "€100", "$5", "euros€") is several spoken units in one
+// token; split it so the parts canonicalize like their spaced
+// forms. The fragments split at the symbol character, so the
+// parts still partition the written word. Symbol-first glue is
+// emitted in spoken order — amount, then currency — exactly like
+// "100 €"; the pair's rendered form follows that order too
+// ("€100" displays glued as "100€"), the one place the diff does
+// not reproduce the written order, accepted because the spoken
+// unit is the same.
+function splitAsrGluedCurrency(tok) {
+  const d = tok.d !== undefined ? tok.d : tok.raw;
+  let m = tok.n.match(/^(\d+)([€$£¥])$/);
+  if (m) {
+    const at = d.indexOf(m[2]);
+    if (at < 0) return [tok];
+    return [
+      { raw: tok.raw, d: d.slice(0, at), head: tok.head, n: m[1] },
+      { raw: tok.raw, d: d.slice(at), head: false, n: m[2] },
+    ];
+  }
+  m = tok.n.match(/^([€$£¥])(\d+)$/);
+  if (m) {
+    return [
+      { raw: tok.raw, d: d.replace(m[1], ''), head: tok.head, n: m[2] },
+      { raw: tok.raw, d: m[1], head: false, n: m[1] },
+    ];
+  }
+  m = tok.n.match(/^([a-z]+)([€$£¥])$/);
+  if (m && ASR_CURRENCY_WORDS[m[1]]) {
+    const at = d.indexOf(m[2]);
+    if (at < 0) return [tok];
+    return [
+      { raw: tok.raw, d: d.slice(0, at), head: tok.head, n: m[1] },
+      { raw: tok.raw, d: d.slice(at), head: false, n: m[2] },
+    ];
+  }
+  return [tok];
+}
+
+// Canonicalize currency in a token stream: currency words and
+// symbols map to the currency's symbol token, and an adjacent
+// word+symbol double-write of one currency collapses to the
+// word's token. The surviving token keeps the word's display
+// fragments, so the diff renders the word as written and the
+// symbol never appears as a scored unit; a symbol standing alone
+// (no adjacent word) keeps its own token and renders as written,
+// so written "€" still matches spoken "euros" as an ok.
+export function mergeAsrCurrencies(tokens) {
+  const out = [];
+  for (const tok of tokens) {
+    for (const part of splitAsrGluedCurrency(tok)) {
+      const c = classifyAsrCurrency(part);
+      if (!c) { out.push(part); continue; }
+      const prev = out[out.length - 1];
+      if (prev && prev.cur === c.cur && prev.sym !== c.sym) {
+        // One spoken unit written twice: drop the symbol-derived
+        // token. If it was emitted first (symbol before the word),
+        // the word's token takes its place.
+        if (!c.sym) out[out.length - 1] = { raw: part.raw, d: part.d, head: part.head, n: c.cur, cur: c.cur, sym: false };
+        continue;
+      }
+      out.push({ raw: part.raw, d: part.d, head: part.head, n: c.cur, cur: c.cur, sym: c.sym });
+    }
+  }
+  return out;
+}
+
+// The canonicalization every scoring path shares — the score and
+// the auto-stop detector must judge the same stream: number
+// phrases collapse first, then currency words and symbols unify.
+function canonicalizeAsrTokens(tokens) {
+  return mergeAsrCurrencies(mergeAsrNumbers(tokens));
+}
+
 // Word-level Levenshtein alignment of the expected tokens (a) against
 // the heard tokens (b): ops are ok / sub (a replaced by b) / del (a
 // missing) / ins (b extra), in expected order with insertions placed
@@ -258,7 +365,7 @@ export function asrLineStateForWer(wer) {
 }
 
 export function scoreAsrTranscript(expected, heard) {
-  const A = mergeAsrNumbers(asrWordTokens(expected)), B = mergeAsrNumbers(asrWordTokens(heard));
+  const A = canonicalizeAsrTokens(asrWordTokens(expected)), B = canonicalizeAsrTokens(asrWordTokens(heard));
   const ops = alignAsrWords(A, B);
   const ok = ops.filter(o => o.t === 'ok').length;
   const sub = ops.filter(o => o.t === 'sub').length;
@@ -271,9 +378,10 @@ export function scoreAsrTranscript(expected, heard) {
 // ---- Auto-stop detector (pure; unit-tested) ----
 // Has the live decoded stream reached the end of the expected line?
 // Both token streams go through the scorer's canonicalisation
-// (normalisation + number-phrase collapse) and its ordered word
-// alignment, so progress is a position in the expected line, never
-// a pattern search: a phrase repeated inside the line cannot fake
+// (normalisation, number-phrase collapse and currency unification)
+// and its ordered word alignment, so progress is a position in the
+// expected line, never a pattern search: a phrase repeated inside
+// the line cannot fake
 // the end, because hearing its first occurrence only advances the
 // position to that occurrence. Fires only when the alignment has
 // accounted for the whole expected sequence with the final expected
@@ -284,8 +392,8 @@ export function scoreAsrTranscript(expected, heard) {
 // words never block: they are insertions, scored as extras later.
 export function asrAutoStopCheck(expectedTokens, decodedTokens, opts) {
   const maxDelRatio = opts && typeof opts.maxDelRatio === 'number' ? opts.maxDelRatio : 0.1;
-  const A = mergeAsrNumbers(expectedTokens || []);
-  const B = mergeAsrNumbers(decodedTokens || []);
+  const A = canonicalizeAsrTokens(expectedTokens || []);
+  const B = canonicalizeAsrTokens(decodedTokens || []);
   if (!A.length || !B.length) return false;
   const ops = alignAsrWords(A, B);
   let del = 0, lastOp = null;

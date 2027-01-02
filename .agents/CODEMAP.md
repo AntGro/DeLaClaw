@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 79 modules (v2.96.0). Total LOC 72910. Do not hand-edit.
+> Generated from 79 modules (v2.96.0). Total LOC 73018. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -42,8 +42,8 @@
 | tts-pocket | 1455 | - |  | tts.js | window:1 |
 | utils | 1322 | flashcards | calendar-pure,i18n,icons,sections-pure,state,version | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,events.js,flashcards.js,games-visibility.js,games.js,group-backgammon.js,group-chess.js,group-tarot.js,groups.js,habits.js,item-utils.js,lists.js,llm-services.js,main.js,privacy-gate.js,privacy.js,sharing-drive.js,sharing-ui.js,todos.js,welcome.js | esc:9,window:7 |
 | calendar-sync | 1273 | birthdays,events,gcal_sync,habits,settings,todos | calendar-pure,drive-folders,habits,i18n,icons,state,todos,utils | main.js | - |
+| asr | 1126 | - |  | flashcards.js | window:1 |
 | group-chess | 1049 | - | chess,games,games-visibility,group-backgammon,group-games,group-tarot,i18n,icons,sharing-ui,state,utils | groups.js | esc:23,pendingSet,window:10 |
-| asr | 1018 | - |  | flashcards.js | window:1 |
 | backgammon | 815 | - |  | games.js,group-backgammon.js,group-games.js | - |
 | group-tarot | 802 | - | games,games-visibility,group-games,i18n,icons,sharing-ui,state,tarot,utils | group-chess.js | esc:23,pendingSet,window:6 |
 | group-messages | 728 | - | sharing-file-reconcile | groups.js,sharing-drive.js,sharing.js | - |

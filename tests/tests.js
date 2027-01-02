@@ -7935,6 +7935,65 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(plain.wer === 0 && plain.total === 7, 'non-number text is untouched by the number pass');
     });
 
+    test('tinyasr scoring: currency words and symbols are one spoken unit', async () => {
+      const { scoreAsrTranscript, asrAutoStopCheck, asrWordTokens } =
+        await import(pathToFileURL(path.join(JS_DIR, 'asr.js')).href);
+      const pairs = [
+        // The Réza case that prompted this: the text double-writes
+        // the currency (word + symbol), nobody pronounces the
+        // symbol, and the unpronounced € used to score as a
+        // deletion — WER 11 here, and 33 (a failed line) on the
+        // short form below.
+        ['Cent euros € la séance, deux fois par semaine.', 'Cent euros la séance, deux fois par semaine.'],
+        ['Cent euros €.', 'Cent euros.'],
+        // Symmetric: the symbol appearing only on the heard side
+        // is the same unit too (both streams share the pipeline).
+        ['Cent euros.', 'Cent euros €.'],
+        // Word and symbol forms of one amount, either way round,
+        // in the three dictation languages.
+        ['100 €', 'cent euros'],
+        ['cent euros', '100 €'],
+        ['un euro', '1 €'],
+        ['1 €', 'un euro'],
+        ['trois livres', '3 £'],
+        ['dos dólares', '2 $'],
+        ['cien yenes', '100 ¥'],
+        // Symbol-first and glued written forms are the same spoken
+        // unit as their spaced forms.
+        ['€100', 'cent euros'],
+        ['$100', 'one hundred dollars'],
+        ['100€', 'cent euros'],
+        // The double-write itself, with and without an amount.
+        ['euros €', 'euros'],
+        ['€ euros', 'euros'],
+        ['100 € euros', 'cent euros'],
+        // A symbol standing alone still matches the spoken word,
+        // and currency composes with the number pass.
+        ['€', 'euros'],
+        ['Il a quatre-vingt-dix euros', 'Il a 90 €'],
+      ];
+      for (const [expected, heard] of pairs) {
+        const s = scoreAsrTranscript(expected, heard);
+        assert(s.wer === 0 && s.sub === 0 && s.del === 0 && s.ins === 0,
+          `a currency unit must score clean: "${expected}" vs "${heard}" scored WER ${s.wer} (sub ${s.sub}, del ${s.del}, ins ${s.ins})`);
+      }
+      // The screenshot case carries no deletion op at all, and the
+      // surviving currency token displays the written word.
+      const shot = scoreAsrTranscript('Cent euros € la séance, deux fois par semaine.', 'Cent euros la séance, deux fois par semaine.');
+      assert(!shot.ops.some(o => o.t === 'del'), 'the unpronounced symbol is not a deletion');
+      const cur = shot.ops.find(o => o.a && o.a.n === '€');
+      assert(cur && cur.t === 'ok' && cur.a.d === 'euros', 'the collapsed unit displays the written word, not the symbol');
+      // A genuinely different currency still counts as an error.
+      const wrong = scoreAsrTranscript('Il gagne des euros', 'Il gagne des dollars');
+      assert(wrong.sub === 1 && wrong.wer > 0, 'euros heard as dollars is a substitution, not a free pass');
+      // A word written twice is two spoken words: no collapse.
+      const dup = scoreAsrTranscript('euros euros', 'euros');
+      assert(dup.del === 1 && dup.total === 2, 'word+word duplication is not collapsed — one missing word is one deletion');
+      // The auto-stop detector judges the same canonical stream.
+      assert(asrAutoStopCheck(asrWordTokens('Cent euros €'), asrWordTokens('cent euros')) === true,
+        'auto-stop reaches the end of a line whose currency is double-written');
+    });
+
     test('scene spoken text: inline didascalies are not part of what must be pronounced', async () => {
       const { parseSceneContent, sceneLineText, sceneLineSpokenText } =
         await import(pathToFileURL(path.join(JS_DIR, 'scene-parse.js')).href);

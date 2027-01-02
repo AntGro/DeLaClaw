@@ -5762,6 +5762,7 @@ function executeAudioEffect(fx) {
       _asrRunHook = null;
       disarmRunCapture(); // the run is over: its mic closes with it
       releaseWakeLock('run');
+      if (_ttsModule) _ttsModule.resetAudioSession();
       setAudioStatus(t('text_revision.audio_run_complete'));
       renderAudioControls();
       break;
@@ -5782,6 +5783,7 @@ function teardownAudioRun() {
   clearAudioBeat();
   disarmRunCapture();
   releaseWakeLock('run');
+  if (_ttsModule) _ttsModule.resetAudioSession();
   if (_ttsModule) _ttsModule.cancelTts();
   if (_asrState === 'recording') window.asrCancel();
   setAudioStatus('');
@@ -5797,6 +5799,13 @@ function stopAudioRun() {
 window.startAudioRun = async function() {
   if (_audioRunState) return; // one run at a time (guard() also covers the tap)
   if (_asrState !== 'idle') return; // a manual take is in progress
+  // Listen-only plans carry no 'listen' steps, so the run
+  // never touches the ASR layer at all: no cached-pack gate,
+  // no download confirm, no microphone — it is a read-through
+  // from the top of the scene, masked lines or none. The mode
+  // is read before the prime below: the run's audio-session
+  // assertion depends on it.
+  const listenOnly = audioMyLinesMode() === 'listen';
   // iOS unlock, synchronously in the tap, before any await:
   // the run's first speak() is several awaits away (module
   // load, voice wait) and WebKit swallows a first speak issued
@@ -5806,6 +5815,14 @@ window.startAudioRun = async function() {
   // having landed: js/tts.js owns the playback context and
   // unlocks it in this tap itself (v2.99.1).
   if (_ttsModule) _ttsModule.primeTts();
+  // The run's audio session, asserted in the same tap, before
+  // any step is built or run (see setRunAudioSession in
+  // js/tts.js): the prime's own type is the capture-safe
+  // default, but a listen-only run is pure playback — and a
+  // 'playback' session left standing would block a dictation
+  // run's capture outright (v2.99.3). Teardown, natural
+  // finish and the no-run bails reset it.
+  if (_ttsModule) _ttsModule.setRunAudioSession(listenOnly);
   const container = document.getElementById('trLinesContainer');
   if (!container) return;
   // Keep the screen awake for the run's whole life, requested
@@ -5816,16 +5833,11 @@ window.startAudioRun = async function() {
   // no-run bails below (a second start's race returns keep it:
   // the run that landed owns the holder).
   holdWakeLock('run');
-  // Listen-only plans carry no 'listen' steps, so the run
-  // never touches the ASR layer at all: no cached-pack gate,
-  // no download confirm, no microphone — it is a read-through
-  // from the top of the scene, masked lines or none.
-  const listenOnly = audioMyLinesMode() === 'listen';
   const steps = planAudioRun(trOverlayLines, { speakMine: listenOnly });
   const masked = new Set();
   container.querySelectorAll('.tr-line-masked').forEach(el => masked.add(parseInt(el.dataset.lineIdx, 10)));
   const startPos = audioRunStartPos(steps, masked, { fromTop: listenOnly });
-  if (startPos < 0) { releaseWakeLock('run'); return; } // nothing masked left to drive (dictation mode)
+  if (startPos < 0) { releaseWakeLock('run'); if (_ttsModule) _ttsModule.resetAudioSession(); return; } // nothing masked left to drive (dictation mode)
   if (!_ttsModule) {
     await loadTtsModule();
     if (_audioRunState) return; // a second start landed while the module loaded
@@ -5841,7 +5853,7 @@ window.startAudioRun = async function() {
     if (_audioRunState) return; // a second start landed while the module loaded
     let ready = false;
     try { ready = await pocket.pocketAssetsCached(asrSessionLang()); } catch { ready = false; }
-    if (!ready) { releaseWakeLock('run'); promptPocketDownload(pocket, asrSessionLang(), null); return; }
+    if (!ready) { releaseWakeLock('run'); tts.resetAudioSession(); promptPocketDownload(pocket, asrSessionLang(), null); return; }
   }
   // The text's roles, in scene order, for the voice assignment.
   const roles = [];
@@ -5933,12 +5945,13 @@ let _engineSwitchSeq = 0;
 window.audioRunSetEngine = async function(el) {
   const engine = el && el.dataset ? el.dataset.engine : null;
   // Selecting Pocket is a user gesture in its own right:
-  // unlock Pocket's audio (shared context + playback
-  // session) synchronously inside this tap, before the first
-  // await below lets the gesture window close — the same
-  // in-gesture prime startAudioRun performs, so the context
-  // is already unlocked whatever the confirm below decides,
-  // and a run started later inherits it.
+  // unlock Pocket's audio (shared context + the safe-default
+  // audio session) synchronously inside this tap, before the
+  // first await below lets the gesture window close — the
+  // same in-gesture prime startAudioRun performs, so the
+  // context is already unlocked whatever the confirm below
+  // decides, and a run started later inherits it (its Start
+  // re-asserts the session type its own shape needs).
   if (engine === 'pocket') {
     if (_ttsModule) _ttsModule.primePocketUnlock();
     else loadTtsModule().then(tts => tts.primePocketUnlock()).catch(() => { /* the start tap primes again */ });

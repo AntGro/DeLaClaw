@@ -9289,10 +9289,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(startFn.includes("holdWakeLock('run')"), 'run Start holds the wake lock');
       assert(startFn.indexOf("holdWakeLock('run')") < startFn.indexOf('_audioRunState = createAudioRunState'),
         'the hold is requested in the tap, before the run state exists');
-      assert(startFn.includes("if (startPos < 0) { releaseWakeLock('run'); return; }"),
-        'the nothing-to-drive bail drops the holder it took');
-      assert(startFn.includes("releaseWakeLock('run'); promptPocketDownload("),
-        'the Pocket-download hand-off drops the holder: no run exists behind the prompt');
+      assert(startFn.includes("if (startPos < 0) { releaseWakeLock('run'); if (_ttsModule) _ttsModule.resetAudioSession(); return; }"),
+        'the nothing-to-drive bail drops the holder it took (and resets the audio session it asserted)');
+      assert(startFn.includes("releaseWakeLock('run'); tts.resetAudioSession(); promptPocketDownload("),
+        'the Pocket-download hand-off drops the holder (and resets the session): no run exists behind the prompt');
       const teardownFn2 = flashJs.slice(flashJs.indexOf('function teardownAudioRun'), flashJs.indexOf('function stopAudioRun'));
       assert(teardownFn2.includes("releaseWakeLock('run')"), 'the run teardown drops the holder');
       const finishCase = flashJs.slice(flashJs.indexOf("case 'finish':"), flashJs.indexOf("case 'teardown':"));
@@ -9411,7 +9411,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(constructions === 1, 'primeTts creates the shared AudioContext synchronously, without waiting for the Pocket module');
         assert(resumeCalls === 1, 'primeTts resumes the context inside the same call');
         assert(tts.sharedPocketAudioContext() instanceof StubCtx, 'the shared context is the one the prime created');
-        assert(navStub.audioSession.type === 'playback', 'primeTts sets the playback audio session where the API exists (iOS ambient otherwise mutes WebAudio until a capture runs)');
+        assert(navStub.audioSession.type === 'play-and-record', 'primeTts (no run context) sets the safe-default audio session: play-and-record never blocks a later capture and is not the ringer-muted ambient session');
+        // The mode-aware policy (v2.99.3): the session type
+        // follows the run's shape. 'playback' is playback-only
+        // — with it standing, a dictation run's capture cannot
+        // start (the v2.99.1 regression); play-and-record keeps
+        // capture possible without falling back to ambient.
+        tts.setRunAudioSession(true);
+        assert(navStub.audioSession.type === 'playback', 'a listen-only run asserts the playback session (no capture ever arms in it)');
+        tts.setRunAudioSession(false);
+        assert(navStub.audioSession.type === 'play-and-record', 'a dictation run asserts play-and-record, so its takes can open from the first line');
+        tts.resetAudioSession();
+        assert(navStub.audioSession.type === '', 'run teardown / natural finish resets the session to the browser default');
       } finally {
         globalThis.localStorage = savedStorage;
         if (savedAC === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = savedAC;
@@ -9465,6 +9476,18 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(engineFn.includes('primePocketUnlock()') && engineFn.indexOf('primePocketUnlock()') < engineFn.indexOf('await loadTtsModule()'),
         'selecting Pocket in the voice menu primes the unlock synchronously in the tap, before its first await');
       assert(jsFiles['tts.js'].includes('setPocketAudioContext(_pocketCtx)'), 'tts.js hands the shared context to the module when it loads');
+      // The run-side session wiring (v2.99.3): startAudioRun
+      // asserts the run's type right after the prime, before
+      // the plan is built; both run exits reset it.
+      const startRunFn = flashJs.slice(flashJs.indexOf('window.startAudioRun'), flashJs.indexOf('window.audioRunPauseToggle'));
+      assert(startRunFn.includes('_ttsModule.setRunAudioSession(listenOnly)')
+        && startRunFn.indexOf('setRunAudioSession(listenOnly)') > startRunFn.indexOf('_ttsModule.primeTts()')
+        && startRunFn.indexOf('setRunAudioSession(listenOnly)') < startRunFn.indexOf('planAudioRun('),
+        'the run start asserts its audio-session type in the tap, after the prime and before any step is built');
+      const teardownFn = flashJs.slice(flashJs.indexOf('function teardownAudioRun()'), flashJs.indexOf('function stopAudioRun()'));
+      assert(teardownFn.includes('resetAudioSession()'), 'run teardown resets the audio session');
+      const finishFx = flashJs.slice(flashJs.indexOf("case 'finish':"), flashJs.indexOf("case 'teardown':"));
+      assert(finishFx.includes('resetAudioSession()'), 'a run\'s natural finish resets the audio session');
     });
 
     test('pocket tts: role assignment from the real preset lists, pins fail closed, text pipeline parity', async () => {

@@ -8872,6 +8872,17 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const metaRule = (css.match(/\.practice-meta \{[^}]*\}/) || [''])[0];
       assert(metaRule.includes('color:var(--text)') && metaRule.includes('display:flex'),
         'the header title uses the full text colour and holds one line with its badges at any width');
+      const metaTextRule = (css.match(/\.practice-meta-text \{[^}]*\}/) || [''])[0];
+      assert(metaTextRule.includes('white-space:nowrap') && metaTextRule.includes('min-width:0')
+        && metaTextRule.includes('overflow:hidden') && metaTextRule.includes('text-overflow:ellipsis'),
+        'the header title truncates with an ellipsis on the span itself — overflow + text-overflow there, not just on the meta, whose clip sits past the badge: an un-clipped nowrap span paints out of its shrunken flex box, underneath the badge');
+      const metaBadgeRule = (css.match(/\.practice-meta \.tr-practice-badge \{[^}]*\}/) || [''])[0];
+      assert(metaTextRule.includes('flex-shrink:999') && metaBadgeRule.includes('flex-shrink:1')
+        && metaBadgeRule.includes('min-width:0') && metaBadgeRule.includes('overflow:hidden')
+        && metaBadgeRule.includes('text-overflow:ellipsis') && metaBadgeRule.includes('white-space:nowrap'),
+        'the title is the designated shrinking item — its shrink factor dwarfs the badge\'s, so it yields first and completely; the badge keeps its full size at every width that can hold it and, only once the title is gone entirely (320px under the longest badge), ellipsizes inside its own pill rather than sticking out of the meta under the close');
+      assert(!css.includes('marquee') && !jsFiles['flashcards.js'].includes('initMarquee'),
+        'no marquee treatment remains: the sliding-title animation measured the text against the whole meta (badge space included) and transformed the un-clipped span, so it neither engaged reliably nor kept the title off the badge — the ellipsis replaces it');
       const closeRule = (css.match(/\.practice-close \{[^}]*\}/) || [''])[0];
       assert(closeRule.includes('width:40px') && closeRule.includes('height:40px') && closeRule.includes('background:transparent'),
         'the close keeps its 40px hit box in the header island — the tap target does not shrink with the visible circle');

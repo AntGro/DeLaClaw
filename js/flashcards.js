@@ -2220,7 +2220,6 @@ function paoTrainRender(meta, pct, body) {
       <button class="practice-close" data-action="close-pao-training" aria-label="${esc(t('common.close'))}">${lucideIcon('x', 20, 'currentColor')}</button>
     </div>
     <div class="pao-train">${body}</div>`;
-  initMarquee();
   overlay.scrollTop = 0;
   return overlay;
 }
@@ -2983,21 +2982,6 @@ function practiceSummaryLogo() {
   return `<svg class="practice-summary-logo" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">${generateStorm(LOGO_DEFAULTS, 400)}</svg>`;
 }
 
-function initMarquee() {
-  document.querySelectorAll('.practice-meta').forEach(el => {
-    const txt = el.querySelector('.practice-meta-text');
-    if (!txt) return;
-    el.classList.remove('marquee');
-    if (txt.scrollWidth > el.clientWidth + 1) {
-      const offset = -(txt.scrollWidth - el.clientWidth);
-      el.style.setProperty('--marquee-offset', offset + 'px');
-      const dur = Math.max(4, Math.abs(offset) / 20);
-      el.style.setProperty('--marquee-duration', dur + 's');
-      el.classList.add('marquee');
-    }
-  });
-}
-
 function showPracticeOverlay() {
   let overlay = document.getElementById('practiceOverlay');
   if (!overlay) {
@@ -3057,7 +3041,6 @@ function showNextCard() {
       <button class="rating-btn rating-good" data-action="rate-card" data-rating="3">${t('flashcards.good')}</button>
       <button class="rating-btn rating-easy" data-action="rate-card" data-rating="4">${t('flashcards.easy')}</button>
     </div>`;
-  initMarquee();
 }
 
 window.toggleCard = function() {
@@ -4409,7 +4392,6 @@ function showTextPracticeOverlay(text, chunk, opts = {}) {
       </div>
       ${trAllChunks ? `<div class="tr-stop-section" id="trStopSection" style="display:none;"><button class="btn practice-done-btn" data-action="stop-all-chunks-review">${t('text_revision.stop_here_save')}</button></div>` : ''}
     </div>`;
-  initMarquee();
   renderAsrControls();
   renderAudioControls();
   syncAsrLineRows();

@@ -8100,35 +8100,38 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(win.length === ASR_TAKE_PREROLL_SAMPLES, 'a window opened at the end of a 1 s buffer with the pre-roll is exactly the pre-roll long');
     });
 
-    test('tinyasr run capture: arming, windowed takes, and the manual path untouched', () => {
+    test('tinyasr run takes: a run take is the manual per-take capture, never the pre-armed run capture', () => {
       const asr = jsFiles['asr.js'];
+      // The asr.js run-capture machinery stays in place, exported
+      // and behaviour-pinned (the slicing test above) — v2.99.5
+      // retires it from the run only: on iOS a capture armed
+      // while the preceding cue was still playing could deliver
+      // silence to the take (empty decode, the run ends on
+      // "nothing heard"), while the per-take capture per-line
+      // Speak uses is the one that works on device.
       for (const fn of ['beginRunCapture', 'openRunTake', 'endRunTake', 'cancelRunTake', 'endRunCapture', 'asrRunCaptureActive', 'asrRunTakeOpen']) {
-        assert(asr.includes(`export function ${fn}`) || asr.includes(`export async function ${fn}`), `asr.js exports ${fn}`);
-        assert(asr.includes(fn), `the run-capture API names ${fn}`);
+        assert(asr.includes(`export function ${fn}`) || asr.includes(`export async function ${fn}`), `asr.js still exports ${fn} (machinery left in place)`);
       }
       assert(asr.includes('rec.run.gate') && asr.includes('gate - start'),
-        'the chunk handler feeds the streaming session only from the open take\'s gate — the cue before the window never reaches the detector');
+        'the chunk handler\'s window gate is unchanged in asr.js');
       assert(asr.includes('sliceAsrChunks(recState.chunks, start, end)'),
-        'a run take decodes exactly its window out of the continuous buffer');
+        'the windowed decode is unchanged in asr.js');
       const flashJs = jsFiles['flashcards.js'];
-      assert(flashJs.includes('function armRunCapture(gen)') && flashJs.includes('function disarmRunCapture()')
-        && flashJs.includes('function maybeArmRunCapture()'),
-        'the run arms and disarms its capture around the takes');
-      assert(flashJs.includes('asr.beginRunCapture(lang, onAsrPartial, onAsrStreamError)'),
-        'arming opens the capture with the take callbacks, so partials and the detector behave as in a manual take');
-      assert(flashJs.includes('startSpeakLine(step.lineIdx, true)'),
-        'the run\'s listen step marks its take as a run take');
-      const runBranch = flashJs.indexOf('if (asr.asrRunCaptureActive()) { await loadRunTakeAndRecord(asr); return; }');
-      assert(runBranch > 0 && runBranch < flashJs.indexOf('if (!(await asr.asrAssetsCached(_asrLang)))', runBranch),
-        'a run take on a live capture skips the (duplicated) cache check and the per-take recording path entirely');
-      assert(flashJs.includes('asr.asrRunTakeOpen()\n      ? await asr.endRunTake(_asrLang)\n      : await asr.stopAsrRecording(_asrLang)'),
-        'stopping scores the window when a run take is open and the whole recording otherwise (manual takes unchanged)');
-      assert(flashJs.includes("if (_asrModule.asrRunTakeOpen()) _asrModule.cancelRunTake();"),
-        'cancelling a run take drops only its window — the capture stays open');
-      assert(flashJs.includes('disarmRunCapture(); // the run is over: its mic closes with it'),
-        'a finished run closes its capture');
-      assert(flashJs.includes('maybeArmRunCapture();\n  runAudioEffects(audioRunEvent(_audioRunState, \'start\'));'),
-        'the capture arms before the run\'s first step executes');
+      for (const name of ['armRunCapture', 'maybeArmRunCapture', 'disarmRunCapture', 'loadRunTakeAndRecord',
+        'beginRunCapture', 'openRunTake', 'endRunTake', 'cancelRunTake', 'endRunCapture', 'asrRunCaptureActive', 'asrRunTakeOpen']) {
+        assert(!flashJs.includes(name), `flashcards.js never references ${name}: no run path opens, consults or closes the pre-armed capture`);
+      }
+      assert(flashJs.includes('startSpeakLine(step.lineIdx);') && !flashJs.includes('startSpeakLine(step.lineIdx, true)'),
+        'the run\'s listen step starts its take through the ordinary per-line entry, with no run-take variant');
+      const startFn = flashJs.slice(flashJs.indexOf('async function startSpeakLine'), flashJs.indexOf('async function stopSpeakAndScore'));
+      assert(startFn.includes('await loadAsrEngineAndRecord(asr);') && !startFn.includes('fromRun'),
+        'one take path: run and manual takes alike land in the per-take record path (fresh capture per take)');
+      assert(flashJs.includes('const heard = await asr.stopAsrRecording(_asrLang);'),
+        'stopping any take ends its own recording and decodes it — no windowed stop remains');
+      assert(flashJs.includes('if (_asrModule) _asrModule.cancelAsrRecording();'),
+        'cancelling any take discards its own recording');
+      assert(flashJs.includes('await asr.startAsrRecording();'),
+        'a restart opens a fresh per-take recording');
     });
 
     test('tinyasr integration: lazy module, delegation, CSP, dedicated cache', () => {
@@ -9202,9 +9205,10 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         && multiSubmitFn.indexOf('stopAudioRun();') < multiSubmitFn.indexOf('applyChunkReview('),
         'the all-chunks submit (which the session Stop delegates to) ends any audio run before its first chunk is scored');
       const teardownFn = flashJs.slice(flashJs.indexOf('function teardownAudioRun'), flashJs.indexOf('function stopAudioRun'));
-      assert(teardownFn.includes('_audioRunState = null;') && teardownFn.includes('disarmRunCapture();')
+      assert(teardownFn.includes('_audioRunState = null;')
+        && teardownFn.includes("if (_asrState === 'recording') window.asrCancel();")
         && teardownFn.includes('_ttsModule.cancelTts();') && teardownFn.includes('renderAudioControls();'),
-        'the shared teardown the submits reuse clears the run state, closes the run capture, cancels either TTS engine and restores the idle bar');
+        'the shared teardown the submits reuse clears the run state, cancels a live take and either TTS engine and restores the idle bar (no persistent run capture exists to close since v2.99.5)');
     });
 
     test('wake lock: held for audio runs and dictation takes only, released with them', async () => {
@@ -9317,7 +9321,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       const startLineFn = flashJs.slice(flashJs.indexOf('async function startSpeakLine'), flashJs.indexOf('async function stopSpeakAndScore'));
       assert(startLineFn.includes("holdWakeLock('dictation')") && startLineFn.includes("onCancel: () => releaseWakeLock('dictation')"),
         'the download confirm re-asserts the holder (a run hand-off arrives without one) and its cancel drops it');
-      const loadRecFn = flashJs.slice(flashJs.indexOf('async function loadAsrEngineAndRecord'), flashJs.indexOf('// Open a run\'s take'));
+      const loadRecFn = flashJs.slice(flashJs.indexOf('async function loadAsrEngineAndRecord'), flashJs.indexOf('async function startSpeakLine'));
       assert(loadRecFn.includes("releaseWakeLock('dictation')"), 'a recording that fails to start drops the holder');
       // The precache carries the new module, or the installed
       // PWA would 404 it offline.

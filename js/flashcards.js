@@ -7,7 +7,7 @@ import { scrollToAndHighlight, inlineEditText, initItemHoverDelay, initItemDragD
 import { generateStorm, LOGO_DEFAULTS } from './logo.js';
 import { parseSceneContent, splitSceneIntoChunks, sceneLineText, sceneLineSpokenText, sceneBlockText, sceneSpeakersEqual, groupLinesBySpeaker, buildRoleColorMap, persistTextEdit, leadingRevealCount, trailingRevealCount, getTextChunks, chunkPreviewText, isChunkDue, chunkReviseMode, applyChunkEdit, textLanguage } from './scene-parse.js';
 import { paoCodeOrDefault, parsePaoCode, paoCodeDuplicates, paoInitials, paoNumberLabel, parsePaoImport, planPaoImport, formatPaoExport, PAO_ROLES, paoReflexItems, paoReflexCounts, planPaoReflexQueue, paoSuggestedRating, paoAppendLatency, paoScenesPossible, paoSceneDigits, scorePaoScene, makePaoLong, paoPulledReflexes, paoGridStates, paoReflexState, paoRoleWording, paoStatsMatchWording, PAO_SCENE_DIGITS, paoCapDigits } from './pao-pure.js';
-import { planAudioRun, audioRunStartPos, audioRunBeatMs, audioRunScrollBehavior, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode, readAudioBarCollapsed, writeAudioBarCollapsed } from './audio-run-pure.js';
+import { planAudioRun, audioRunStartPos, audioRunBeatMs, audioRunScrollBehavior, audioRunSpeaksMine, createAudioRunState, audioRunEvent, readAudioMyLinesMode, writeAudioMyLinesMode, readAudioBarCollapsed, writeAudioBarCollapsed } from './audio-run-pure.js';
 import { mountBucketPicker, closeBucketPicker } from './bucket-picker.js';
 import { isSectionRow, normalizeSectionFields, buildSectionTree, pathLabelOf, pathSegmentsOf, descendantBucketIds, bucketIdsInScope, descendantsOf, siblingNameTaken, planNodeMove, resolveSectionPath, parseSectionPath, flattenTree, runDeckToSectionMigration, flashcardDragAllowed, starBucketCarriedFields } from './sections-pure.js';
 
@@ -5397,7 +5397,17 @@ function audioRateControlsHtml() {
       `<button class="tr-audio-rate${r === current ? ' active' : ''}" data-action="tr-audio-rate" data-scope="${scope}" data-rate="${r}">${r}×</button>`).join('');
     return `<span class="tr-audio-rate-group"><span class="tr-audio-rate-label">${label}</span><span class="tr-audio-rates">${btns}</span></span>`;
   };
-  return group('mine', t('text_revision.audio_rate_mine'), mine) + group('others', t('text_revision.audio_rate_others'), others);
+  const othersGroup = group('others', t('text_revision.audio_rate_others'), others);
+  // The My-lines ladder renders only when the run actually
+  // speaks the user's lines (listen-only): in dictation the
+  // user speaks them himself, so a playback rate for them
+  // would control nothing on screen. Keyed on the RUN's plan
+  // (its mode is fixed at start — the switch is idle-only),
+  // never on the persisted idle setting. Display only: the
+  // stored mine rate, and the post-score beat's use of it,
+  // stay exactly as they are.
+  if (!_audioRunState || !audioRunSpeaksMine(_audioRunState.steps)) return othersGroup;
+  return group('mine', t('text_revision.audio_rate_mine'), mine) + othersGroup;
 }
 
 // The rate a plan step runs at: its class's ladder value,
@@ -5451,29 +5461,57 @@ function renderAudioControls() {
   syncAudioBar();
 }
 
-// The audio section is a bar pinned to the bottom of the
-// overlay's scroll area (see .tr-audio-bar in style.css) in
-// EVERY state — running (Pause / Skip / Stop / speed) and
+// The audio section is a floating island pinned to the bottom
+// of the overlay's scroll area (see .tr-audio-bar in style.css)
+// in EVERY state — running (Pause / Skip / Stop / speed) and
 // idle alike (the Start row, or the collapsed pill) — so the
 // full-audio run is discoverable and reachable at any scroll
 // position, in a revise-from-chunk session as much as a
 // single-chunk one, without scrolling to the end of the
-// scene. While the bar is pinned, the practice area gains
-// the bar's height in bottom padding: the content's end —
-// the last lines, the Submit section — can then scroll
-// fully above the bar and stay tappable instead of sitting
-// trapped underneath it. The padding is the bar's measured
-// height, re-synced on every render and status change, so
-// it tracks the bar through its expanded, collapsed and
-// running heights with no dead gap in any of them.
+// scene. While the island floats, the practice area gains
+// bottom padding: the island's measured height plus the
+// clearance below — its float above the screen's bottom edge
+// and a gap — so the content's end (the last lines, the
+// Submit section) can scroll fully above the island's top
+// edge and stay tappable instead of sitting trapped
+// underneath it. The padding re-syncs on every render and
+// status change, so it tracks the island through its
+// expanded, collapsed and running heights with no dead gap
+// in any of them.
+const AUDIO_ISLAND_FLOAT = 12; // the island's float above the screen edge (style.css .tr-audio-bar)
+const AUDIO_ISLAND_GAP = 8; // clear space kept above the island's top edge
+let _safeAreaBottomInset = null;
+// env(safe-area-inset-bottom) resolves only in layout, so it
+// is probed once on a throwaway fixed element.
+function safeAreaBottomInset() {
+  if (_safeAreaBottomInset !== null) return _safeAreaBottomInset;
+  _safeAreaBottomInset = 0;
+  try {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom, 0px);visibility:hidden;pointer-events:none;';
+    document.body.appendChild(probe);
+    _safeAreaBottomInset = probe.offsetHeight || 0;
+    probe.remove();
+  } catch { _safeAreaBottomInset = 0; }
+  return _safeAreaBottomInset;
+}
+function audioIslandClearance() {
+  return AUDIO_ISLAND_FLOAT + AUDIO_ISLAND_GAP + safeAreaBottomInset();
+}
 function syncAudioBar() {
   const section = document.getElementById('trAudioSection');
   if (!section) return;
   section.classList.toggle('tr-audio-bar', true);
-  section.classList.toggle('tr-audio-collapsed', !_audioRunState && audioBarCollapsed());
+  // A visible status (a download's progress, a message) keeps
+  // the island at full width even when the collapsed pill is
+  // the persisted face: the pill island shrink-wraps its
+  // content, and a progress bar has no pill-sized shape.
+  const status = document.getElementById('trAudioStatus');
+  const statusShown = !!status && status.style.display !== 'none';
+  section.classList.toggle('tr-audio-collapsed', !_audioRunState && audioBarCollapsed() && !statusShown);
   const area = section.closest('.tr-practice-area');
   if (!area) return;
-  area.style.paddingBottom = `${section.offsetHeight}px`;
+  area.style.paddingBottom = `${section.offsetHeight + audioIslandClearance()}px`;
 }
 
 // The start control only makes sense while something is still
@@ -5587,12 +5625,13 @@ function clearAudioBeat() {
 // only from run effects and the run's listen hand-off — the
 // _audioRunState gate keeps manual practice (tap reveals,
 // per-line Speak) from ever scrolling. The visible top edge
-// sits below the sticky practice header, plus a small gap so
-// the line is not flush against it; a group's first line
-// scrolls its group, so the speaker header lands at the top
-// with the line under it. The pinned run bar needs no offset
+// sits below the header island's bottom edge — measured off
+// the island itself, float and all — plus a small gap so the
+// line is not flush against it; a group's first line scrolls
+// its group, so the speaker header lands at the top with the
+// line under it. The floating run island needs no offset
 // here: the line goes to the top, and syncAudioBar's bottom
-// padding keeps even the last lines reachable above the bar.
+// padding keeps even the last lines reachable above it.
 function scrollRunLineIntoView(idx) {
   if (!_audioRunState) return;
   const scroller = document.getElementById('practiceOverlay');
@@ -5603,7 +5642,7 @@ function scrollRunLineIntoView(idx) {
   const group = el.closest('.tr-line-group');
   const anchor = (group && group.querySelector('.tr-line') === el) ? group : el;
   const header = scroller.querySelector('.practice-header');
-  const topEdge = scroller.getBoundingClientRect().top + (header ? header.offsetHeight : 0) + 8;
+  const topEdge = (header ? header.getBoundingClientRect().bottom : scroller.getBoundingClientRect().top) + 8;
   const delta = anchor.getBoundingClientRect().top - topEdge;
   const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const behavior = audioRunScrollBehavior(delta, scroller.clientHeight, reduced);

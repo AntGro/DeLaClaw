@@ -248,7 +248,11 @@ function buildModel(input) {
 // the reading area is capped at 800 and centred, and the canvas
 // height follows the content. Set by renderTextRevisionSvg.
 let W = 1440;
-const HEADER_H = 40;
+// The header is a floating glass island: a 42px capsule set
+// 10px below the screen top (its flow slot is the two together).
+const ISLAND_TOP = 10;
+const ISLAND_H = 42;
+const HEADER_H = ISLAND_TOP + ISLAND_H;
 let AREA_X = (W - 800) / 2;
 let AREA_W = 800;
 let PHONE = false;
@@ -422,19 +426,21 @@ function renderTextRevisionSvg(input, opts = {}) {
   // A .btn (7px/14px padding, 0.82rem label) is 35 tall. A plain
   // session's single Speak button sits under the hint (its
   // section's 14px margin-top in the app). A scene session's
-  // audio section is a bar pinned to the overlay's bottom in
-  // every state: its slot under the hint is the bar itself
-  // (12px padding around the 35px row — 10px taller than the
-  // plain slot) and the practice area carries the bar's
-  // height once more as bottom padding, so the content's end
-  // can scroll clear of the bar. A scene session ALSO has its
-  // one Speak row inside linesH, under the current target's
-  // block (the group's 4px gap, the row's 2px margins and the
-  // 35px button).
+  // audio section is a glass island pinned to the overlay's
+  // bottom in every state: its slot under the hint is the
+  // island itself (12px padding around a 40px row — the
+  // collapse circle drives the row, the 35px buttons centre in
+  // it — plus the island's 1px edges) and the practice area
+  // carries the island's height once more as bottom padding,
+  // plus its 12px float and an 8px gap, so the content's end
+  // can scroll clear of the island. A scene session ALSO has
+  // its one Speak row inside linesH, under the current
+  // target's block (the group's 4px gap, the row's 2px margins
+  // and the 35px button).
   const speakBtnH = 35;
-  const audioBarH = 12 + speakBtnH + 12;
+  const audioBarH = 12 + 40 + 12 + 2;
   const areaH = ctxH + 32 + linesH + 32 + hintRows.length * 15 + 14 + speakBtnH
-    + (model.sceneMode ? (audioBarH - (14 + speakBtnH)) + audioBarH : 0);
+    + (model.sceneMode ? (audioBarH - (14 + speakBtnH)) + audioBarH + 20 : 0);
   const contentH = HEADER_H + areaH + 20;
   const H = VIEWPORT ? VH : contentH;
 
@@ -444,16 +450,21 @@ function renderTextRevisionSvg(input, opts = {}) {
   out.push(rect(0, 0, W, H, T.bg));
   const sessionStart = out.length; // animate mode wraps the session for the summary swap
 
-  // Header: storm watermark, progress bar, meta, close (the letter X).
-  // The bar is one slim row (8px padding around the 24px logo/close
-  // row); the title and the close take the full text colour, and the
-  // progress track is the muted colour at 45% over the background.
-  out.push(`<g opacity="0.5">${stormLogoSvg(24, T.muted, 40, 8)}</g>`);
+  // Header: a floating glass island — a rounded capsule inset
+  // 12px from the screen edges and 10px from the top, the
+  // surface at 55% with the text colour at 18% as its hairline
+  // edge (an SVG cannot blur, so the island paints the glass
+  // colours at their opacities). Inside it one slim row: storm
+  // watermark, progress bar, meta, and the close as a 40px
+  // glass circle (the letter X centred in it). The title and
+  // the close take the full text colour, and the progress
+  // track is the muted colour at 45% over the background.
+  out.push(pathEl(roundRect(12, ISLAND_TOP, W - 24, ISLAND_H, 24), T.surface, `fill-opacity="0.55" stroke="${T.text}" stroke-opacity="0.18"`));
+  out.push(`<g opacity="0.5">${stormLogoSvg(24, T.muted, 28, ISLAND_TOP + 9)}</g>`);
   const metaW = textWidth(model.meta, 12.8, 400);
-  const closeW = textWidth('X', 22.4, 400) + 16;
-  const barX = 76, barW = W - (PHONE ? 92 : 80) - 24 - 12 - metaW - 12 - closeW;
+  const barX = 64, barW = W - 156 - metaW;
   const trackFill = compositeOver([113, 113, 122, 0.45], T.bg);
-  out.push(pathEl(roundRect(barX, 17, barW, 6, 3), trackFill));
+  out.push(pathEl(roundRect(barX, ISLAND_TOP + 18, barW, 6, 3), trackFill));
   if (animActive) {
     // The fill follows the app's progress rule
     // (updateTextPracticeProgress: revealed / total lines),
@@ -466,12 +477,13 @@ function renderTextRevisionSvg(input, opts = {}) {
       widths.push(r1(barW * Math.round(revealed / total * 100) / 100));
       times.push(frac(batchFrac(b)));
     });
-    out.push(`<rect x="${r1(barX)}" y="17" width="${widths[0]}" height="6" rx="3" fill="${T.accent}"><animate attributeName="width" calcMode="discrete" values="${widths.join(';')}" keyTimes="${times.join(';')}" dur="${durStr}s" repeatCount="indefinite"/></rect>`);
+    out.push(`<rect x="${r1(barX)}" y="${ISLAND_TOP + 18}" width="${widths[0]}" height="6" rx="3" fill="${T.accent}"><animate attributeName="width" calcMode="discrete" values="${widths.join(';')}" keyTimes="${times.join(';')}" dur="${durStr}s" repeatCount="indefinite"/></rect>`);
   } else if (model.pct > 0) {
-    out.push(pathEl(roundRect(barX, 17, barW * model.pct / 100, 6, 3), T.accent));
+    out.push(pathEl(roundRect(barX, ISLAND_TOP + 18, barW * model.pct / 100, 6, 3), T.accent));
   }
-  out.push(textEl(barX + barW + 12, baseline(11.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
-  out.push(textEl(W - 40 - closeW / 2, baseline(0, HEADER_H, 22.4), 'X', { size: 22.4, fill: T.text, anchor: 'middle' }));
+  out.push(textEl(barX + barW + 12, baseline(22.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
+  out.push(pathEl(roundRect(W - 68, ISLAND_TOP + 1, 40, 40, 20), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`));
+  out.push(textEl(W - 48, baseline(ISLAND_TOP + 1, 40, 22.4), 'X', { size: 22.4, fill: T.text, anchor: 'middle' }));
 
   // Context section. In viewport mode everything from here down
   // is the scrolling content; it is wrapped in the clip + scroll
@@ -670,69 +682,80 @@ function renderTextRevisionSvg(input, opts = {}) {
   // run (play icon) for a scene session. A scene session's
   // per-line Speak rows sit under the role's own blocks
   // (painted with the lines). A scene session also carries,
-  // flush right of the run button, the voice picker — a .btn
+  // flush right of the run button, the voice picker — a button
   // like the run button (audio-lines icon + the current
   // engine's name, the device voice by default; its menu is a
   // transient state and is not painted) — then the My-lines
-  // segmented switch (I speak them active by default):
-  // an inline-flex group, border + radius 8, segments surface2
-  // with the active one surface + bold, 7px/10px padding at
-  // the same 0.82rem — and flush right of those, the bar's
-  // collapse affordance (an icon-only .btn, chevron-down),
-  // painted in the default expanded state like the other
-  // persisted controls (the collapsed pill is a non-default
-  // state and is not painted, the generator's standing
-  // convention). The section centres the whole row as one group.
-  // The scene row lives in the pinned bar (frosted-glass band
-  // behind the row: the surface at 55% over whatever scrolls
-  // beneath, with the text colour at 18% as its bright top
-  // edge — an SVG cannot blur, so the band paints the two
-  // colours at those opacities): a static render paints it in flow
+  // segmented switch (I speak them active by default) — and
+  // flush right of those, the island's collapse affordance
+  // (a chevron-down), painted in the default expanded state
+  // like the other persisted controls (the collapsed pill is
+  // a non-default state and is not painted, the generator's
+  // standing convention). The section centres the whole row
+  // as one group.
+  // The scene row lives in the floating glass island (a
+  // rounded capsule inset 8px past the reading area on each
+  // side, the surface at 55% over whatever scrolls beneath
+  // with the text colour at 18% as its hairline edge — an SVG
+  // cannot blur, so the island paints the two colours at
+  // those opacities). Inside it the buttons are glass capsules
+  // (full pill radius, the surface at 60% with the hairline
+  // edge at 16%; the Start capsule is accent-tinted), the
+  // My-lines switch rides on a glass track (surface at 45%,
+  // edge at 14%) with the active segment a soft pill of the
+  // text colour at 12%, and the collapse affordance is a 40px
+  // glass circle — the row is 40 tall, the 35px capsules
+  // centred in it. A static render paints the island in flow
   // at its slot under the hint; a viewport render scrolls the
-  // content under the pinned header, so the bar leaves the
-  // flow and is painted fixed at the screen's bottom edge
-  // instead (fixedBarHtml, assembled after the scroll group).
+  // content under the pinned header island, so the audio
+  // island leaves the flow and is painted fixed, floating
+  // 12px above the screen's bottom edge (fixedBarHtml,
+  // assembled after the scroll group).
   let fixedBarHtml = '';
   {
     const label = model.sceneMode ? model.audioRun : model.speak;
     const btnW = 28 + 16 + 8 + textWidth(label, 13.12, 500) + 2, btnH = speakBtnH;
     let pickW = 0, mlW = 0, ml1W = 0, ml2W = 0;
-    const togW = model.sceneMode ? 46 : 0;
+    const togW = model.sceneMode ? 40 : 0;
     if (model.sceneMode) {
       pickW = 28 + 16 + 8 + textWidth(model.audioEngineNative, 13.12, 500) + 2;
-      ml1W = textWidth(model.audioMyLinesSpeak, 13.12, 700) + 20;
-      ml2W = textWidth(model.audioMyLinesListen, 13.12, 400) + 20;
-      mlW = ml1W + ml2W;
+      ml1W = textWidth(model.audioMyLinesSpeak, 13.12, 700) + 22;
+      ml2W = textWidth(model.audioMyLinesListen, 13.12, 400) + 22;
+      mlW = ml1W + ml2W + 6;
     }
     const btnX = (W - btnW - pickW - mlW - togW) / 2;
-    const rowHtml = (btnY) => {
+    const glassBtn = (x, y, w, h) => pathEl(roundRect(x, y, w, h, h / 2), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`);
+    const rowHtml = (rowTop, island) => {
+      const btnY = island ? rowTop + 2.5 : rowTop;
       const iconX = btnX + 14, textX = iconX + 16 + 8;
-      let html = `${pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg(model.sceneMode ? 'play' : 'mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
+      const startBtn = island
+        ? pathEl(roundRect(btnX, btnY, btnW, btnH, btnH / 2), T.accent, `fill-opacity="0.18" stroke="${T.accent}" stroke-opacity="0.38"`)
+        : pathEl(roundRect(btnX, btnY, btnW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`);
+      let html = `${startBtn}\n${iconSvg(model.sceneMode ? 'play' : 'mic', 16, T.text, iconX, btnY + (btnH - 16) / 2)}\n${textEl(textX, baseline(btnY, btnH, 13.12), label, { size: 13.12, weight: 500, fill: T.text })}`;
       if (model.sceneMode) {
-        const pickX = btnX + btnW, r = 8;
-        html += `\n${pathEl(roundRect(pickX, btnY, pickW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
+        const pickX = btnX + btnW;
+        html += `\n${glassBtn(pickX, btnY, pickW, btnH)}`
           + `\n${iconSvg('audio-lines', 16, T.text, pickX + 14, btnY + (btnH - 16) / 2)}`
           + `\n${textEl(pickX + 14 + 16 + 8, baseline(btnY, btnH, 13.12), model.audioEngineNative, { size: 13.12, weight: 500, fill: T.text })}`;
         const mlX = pickX + pickW;
-        const mlActive = `M ${r1(mlX + r)} ${r1(btnY)} H ${r1(mlX + ml1W)} V ${r1(btnY + btnH)} H ${r1(mlX + r)} A ${r} ${r} 0 0 1 ${r1(mlX)} ${r1(btnY + btnH - r)} V ${r1(btnY + r)} A ${r} ${r} 0 0 1 ${r1(mlX + r)} ${r1(btnY)} Z`;
-        html += `\n${pathEl(roundRect(mlX, btnY, mlW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}`
-          + `\n${pathEl(mlActive, T.surface)}`
-          + `\n${pathEl(`M ${r1(mlX + ml1W)} ${r1(btnY)} V ${r1(btnY + btnH)}`, 'none', `stroke="${T.border}"`)}`
-          + `\n${textEl(mlX + ml1W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesSpeak, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
-          + `\n${textEl(mlX + ml1W + ml2W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesListen, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
+        html += `\n${pathEl(roundRect(mlX, btnY, mlW, btnH, btnH / 2), T.surface, `fill-opacity="0.45" stroke="${T.text}" stroke-opacity="0.14"`)}`
+          + `\n${pathEl(roundRect(mlX + 2, btnY + 2, ml1W - 2, btnH - 4, (btnH - 4) / 2), T.text, 'fill-opacity="0.12"')}`
+          + `\n${textEl(mlX + 2 + ml1W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesSpeak, { size: 13.12, weight: 700, fill: T.text, anchor: 'middle' })}`
+          + `\n${textEl(mlX + 4 + ml1W + ml2W / 2, baseline(btnY, btnH, 13.12), model.audioMyLinesListen, { size: 13.12, weight: 400, fill: T.text, anchor: 'middle' })}`;
         const togX = mlX + mlW;
-        html += `\n${pathEl(roundRect(togX, btnY, togW, btnH, 8), T.surface2 || T.surface, `stroke="${T.border}"`)}\n${iconSvg('chevron-down', 16, T.text, togX + (togW - 16) / 2, btnY + (btnH - 16) / 2)}`;
+        html += `\n${pathEl(roundRect(togX, rowTop, togW, togW, togW / 2), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`)}`
+          + `\n${iconSvg('chevron-down', 16, T.text, togX + (togW - 16) / 2, rowTop + (togW - 16) / 2)}`;
       }
       return html;
     };
-    const bandHtml = (bandTop) => `${rect(AREA_X, bandTop, AREA_W, audioBarH, T.surface, 'fill-opacity="0.55"')}\n${rect(AREA_X, bandTop, AREA_W, 1, T.text, 'fill-opacity="0.18"')}`;
+    const bandHtml = (bandTop) => pathEl(roundRect(AREA_X - 8, bandTop, AREA_W + 16, audioBarH, 24), T.surface, `fill-opacity="0.55" stroke="${T.text}" stroke-opacity="0.18"`);
     const btnY = y + hintRows.length * 15 + 14;
     if (!model.sceneMode) {
-      endHtml += `\n${rowHtml(btnY)}`;
+      endHtml += `\n${rowHtml(btnY, false)}`;
     } else if (VIEWPORT) {
-      fixedBarHtml = `${bandHtml(VH - audioBarH)}\n${rowHtml(VH - audioBarH + 12)}`;
+      fixedBarHtml = `${bandHtml(VH - 12 - audioBarH)}\n${rowHtml(VH - audioBarH, true)}`;
     } else {
-      endHtml += `\n${bandHtml(btnY - 12)}\n${rowHtml(btnY)}`;
+      endHtml += `\n${bandHtml(btnY - 12)}\n${rowHtml(btnY, true)}`;
     }
   }
   blocks.push({ html: endHtml, diffsBefore: diffs.length });

@@ -1,6 +1,6 @@
 # DeLaClaw CODEMAP — T2 enriched
 
-> Generated from 79 modules (v2.96.0). Total LOC 73018. Do not hand-edit.
+> Generated from 79 modules (v2.97.0). Total LOC 73067. Do not hand-edit.
 > Source: `scripts/generate-codemap.js`
 
 ## How to use (AI agents)
@@ -17,7 +17,7 @@
 | birthdays | 484 | birthdays | allBirthdays,currentView,db | avatar-crop,calendar-pure,i18n,icons,privacy,refresh-cooldown,state,utils | main.js | modal,btn,toast | - | 9 | 32 |
 | calendar | 1439 | - | allBirthdays,allEvents,allHabits,currentView,driveAdapter,sharing | attachments,calendar-pure,events,habits,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,sharing-ui,state,todos,utils | main.js,welcome.js | page-empty-state,modal,btn | - | 32 | 25 |
 | events | 992 | events | allEvents,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,calendar-pure,i18n,icons,privacy,refresh-cooldown,shared-pointers,sharing-ui,state,utils | calendar.js,main.js,sharing-ui.js | modal,btn,toast | pendingSet | 13 | 39 |
-| flashcards | 7400 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,gen,readOnlyMode,reverse | asr,audio-run-pure,bucket-picker,demo-chooser,i18n,icons,item-utils,llm-services,logo,pao-pure,refresh-cooldown,scene-parse,sections-pure,state,tts,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | guard,pendingSet | 212 | 293 |
+| flashcards | 7439 | flashcard_decks,flashcard_notes,flashcards,pao_entries,pao_stats,settings,text_line_progress,texts | currentView,db,forward,gen,readOnlyMode,reverse | asr,audio-run-pure,bucket-picker,demo-chooser,i18n,icons,item-utils,llm-services,logo,pao-pure,refresh-cooldown,scene-parse,sections-pure,state,tts,utils | main.js,welcome.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | guard,pendingSet | 212 | 293 |
 | groups | 2955 | - | currentView,db,demoMode,readOnlyMode,sharing,sharingInitFailed | announcements,bucket-picker,calendar-pure,games,games-visibility,group-chess,group-messages,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js | page-empty-state,modal,btn,toast | - | 183 | 140 |
 | habits | 3968 | habit_categories,habit_completions,habits | _historyHabitId,allHabitCompletions,allHabits,currentView,db,driveAdapter,markCalDirty,sharing,syncCalendarTable | attachments,batch-import,bucket-picker,calendar-pure,frequency-rule,habit-import,i18n,icons,item-utils,pending-next-due,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | calendar-sync.js,calendar.js,demo-chooser.js,main.js,sharing-ui.js,welcome.js | page-empty-state,modal,btn,project-card,category-nav-btn,toast | pendingSet | 55 | 139 |
 | lists | 2389 | list_items,lists | allListItems,allLists,currentView,db,driveAdapter,sharing | add-position-pure,attachments,bucket-picker,i18n,icons,item-utils,privacy,refresh-cooldown,sections-pure,shared-pointers,shared-routing,sharing-ui,state,utils | main.js,sharing-ui.js | page-empty-state,modal,btn,project-card,project-card-header,category-nav-btn,toast | pendingSet | 46 | 62 |
@@ -65,9 +65,9 @@
 | demo | 355 | - | migrations/drive-migrations,migrations/version-compare | drive.js,main.js | - |
 | sharing | 342 | - | avatar-crop,group-games,group-messages,offline-cache,sharing-drive,sharing-envelope,sharing-interface | main.js | - |
 | privacy-gate | 272 | - | i18n,icons,privacy-gate-pure,utils | main.js,privacy.js | esc:6,pendingSet,window:4 |
+| audio-run-pure | 258 | - |  | flashcards.js | - |
 | avatar-crop | 258 | - | i18n,icons,utils | birthdays.js,sharing-ui.js,sharing.js | esc:1 |
 | logo | 257 | - |  | flashcards.js,hero.js,main.js | - |
-| audio-run-pure | 248 | - |  | flashcards.js | - |
 | frequency-rule | 248 | - | calendar-pure | habit-import.js,habits.js | - |
 | games-visibility | 246 | settings | i18n,icons,state,utils | games.js,group-backgammon.js,group-chess.js,group-games.js,group-tarot.js,groups.js,main.js | esc:3,window:1 |
 | icons | 236 | - |  | agents-ui.js,attachments.js,avatar-crop.js,batch-import.js,birthdays.js,bucket-picker.js,calendar-sync.js,calendar.js,demo-chooser.js,events.js,flashcards.js,games-visibility.js,games.js,group-backgammon.js,group-chess.js,group-tarot.js,groups.js,habits.js,item-utils.js,lists.js,main.js,privacy-gate.js,privacy.js,sharing-ui.js,todos.js,utils.js,welcome.js | - |

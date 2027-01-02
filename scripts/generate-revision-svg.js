@@ -127,7 +127,11 @@ function buildModel(input) {
 // (default 1440×900, a 15-inch screen); the card centres on it and
 // the header bar flexes with the width. Set by renderRevisionSvg.
 let W = 1440, H = 900;
-const HEADER_H = 40;
+// The header is a floating glass island: a 42px capsule set
+// 10px below the screen top (its flow slot is the two together).
+const ISLAND_TOP = 10;
+const ISLAND_H = 42;
+const HEADER_H = ISLAND_TOP + ISLAND_H;
 let ZONE_H = H - HEADER_H - 20; // overlay zone under the header
 const CARD = { w: 520, h: 280, x: (W - 520) / 2, radius: 16 };
 let RATINGS_H = 44;
@@ -157,20 +161,26 @@ function renderRevisionSvg(input, opts = {}) {
   out.push(`<style>${fontFaceCss()}</style>`);
   out.push(rect(0, 0, W, H, T.bg));
 
-  // Header: storm watermark, progress bar, meta, close. One slim
-  // row (8px padding around the 24px logo/close row); the meta
-  // and the close take the full text colour, and the progress
-  // track is the muted colour at 45% over the background.
-  out.push(`<g opacity="0.5">${stormLogoSvg(24, T.muted, 40, 8)}</g>`);
+  // Header: a floating glass island — a rounded capsule inset
+  // 12px from the screen edges and 10px from the top, the
+  // surface at 55% with the text colour at 18% as its hairline
+  // edge (an SVG cannot blur, so the island paints the glass
+  // colours at their opacities). Inside it: storm watermark,
+  // progress bar, meta, and the close as a 40px glass circle.
+  // The meta and the close take the full text colour, and the
+  // progress track is the muted colour at 45% over the
+  // background.
+  out.push(pathEl(roundRect(12, ISLAND_TOP, W - 24, ISLAND_H, 24), T.surface, `fill-opacity="0.55" stroke="${T.text}" stroke-opacity="0.18"`));
+  out.push(`<g opacity="0.5">${stormLogoSvg(24, T.muted, 28, ISLAND_TOP + 9)}</g>`);
   const metaW = textWidth(model.meta, 12.8, 400);
-  const closeW = 34.8;
-  const barX = 76, barW = W - (PHONE ? 92 : 80) - 24 - 12 - metaW - 12 - closeW;
+  const barX = 64, barW = W - 156 - metaW;
   const trackFill = compositeOver([113, 113, 122, 0.45], T.bg);
-  out.push(pathEl(roundRect(barX, 17, barW, 6, 3), trackFill));
-  if (model.pct > 0) out.push(pathEl(roundRect(barX, 17, barW * model.pct / 100, 6, 3), T.accent));
-  out.push(textEl(barX + barW + 12, baseline(11.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
-  const closeCx = barX + barW + 12 + metaW + 12 + closeW / 2;
-  out.push(`<path d="M ${r1(closeCx - 6.5)} ${r1(20 - 6.5)} L ${r1(closeCx + 6.5)} ${r1(20 + 6.5)} M ${r1(closeCx + 6.5)} ${r1(20 - 6.5)} L ${r1(closeCx - 6.5)} ${r1(20 + 6.5)}" stroke="${T.text}" stroke-width="2" stroke-linecap="round" fill="none"/>`);
+  out.push(pathEl(roundRect(barX, ISLAND_TOP + 18, barW, 6, 3), trackFill));
+  if (model.pct > 0) out.push(pathEl(roundRect(barX, ISLAND_TOP + 18, barW * model.pct / 100, 6, 3), T.accent));
+  out.push(textEl(barX + barW + 12, baseline(22.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
+  const closeCx = W - 48, closeCy = ISLAND_TOP + ISLAND_H / 2;
+  out.push(pathEl(roundRect(closeCx - 20, ISLAND_TOP + 1, 40, 40, 20), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`));
+  out.push(`<path d="M ${r1(closeCx - 6.5)} ${r1(closeCy - 6.5)} L ${r1(closeCx + 6.5)} ${r1(closeCy + 6.5)} M ${r1(closeCx + 6.5)} ${r1(closeCy - 6.5)} L ${r1(closeCx - 6.5)} ${r1(closeCy + 6.5)}" stroke="${T.text}" stroke-width="2" stroke-linecap="round" fill="none"/>`);
 
   // Vertical layout: the card and the hint/buttons share the zone's
   // free space through four equal auto margins.

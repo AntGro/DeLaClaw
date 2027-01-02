@@ -9350,6 +9350,112 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       }
     });
 
+    test('pocket tts unlock: context created synchronously in primeTts, handed to the module, cue guard waits out a suspension', async () => {
+      // Fresh instances throughout: the shared context is
+      // module state, so this test needs a tts.js no other
+      // test has primed (the '?…' import trick from the
+      // dual-rate test).
+      const tts = await import(pathToFileURL(path.join(JS_DIR, 'tts.js')).href + '?pocket-unlock');
+      const store = { 'delaclaw-tts-engine': 'pocket' };
+      const savedStorage = globalThis.localStorage;
+      const savedAC = globalThis.AudioContext;
+      const savedNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const savedSynth = globalThis.speechSynthesis;
+      const savedUtt = globalThis.SpeechSynthesisUtterance;
+      let constructions = 0;
+      let resumeCalls = 0;
+      class StubCtx {
+        constructor() { constructions++; this.state = 'suspended'; }
+        resume() { resumeCalls++; this.state = 'running'; return Promise.resolve(); }
+      }
+      globalThis.localStorage = {
+        getItem: k => (k in store ? store[k] : null),
+        setItem: (k, v) => { store[k] = String(v); },
+      };
+      globalThis.AudioContext = StubCtx;
+      const navStub = { audioSession: { type: 'ambient' } };
+      Object.defineProperty(globalThis, 'navigator', { value: navStub, configurable: true, writable: true });
+      // primeTts primes the native synthesiser too: give it a
+      // stub of this test's own, so the prime utterance can
+      // never land in another test's mocked synthesiser (the
+      // suite runs async tests concurrently).
+      class FakeUtt { constructor(text) { this.text = text; } }
+      globalThis.SpeechSynthesisUtterance = FakeUtt;
+      globalThis.speechSynthesis = {
+        getVoices: () => [], speak() {}, cancel() {}, paused: false, resume() {},
+        addEventListener() {}, removeEventListener() {},
+      };
+      try {
+        assert(tts.getTtsEngine() === 'pocket', 'the fresh module reads the stored Pocket choice');
+        assert(tts.sharedPocketAudioContext() === null, 'no playback context exists before the first prime');
+        // The prime assertions are one synchronous block —
+        // the same discipline as the storage round-trips:
+        // the Pocket module's import cannot have resolved
+        // yet, so a context that exists now was created by
+        // primeTts itself, inside the call (the tap), and
+        // the module-load race is out of the unlock entirely.
+        // Every stubbed global is restored before the first
+        // await below, so the concurrent tests never see them.
+        tts.primeTts();
+        assert(constructions === 1, 'primeTts creates the shared AudioContext synchronously, without waiting for the Pocket module');
+        assert(resumeCalls === 1, 'primeTts resumes the context inside the same call');
+        assert(tts.sharedPocketAudioContext() instanceof StubCtx, 'the shared context is the one the prime created');
+        assert(navStub.audioSession.type === 'playback', 'primeTts sets the playback audio session where the API exists (iOS ambient otherwise mutes WebAudio until a capture runs)');
+      } finally {
+        globalThis.localStorage = savedStorage;
+        if (savedAC === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = savedAC;
+        if (savedNav) Object.defineProperty(globalThis, 'navigator', savedNav);
+        globalThis.speechSynthesis = savedSynth;
+        globalThis.SpeechSynthesisUtterance = savedUtt;
+      }
+      // The hand-off: when the module lands it adopts the
+      // shared context — its own prime creates nothing (the
+      // adoption precedes any AudioContext construction in
+      // primePocket, so this holds with the stub restored).
+      const pocketCanon = await tts.loadPocketModule();
+      pocketCanon.primePocket();
+      assert(constructions === 1, 'the loaded Pocket module adopts the handed context instead of creating its own');
+      assert(await pocketCanon.awaitPocketCtxRunning(50) === true, 'the guard sees the handed context already running');
+      // The guard, on separate fresh pocket instances (no
+      // globals involved — the contexts are plain stubs):
+      // a suspension that clears inside the window is waited
+      // out; one that never clears is waited out only for
+      // the bound, then the cue proceeds regardless. The
+      // windows are generous because a concurrent test can
+      // hold the event loop; the semantics are what is pinned.
+      const pocket2 = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href + '?pocket-unlock-guard');
+      const slowCtx = {
+        state: 'suspended',
+        resume() { setTimeout(() => { slowCtx.state = 'running'; }, 60); return Promise.resolve(); },
+      };
+      pocket2.setPocketAudioContext(slowCtx);
+      const t0 = Date.now();
+      assert(await pocket2.awaitPocketCtxRunning(5000) === true, 'the guard waits for a suspension that clears inside its window');
+      assert(Date.now() - t0 >= 40, 'the guard actually waited for the flip instead of proceeding into suspension');
+      const pocket3 = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href + '?pocket-unlock-stuck');
+      pocket3.setPocketAudioContext({ state: 'suspended', resume() { return Promise.resolve(); } });
+      const t1 = Date.now();
+      assert(await pocket3.awaitPocketCtxRunning(120) === false, 'a context that never runs reports not-running');
+      const waited = Date.now() - t1;
+      assert(waited >= 100 && waited < 8000, 'the guard is bounded — it gives up after its window and lets the cue proceed');
+      const pocket4 = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href + '?pocket-unlock-none');
+      assert(await pocket4.awaitPocketCtxRunning(30) === false, 'with no context at all the guard is a no-op false');
+      // Source pins for the wiring the behaviour above
+      // cannot reach: the cue path awaits the guard before
+      // generation is posted, and the voice menu primes
+      // inside its tap, before its first await.
+      const pocketJs = jsFiles['tts-pocket.js'];
+      const speakFn = pocketJs.slice(pocketJs.indexOf('export function speakPocketLine'));
+      assert(speakFn.includes('await awaitPocketCtxRunning()')
+        && speakFn.indexOf('await awaitPocketCtxRunning()') < speakFn.indexOf("type: 'speak'"),
+        'speakPocketLine awaits the running-guard before posting generation to the worker');
+      const flashJs = jsFiles['flashcards.js'];
+      const engineFn = flashJs.slice(flashJs.indexOf('window.audioRunSetEngine'), flashJs.indexOf('window.audioRunSetMyLines'));
+      assert(engineFn.includes('primePocketUnlock()') && engineFn.indexOf('primePocketUnlock()') < engineFn.indexOf('await loadTtsModule()'),
+        'selecting Pocket in the voice menu primes the unlock synchronously in the tap, before its first await');
+      assert(jsFiles['tts.js'].includes('setPocketAudioContext(_pocketCtx)'), 'tts.js hands the shared context to the module when it loads');
+    });
+
     test('pocket tts: role assignment from the real preset lists, pins fail closed, text pipeline parity', async () => {
       const pocket = await import(pathToFileURL(path.join(JS_DIR, 'tts-pocket.js')).href);
       assert(JSON.stringify(pocket.pocketLangFor('fr').voices) === JSON.stringify(['estelle', 'charles', 'anna', 'paul', 'jane', 'daan', 'fantine', 'eponine', 'vera']),

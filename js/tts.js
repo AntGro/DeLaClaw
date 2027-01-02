@@ -115,30 +115,62 @@ export function preloadPocket() {
 // unlock.
 let _pocketCtx = null;
 
-// iOS 17+ lets a page choose the system audio session.
+// iOS 17+ lets a page choose the system audio session, and
+// the right choice is a policy, not a constant (v2.99.3).
 // WebAudio from a web app otherwise sits in the 'ambient'
 // session: silenced by the ringer switch, and only promoted
-// to play-and-record once a microphone capture has run —
-// which is why Pocket sound also "arrived" right after the
-// user's first spoken line. Asking for 'playback' at prime
-// time takes the output out of that regime. A hint only:
-// feature-detected, try/caught, set at prime time (before
-// any take arms) and never while a recording is live.
-function applyPlaybackAudioSession() {
+// once a microphone capture has run — which is why Pocket
+// sound also "arrived" right after the user's first spoken
+// line (the v2.99.1 report). But the 'playback' type that
+// cures that is playback-ONLY: with it set, a capture cannot
+// start at all — v2.99.1 set it unconditionally at prime
+// time, and a full audio run's dictation takes then never
+// opened (the per-line flow, which never primes, kept
+// working). So the type follows the run's shape, asserted
+// by startAudioRun in the Start tap before any step runs
+// (setRunAudioSession): a dictation run takes
+// 'play-and-record' — capture stays possible AND the
+// category is not the ringer-muted ambient one, so the
+// first cue is audible before any take — and a listen-only
+// run, which never captures, takes 'playback'. This
+// module's own primes (primePocketUnlock below, also
+// reached from the voice menu's Pocket selection) have no
+// run context yet: they take 'play-and-record', the safe
+// default — it never blocks a later capture and is not
+// ambient — and the run Start that follows re-asserts its
+// own type. Run teardown and natural finish reset the type
+// to '' (resetAudioSession), so no run's choice outlives
+// it. A hint only: feature-detected, try/caught everywhere,
+// and never re-asserted while a recording is live.
+function applyAudioSessionType(type) {
   try {
     const nav = globalThis.navigator;
-    if (nav && 'audioSession' in nav && nav.audioSession) nav.audioSession.type = 'playback';
+    if (nav && 'audioSession' in nav && nav.audioSession) nav.audioSession.type = type;
   } catch { /* a hint, never a failure */ }
 }
 
+// The session a run needs, by shape: listen-only runs are
+// pure playback; dictation runs must keep capture possible.
+// Called by startAudioRun synchronously in the Start tap,
+// right after the prime, before any step is built or run.
+export function setRunAudioSession(listenOnly) {
+  applyAudioSessionType(listenOnly ? 'playback' : 'play-and-record');
+}
+
+// Back to the browser default when a run ends (teardown or
+// natural finish): no stale session type outlives the run.
+export function resetAudioSession() {
+  applyAudioSessionType('');
+}
+
 // Synchronously create + resume Pocket's shared playback
-// context and set the playback audio session. Called from
+// context and set the safe-default audio session. Called from
 // primeTts (Pocket selected) and from the voice menu's
 // Pocket selection — both user gestures — so the unlock
 // lands inside the tap that means it. Returns the context
 // (or null where WebAudio does not exist).
 export function primePocketUnlock() {
-  applyPlaybackAudioSession();
+  applyAudioSessionType('play-and-record');
   try {
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AC) return null;
@@ -502,5 +534,5 @@ export function speakTtsLine(text, { lang, roleKey, rate, watchdogMs, onError } 
 }
 
 if (typeof window !== 'undefined') {
-  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, primePocketUnlock, sharedPocketAudioContext, setTtsRate, getTtsRate, setTtsMineRate, getTtsMineRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
+  window.DelaclawTts = { speakTtsLine, cancelTts, primeTts, primePocketUnlock, setRunAudioSession, resetAudioSession, sharedPocketAudioContext, setTtsRate, getTtsRate, setTtsMineRate, getTtsMineRate, assignTtsRoles, ttsIsSpeaking, getTtsEngine, setTtsEngine, loadPocketModule, preloadPocket };
 }

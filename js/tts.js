@@ -115,33 +115,27 @@ export function preloadPocket() {
 // unlock.
 let _pocketCtx = null;
 
-// iOS 17+ lets a page choose the system audio session, and
-// the right choice is a policy, not a constant (v2.99.3).
-// WebAudio from a web app otherwise sits in the 'ambient'
-// session: silenced by the ringer switch, and only promoted
-// once a microphone capture has run — which is why Pocket
-// sound also "arrived" right after the user's first spoken
-// line (the v2.99.1 report). But the 'playback' type that
-// cures that is playback-ONLY: with it set, a capture cannot
-// start at all — v2.99.1 set it unconditionally at prime
-// time, and a full audio run's dictation takes then never
-// opened (the per-line flow, which never primes, kept
-// working). So the type follows the run's shape, asserted
-// by startAudioRun in the Start tap before any step runs
-// (setRunAudioSession): a dictation run takes
-// 'play-and-record' — capture stays possible AND the
-// category is not the ringer-muted ambient one, so the
-// first cue is audible before any take — and a listen-only
-// run, which never captures, takes 'playback'. This
-// module's own primes (primePocketUnlock below, also
-// reached from the voice menu's Pocket selection) have no
-// run context yet: they take 'play-and-record', the safe
-// default — it never blocks a later capture and is not
-// ambient — and the run Start that follows re-asserts its
-// own type. Run teardown and natural finish reset the type
-// to '' (resetAudioSession), so no run's choice outlives
-// it. A hint only: feature-detected, try/caught everywhere,
-// and never re-asserted while a recording is live.
+// The iOS audio session (navigator.audioSession, iOS 17+)
+// is typed in exactly one case (v2.99.4): a listen-only run
+// sets 'playback' (setRunAudioSession below), and every run
+// exit resets it to '' (resetAudioSession), so that one
+// choice never lingers. Dictation runs and the primes set
+// NOTHING — the browser's default (auto) session is the
+// configuration the user has personally heard working on
+// device: speaker output at normal volume, capture
+// unblocked. Explicit typing caused both regressions that
+// settled this policy: 'playback' set at prime time is
+// playback-only and blocked a dictation run's capture
+// outright (v2.99.1), and 'play-and-record' routes WebAudio
+// to the phone earpiece at low volume — at arm's length,
+// no sound (v2.99.3, the user's report). The original
+// silent-run bug was never the session: it was the
+// suspended context above, cured by the in-gesture unlock,
+// which stands on its own. Listen-only keeps 'playback'
+// because it never captures, so the type can block nothing
+// there, and it guarantees speaker output with ringer
+// immunity for a pure read-through. A hint only:
+// feature-detected, try/caught everywhere.
 function applyAudioSessionType(type) {
   try {
     const nav = globalThis.navigator;
@@ -149,12 +143,15 @@ function applyAudioSessionType(type) {
   } catch { /* a hint, never a failure */ }
 }
 
-// The session a run needs, by shape: listen-only runs are
-// pure playback; dictation runs must keep capture possible.
-// Called by startAudioRun synchronously in the Start tap,
-// right after the prime, before any step is built or run.
+// The one run shape that types the session: a listen-only
+// run is pure playback and never captures, so 'playback'
+// can block nothing there. A dictation run sets nothing —
+// the browser's auto session is left exactly as it was
+// (see the policy note above). Called by startAudioRun
+// synchronously in the Start tap, right after the prime,
+// before any step is built or run.
 export function setRunAudioSession(listenOnly) {
-  applyAudioSessionType(listenOnly ? 'playback' : 'play-and-record');
+  if (listenOnly) applyAudioSessionType('playback');
 }
 
 // Back to the browser default when a run ends (teardown or
@@ -164,13 +161,15 @@ export function resetAudioSession() {
 }
 
 // Synchronously create + resume Pocket's shared playback
-// context and set the safe-default audio session. Called from
+// context. The audio session is deliberately NOT touched
+// here (see the policy note above): a prime has no run
+// context, and any type it set would still be standing
+// when a dictation run later tries to capture. Called from
 // primeTts (Pocket selected) and from the voice menu's
 // Pocket selection — both user gestures — so the unlock
 // lands inside the tap that means it. Returns the context
 // (or null where WebAudio does not exist).
 export function primePocketUnlock() {
-  applyAudioSessionType('play-and-record');
   try {
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AC) return null;

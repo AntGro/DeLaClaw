@@ -9411,16 +9411,21 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         assert(constructions === 1, 'primeTts creates the shared AudioContext synchronously, without waiting for the Pocket module');
         assert(resumeCalls === 1, 'primeTts resumes the context inside the same call');
         assert(tts.sharedPocketAudioContext() instanceof StubCtx, 'the shared context is the one the prime created');
-        assert(navStub.audioSession.type === 'play-and-record', 'primeTts (no run context) sets the safe-default audio session: play-and-record never blocks a later capture and is not the ringer-muted ambient session');
-        // The mode-aware policy (v2.99.3): the session type
-        // follows the run's shape. 'playback' is playback-only
-        // — with it standing, a dictation run's capture cannot
-        // start (the v2.99.1 regression); play-and-record keeps
-        // capture possible without falling back to ambient.
+        assert(navStub.audioSession.type === 'ambient', 'primeTts (no run context) leaves the audio session untouched — any type set here would still be standing when a dictation run later tries to capture');
+        // The final session policy (v2.99.4): the type is
+        // set ONLY for a listen-only run ('playback' — it
+        // never captures, so the type can block nothing) and
+        // reset on exit. Dictation asserts nothing: explicit
+        // typing caused both regressions — 'playback' at
+        // prime blocked capture outright (v2.99.1), and
+        // 'play-and-record' routed WebAudio to the earpiece
+        // at low volume (v2.99.3) — while the browser's auto
+        // session is the one heard working on device.
         tts.setRunAudioSession(true);
         assert(navStub.audioSession.type === 'playback', 'a listen-only run asserts the playback session (no capture ever arms in it)');
+        navStub.audioSession.type = 'ambient';
         tts.setRunAudioSession(false);
-        assert(navStub.audioSession.type === 'play-and-record', 'a dictation run asserts play-and-record, so its takes can open from the first line');
+        assert(navStub.audioSession.type === 'ambient', 'a dictation run asserts no session type — the browser auto session stands, so its takes can open and its cues stay on the speaker');
         tts.resetAudioSession();
         assert(navStub.audioSession.type === '', 'run teardown / natural finish resets the session to the browser default');
       } finally {
@@ -9476,14 +9481,16 @@ test('share popover is viewport-bound with scrollable group and member lists', (
       assert(engineFn.includes('primePocketUnlock()') && engineFn.indexOf('primePocketUnlock()') < engineFn.indexOf('await loadTtsModule()'),
         'selecting Pocket in the voice menu primes the unlock synchronously in the tap, before its first await');
       assert(jsFiles['tts.js'].includes('setPocketAudioContext(_pocketCtx)'), 'tts.js hands the shared context to the module when it loads');
-      // The run-side session wiring (v2.99.3): startAudioRun
-      // asserts the run's type right after the prime, before
-      // the plan is built; both run exits reset it.
+      // The run-side session wiring (v2.99.4): startAudioRun
+      // settles the run's session right after the prime,
+      // before the plan is built (only listen-only types it;
+      // dictation leaves the browser's auto session); both
+      // run exits reset it.
       const startRunFn = flashJs.slice(flashJs.indexOf('window.startAudioRun'), flashJs.indexOf('window.audioRunPauseToggle'));
       assert(startRunFn.includes('_ttsModule.setRunAudioSession(listenOnly)')
         && startRunFn.indexOf('setRunAudioSession(listenOnly)') > startRunFn.indexOf('_ttsModule.primeTts()')
         && startRunFn.indexOf('setRunAudioSession(listenOnly)') < startRunFn.indexOf('planAudioRun('),
-        'the run start asserts its audio-session type in the tap, after the prime and before any step is built');
+        'the run start settles its audio session in the tap, after the prime and before any step is built');
       const teardownFn = flashJs.slice(flashJs.indexOf('function teardownAudioRun()'), flashJs.indexOf('function stopAudioRun()'));
       assert(teardownFn.includes('resetAudioSession()'), 'run teardown resets the audio session');
       const finishFx = flashJs.slice(flashJs.indexOf("case 'finish':"), flashJs.indexOf("case 'teardown':"));

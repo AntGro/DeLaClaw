@@ -192,7 +192,7 @@
     },
     "flashcards": {
       "entry": "js/flashcards.js",
-      "loc": 7477,
+      "loc": 7478,
       "tables": [
         "flashcard_decks",
         "flashcard_notes",
@@ -2633,7 +2633,7 @@
     },
     "tts": {
       "entry": "js/tts.js",
-      "loc": 539,
+      "loc": 538,
       "tables": [],
       "state": [],
       "depends_on": [

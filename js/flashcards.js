@@ -5815,13 +5815,14 @@ window.startAudioRun = async function() {
   // having landed: js/tts.js owns the playback context and
   // unlocks it in this tap itself (v2.99.1).
   if (_ttsModule) _ttsModule.primeTts();
-  // The run's audio session, asserted in the same tap, before
+  // The run's audio session, settled in the same tap, before
   // any step is built or run (see setRunAudioSession in
-  // js/tts.js): the prime's own type is the capture-safe
-  // default, but a listen-only run is pure playback — and a
-  // 'playback' session left standing would block a dictation
-  // run's capture outright (v2.99.3). Teardown, natural
-  // finish and the no-run bails reset it.
+  // js/tts.js): only a listen-only run types it ('playback'
+  // — it never captures, so the type can block nothing); a
+  // dictation run leaves the browser's auto session
+  // untouched, the configuration heard working on device
+  // (v2.99.4). Teardown, natural finish and the no-run
+  // bails reset it.
   if (_ttsModule) _ttsModule.setRunAudioSession(listenOnly);
   const container = document.getElementById('trLinesContainer');
   if (!container) return;

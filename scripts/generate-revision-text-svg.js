@@ -249,8 +249,10 @@ function buildModel(input) {
 // height follows the content. Set by renderTextRevisionSvg.
 let W = 1440;
 // The header is a floating glass island: a 42px capsule set
-// 10px below the screen top (its flow slot is the two together).
-const ISLAND_TOP = 10;
+// 12px below the screen top — the shared island float, the
+// same gap the audio island keeps at the bottom (its flow
+// slot is the two together).
+const ISLAND_TOP = 12;
 const ISLAND_H = 42;
 const HEADER_H = ISLAND_TOP + ISLAND_H;
 let AREA_X = (W - 800) / 2;
@@ -451,12 +453,13 @@ function renderTextRevisionSvg(input, opts = {}) {
   const sessionStart = out.length; // animate mode wraps the session for the summary swap
 
   // Header: a floating glass island — a rounded capsule inset
-  // 12px from the screen edges and 10px from the top, the
+  // 12px from the screen edges and 12px from the top, the
   // surface at 55% with the text colour at 18% as its hairline
   // edge (an SVG cannot blur, so the island paints the glass
   // colours at their opacities). Inside it one slim row: storm
-  // watermark, progress bar, meta, and the close as a 40px
-  // glass circle (the letter X centred in it). The title and
+  // watermark, progress bar, meta, and the close as a 32px
+  // glass circle centred in its 40px hit box (the letter X
+  // centred in it). The title and
   // the close take the full text colour, and the progress
   // track is the muted colour at 45% over the background.
   out.push(pathEl(roundRect(12, ISLAND_TOP, W - 24, ISLAND_H, 24), T.surface, `fill-opacity="0.55" stroke="${T.text}" stroke-opacity="0.18"`));
@@ -482,8 +485,8 @@ function renderTextRevisionSvg(input, opts = {}) {
     out.push(pathEl(roundRect(barX, ISLAND_TOP + 18, barW * model.pct / 100, 6, 3), T.accent));
   }
   out.push(textEl(barX + barW + 12, baseline(22.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
-  out.push(pathEl(roundRect(W - 68, ISLAND_TOP + 1, 40, 40, 20), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`));
-  out.push(textEl(W - 48, baseline(ISLAND_TOP + 1, 40, 22.4), 'X', { size: 22.4, fill: T.text, anchor: 'middle' }));
+  out.push(pathEl(roundRect(W - 64, ISLAND_TOP + 5, 32, 32, 16), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`));
+  out.push(textEl(W - 48, baseline(ISLAND_TOP + 5, 32, 22.4), 'X', { size: 22.4, fill: T.text, anchor: 'middle' }));
 
   // Context section. In viewport mode everything from here down
   // is the scrolling content; it is wrapped in the clip + scroll

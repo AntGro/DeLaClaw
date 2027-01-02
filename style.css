@@ -22,6 +22,12 @@
   --blue: #3b82f6;
   --purple: #a78bfa;
   --dropdown-bg: rgb(25,28,36);
+  /* The practice islands' shared float: the header island's
+     gap to the top of the screen and the audio island's gap
+     to the bottom are this one value (each plus its edge's
+     safe-area inset), so the two gaps are equal by
+     construction and cannot drift apart. */
+  --island-float: 12px;
   /* Modal form fields sit on the modal's tinted body, where --bg and
      --border wash out (measured 1.0–1.2:1 against the tinted body in
      both themes), so fields carry their own solid background and a
@@ -1929,17 +1935,17 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
    the island's own content out), detached from the screen
    edges — 12px side insets (its negative margins against the
    practice area, which itself sits inside the overlay's 20px
-   padding) and a 12px float above the bottom edge, plus the
-   safe-area inset — with the bright hairline edge and a soft
-   diffuse shadow all around. Without backdrop-filter the
-   blur cannot soften anything, so both islands fall back to
-   the near-opaque surface2. The bottom offset encodes the
-   float against the overlay's 20px padding-bottom: sticky
-   bottom:0 stops at that padding edge, so the offset is
-   float + safe-area − 20px; syncAudioBar's end-of-scroll
-   clearance (js/flashcards.js) encodes the same float and
-   must move with it. */
-.tr-audio-section.tr-audio-bar { position:sticky; bottom:calc(env(safe-area-inset-bottom, 0px) - 8px); z-index:5; margin:0 -8px; padding:12px; border-radius:24px; background:color-mix(in srgb, var(--surface) 55%, transparent); -webkit-backdrop-filter:blur(20px) saturate(1.6); backdrop-filter:blur(20px) saturate(1.6); border:1px solid color-mix(in srgb, var(--text) 18%, transparent); box-shadow:0 8px 24px rgba(0,0,0,0.14); }
+   padding) and the shared --island-float above the bottom
+   edge, plus the safe-area inset — with the bright hairline
+   edge and a soft diffuse shadow all around. Without
+   backdrop-filter the blur cannot soften anything, so both
+   islands fall back to the near-opaque surface2. The bottom
+   offset encodes the float against the overlay's 20px
+   padding-bottom: sticky bottom:0 stops at that padding
+   edge, so the offset is float + safe-area − 20px;
+   syncAudioBar's end-of-scroll clearance (js/flashcards.js)
+   encodes the same float and must move with it. */
+.tr-audio-section.tr-audio-bar { position:sticky; bottom:calc(env(safe-area-inset-bottom, 0px) + var(--island-float) - 20px); z-index:5; margin:0 -8px; padding:12px; border-radius:24px; background:color-mix(in srgb, var(--surface) 55%, transparent); -webkit-backdrop-filter:blur(20px) saturate(1.6); backdrop-filter:blur(20px) saturate(1.6); border:1px solid color-mix(in srgb, var(--text) 18%, transparent); box-shadow:0 8px 24px rgba(0,0,0,0.14); }
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
   .tr-audio-section.tr-audio-bar { background:var(--surface2); }
   .practice-header { background:var(--surface2); }
@@ -2041,11 +2047,16 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   position:fixed; inset:0; z-index:9999;
   background:var(--bg);
   display:flex; flex-direction:column; align-items:center;
-  /* The top padding is the header island's float (10px plus
-     the safe-area inset): the island sits in it at rest and
-     its sticky top offset is the same value, so it never
-     jumps when it starts sticking. */
-  padding:calc(env(safe-area-inset-top, 0px) + 10px) 20px 20px; box-sizing:border-box;
+  /* The top padding is the header island's float (the shared
+     --island-float plus the safe-area inset — the same float
+     the audio island rides on at the bottom, so the header's
+     gap to the top equals the audio island's gap to the
+     bottom): the island sits in it at rest, and because the
+     sticky inset anchors to the content-box top — this
+     padding's edge — the header's sticky top is 0 and the
+     padding IS the painted gap, at rest and stuck alike, so
+     it never jumps when it starts sticking. */
+  padding:calc(env(safe-area-inset-top, 0px) + var(--island-float)) 20px 20px; box-sizing:border-box;
   overflow-y:auto;
   -webkit-overflow-scrolling:touch;
 }
@@ -2073,16 +2084,24 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
 /* The session header is a floating Liquid Glass island: a
    frosted capsule detached from the screen edges (the overlay
    padding, widened by its negative side margins to a 12px
-   inset, and the 10px top float the overlay's top padding
-   carries), full 24px radius, the bright hairline edge and
-   soft shadow all around — content scrolls underneath it and
-   frosts away. Same glass as the audio island below; without
-   backdrop-filter it falls back to the near-opaque surface2
-   (the @supports block by the audio bar). The row inside is
-   one slim line at every width: 42px tall all-in — the 40px
-   glass close circle inscribed in the capsule, 1px edge
+   inset, and the shared --island-float the overlay's top
+   padding carries — the same float the audio island keeps
+   at the bottom, so the two gaps match), full 24px radius,
+   the bright hairline edge and soft shadow all around —
+   content scrolls underneath it and frosts away. Same glass
+   as the audio island below; without backdrop-filter it
+   falls back to the near-opaque surface2 (the @supports
+   block by the audio bar). The sticky inset is 0, not the
+   float: the inset anchors to the content-box top — the
+   padding's edge — so the padding is the painted gap, and a
+   float-sized inset would paint it twice (through v2.97.0
+   the header's 10px padding + 10px inset painted a 20px gap
+   against the audio island's 12px). The row inside is one
+   slim line at every width: 42px tall all-in — the close's
+   40px hit box inscribed in the capsule, its visible glass
+   circle 32px centred in the box with clear glass margin
    around it, the 24px logo and the rest centred on it. */
-.practice-header { position:sticky; top:calc(env(safe-area-inset-top, 0px) + 10px); z-index:2; flex-shrink:0; align-self:stretch; margin:0 -8px; padding:0 16px; display:flex; align-items:center; gap:12px; border-radius:24px; background:color-mix(in srgb, var(--surface) 55%, transparent); -webkit-backdrop-filter:blur(20px) saturate(1.6); backdrop-filter:blur(20px) saturate(1.6); border:1px solid color-mix(in srgb, var(--text) 18%, transparent); box-shadow:0 8px 24px rgba(0,0,0,0.12); }
+.practice-header { position:sticky; top:0; z-index:2; flex-shrink:0; align-self:stretch; margin:0 -8px; padding:0 16px; display:flex; align-items:center; gap:12px; border-radius:24px; background:color-mix(in srgb, var(--surface) 55%, transparent); -webkit-backdrop-filter:blur(20px) saturate(1.6); backdrop-filter:blur(20px) saturate(1.6); border:1px solid color-mix(in srgb, var(--text) 18%, transparent); box-shadow:0 8px 24px rgba(0,0,0,0.12); }
 .practice-progress-bar { flex:1; height:6px; border-radius:3px; background:color-mix(in srgb, var(--muted) 45%, transparent); overflow:hidden; }
 .practice-progress-fill { height:100%; background:var(--accent); border-radius:3px; transition:width 0.3s; }
 /* The meta is a flex row so the title and its badges (Practice,
@@ -2101,7 +2120,15 @@ html.touch .tr-progress-bar.tr-bar-expanded .tr-seg { flex:0 0 28px; height:28px
   40%, 60% { transform:translateX(var(--marquee-offset)); }
   80%, 100% { transform:translateX(0); }
 }
-.practice-close { display:inline-flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:50%; background:color-mix(in srgb, var(--surface) 60%, transparent); border:1px solid color-mix(in srgb, var(--text) 16%, transparent); box-shadow:0 2px 8px rgba(0,0,0,0.10); color:var(--text); cursor:pointer; padding:0; flex-shrink:0; }
+/* The close's hit box stays 40px — the tap target the
+   capsule's 42px height is built around — but the visible
+   glass circle is 32px, painted by the ::before centred in
+   the box, so a clear glass margin runs around it inside
+   the island instead of the circle crowding the capsule's
+   edges. Only the face shrinks; the button itself is
+   transparent and keeps the full 40px target. */
+.practice-close { position:relative; display:inline-flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:50%; background:transparent; border:0; box-shadow:none; color:var(--text); cursor:pointer; padding:0; flex-shrink:0; }
+.practice-close::before { content:''; position:absolute; inset:4px; border-radius:50%; background:color-mix(in srgb, var(--surface) 60%, transparent); border:1px solid color-mix(in srgb, var(--text) 16%, transparent); box-shadow:0 2px 8px rgba(0,0,0,0.10); }
 .practice-close:hover { color:var(--text); }
 
 .practice-card-area { perspective:1000px; cursor:pointer; width:100%; max-width:520px; }

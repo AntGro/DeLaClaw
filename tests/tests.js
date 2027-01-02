@@ -6400,7 +6400,7 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text.svg'), 'utf-8');
     assert(first === committed,
       'screenshots/revision-text.svg is stale — run node scripts/generate-revision-text-svg.js and commit the result');
-    assert(first.includes('viewBox="0 0 1440 1721.6"'), 'the golden canvas is 1440×1721.6 (the session scrolls past one screen; the practice header is a floating island whose flow slot is 52 — its 10px float plus the 42px capsule; the bottom full-audio section is a floating island adding 66 and the practice area carries the island\'s height again as bottom padding plus its 12px float and an 8px gap, +86, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
+    assert(first.includes('viewBox="0 0 1440 1723.6"'), 'the golden canvas is 1440×1723.6 (the session scrolls past one screen; the practice header is a floating island whose flow slot is 54 — its 12px float (the shared island float, the same gap the audio island keeps at the bottom) plus the 42px capsule; the bottom full-audio section is a floating island adding 66 and the practice area carries the island\'s height again as bottom padding plus its 12px float and an 8px gap, +86, and only the current target block carries the session\'s one per-line Speak row at 43, +43)');
     assert(first.includes('@font-face') && first.includes('data:font/woff2;base64,'),
       'the render must embed the DM Sans subset');
     // The plain-text companion render (showcase dataset) is pinned too.
@@ -6441,12 +6441,12 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     const committed = fs.readFileSync(path.join(__dirname, '..', 'screenshots', 'revision-text-anim.svg'), 'utf-8');
     assert(svg === committed,
       'screenshots/revision-text-anim.svg is stale — run node scripts/generate-revision-text-svg.js --animate --out screenshots/revision-text-anim.svg and commit the result');
-    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1721.6)');
-    assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="52" width="1440" height="848"/></clipPath>'),
-      'the session content is clipped to the screen below the floating header island\'s 52px flow slot');
+    assert(svg.includes('viewBox="0 0 1440 900"'), 'the animated canvas is a true 1440x900 screen (the static render keeps the unfolded 1440x1723.6)');
+    assert(svg.includes('<clipPath id="trScrollClip"><rect x="0" y="54" width="1440" height="846"/></clipPath>'),
+      'the session content is clipped to the screen below the floating header island\'s 54px flow slot');
     const scrollAnim = svg.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -786.6'),
-      'one scroll transform follows the taps and settles at the full grown travel (1721.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 786.6)');
+    assert(scrollAnim && scrollAnim[1].startsWith('0 0;') && scrollAnim[1].endsWith('0 -788.6'),
+      'one scroll transform follows the taps and settles at the full grown travel (1723.6 + 8 growth - 43 for the one Speak row, handed from target to target and vanishing only with the last reveal - 900 = 788.6)');
     assert((svg.match(/attributeName="visibility"/g) || []).length === 51,
       'timeline states: own lines plain/next/known (2 + 6x3 = 20) plus a failed state for two of them (2), cues and directions masked/shown (13x2 = 26), hint, Submit and summary one each (3)');
     assert((svg.match(/attributeName="opacity"/g) || []).length === 1,
@@ -6479,11 +6479,11 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     assert(phone === committedPhone,
       'screenshots/revision-text-anim-iphone.svg is stale — regenerate it with --animate at 402x820 and commit the result');
     assert(phone.includes('viewBox="0 0 402 874"'), 'the phone animated canvas is a true 402x874 screen (820 of app + the frame status bar)');
-    assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="52" width="402" height="768"/></clipPath>'),
+    assert(phone.includes('<clipPath id="trScrollClip"><rect x="0" y="54" width="402" height="766"/></clipPath>'),
       'the phone content is clipped to the screen below the floating header island\'s flow slot');
     const phoneScroll = phone.match(/<animateTransform[^>]*calcMode="linear"[^>]*values="([^"]+)"/);
-    assert(phoneScroll && phoneScroll[1].endsWith('0 -1182.2'),
-      'the phone scroll settles at the full grown travel (the floating audio island grows the wrapped chunk to 2045.2, minus 43 for the one Speak row\'s net vanishing = 2002.2; 2002.2 - 820 = 1182.2)');
+    assert(phoneScroll && phoneScroll[1].endsWith('0 -1184.2'),
+      'the phone scroll settles at the full grown travel (the floating audio island grows the wrapped chunk to 2047.2, minus 43 for the one Speak row\'s net vanishing = 2004.2; 2004.2 - 820 = 1184.2)');
   });
 
   test('svg replicas: the iPhone renders (402 wide, narrow layout) are fresh', () => {
@@ -8856,24 +8856,29 @@ test('share popover is viewport-bound with scrollable group and member lists', (
     test('practice islands: floating Liquid Glass header + audio islands, capsule buttons', () => {
       const css = fs.readFileSync(STYLE_FILE, 'utf-8');
       const headerRule = (css.match(/\.practice-header \{[^}]*\}/g) || []).find(r => r.includes('position:sticky')) || '';
-      assert(headerRule.includes('top:calc(env(safe-area-inset-top, 0px) + 10px)') && headerRule.includes('margin:0 -8px')
+      assert(headerRule.includes('top:0;') && headerRule.includes('margin:0 -8px')
         && headerRule.includes('border-radius:24px'),
-        'the header is a floating island: sticky at its 10px + safe-area float, widened past the overlay padding to a 12px side inset, full 24px radius');
+        'the header is a floating island: sticky with a zero inset — the inset anchors to the content-box top, which the overlay top padding (the shared island float + safe-area) has already placed at the float, so the painted gap is the float itself, not the float doubled — widened past the overlay padding to a 12px side inset, full 24px radius');
+      assert(css.includes('--island-float: 12px'),
+        'one shared --island-float (12px) drives both islands\' offsets, so the header\'s top gap and the audio island\'s bottom gap cannot drift apart');
       assert(headerRule.includes('background:color-mix(in srgb, var(--surface) 55%, transparent)')
         && headerRule.includes('backdrop-filter:blur(20px) saturate(1.6)') && headerRule.includes('-webkit-backdrop-filter:blur(20px) saturate(1.6)'),
         'the header island is the same frosted glass as the audio island — translucent surface over a 20px saturating blur');
       assert(headerRule.includes('border:1px solid color-mix(in srgb, var(--text) 18%, transparent)') && headerRule.includes('box-shadow:0 8px 24px'),
         'a bright hairline edge and a soft diffuse shadow run all around the header island');
       const overlayRule = (css.match(/\.practice-overlay \{[^}]*\}/) || [''])[0];
-      assert(overlayRule.includes('padding:calc(env(safe-area-inset-top, 0px) + 10px) 20px 20px'),
+      assert(overlayRule.includes('padding:calc(env(safe-area-inset-top, 0px) + var(--island-float)) 20px 20px'),
         'the overlay top padding carries the island float, so the island rests in it and sticks at the same offset — no jump');
       const metaRule = (css.match(/\.practice-meta \{[^}]*\}/) || [''])[0];
       assert(metaRule.includes('color:var(--text)') && metaRule.includes('display:flex'),
         'the header title uses the full text colour and holds one line with its badges at any width');
       const closeRule = (css.match(/\.practice-close \{[^}]*\}/) || [''])[0];
-      assert(closeRule.includes('width:40px') && closeRule.includes('height:40px') && closeRule.includes('border-radius:50%')
-        && closeRule.includes('background:color-mix(in srgb, var(--surface) 60%, transparent)'),
-        'the close is a 40px glass circle inscribed in the header island');
+      assert(closeRule.includes('width:40px') && closeRule.includes('height:40px') && closeRule.includes('background:transparent'),
+        'the close keeps its 40px hit box in the header island — the tap target does not shrink with the visible circle');
+      const closeFaceRule = (css.match(/\.practice-close::before \{[^}]*\}/) || [''])[0];
+      assert(closeFaceRule.includes('inset:4px') && closeFaceRule.includes('border-radius:50%')
+        && closeFaceRule.includes('background:color-mix(in srgb, var(--surface) 60%, transparent)'),
+        'the visible close circle is 32px — the hit box inset by 4px of clear glass on every side — carrying the glass fill, edge and shadow');
       assert(css.includes('.practice-progress-bar { flex:1; height:6px; border-radius:3px; background:color-mix(in srgb, var(--muted) 45%, transparent);'),
         'the progress track is a visible muted mix in both themes, the fill still the accent');
       const barRule = (css.match(/\.tr-audio-section\.tr-audio-bar \{[^}]*\}/) || [''])[0];
@@ -8882,8 +8887,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'the audio island is frosted glass — translucent surface over a 20px saturating blur, prefixed and standard');
       assert(barRule.includes('border:1px solid color-mix(in srgb, var(--text) 18%, transparent)') && barRule.includes('box-shadow:0 8px 24px')
         && barRule.includes('border-radius:24px') && barRule.includes('margin:0 -8px')
-        && barRule.includes('bottom:calc(env(safe-area-inset-bottom, 0px) - 8px)'),
-        'the audio island floats: hairline edge and diffuse shadow all around, 24px radius, 12px side insets, and the bottom offset encoding its 12px + safe-area float against the overlay padding');
+        && barRule.includes('bottom:calc(env(safe-area-inset-bottom, 0px) + var(--island-float) - 20px)'),
+        'the audio island floats: hairline edge and diffuse shadow all around, 24px radius, 12px side insets, and the bottom offset encoding the shared island float + safe-area against the overlay padding');
       assert(css.includes('@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)))')
         && css.includes('.tr-audio-section.tr-audio-bar { background:var(--surface2); }')
         && css.includes('.practice-header { background:var(--surface2); }'),
@@ -9169,8 +9174,8 @@ test('share popover is viewport-bound with scrollable group and member lists', (
         'a synthesis error event names itself into the run status line');
       const css = fs.readFileSync(STYLE_FILE, 'utf-8');
       const barRule = css.slice(css.indexOf('.tr-audio-section.tr-audio-bar'), css.indexOf('}', css.indexOf('.tr-audio-section.tr-audio-bar')));
-      assert(/position:\s*sticky/.test(barRule) && barRule.includes('bottom:calc(env(safe-area-inset-bottom, 0px) - 8px)') && barRule.includes('var(--surface)'),
-        'during a run the audio section is a sticky island floating above the screen bottom (the offset encodes its 12px + safe-area float against the scroll container padding), on the surface glass');
+      assert(/position:\s*sticky/.test(barRule) && barRule.includes('bottom:calc(env(safe-area-inset-bottom, 0px) + var(--island-float) - 20px)') && barRule.includes('var(--surface)'),
+        'during a run the audio section is a sticky island floating above the screen bottom (the offset encodes the shared island float + safe-area against the scroll container padding), on the surface glass');
       assert(flashJs.includes("classList.toggle('tr-audio-bar'") && flashJs.includes('paddingBottom'),
         'the bar class and the end-of-scroll padding are synced with the run state');
     });

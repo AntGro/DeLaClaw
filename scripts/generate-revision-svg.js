@@ -128,8 +128,10 @@ function buildModel(input) {
 // the header bar flexes with the width. Set by renderRevisionSvg.
 let W = 1440, H = 900;
 // The header is a floating glass island: a 42px capsule set
-// 10px below the screen top (its flow slot is the two together).
-const ISLAND_TOP = 10;
+// 12px below the screen top — the shared island float, the
+// same gap the audio island keeps at the bottom (its flow
+// slot is the two together).
+const ISLAND_TOP = 12;
 const ISLAND_H = 42;
 const HEADER_H = ISLAND_TOP + ISLAND_H;
 let ZONE_H = H - HEADER_H - 20; // overlay zone under the header
@@ -162,11 +164,12 @@ function renderRevisionSvg(input, opts = {}) {
   out.push(rect(0, 0, W, H, T.bg));
 
   // Header: a floating glass island — a rounded capsule inset
-  // 12px from the screen edges and 10px from the top, the
+  // 12px from the screen edges and 12px from the top, the
   // surface at 55% with the text colour at 18% as its hairline
   // edge (an SVG cannot blur, so the island paints the glass
   // colours at their opacities). Inside it: storm watermark,
-  // progress bar, meta, and the close as a 40px glass circle.
+  // progress bar, meta, and the close as a 32px glass circle
+  // centred in its 40px hit box.
   // The meta and the close take the full text colour, and the
   // progress track is the muted colour at 45% over the
   // background.
@@ -179,7 +182,7 @@ function renderRevisionSvg(input, opts = {}) {
   if (model.pct > 0) out.push(pathEl(roundRect(barX, ISLAND_TOP + 18, barW * model.pct / 100, 6, 3), T.accent));
   out.push(textEl(barX + barW + 12, baseline(22.5, 17, 12.8), model.meta, { size: 12.8, fill: T.text }));
   const closeCx = W - 48, closeCy = ISLAND_TOP + ISLAND_H / 2;
-  out.push(pathEl(roundRect(closeCx - 20, ISLAND_TOP + 1, 40, 40, 20), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`));
+  out.push(pathEl(roundRect(closeCx - 16, ISLAND_TOP + 5, 32, 32, 16), T.surface, `fill-opacity="0.6" stroke="${T.text}" stroke-opacity="0.16"`));
   out.push(`<path d="M ${r1(closeCx - 6.5)} ${r1(closeCy - 6.5)} L ${r1(closeCx + 6.5)} ${r1(closeCy + 6.5)} M ${r1(closeCx + 6.5)} ${r1(closeCy - 6.5)} L ${r1(closeCx - 6.5)} ${r1(closeCy + 6.5)}" stroke="${T.text}" stroke-width="2" stroke-linecap="round" fill="none"/>`);
 
   // Vertical layout: the card and the hint/buttons share the zone's

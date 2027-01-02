@@ -5499,7 +5499,7 @@ function renderAudioControls() {
 // status change, so it tracks the island through its
 // expanded, collapsed and running heights with no dead gap
 // in any of them.
-const AUDIO_ISLAND_FLOAT = 12; // the island's float above the screen edge (style.css .tr-audio-bar)
+const AUDIO_ISLAND_FLOAT = 12; // the islands' shared float above the screen edge (style.css --island-float)
 const AUDIO_ISLAND_GAP = 8; // clear space kept above the island's top edge
 let _safeAreaBottomInset = null;
 // env(safe-area-inset-bottom) resolves only in layout, so it

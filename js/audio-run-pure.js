@@ -101,6 +101,16 @@ export function audioRunScrollBehavior(deltaPx, viewportPx, reducedMotion) {
   return 'smooth';
 }
 
+// Whether the run speaks the user's own lines (listen-only):
+// some step is a 'speak' step of the 'mine' class. A dictation
+// plan turns the user's lines into 'listen' steps instead, so
+// nothing in it is spoken at the mine rate — the running
+// cluster's My-lines speed ladder follows this: it renders
+// only when the run actually speaks those lines.
+export function audioRunSpeaksMine(steps) {
+  return (steps || []).some(s => s && s.action === 'speak' && s.rateClass === 'mine');
+}
+
 export function planAudioRun(lines, opts) {
   const speakMine = !!(opts && opts.speakMine);
   return (lines || []).map((l, i) => {
